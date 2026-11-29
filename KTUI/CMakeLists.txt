@@ -37,7 +37,7 @@ if (KTUI_ENABLE_RICH_CLIPBOARD)
 endif()
 
 if (WIN32)
-    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp)
+    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp src/pal/win32_uia.cpp)
 elseif (ANDROID)
     list(APPEND KTUI_PAL_SOURCES src/pal/android_backend.cpp)
 elseif (EMSCRIPTEN)
@@ -47,6 +47,7 @@ else()
 endif()
 
 add_library(ktui_pal STATIC ${KTUI_PAL_SOURCES})
+add_library(KTUI::core ALIAS ktui_pal)
 target_include_directories(ktui_pal PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -68,7 +69,7 @@ if (KTUI_ENABLE_INSPECTOR)
     target_compile_definitions(ktui_pal PUBLIC $<$<CONFIG:Debug>:KTUI_ENABLE_INSPECTOR=1>)
 endif()
 if (WIN32)
-    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib)
+    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib oleaut32.lib)
 elseif (EMSCRIPTEN)
     # Emscripten HTML5 / Canvas 2D 库由编译器内置提供
 elseif (ANDROID)

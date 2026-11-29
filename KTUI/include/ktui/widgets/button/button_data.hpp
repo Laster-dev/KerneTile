@@ -43,8 +43,11 @@ struct ButtonData {
     bool loading{false};
     bool focusable{true};
     bool enable_ripple{true};           // 是否启用 Fluent 水波纹点击微动效
+    bool toggleable{false};             // 启用切换按钮模式（替代独立 ToggleButton 包装）
+    bool checked{false};
 
     Fn<void()> on_click{nullptr};
+    Fn<void(bool)> on_checked_change{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};  // 控件级覆写最高优先级；nullopt 继承全局 Theme::enable_pointer_reveal
 };
 

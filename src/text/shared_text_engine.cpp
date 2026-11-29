@@ -10,7 +10,8 @@ namespace kernetile::text {
 
 namespace {
 
-constexpr size_t kTextLayoutCacheCapacity = 4096;
+constexpr size_t kTextLayoutCacheCapacity = 2048;
+constexpr size_t kTextLayoutCacheMaxBytes = 8 * 1024 * 1024; // 8 MB 总字节上限，防止长文本占满内存
 
 uint64_t hash_layout_key(std::string_view text, std::string_view family,
                          float size, uint16_t weight, bool italic, bool tabular_nums) noexcept {
@@ -56,11 +57,13 @@ std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float
         uint16_t weight;
         bool italic;
         bool tabular_nums;
+        size_t approx_bytes;
         std::shared_ptr<const TextLayoutResult> layout;
     };
     struct LayoutCache {
         std::list<Entry> lru;
         std::unordered_multimap<uint64_t, std::list<Entry>::iterator> index;
+        size_t total_bytes = 0;
         LayoutCache() { index.reserve(kTextLayoutCacheCapacity); }
     };
     static thread_local LayoutCache cache;
@@ -109,10 +112,17 @@ std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float
         if (text[end] == '\r' && start < text.size() && text[start] == '\n') ++start;
     }
     if (text.size() <= 16384) {
-        cache.lru.push_front(Entry{key_hash, std::string(text), std::string(font_family), size, font_weight, italic, tabular_nums, layout});
+        const size_t entry_bytes = sizeof(Entry) + text.size() + font_family.size() +
+            layout->glyphs.capacity() * sizeof(decltype(layout->glyphs)::value_type) +
+            layout->carets.capacity() * sizeof(decltype(layout->carets)::value_type);
+        cache.lru.push_front(Entry{key_hash, std::string(text), std::string(font_family),
+                                   size, font_weight, italic, tabular_nums, entry_bytes, layout});
         cache.index.emplace(key_hash, cache.lru.begin());
-        if (cache.lru.size() > kTextLayoutCacheCapacity) {
+        cache.total_bytes += entry_bytes;
+        while ((cache.lru.size() > kTextLayoutCacheCapacity || cache.total_bytes > kTextLayoutCacheMaxBytes) &&
+               cache.lru.size() > 1) {
             auto last = std::prev(cache.lru.end());
+            cache.total_bytes = (cache.total_bytes >= last->approx_bytes) ? (cache.total_bytes - last->approx_bytes) : 0;
             auto ev_range = cache.index.equal_range(last->hash);
             for (auto it = ev_range.first; it != ev_range.second; ++it) {
                 if (it->second == last) {

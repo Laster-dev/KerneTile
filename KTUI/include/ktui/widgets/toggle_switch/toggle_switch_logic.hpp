@@ -73,6 +73,26 @@ public:
         }
     }
 
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_state.is_disabled;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Switch;
+        out.name = m_data.label;
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+        if (m_data.checked) out.state |= A11yState_Checked;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_state.is_disabled) return false;
+        if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle) {
+            toggle();
+            return true;
+        }
+        return false;
+    }
+
     void set_label(std::string label) {
         if (m_data.label != label) {
             m_data.label = std::move(label);

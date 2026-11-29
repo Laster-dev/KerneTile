@@ -418,6 +418,18 @@ public:
     [[nodiscard]] const ComboBoxData& data() const noexcept { return m_data; }
     [[nodiscard]] const ComboBoxInteractiveState& state() const noexcept { return m_state; }
 
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_state.is_disabled; }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::ComboBox;
+        out.name = m_data.placeholder;
+        if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
+            out.value = m_data.items[static_cast<size_t>(m_data.selected_index)].label;
+        }
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+        out.state |= m_state.is_open ? A11yState_Expanded : A11yState_Collapsed;
+    }
+
     [[nodiscard]] std::string selected_label() const {
         if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
             return m_data.items[static_cast<size_t>(m_data.selected_index)].label;

@@ -314,11 +314,35 @@ std::unique_ptr<ComputePipeline> D3D12Device::create_compute_pipeline(std::span<
     return std::make_unique<D3D12ComputePipeline>(m_device.Get(), m_compute_root_signature.Get(), bytecode);
 }
 
-std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder() {
-    return create_command_recorder(m_cmd_allocator.Get());
+std::shared_ptr<D3D12Device> D3D12Device::acquire_shared(
+    bool prefer_warp, bool allow_warp, bool init_blit, void* target_window) {
+    static std::mutex s_shared_mutex;
+    static std::weak_ptr<D3D12Device> s_hw_device;
+    static std::weak_ptr<D3D12Device> s_warp_device;
+
+    std::lock_guard<std::mutex> lock(s_shared_mutex);
+    auto& slot = prefer_warp ? s_warp_device : s_hw_device;
+    if (auto existing = slot.lock()) {
+        if (existing->is_valid() && SUCCEEDED(existing->get_native_device()->GetDeviceRemovedReason())) {
+            return existing;
+        }
+        slot.reset();
+    }
+    auto created = std::make_shared<D3D12Device>(prefer_warp, allow_warp, init_blit, target_window);
+    if (!created->is_valid()) {
+        return nullptr;
+    }
+    slot = created;
+    return created;
 }
 
-std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder(ID3D12CommandAllocator* allocator) {
+std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder() {
+    return create_command_recorder(m_cmd_allocator.Get(), nullptr);
+}
+
+std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder(
+    ID3D12CommandAllocator* allocator,
+    ID3D12DescriptorHeap* srv_uav_heap_override) {
     return std::make_unique<D3D12CommandRecorder>(
         m_device.Get(),
         allocator,
@@ -326,12 +350,13 @@ std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder(ID3D12Comm
         m_graphics_root_signature.Get(),
         m_blit_pso.Get(),
         m_dispatch_cmd_signature.Get(),
-        m_srv_uav_heap.Get(),
+        srv_uav_heap_override ? srv_uav_heap_override : m_srv_uav_heap.Get(),
         m_srv_uav_descriptor_size
     );
 }
 
 std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_handle, uint32_t width, uint32_t height) {
+    std::lock_guard<std::mutex> lock(m_queue_mutex);
     return std::make_unique<D3D12Swapchain>(
         m_factory.Get(),
         m_device.Get(),
@@ -343,12 +368,14 @@ std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_han
 }
 
 void D3D12Device::submit(std::unique_ptr<CommandRecorder> recorder) {
+    std::lock_guard<std::mutex> lock(m_queue_mutex);
     auto* d3d_rec = static_cast<D3D12CommandRecorder*>(recorder.get());
     ID3D12CommandList* lists[] = { d3d_rec->get_native_list() };
     m_queue->ExecuteCommandLists(1, lists);
 }
 
 uint64_t D3D12Device::signal_fence() {
+    std::lock_guard<std::mutex> lock(m_queue_mutex);
     m_fence_value++;
     throw_if_failed(m_queue->Signal(m_fence.Get(), m_fence_value), "Queue Signal failed");
     return m_fence_value;
@@ -357,8 +384,11 @@ uint64_t D3D12Device::signal_fence() {
 void D3D12Device::wait_fence(uint64_t value) {
     if (value == 0) return;
     if (m_fence->GetCompletedValue() < value) {
-        throw_if_failed(m_fence->SetEventOnCompletion(value, m_fence_event), "SetEventOnCompletion failed");
-        WaitForSingleObject(m_fence_event, INFINITE);
+        std::lock_guard<std::mutex> lock(m_queue_mutex);
+        if (m_fence->GetCompletedValue() < value) {
+            throw_if_failed(m_fence->SetEventOnCompletion(value, m_fence_event), "SetEventOnCompletion failed");
+            WaitForSingleObject(m_fence_event, INFINITE);
+        }
     }
 }
 

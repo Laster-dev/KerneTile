@@ -1,11 +1,13 @@
 #pragma once
 
 #include "render_node.hpp"
+#include <ktui/a11y/semantics.hpp>
 #include <ktui/layout/box_constraints.hpp>
 #include <ktui/layout/flex_types.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
 #include <ktui/event/touch_metrics.hpp>
+#include <atomic>
 
 namespace ktui {
 
@@ -159,7 +161,48 @@ public:
     bool is_focusable{false};
     bool is_draggable{false};
     bool is_drop_target{false};
+    int32_t tab_index{0}; // 0 表示按默认树序参与 Tab 遍历；<0 表示不参与 Tab 遍历；>0 按升序优先遍历
     CursorShape cursor_shape{CursorShape::Arrow};
+
+    // ==================== 焦点与无障碍 (Accessibility) ====================
+    [[nodiscard]] uint32_t a11y_id() const noexcept { return m_a11y_id; }
+
+    // 控件处于禁用态时返回 true，Tab 遍历将自动跳过
+    [[nodiscard]] virtual bool is_focus_disabled() const noexcept { return false; }
+
+    // 滚动容器覆写此方法：当键盘 Tab 聚焦到不可见后代节点时自动滚动使其进入视口
+    virtual void scroll_child_into_view(RenderBox* descendant) { (void)descendant; }
+
+    // 返回 true 表示控件自行绘制焦点视觉反馈（例如 TextBox/TextArea 底部高亮线），Window 不再叠加通用焦点环
+    [[nodiscard]] virtual bool draws_own_focus_ring() const noexcept {
+        return const_cast<RenderBox*>(this)->as_text_input_client() != nullptr;
+    }
+
+    // 虚拟自绘复合控件（如 NavigationView）可覆写此方法，返回当前聚焦子项的局部矩形，
+    // 让 Window 集中绘制的 WinUI 3 双层焦点环精准套在内部子项上
+    [[nodiscard]] virtual Rect focus_ring_local_rect() const noexcept {
+        return bounds();
+    }
+
+    // 上报无障碍语义信息 (默认零开销空实现，交互控件按需覆写)
+    virtual void describe_semantics(SemanticInfo& out) const { (void)out; }
+
+    // 执行来自读屏器 / UIA / Web 语义 DOM 的远程操作
+    virtual bool perform_a11y_action(const A11yAction& action) {
+        (void)action;
+        return false;
+    }
+
+    A11yOverrides& a11y_overrides() {
+        if (!m_a11y_overrides) {
+            m_a11y_overrides = std::make_unique<A11yOverrides>();
+        }
+        return *m_a11y_overrides;
+    }
+
+    [[nodiscard]] const A11yOverrides* a11y_overrides_if_any() const noexcept {
+        return m_a11y_overrides.get();
+    }
 
     Fn<void(PointerEvent&)> on_pointer_preview; // 隧道/捕获阶段预览回调 (供触控滚动与边缘滑动手势识别)
     Fn<void(PointerEvent&)> on_pointer_down;
@@ -203,11 +246,18 @@ public:
     void set_flex_data(const FlexItemData& data) noexcept { m_flex_data = data; }
 
 protected:
+    static uint32_t next_a11y_id() noexcept {
+        static std::atomic<uint32_t> s_next_id{100u};
+        return s_next_id.fetch_add(1u, std::memory_order_relaxed);
+    }
+
     BoxConstraints m_constraints;
     Vec2 m_size{0.0f, 0.0f};
     Vec2 m_offset{0.0f, 0.0f};
     FlexItemData m_flex_data;
+    uint32_t m_a11y_id{next_a11y_id()};
     std::unique_ptr<DragHandlers> m_drag_handlers;
+    std::unique_ptr<A11yOverrides> m_a11y_overrides;
 };
 
 } // namespace ktui

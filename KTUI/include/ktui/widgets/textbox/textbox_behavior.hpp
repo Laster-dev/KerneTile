@@ -185,6 +185,12 @@ inline void RenderTextBox::setup_behavior() {
         if (ev.button != PointerButton::Primary) return;
 
         const bool is_touch = (ev.device_kind == PointerDeviceKind::Touch);
+        if (is_touch && (!m_ghost_suggestions.empty() || m_ghost_predictor)) {
+            m_ghost_touch_swiping = true;
+            m_ghost_touch_accepted = false;
+            m_ghost_touch_start_x = ev.local_position.x;
+            m_ghost_touch_start_y = ev.local_position.y;
+        }
         auto now = std::chrono::steady_clock::now();
         const bool has_prev = (m_last_click_time.time_since_epoch().count() != 0);
         const float dt_ms = has_prev
@@ -275,6 +281,17 @@ inline void RenderTextBox::setup_behavior() {
     };
 
     on_pointer_move = [this](PointerEvent& ev) {
+        if (ev.is_touch() && m_ghost_touch_swiping && !m_ghost_touch_accepted && !m_ghost_suffix.empty()) {
+            float dx = ev.local_position.x - m_ghost_touch_start_x;
+            float dy = ev.local_position.y - m_ghost_touch_start_y;
+            if (dx > 28.0f && touch::is_horizontal_drag(dx, dy)) {
+                m_ghost_touch_accepted = accept_next_word();
+                if (m_ghost_touch_accepted) {
+                    ev.stop_propagation();
+                    return;
+                }
+            }
+        }
         if (m_state.is_dragging_selection && !m_state.is_disabled) {
             if (!m_drag_threshold_passed) {
                 float d = std::hypot(ev.local_position.x - m_drag_start_local.x,
@@ -297,6 +314,8 @@ inline void RenderTextBox::setup_behavior() {
     };
 
     on_pointer_up = [this](PointerEvent& ev) {
+        m_ghost_touch_swiping = false;
+        m_ghost_touch_accepted = false;
         const bool was_dragging = m_state.is_dragging_selection;
         m_state.is_dragging_selection = false;
         m_drag_threshold_passed = false;
@@ -322,6 +341,8 @@ inline void RenderTextBox::setup_behavior() {
     };
 
     on_pointer_cancel = [this](PointerEvent&) {
+        m_ghost_touch_swiping = false;
+        m_ghost_touch_accepted = false;
         m_state.is_hovered = false;
         is_hovered = false;
         m_pending_touch_collapse = false;
@@ -332,6 +353,24 @@ inline void RenderTextBox::setup_behavior() {
 
     on_key = [this](KeyEvent& ev) {
         if (m_key_intercept && m_key_intercept(ev)) return;
+        if ((!m_ghost_suggestions.empty() || m_ghost_predictor) &&
+            !m_ghost_suffix.empty() && ev.type == PlatformEventType::KeyDown) {
+            if (ev.key_code == 0x09) { // Tab 逐词补全
+                if (accept_next_word()) {
+                    ev.stop_propagation();
+                    return;
+                }
+            } else if (ev.key_code == 0x27 && m_cursor_index >= m_data.text.size()) { // Right 末尾逐词补全
+                if (accept_next_word()) {
+                    ev.stop_propagation();
+                    return;
+                }
+            } else if (ev.key_code == 0x1B) { // Esc 忽略本次建议
+                dismiss_ghost();
+                ev.stop_propagation();
+                return;
+            }
+        }
         handle_text_key(ev);
     };
 }

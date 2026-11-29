@@ -87,6 +87,15 @@ public:
         }
     }
 
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::ProgressBar;
+        out.has_range = true;
+        out.range_min = 0.0;
+        out.range_max = 100.0;
+        out.range_value = static_cast<double>(m_data.value * 100.0f);
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+    }
+
     void perform_layout() override {
         float w = m_constraints.constrain_width(m_data.width > 0.0f ? m_data.width : 180.0f);
         float h = m_constraints.constrain_height(std::max(m_data.track_height, 12.0f));

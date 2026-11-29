@@ -45,6 +45,32 @@
             touch-action: none;
         }
 
+        #ktui-a11y-root {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 2;
+        }
+
+        #ktui-a11y-root .ktui-a11y-node {
+            position: absolute;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: transparent;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #ktui_ime_input,
+        #ktui-a11y-root input,
+        #ktui-a11y-root textarea {
+            user-select: text !important;
+            -webkit-user-select: text !important;
+        }
+
         #ktui-loading {
             position: fixed;
             inset: 0;

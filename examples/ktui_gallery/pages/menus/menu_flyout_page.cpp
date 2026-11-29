@@ -169,15 +169,19 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
                 }
             }),
             MenuFlyoutItem::separator(),
-            // 任意嵌套真实控件 4：子菜单中继续嵌套真实 RatingControl 评分控件
+            // 任意嵌套真实控件 4：子菜单中继续嵌套真实 Slider 滑块控件
             MenuFlyoutItem{
                 .label = "为图层打分",
                 .sub_items = {
-                    MenuFlyoutItem::widget(RatingControl {
+                    MenuFlyoutItem::widget(Slider {
                         .value = static_cast<float>(st->rating),
+                        .min_value = 1.0f,
+                        .max_value = 5.0f,
+                        .step = 1.0f,
+                        .width = 140.0f,
                         .on_change = [&app, st](float r) {
                             st->rating = static_cast<double>(r);
-                            app.menu_status.set("子菜单内嵌 RatingControl 评分: " + std::to_string(static_cast<int>(r)) + " 星");
+                            app.menu_status.set("子菜单内嵌 Slider 评分: " + std::to_string(static_cast<int>(r)) + " 星");
                         }
                     })
                 }

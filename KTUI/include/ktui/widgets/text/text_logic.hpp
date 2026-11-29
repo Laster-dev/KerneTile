@@ -37,6 +37,13 @@ public:
     [[nodiscard]] bool tabular_nums() const noexcept { return m_tabular_nums; }
     [[nodiscard]] const std::string& font_family() const noexcept { return m_font_family; }
 
+    void describe_semantics(SemanticInfo& out) const override {
+        if (!m_text.empty()) {
+            out.role = A11yRole::StaticText;
+            out.name = m_text;
+        }
+    }
+
     void set_font_size(float size) {
         if (m_font_size != size) {
             m_font_size = size;

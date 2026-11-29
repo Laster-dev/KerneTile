@@ -24,6 +24,7 @@ namespace ktui {
 class RenderDataGrid : public RenderBox {
 public:
     RenderDataGrid() noexcept {
+        is_focusable = true;
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }

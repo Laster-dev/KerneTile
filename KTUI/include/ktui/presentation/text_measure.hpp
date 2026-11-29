@@ -67,32 +67,52 @@ public:
             lines.emplace_back(text);
             return lines;
         }
-        const auto stops = kernetile::text::grapheme_boundaries(text);
-        size_t line_start = 0;
-        size_t pos = 0;
-        while (pos < text.size()) {
-            auto it = std::upper_bound(stops.begin(), stops.end(), pos);
-            size_t next = (it != stops.end()) ? *it : text.size();
-            if (text[pos] == '\n' || text[pos] == '\r') {
-                lines.emplace_back(text.substr(line_start, pos - line_start));
-                if (text[pos] == '\r' && next < text.size() && text[next] == '\n') {
-                    next = *std::upper_bound(stops.begin(), stops.end(), next);
+        // 按段落单次调用 layout_text() 获取全部 carets x 坐标，线性折行，
+        // 彻底避免对每个字素前缀重复调用 measure_width() 污染全局布局缓存
+        size_t para_start = 0;
+        while (para_start <= text.size()) {
+            const size_t nl = text.find_first_of("\r\n", para_start);
+            const size_t para_end = (nl == std::string_view::npos) ? text.size() : nl;
+            const std::string_view para = text.substr(para_start, para_end - para_start);
+            if (para.empty()) {
+                if (nl != std::string_view::npos) {
+                    lines.emplace_back();
                 }
-                line_start = next;
-                pos = next;
-                continue;
-            }
-            float w = measure_width(text.substr(line_start, next - line_start),
-                                    font_size, weight, italic, font_family, tabular_nums);
-            if (w > max_width && pos > line_start) {
-                lines.emplace_back(text.substr(line_start, pos - line_start));
-                line_start = pos;
             } else {
-                pos = next;
+                const auto layout = kernetile::text::layout_text(
+                    para, font_size, static_cast<uint16_t>(weight), italic, font_family, tabular_nums);
+                if (layout->total_width <= max_width || layout->carets.size() <= 1) {
+                    lines.emplace_back(para);
+                } else {
+                    size_t line_start = 0;
+                    float line_origin_x = 0.0f;
+                    size_t prev_byte = 0;
+                    float prev_x = 0.0f;
+                    for (const auto& stop : layout->carets) {
+                        if (stop.byte <= line_start) {
+                            prev_byte = stop.byte;
+                            prev_x = stop.x;
+                            continue;
+                        }
+                        if (stop.x - line_origin_x > max_width && prev_byte > line_start) {
+                            lines.emplace_back(para.substr(line_start, prev_byte - line_start));
+                            line_start = prev_byte;
+                            line_origin_x = prev_x;
+                        }
+                        prev_byte = stop.byte;
+                        prev_x = stop.x;
+                    }
+                    if (line_start < para.size()) {
+                        lines.emplace_back(para.substr(line_start));
+                    }
+                }
             }
-        }
-        if (line_start < text.size()) {
-            lines.emplace_back(text.substr(line_start));
+            if (nl == std::string_view::npos) break;
+            para_start = nl + 1;
+            if (text[nl] == '\r' && para_start < text.size() && text[para_start] == '\n') {
+                ++para_start;
+            }
+            if (para_start == text.size()) break;
         }
         return lines;
     }

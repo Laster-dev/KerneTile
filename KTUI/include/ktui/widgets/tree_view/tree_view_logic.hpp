@@ -22,6 +22,7 @@ namespace ktui {
 class RenderTreeView : public RenderBox {
 public:
     RenderTreeView() noexcept {
+        is_focusable = true;
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }

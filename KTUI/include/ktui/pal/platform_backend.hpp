@@ -4,6 +4,7 @@
 #include "platform_dispatcher.hpp"
 #include "vsync_source.hpp"
 #include "font_resolver.hpp"
+#include <ktui/a11y/semantics.hpp>
 #include <memory>
 #include <ktui/core/fn.hpp>
 
@@ -99,6 +100,13 @@ public:
     virtual void set_ime_cursor_rect(Rect cursor_rect) = 0;
     virtual void set_cursor(CursorShape cursor) = 0;
 
+    // ==================== 跨平台无障碍桥接 (按需惰性激活，默认零开销空实现) ====================
+    virtual void set_a11y_bridge(IA11yBridge* bridge) { (void)bridge; }
+    virtual bool is_a11y_active() const noexcept { return false; }
+    virtual void notify_a11y_tree_updated() {}
+    virtual void notify_a11y_focus_changed(uint32_t node_id) { (void)node_id; }
+    virtual void notify_a11y_announcement(std::string_view text) { (void)text; }
+
     // ==================== 回调与销毁 ====================
     virtual void on_close_requested(Fn<bool()> handler) = 0;
     virtual void on_resized(Fn<void(Vec2 new_size)> handler) = 0;
@@ -117,6 +125,8 @@ public:
     virtual void poll_events() = 0;
     virtual void wait_events(uint32_t timeout_ms = 0) = 0;
     virtual void wake() {}
+    virtual bool quit_requested() const noexcept { return false; }
+    virtual void post_quit(int exit_code = 0) { (void)exit_code; wake(); }
 
     // 创建顶层窗口
     virtual std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) = 0;

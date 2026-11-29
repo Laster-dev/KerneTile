@@ -17,10 +17,30 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
       m_show_titlebar(show_titlebar) {
     s_live_windows.push_back(this);
     RenderBox::s_destroy_hook = &Window::on_render_box_destroyed;
+    if (m_platform_window) {
+        m_platform_window->set_a11y_bridge(this);
+    }
+    m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
+        if (next && m_focus_manager.is_focus_visible()) {
+            for (RenderNode* p = next->parent(); p != nullptr; p = p->parent()) {
+                if (auto* pbox = p->as_render_box()) {
+                    pbox->scroll_child_into_view(next);
+                }
+            }
+        }
+        m_a11y_dirty = true;
+        if (m_platform_window && m_platform_window->is_a11y_active()) {
+            ensure_a11y_tree_synced();
+            m_platform_window->notify_a11y_focus_changed(next ? next->a11y_id() : A11yTree::kRootId);
+        }
+    });
     init_internal_hooks();
 }
 
 Window::~Window() {
+    if (m_platform_window) {
+        m_platform_window->set_a11y_bridge(nullptr);
+    }
     auto it = std::find(s_live_windows.begin(), s_live_windows.end(), this);
     if (it != s_live_windows.end()) {
         s_live_windows.erase(it);
@@ -31,12 +51,73 @@ Window::~Window() {
     close();
 }
 
+void Window::forget_subtree(RenderNode* root) noexcept {
+    if (!root) return;
+    if (auto* box = root->as_render_box()) {
+        m_event_dispatcher.forget_node(box);
+        m_focus_manager.forget_node(box);
+        m_overlay_manager.forget_node(box);
+        m_a11y_tree.forget_node(box);
+#if KTUI_INSPECTOR_ACTIVE
+        UiInspector::forget_node(m_inspector, box);
+#endif
+    }
+    for (RenderNode* c = root->first_child(); c != nullptr; c = c->next_sibling()) {
+        forget_subtree(c);
+    }
+}
+
+void Window::ensure_a11y_tree_synced() {
+    if (!m_a11y_dirty && !m_a11y_tree.nodes().empty()) return;
+    m_a11y_tree.rebuild(
+        m_root_render_box.get(),
+        m_overlay_manager,
+        m_focus_manager.focused_node(),
+        titlebar_height(),
+        size(),
+        title()
+    );
+    m_a11y_dirty = false;
+}
+
+bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action) {
+    ensure_a11y_tree_synced();
+    RenderBox* box = m_a11y_tree.find_box(node_id);
+    if (!box) return false;
+
+    bool handled = false;
+    if (action.kind == A11yActionKind::Focus) {
+        if (box->is_focusable && !box->is_focus_disabled()) {
+            m_focus_manager.request_focus(box, true);
+            sync_ime_state();
+            handled = true;
+        }
+    } else {
+        handled = box->perform_a11y_action(action);
+        if (!handled && (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle)) {
+            if (box->on_key) {
+                KeyEvent kev(PlatformEventType::KeyDown, 13u, "", KeyModifiers{});
+                box->on_key(kev);
+                handled = kev.is_propagation_stopped();
+            }
+        }
+    }
+    if (handled) {
+        m_a11y_dirty = true;
+        request_redraw();
+        if (m_platform_window) m_platform_window->invalidate();
+    }
+    return handled;
+}
+
 void Window::on_render_box_destroyed(RenderBox* box) noexcept {
     for (Window* w : s_live_windows) {
         if (w) {
             w->m_event_dispatcher.forget_node(box);
             w->m_focus_manager.forget_node(box);
             w->m_overlay_manager.forget_node(box);
+            w->m_a11y_tree.forget_node(box);
+            w->m_a11y_dirty = true;
 #if KTUI_INSPECTOR_ACTIVE
             UiInspector::forget_node(w->m_inspector, box);
 #endif
@@ -258,6 +339,44 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         m_root_render_box->paint(ctx);
     }
     m_overlay_manager.layout_and_paint(ctx, sz);
+
+    // 集中式 WinUI 3 双层键盘焦点环 (仅键盘 Tab 导航聚焦且控件未自绘焦点环时绘制)
+    if (m_window_focused && m_focus_manager.is_focus_visible()) {
+        if (RenderBox* focused = m_focus_manager.focused_node();
+            focused && !focused->draws_own_focus_ring() &&
+            focused->size().x > 0.0f && focused->size().y > 0.0f) {
+            // 判断焦点节点是否位于 overlay 内（overlay 坐标不含 tb_h）
+            bool in_overlay = false;
+            for (const auto& entry : m_overlay_manager.entries()) {
+                for (RenderNode* p = focused; p != nullptr; p = p->parent()) {
+                    if (p == entry.content.get()) {
+                        in_overlay = true;
+                        break;
+                    }
+                }
+                if (in_overlay) break;
+            }
+            const Vec2 g = focused->global_offset();
+            const float oy = in_overlay ? 0.0f : tb_h;
+            const Rect lr = focused->focus_ring_local_rect();
+            if (!lr.is_empty()) {
+                const Rect r = Rect::from_xywh(g.x + lr.min_x, g.y + oy + lr.min_y, lr.width(), lr.height());
+                const Theme& theme = ThemeContext::current();
+                const float base_r = focused->surface_corner_radius();
+                const Color outer_col = theme.colors.focus_ring;
+                const Color inner_col = theme.is_dark
+                    ? Color{0.0f, 0.0f, 0.0f, 0.72f}
+                    : Color{1.0f, 1.0f, 1.0f, 0.85f};
+                // 内层对比描边 (1px) + 外层主题焦点环 (2px)
+                ctx.draw_rect(
+                    Rect::from_xywh(r.min_x - 1.0f, r.min_y - 1.0f, r.width() + 2.0f, r.height() + 2.0f),
+                    inner_col, base_r + 1.0f, 1.0f);
+                ctx.draw_rect(
+                    Rect::from_xywh(r.min_x - 2.5f, r.min_y - 2.5f, r.width() + 5.0f, r.height() + 5.0f),
+                    outer_col, base_r + 2.5f, 2.0f);
+            }
+        }
+    }
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     if (!is_decorated()) {
         m_titlebar.paint_outer_border(ctx, sz, m_window_focused, is_maximized());
@@ -322,6 +441,13 @@ void Window::render_frame(bool force_full_present) {
     const float tb_h = titlebar_height();
     const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+
+    // 1b. 若平台辅助技术处于激活态，增量同步无障碍语义树 (未启用时零开销)
+    m_a11y_dirty = true;
+    if (m_platform_window && m_platform_window->is_a11y_active()) {
+        ensure_a11y_tree_synced();
+        m_platform_window->notify_a11y_tree_updated();
+    }
 
     // 2. 清理上一帧脏标记 (在 paint() 前清空以保留动效步进产生的新脏标)
     m_root_render_box->clear_dirty_recursive();
@@ -742,12 +868,15 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             break;
         }
         case PlatformEventType::KeyDown: {
+            constexpr uint32_t kKeyTab = 9;
             constexpr uint32_t kKeyEscape = 27;
             KeyEvent ev(PlatformEventType::KeyDown, pe.key_code, pe.text, pe.modifiers);
             RenderBox* key_root = m_overlay_manager.top_modal_content();
             if (!key_root) key_root = m_root_render_box.get();
             m_event_dispatcher.dispatch_key_event(m_focus_manager.focused_node(), key_root, ev);
-            if (pe.key_code == kKeyEscape && !ev.is_propagation_stopped()) {
+            if (pe.key_code == kKeyTab && !ev.is_propagation_stopped()) {
+                m_focus_manager.focus_next(key_root, pe.modifiers.shift);
+            } else if (pe.key_code == kKeyEscape && !ev.is_propagation_stopped()) {
                 m_focus_manager.clear_focus();
             }
             sync_ime_state();

@@ -89,14 +89,52 @@ public:
     [[nodiscard]] ITextInputClient* as_text_input_client() noexcept override { return this; }
 
     [[nodiscard]] const std::string& text() const noexcept { return m_data.text; }
-    void set_text(std::string text) {
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_state.is_disabled;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = m_data.is_password ? A11yRole::PasswordField : A11yRole::TextField;
+        out.name = m_data.placeholder;
+        out.value = (m_data.is_password && !m_data.is_password_revealed) ? "" : m_data.text;
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+        if (m_state.is_read_only) out.state |= A11yState_ReadOnly;
+        if (m_data.is_password) out.state |= A11yState_Password;
+        out.selection_start = selection_start();
+        out.selection_end = selection_end();
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_state.is_disabled) return false;
+        if (action.kind == A11yActionKind::SetValue && !m_state.is_read_only) {
+            set_text(action.text_value, true);
+            return true;
+        }
+        if (action.kind == A11yActionKind::SetSelection) {
+            m_selection_anchor = std::min(action.selection_start, m_data.text.size());
+            m_cursor_index = std::min(action.selection_end, m_data.text.size());
+            ensure_cursor_visible();
+            mark_needs_paint();
+            return true;
+        }
+        return false;
+    }
+    void set_text(std::string text, bool notify = false) {
         if (m_data.text != text) {
             m_data.text = std::move(text);
             m_cursor_index = std::min(m_cursor_index, m_data.text.length());
             m_selection_anchor = m_cursor_index;
             ensure_cursor_visible();
             if (m_show_touch_handles) sync_touch_handles();
+            if (!m_ghost_suggestions.empty() || m_ghost_predictor) {
+                m_ghost_dismissed = false;
+                recompute_ghost();
+            }
             mark_needs_paint();
+            if (notify && m_data.on_change) {
+                m_data.on_change(m_data.text);
+            }
         }
     }
 
@@ -459,6 +497,10 @@ private:
     }
 
     void notify_changed() {
+        if (!m_ghost_suggestions.empty() || m_ghost_predictor) {
+            m_ghost_dismissed = false;
+            recompute_ghost();
+        }
         if (m_data.on_change) {
             m_data.on_change(m_data.text);
         }
@@ -839,6 +881,96 @@ public:
     void set_preferred_width(float w) { m_preferred_width = std::max(40.0f, w); mark_needs_layout(); }
     void set_ghost_suffix(std::string suffix) { if (m_ghost_suffix != suffix) { m_ghost_suffix = std::move(suffix); mark_needs_paint(); } }
     void set_ghost_badge(std::string badge) { if (m_ghost_badge != badge) { m_ghost_badge = std::move(badge); mark_needs_paint(); } }
+    [[nodiscard]] const std::string& ghost_suffix() const noexcept { return m_ghost_suffix; }
+
+    void set_ghost_suggestions(std::vector<std::string> suggestions) {
+        m_ghost_suggestions = std::move(suggestions);
+        if (!m_ghost_suggestions.empty() && m_ghost_badge.empty()) {
+            m_ghost_badge = FrameworkStrings::current().ghost_tab_badge;
+        }
+        m_ghost_dismissed = false;
+        recompute_ghost();
+    }
+    void set_ghost_predictor(Fn<std::string(const std::string&)> predictor) {
+        m_ghost_predictor = std::move(predictor);
+        if (m_ghost_predictor && m_ghost_badge.empty()) {
+            m_ghost_badge = FrameworkStrings::current().ghost_tab_badge;
+        }
+        m_ghost_dismissed = false;
+        recompute_ghost();
+    }
+    void set_on_ghost_accepted(Fn<void(const std::string&)> cb) { m_on_ghost_accepted = std::move(cb); }
+
+    bool accept_next_word() {
+        if (m_ghost_suffix.empty()) return false;
+        size_t pos = 0;
+        const size_t n = m_ghost_suffix.size();
+        while (pos < n && m_ghost_suffix[pos] == ' ') ++pos;
+        while (pos < n && m_ghost_suffix[pos] != ' ') ++pos;
+        if (pos < n && m_ghost_suffix[pos] == ' ') ++pos;
+        std::string next_text = m_data.text + m_ghost_suffix.substr(0, pos);
+        set_text(next_text);
+        set_cursor_index(next_text.size());
+        m_ghost_dismissed = false;
+        recompute_ghost();
+        if (m_data.on_change) m_data.on_change(next_text);
+        if (m_on_ghost_accepted) m_on_ghost_accepted(next_text);
+        return true;
+    }
+
+    bool accept_ghost() {
+        if (m_ghost_suffix.empty()) return false;
+        std::string next_text = m_data.text + m_ghost_suffix;
+        set_text(next_text);
+        set_cursor_index(next_text.size());
+        m_ghost_dismissed = false;
+        recompute_ghost();
+        if (m_data.on_change) m_data.on_change(next_text);
+        if (m_on_ghost_accepted) m_on_ghost_accepted(next_text);
+        return true;
+    }
+
+    void dismiss_ghost() {
+        if (!m_ghost_suffix.empty()) {
+            m_ghost_dismissed = true;
+            set_ghost_suffix("");
+        }
+    }
+
+    void recompute_ghost() {
+        if (m_ghost_suggestions.empty() && !m_ghost_predictor) return;
+        auto starts_with_icase = [](const std::string& full, const std::string& prefix) -> bool {
+            if (prefix.empty() || full.size() <= prefix.size()) return false;
+            for (size_t i = 0; i < prefix.size(); ++i) {
+                unsigned char a = static_cast<unsigned char>(full[i]);
+                unsigned char b = static_cast<unsigned char>(prefix[i]);
+                if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
+                if (a != b) return false;
+            }
+            return true;
+        };
+        std::string next_ghost;
+        if (!m_ghost_dismissed && !m_data.text.empty()) {
+            if (m_ghost_predictor) {
+                std::string pred = m_ghost_predictor(m_data.text);
+                if (starts_with_icase(pred, m_data.text)) {
+                    next_ghost = pred.substr(m_data.text.size());
+                } else if (!pred.empty() && pred != m_data.text) {
+                    next_ghost = std::move(pred);
+                }
+            }
+            if (next_ghost.empty()) {
+                for (const auto& s : m_ghost_suggestions) {
+                    if (starts_with_icase(s, m_data.text)) {
+                        next_ghost = s.substr(m_data.text.size());
+                        break;
+                    }
+                }
+            }
+        }
+        set_ghost_suffix(std::move(next_ghost));
+    }
     void set_status_dot(bool show, Color color = Color{0.10f, 0.72f, 0.45f, 1.0f}) {
         m_show_status_dot = show;
         m_status_dot_color = color;
@@ -877,6 +1009,14 @@ private:
     float m_preferred_width{120.0f};
     std::string m_ghost_suffix;
     std::string m_ghost_badge;
+    std::vector<std::string> m_ghost_suggestions;
+    Fn<std::string(const std::string&)> m_ghost_predictor;
+    Fn<void(const std::string&)> m_on_ghost_accepted;
+    bool m_ghost_dismissed{false};
+    bool m_ghost_touch_swiping{false};
+    bool m_ghost_touch_accepted{false};
+    float m_ghost_touch_start_x{0.0f};
+    float m_ghost_touch_start_y{0.0f};
     bool m_show_status_dot{false};
     Color m_status_dot_color{0.10f, 0.72f, 0.45f, 1.0f};
     Fn<bool(KeyEvent&)> m_key_intercept;

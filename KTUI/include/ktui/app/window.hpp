@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/a11y/a11y_tree.hpp>
 #include <ktui/app/window_titlebar.hpp>
 #include <ktui/app/ui_inspector.hpp>
 #include <ktui/widgets/widget.hpp>
@@ -24,10 +25,28 @@ class PaintContext;
 
 // 逻辑应用窗口抽象 (Logical Application Window)
 // 声明与实现分离至 KTUI/src/app/window.cpp，按子模块划分输入路由、标题栏、浮层与帧渲染职责
-class Window {
+class Window : public IA11yBridge {
 public:
     Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar = true);
-    virtual ~Window();
+    ~Window() override;
+
+    // 公开扩展 API：供外部多窗口控件（如 KTUI-Extras DockPanel）在子树迁移前安全清理输入/焦点/无障碍引用
+    void forget_subtree(RenderNode* root) noexcept;
+
+    // ==================== IA11yBridge 无障碍桥接接口 ====================
+    [[nodiscard]] const A11yTree& a11y_tree() const noexcept { return m_a11y_tree; }
+    void ensure_a11y_tree_synced() override;
+    [[nodiscard]] uint32_t root_node_id() const noexcept override { return A11yTree::kRootId; }
+    [[nodiscard]] uint32_t focused_node_id() const noexcept override { return m_a11y_tree.focused_id(); }
+    [[nodiscard]] const SemanticNode* find_semantic_node(uint32_t node_id) const noexcept override {
+        return m_a11y_tree.find_node(node_id);
+    }
+    [[nodiscard]] uint32_t hit_test_semantic_node(PointF window_logical_pos) const noexcept override {
+        return m_a11y_tree.hit_test(window_logical_pos);
+    }
+    bool perform_semantic_action(uint32_t node_id, const A11yAction& action) override;
+    [[nodiscard]] std::string window_title_for_a11y() const override { return title(); }
+    [[nodiscard]] Vec2 window_size_for_a11y() const noexcept override { return size(); }
 
     [[nodiscard]] uint32_t id() const noexcept { return m_id; }
     [[nodiscard]] IPlatformWindow* platform_window() const noexcept { return m_platform_window.get(); }
@@ -329,6 +348,8 @@ private:
     EventDispatcher m_event_dispatcher;
     FocusManager m_focus_manager;
     OverlayManager m_overlay_manager;
+    A11yTree m_a11y_tree;
+    bool m_a11y_dirty{true};
 #if KTUI_INSPECTOR_ACTIVE
     UiInspectorState m_inspector;
 #endif

@@ -529,6 +529,7 @@ public:
     static constexpr float kIconGap = 16.0f;
 
     RenderSettingsExpander() noexcept {
+        is_focusable = true;
         setup_behavior();
     }
 

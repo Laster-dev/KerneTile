@@ -2,6 +2,8 @@
 
 #include "kernetile/hal/hal.hpp"
 #include "d3d12_common.hpp"
+#include <memory>
+#include <mutex>
 #include <vector>
 
 namespace kernetile::hal::d3d12 {
@@ -11,13 +13,20 @@ public:
     explicit D3D12Device(bool prefer_warp, bool allow_warp = true, bool init_blit = true, void* target_window = nullptr);
     ~D3D12Device() override;
 
+    // 进程级共享 D3D12Device（所有窗口共享唯一 ID3D12Device + ID3D12CommandQueue + RootSignature + Fence，
+    // 消除每窗口重复创建 CommandQueue 导致的 ~15-25 MB WDDM 驱动内存开销）
+    [[nodiscard]] static std::shared_ptr<D3D12Device> acquire_shared(
+        bool prefer_warp, bool allow_warp = true, bool init_blit = false, void* target_window = nullptr);
+
     [[nodiscard]] std::unique_ptr<GpuBuffer> create_buffer(const BufferDesc& desc) override;
     [[nodiscard]] std::unique_ptr<GpuTexture> create_texture(const TextureDesc& desc) override;
     [[nodiscard]] std::unique_ptr<ComputePipeline> create_compute_pipeline(
         std::span<const uint8_t> bytecode) override;
 
     [[nodiscard]] std::unique_ptr<CommandRecorder> create_command_recorder() override;
-    [[nodiscard]] std::unique_ptr<CommandRecorder> create_command_recorder(ID3D12CommandAllocator* allocator);
+    [[nodiscard]] std::unique_ptr<CommandRecorder> create_command_recorder(
+        ID3D12CommandAllocator* allocator,
+        ID3D12DescriptorHeap* srv_uav_heap_override = nullptr);
     [[nodiscard]] std::unique_ptr<Swapchain> create_swapchain(
         void* native_window_handle, 
         uint32_t width, 
@@ -31,9 +40,11 @@ public:
 
     [[nodiscard]] ID3D12Device* get_native_device() const noexcept { return m_device.Get(); }
     [[nodiscard]] ID3D12CommandQueue* get_native_queue() const noexcept { return m_queue.Get(); }
+    [[nodiscard]] uint32_t get_srv_uav_descriptor_size() const noexcept { return m_srv_uav_descriptor_size; }
     [[nodiscard]] bool is_valid() const noexcept { return m_valid; }
 
     void execute_command_list(ID3D12CommandList* list) {
+        std::lock_guard<std::mutex> lock(m_queue_mutex);
         if (m_queue && list) {
             ID3D12CommandList* lists[] = { list };
             m_queue->ExecuteCommandLists(1, lists);
@@ -64,6 +75,7 @@ private:
     // 共享描述符堆 (CBV / SRV / UAV)
     ComPtr<ID3D12DescriptorHeap> m_srv_uav_heap;
     uint32_t m_srv_uav_descriptor_size{0};
+    mutable std::mutex m_queue_mutex;
     bool m_valid{false};
 };
 
