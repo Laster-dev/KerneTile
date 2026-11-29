@@ -21,6 +21,7 @@ namespace ktui {
 class RenderBreadcrumbBar : public RenderBox {
 public:
     RenderBreadcrumbBar() noexcept {
+        is_focusable = true;
         setup_behavior();
     }
 

@@ -4,6 +4,7 @@
 
 #include <ktui/pal/platform_backend.hpp>
 #include "headless_backend.hpp"
+#include "win32_uia.hpp"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -89,6 +90,19 @@ public:
     void set_ime_cursor_rect(Rect cursor_rect) override;
     void set_cursor(CursorShape cursor) override;
 
+    void set_a11y_bridge(IA11yBridge* bridge) override {
+        m_uia_host.attach(m_hwnd, bridge, m_dpi_scale);
+    }
+    bool is_a11y_active() const noexcept override {
+        return m_uia_host.is_active();
+    }
+    void notify_a11y_tree_updated() override {
+        m_uia_host.notify_tree_updated();
+    }
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        m_uia_host.notify_focus_changed(node_id);
+    }
+
     void on_close_requested(Fn<bool()> handler) override { m_on_close = std::move(handler); }
     void on_resized(Fn<void(Vec2 new_size)> handler) override { m_on_resized = std::move(handler); }
     void on_moved(Fn<void(Vec2 new_pos)> handler) override { m_on_moved = std::move(handler); }
@@ -142,8 +156,10 @@ private:
     Fn<void(bool)> m_on_focus_changed;
     Rect m_ime_cursor_rect{};
     bool m_ime_enabled = false;
+    bool m_close_notified = false;
     wchar_t m_pending_high_surrogate = 0;
     CursorShape m_cursor_shape = CursorShape::Arrow;
+    Win32UiaHost m_uia_host;
 };
 
 // Windows 原生 PAL 平台后端
@@ -156,6 +172,10 @@ public:
     void poll_events() override;
     void wait_events(uint32_t timeout_ms = 0) override;
     void wake() override;
+    bool quit_requested() const noexcept override { return m_quit_requested; }
+    void post_quit(int exit_code = 0) override;
+
+    void unregister_window(HWND hwnd);
 
     std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) override;
 
@@ -188,6 +208,7 @@ private:
     HANDLE m_wait_timer = nullptr;
     DWORD m_ui_thread_id = 0;
     bool m_class_registered = false;
+    bool m_quit_requested = false;
 };
 
 } // namespace ktui

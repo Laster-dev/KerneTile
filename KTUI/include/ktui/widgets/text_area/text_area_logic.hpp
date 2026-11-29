@@ -96,6 +96,28 @@ public:
     }
 
     [[nodiscard]] const std::string& text() const noexcept { return m_text; }
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_disabled; }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::MultilineTextField;
+        out.name = m_placeholder;
+        out.value = m_text;
+        out.state |= A11yState_Multiline;
+        if (m_disabled) out.state |= A11yState_Disabled;
+        out.selection_start = sel_start();
+        out.selection_end = sel_end();
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_disabled) return false;
+        if (action.kind == A11yActionKind::SetValue) {
+            set_text_value(action.text_value);
+            if (m_on_change) m_on_change(m_text);
+            return true;
+        }
+        return false;
+    }
     [[nodiscard]] size_t line_count() const noexcept { return std::max<size_t>(1, m_lines.size()); }
     [[nodiscard]] size_t caret() const noexcept { return m_caret; }
 

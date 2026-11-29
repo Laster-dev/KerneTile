@@ -19,7 +19,31 @@ namespace ktui {
 class RenderTabView : public RenderBox {
 public:
     RenderTabView() noexcept {
+        is_focusable = true;
         setup_behavior();
+        on_key = [this](KeyEvent& ev) {
+            if (ev.type == PlatformEventType::KeyDown && !m_tabs.empty()) {
+                if (ev.key_code == 37 || ev.key_code == 39) {
+                    int n = static_cast<int>(m_tabs.size());
+                    int next = (ev.key_code == 37) ? ((m_selected_index <= 0) ? (n - 1) : (m_selected_index - 1))
+                                                   : ((m_selected_index + 1) % n);
+                    if (next != m_selected_index) {
+                        m_selected_index = next;
+                        rebuild_active_content();
+                        mark_needs_layout();
+                        if (m_on_selection_changed) m_on_selection_changed(m_selected_index);
+                    }
+                    ev.stop_propagation();
+                }
+            }
+        };
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::TabList;
+        if (m_selected_index >= 0 && m_selected_index < static_cast<int>(m_tabs.size())) {
+            out.name = m_tabs[static_cast<size_t>(m_selected_index)].header;
+        }
     }
 
     ~RenderTabView() override = default;

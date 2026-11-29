@@ -217,12 +217,18 @@ private:
     };
 
     uint32_t remember(IDWriteFontFace* face, UINT16 index) {
-        const auto it = std::find_if(m_glyphs.begin(), m_glyphs.end(), [&](const Glyph& glyph) {
-            return glyph.index == index && glyph.face.Get() == face;
-        });
-        if (it != m_glyphs.end()) return glyph_marker + static_cast<uint32_t>(it - m_glyphs.begin());
+        const uint64_t key = (reinterpret_cast<uintptr_t>(face) << 16u) ^ static_cast<uint64_t>(index);
+        auto it = m_glyph_lookup.find(key);
+        if (it != m_glyph_lookup.end() &&
+            it->second < m_glyphs.size() &&
+            m_glyphs[it->second].face.Get() == face &&
+            m_glyphs[it->second].index == index) {
+            return glyph_marker + it->second;
+        }
+        const uint32_t slot = static_cast<uint32_t>(m_glyphs.size());
         m_glyphs.push_back({ComPtr<IDWriteFontFace>(face), index});
-        return glyph_marker + static_cast<uint32_t>(m_glyphs.size() - 1);
+        m_glyph_lookup[key] = slot;
+        return glyph_marker + slot;
     }
 
     std::wstring resolve_family(std::string_view family) {
@@ -440,6 +446,7 @@ private:
     ComPtr<IDWriteFactory> m_factory;
     ComPtr<IDWriteGdiInterop> m_gdi;
     std::vector<Glyph> m_glyphs;
+    std::unordered_map<uint64_t, uint32_t> m_glyph_lookup;
     std::vector<TabularDigitCacheEntry> m_tabular_advances;
 };
 } // namespace

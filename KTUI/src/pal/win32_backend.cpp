@@ -204,6 +204,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
 }
 
 Win32Window::~Win32Window() {
+    m_uia_host.detach();
     release_gdi_surface();
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
@@ -823,18 +824,42 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             break;
         }
+        case WM_GETOBJECT: {
+            LRESULT uia_res = 0;
+            if (m_uia_host.handle_get_object(wparam, lparam, uia_res)) {
+                return uia_res;
+            }
+            break;
+        }
         case WM_CLOSE: {
-            if (m_on_close) {
+            if (m_on_close && !m_close_notified) {
                 if (!m_on_close()) {
                     return 0; // 拦截阻止关闭
                 }
+                m_close_notified = true;
             }
+            break;
+        }
+        case WM_DESTROY: {
+            if (m_on_close && !m_close_notified) {
+                m_close_notified = true;
+                (void)m_on_close();
+            }
+            break;
+        }
+        case WM_NCDESTROY: {
+            if (auto* backend = Win32Backend::instance()) {
+                backend->unregister_window(m_hwnd);
+            }
+            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+            m_hwnd = nullptr;
             break;
         }
         case WM_DPICHANGED: {
             const float next_dpi = static_cast<float>(LOWORD(wparam)) / 96.0f;
             if (next_dpi > 0.1f) {
                 m_dpi_scale = next_dpi;
+                m_uia_host.set_dpi_scale(m_dpi_scale);
             }
             RECT* prc = reinterpret_cast<RECT*>(lparam);
             if (prc) {
@@ -1095,11 +1120,20 @@ std::unique_ptr<IPlatformWindow> Win32Backend::create_window(const WindowDesc& d
     return win;
 }
 
+void Win32Backend::unregister_window(HWND hwnd) {
+    if (!hwnd) return;
+    std::erase_if(m_window_map, [hwnd](const auto& kv) { return kv.first == hwnd; });
+}
+
 void Win32Backend::poll_events() {
     m_dispatcher.process_tasks();
 
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            m_quit_requested = true;
+            break;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -1107,14 +1141,18 @@ void Win32Backend::poll_events() {
 
 void Win32Backend::wait_events(uint32_t timeout_ms) {
     m_dispatcher.process_tasks();
+    if (m_quit_requested) return;
 
     if (timeout_ms == 0) {
         MSG msg;
-        if (GetMessageW(&msg, nullptr, 0, 0)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-            poll_events();
+        BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
+        if (ret <= 0) {
+            m_quit_requested = true;
+            return;
         }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        poll_events();
     } else {
         if (m_wait_timer) {
             LARGE_INTEGER due_time{};
@@ -1131,6 +1169,15 @@ void Win32Backend::wait_events(uint32_t timeout_ms) {
 void Win32Backend::wake() {
     if (m_ui_thread_id != 0) {
         PostThreadMessageW(m_ui_thread_id, WM_NULL, 0, 0);
+    }
+}
+
+void Win32Backend::post_quit(int exit_code) {
+    m_quit_requested = true;
+    if (m_ui_thread_id != 0) {
+        PostThreadMessageW(m_ui_thread_id, WM_QUIT, static_cast<WPARAM>(exit_code), 0);
+    } else {
+        PostQuitMessage(exit_code);
     }
 }
 

@@ -159,6 +159,12 @@ int Application::run() {
     auto last_render_time = std::chrono::steady_clock::now() - std::chrono::microseconds(1000000 / active_refresh_hz());
 
     while (m_running) {
+        cleanup_closed_windows();
+        if (m_windows.empty() || (m_backend && m_backend->quit_requested())) {
+            quit(0);
+            break;
+        }
+
         const uint32_t hz = active_refresh_hz();
         const auto frame_interval = std::chrono::microseconds(1000000 / hz);
         auto now = std::chrono::steady_clock::now();
@@ -208,7 +214,17 @@ int Application::run() {
             }
         }
 
+        cleanup_closed_windows();
+        if (!m_running || m_windows.empty() || (m_backend && m_backend->quit_requested())) {
+            quit(0);
+            break;
+        }
+
         pump_events(true, wait_ms);
+        if (m_backend && m_backend->quit_requested()) {
+            quit(0);
+            break;
+        }
 
         // 精确推进触控长按右键与光标闪烁定时翻转
         for (auto& win : m_windows) {
@@ -278,7 +294,7 @@ void Application::quit(int exit_code) {
     m_running = false;
     m_exit_code = exit_code;
     if (m_backend) {
-        m_backend->wake();
+        m_backend->post_quit(exit_code);
     }
 }
 

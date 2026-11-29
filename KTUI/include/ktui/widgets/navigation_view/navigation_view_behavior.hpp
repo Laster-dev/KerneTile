@@ -468,12 +468,131 @@ inline void RenderNavigationView::setup_behavior() {
         mark_needs_paint();
     };
 
+    on_focus = [this](FocusEvent& e) {
+        m_kbd_focused = e.gained_focus;
+        if (e.gained_focus) {
+            const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+            auto targets = collect_kbd_targets(eff);
+            if (!targets.empty()) {
+                // 首次聚焦优先定位到当前已选中的菜单项，否则定位到第 0 项
+                int found = 0;
+                for (int i = 0; i < static_cast<int>(targets.size()); ++i) {
+                    const auto& t = targets[static_cast<size_t>(i)];
+                    if (t.kind == NavKbdTargetKind::MainRow &&
+                        t.row_index >= 0 && t.row_index < static_cast<int>(m_main_rows.size()) &&
+                        m_main_rows[static_cast<size_t>(t.row_index)].item &&
+                        m_main_rows[static_cast<size_t>(t.row_index)].item->effective_id() == m_data.selected_id) {
+                        found = i;
+                        break;
+                    }
+                    if (t.kind == NavKbdTargetKind::FooterRow &&
+                        t.row_index >= 0 && t.row_index < static_cast<int>(m_footer_rows.size()) &&
+                        m_footer_rows[static_cast<size_t>(t.row_index)].item &&
+                        m_footer_rows[static_cast<size_t>(t.row_index)].item->effective_id() == m_data.selected_id) {
+                        found = i;
+                        break;
+                    }
+                }
+                m_kbd_focus_idx = found;
+                scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+            } else {
+                m_kbd_focus_idx = -1;
+            }
+        } else {
+            m_kbd_focus_idx = -1;
+        }
+        mark_needs_paint();
+    };
+
     on_key = [this](KeyEvent& e) {
         if (e.type != PlatformEventType::KeyDown) return;
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
         if (e.key_code == 27) { // Esc 收起浮层面板
             if (is_overlay_pane(eff) && m_data.is_pane_open) {
                 set_pane_open(false, true);
+                e.stop_propagation();
+            }
+            return;
+        }
+
+        // 仅当焦点位于 NavigationView 自身时处理内部导航键，避免拦截右侧子控件冒泡上来的 Tab/Enter/Arrow
+        if (!m_kbd_focused) return;
+
+        auto targets = collect_kbd_targets(eff);
+        if (targets.empty()) return;
+        const int n = static_cast<int>(targets.size());
+        if (m_kbd_focus_idx < 0 || m_kbd_focus_idx >= n) {
+            m_kbd_focus_idx = 0;
+        }
+
+        if (e.key_code == 9) { // Tab / Shift+Tab 顺序遍历左侧全部按钮/菜单项/底部项
+            if (e.modifiers.shift) {
+                if (m_kbd_focus_idx > 0) {
+                    --m_kbd_focus_idx;
+                    scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+                    mark_needs_paint();
+                    e.stop_propagation();
+                }
+            } else {
+                if (m_kbd_focus_idx + 1 < n) {
+                    ++m_kbd_focus_idx;
+                    scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+                    mark_needs_paint();
+                    e.stop_propagation();
+                }
+            }
+            return;
+        }
+
+        if (e.key_code == 40 || e.key_code == 38) { // Down / Up 循环移动菜单焦点
+            m_kbd_focus_idx = (e.key_code == 40) ? ((m_kbd_focus_idx + 1) % n)
+                                                 : ((m_kbd_focus_idx <= 0) ? (n - 1) : (m_kbd_focus_idx - 1));
+            scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+            mark_needs_paint();
+            e.stop_propagation();
+            return;
+        }
+
+        const auto& cur = targets[static_cast<size_t>(m_kbd_focus_idx)];
+        if (e.key_code == 13 || e.key_code == 32) { // Enter / Space 激活当前项
+            if (cur.kind == NavKbdTargetKind::ChromeBack) {
+                go_back();
+            } else if (cur.kind == NavKbdTargetKind::ChromeToggle) {
+                set_pane_open(!m_data.is_pane_open, true);
+            } else if (cur.kind == NavKbdTargetKind::MainRow &&
+                       cur.row_index >= 0 && cur.row_index < static_cast<int>(m_main_rows.size())) {
+                const auto& row = m_main_rows[static_cast<size_t>(cur.row_index)];
+                if (row.item) {
+                    activate_item(*row.item, eff, row.is_settings,
+                                  PointF{current_pane_width(eff) + 4.0f, cur.rect.min_y}, false);
+                }
+            } else if (cur.kind == NavKbdTargetKind::FooterRow &&
+                       cur.row_index >= 0 && cur.row_index < static_cast<int>(m_footer_rows.size())) {
+                const auto& row = m_footer_rows[static_cast<size_t>(cur.row_index)];
+                if (row.item) {
+                    activate_item(*row.item, eff, row.is_settings,
+                                  PointF{current_pane_width(eff) + 4.0f, cur.rect.min_y}, false);
+                }
+            }
+            mark_needs_paint();
+            e.stop_propagation();
+            return;
+        }
+
+        if ((e.key_code == 39 || e.key_code == 37) && cur.kind == NavKbdTargetKind::MainRow &&
+            cur.row_index >= 0 && cur.row_index < static_cast<int>(m_main_rows.size())) {
+            const auto& row = m_main_rows[static_cast<size_t>(cur.row_index)];
+            if (row.item && !row.item->children.empty()) {
+                bool want_expand = (e.key_code == 39);
+                for (auto& mi : m_data.menu_items) {
+                    if (mi.effective_id() == row.item->effective_id()) {
+                        mi.expanded = want_expand;
+                        sync_expand_anims();
+                        m_last_anim_time = std::chrono::steady_clock::now();
+                        mark_needs_paint();
+                        break;
+                    }
+                }
                 e.stop_propagation();
             }
         }

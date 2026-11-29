@@ -14,10 +14,13 @@
   <img src="https://img.shields.io/badge/Pure%20GDI%20RAM-~8.2%20MB-10893E?style=for-the-badge" alt="RAM">
   <img src="https://img.shields.io/badge/Min%20App-~600%20KB-10893E?style=for-the-badge" alt="Binary Size">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20Web-brightgreen?style=for-the-badge" alt="Platforms">
+  <a href="https://github.com/Laster-dev/KTUI-Extras"><img src="https://img.shields.io/badge/Extras-KTUI--Extras%20(22%20Widgets)-6F42C1?style=for-the-badge" alt="KTUI-Extras"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT License"></a>
 </p>
 
 > 🌐 **在线体验（WebAssembly 单文件）**：[https://laster-dev.github.io/KerneTile/](https://laster-dev.github.io/KerneTile/)  
-> 📦 **零配置开箱 SDK**：前往 [GitHub Releases](https://github.com/Laster-dev/KerneTile/releases) 直接下载单文件 C++20 模块 **`kernetile.ixx`**，或双文件压缩包 **`kernetile-hpp-cpp.zip`**（含 `kernetile.hpp` + `kernetile.cpp`）
+> 📦 **零配置开箱 SDK**：前往 [GitHub Releases](https://github.com/Laster-dev/KerneTile/releases) 直接下载单文件 C++20 模块 **`kernetile.ixx`**，或双文件压缩包 **`kernetile-hpp-cpp.zip`**（含 `kernetile.hpp` + `kernetile.cpp`）  
+> 🧩 **官方扩展控件库**：终端、停靠面板、十六进制查看器、取色器、日历等 22 个重型/专业组件已独立至 [**KTUI-Extras**](https://github.com/Laster-dev/KTUI-Extras)
 
 ---
 
@@ -32,7 +35,7 @@
 | **Windows 纯 GDI 内存占用** | **~8.2 MB** 私有工作集（零 D3D12/DXGI 驱动堆） | 60 MB ~ 350 MB+ |
 | **引入方式** | **1 个 `kernetile.ixx`**（`import kernetile;`）或 **2 个文件**（`.hpp + .cpp`），无需 CMake | 复杂构建链 / 包管理器 / 几十个动态库 |
 | **图片与动图** | 全平台内置 **PNG / JPG / BMP / GIF（含多帧动图）** + **NanoSVG 矢量** | 需额外引入图像/SVG 依赖 |
-| **桌面原生能力** | 原生文件/文件夹对话框、OS 文件拖放、窗口内控件拖拽、多窗口、IME、可选系统托盘 & 富剪贴板 | 需插件或平台胶水层 |
+| **桌面原生能力** | 原生文件/文件夹对话框、OS 文件拖放、窗口内控件拖拽、共享 D3D12 设备的多窗口、IME、Win32 UIA & Web 语义 DOM 无障碍、可选系统托盘 & 富剪贴板 | 需插件或平台胶水层 |
 | **渲染后端** | **D3D12 / Vulkan / WebGPU Compute** + 同源 **多线程 SIMD CPU 瓦片光栅器**（Pure-GDI / 嵌入式直出） | 强绑定重型 2D/3D 引擎 |
 
 ---
@@ -185,7 +188,7 @@ GitHub Releases 直接提供两套零配置方案（独立 **`kernetile.ixx`** �
 必须严格遵守以下规范以确保一次编译通过：
 1. 控件采用 C++20 指定初始化器聚合语法（如 `ktui::Button { .text = "确定", .variant = ktui::ButtonVariant::Accent, .on_click = [...](){} }`），字段顺序必须严格按结构体声明顺序书写（例如 `ToggleSwitch` 是 `.checked` 在 `.label` 前，`Slider` 是 `.min_value, .max_value, .step, .on_change`）。
 2. 状态驱动使用 `ktui::Property<T>` + `.bind(&RenderXxx::set_xxx, prop)` 或 `.bind_two_way(prop)`；严禁在回调中销毁当前正在派发事件的节点（需在回调外或状态绑定更新）。
-3. 常用布局：`VStack`/`HStack`（`.justify`, `.align_items`, `.spacing`, `.content`）、`Wrap`、`Grid`、`ZStack`、`Box`（`.width`, `.height`, `.background_color`, `.border_color`, `.border_width`, `.corner_radius`, `.padding`, `.theme_card`, `.child`, `.alignment`）、`Expanded`、`Spacer`、`ScrollView`、`SplitView`、`DockPanel`。
+3. 常用布局：`VStack`/`HStack`（`.justify`, `.align_items`, `.spacing`, `.content`）、`Wrap`、`Grid`、`ZStack`、`Box`（`.width`, `.height`, `.background_color`, `.border_color`, `.border_width`, `.corner_radius`, `.padding`, `.theme_card`, `.child`, `.alignment`）、`Expanded`、`Spacer`、`ScrollView`、`SplitView`（重型扩展控件如 `DockPanel`、`Terminal`、`HexViewer` 位于独立仓库 `KTUI-Extras`）。
 4. 图像与动图使用 `ktui::Image { .src = "path.png/.jpg/.gif/.bmp", .width = ..., .height = ..., .stretch = ktui::ImageStretch::Uniform }`；原生弹窗用 `ktui::FileDialog::open_file / save_file / select_folder`；系统文件拖放用 `win->on_files_dropped(...)`。
 5. 优先编写零异常、零 RTTI 的现代 C++20 代码（不使用 `try/catch` 和 `dynamic_cast`），Windows 编译需带 `/utf-8`。
 ```
@@ -288,19 +291,27 @@ KerneTile 渲染内核为纯标准 C++20，内置多线程/单线程 CPU 瓦片�
 
 ## KTUI 声明式控件库（WinUI 3 分类）
 
-Gallery 侧边栏完全对齐 **WinUI 3 Gallery** 官方分类与线性图标（60+ 控件与布局）：
+核心库聚焦常规桌面与 Web 应用最常用的基础控件（保持极致精简、低维护成本与完整无障碍支持）；所有控件支持 `Tab` / `Shift+Tab` 键盘焦点遍历、自动滚动至可视区、WinUI 3 双层焦点环，并对接 **Win32 UI Automation**（延迟按需加载，零常态内存开销）与 **Web 语义 DOM 镜像**。
 
-- **基本输入**：`Button`、`ToggleButton`、`HoldConfirmButton`、`DropDownButton`、`SegmentedControl`、`CheckBox`、`ToggleSwitch`、`RadioButton`、`RadioCard`、`ComboBox`、`Slider`、`MinimapTimelineSlider`、`ColorPicker`、`RatingControl`
-- **集合**：`TreeView`、`VirtualList`（10 万行 O(1) 虚拟化）、`DataGrid`、`FlipView`、`InspectorGrid`、`HexViewer`
-- **日期和时间**：`CalendarDatePicker`、`TimePicker`
-- **对话框和浮出控件**：`ContentDialog`、`FileDialog`（原生文件/文件夹选择）、`TeachingTip`、`SpotlightTour`
-- **布局**：`Flex (HStack / VStack)`、`Wrap`、`Grid`、`ZStack & Positioned`、`Align & AspectRatio`、`SplitView`、`DockPanel`（拖拽停靠 + 独立浮动窗）、`Visibility`、`Expander`、`SettingsCard`
+- **基本输入**：`Button`（含 `toggle` 开关变体）、`DropDownButton`、`SegmentedControl`、`CheckBox`、`ToggleSwitch`、`RadioButton`、`RadioCard`、`ComboBox`、`Slider`
+- **集合**：`TreeView`、`VirtualList`（10 万行 O(1) 虚拟化）、`DataGrid`
+- **对话框和浮出控件**：`ContentDialog`、`FileDialog`（原生文件/文件夹选择）
+- **布局**：`Flex (HStack / VStack)`、`Wrap`、`Grid`、`ZStack & Positioned`、`Align & AspectRatio`、`SplitView`、`ScrollView`、`Visibility`、`Expander`、`SettingsCard`
 - **媒体**：`Image`（PNG / JPG / BMP / 多帧 GIF 动图 / 壁纸铺底）、`NanoSVG`、`PersonPicture`
-- **菜单和工具栏**：`CommandBar`、`MenuFlyout`、`StatusBar`
-- **导航**：`NavigationView`、`TabView`、`BreadcrumbBar`、`PipsPager`
+- **菜单和工具栏**：`CommandBar`、`MenuFlyout`
+- **导航**：`NavigationView`、`TabView`、`BreadcrumbBar`
 - **状态和信息**：`InfoBar`、`InfoBadge`、`ProgressBar`、`ProgressRing`、`Toast`、`Tooltip`
-- **系统**：`Drag & Drop`（OS 文件拖放 + 窗口内控件拖拽）、`Terminal`
-- **文本**：`Label`、`RichTextBlock`、`TextBox`、`TextArea`、`AutoSuggestBox`、`GhostTextBox`、`SyntaxFilterBar`、`QueryFilterBuilder`、`IpPortInput`、`PasswordBox`、`NumberBox`、`ScrubNumberBox`
+- **系统**：`Drag & Drop`（OS 文件拖放 + 窗口内控件拖拽）
+- **文本**：`Text` / `Label`、`TextBox`（含幽灵补全变体）、`TextArea`、`AutoSuggestBox`、`PasswordBox`、`NumberBox`
+
+### 官方扩展控件库：[`KTUI-Extras`](https://github.com/Laster-dev/KTUI-Extras)
+
+重型工作台、专业工具与垂直领域组件已全部拆分至独立仓库 [**Laster-dev/KTUI-Extras**](https://github.com/Laster-dev/KTUI-Extras)（纯头文件库 `KTUI::extras`，按需引入，零侵入核心库）：
+
+- **IDE / 工作台**：`Terminal`（VT100/ANSI + ConPTY）、`DockPanel`（拖拽停靠 + 独立浮动窗）、`HexViewer`、`InspectorGrid`、`StatusBar`
+- **日期、时间与色彩**：`CalendarDatePicker`、`TimePicker`、`ColorPicker`
+- **专业输入与过滤**：`QueryFilterBuilder`、`SyntaxFilterBar`、`IpPortInput`、`ScrubNumberBox`、`HoldConfirmButton`
+- **富文本、展示与引导动效**：`RichTextBlock`、`RatingControl`、`FlipView`、`PipsPager`、`TeachingTip`、`SpotlightTour`、`MinimapTimelineSlider`、`RollingNumber` / `CrossfadeText`、`ScrollLinked`
 
 ---
 
@@ -347,3 +358,9 @@ cmake --build build-wasm --target ktui_gallery
 如果你认可 KerneTile「把内存和磁盘还给用户」的极简理念，欢迎通过以下方式支持项目完成全平台拼图：
 1. **公益赞助 / 闲置设备借测**：欢迎赞助一台二手/闲置的 Mac mini / MacBook、iPhone 或鸿蒙测试机用于项目开源适配（设备仅用于开源开发与 CI 联调，将在 README 致谢墙永久鸣谢）。
 2. **社区共建 PR**：如果你手头有上述设备，非常欢迎参照上文的 [HAL & PAL 移植指南](#鸿蒙--嵌入式--rtos-等小众平台移植指南) 直接提交 PR 或在 Issue 中交流对接！
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

@@ -638,6 +638,163 @@ public:
         ktui_js_set_ime_cursor_rect(m_win_id, cursor_rect.min_x, cursor_rect.min_y,
                                     cursor_rect.width(), cursor_rect.height());
     }
+    void set_a11y_bridge(IA11yBridge* bridge) override {
+        m_a11y_bridge = bridge;
+        if (m_a11y_bridge) {
+            notify_a11y_tree_updated();
+        }
+    }
+    bool is_a11y_active() const noexcept override {
+        return m_a11y_bridge != nullptr;
+    }
+    void notify_a11y_tree_updated() override {
+        if (!m_a11y_bridge) return;
+        m_a11y_bridge->ensure_a11y_tree_synced();
+        // 同步语义树到浏览器 #ktui-a11y-root 语义 DOM 镜像 (透明定位，供读屏器/ARIA 树读取)
+        const uint32_t root_id = m_a11y_bridge->root_node_id();
+        std::string payload;
+        payload.reserve(1024);
+        auto append_escaped = [&](const std::string& s) {
+            for (char c : s) {
+                if (c == '\\' || c == '"') payload.push_back('\\');
+                if (c == '\n') payload += "\\n";
+                else if (c == '\r') continue;
+                else payload.push_back(c);
+            }
+        };
+        payload.push_back('[');
+        bool first = true;
+        // 深度优先收集语义节点序列化为轻量 JSON
+        std::vector<uint32_t> stack;
+        if (const SemanticNode* r = m_a11y_bridge->find_semantic_node(root_id)) {
+            if (r->first_child_id != 0u) stack.push_back(r->first_child_id);
+        }
+        while (!stack.empty()) {
+            uint32_t id = stack.back();
+            stack.pop_back();
+            const SemanticNode* n = m_a11y_bridge->find_semantic_node(id);
+            if (!n) continue;
+            if (n->next_sibling_id != 0u) stack.push_back(n->next_sibling_id);
+            if (n->first_child_id != 0u) stack.push_back(n->first_child_id);
+            if (!first) payload.push_back(',');
+            first = false;
+            payload += "{\"id\":";
+            payload += std::to_string(n->id);
+            payload += ",\"r\":";
+            payload += std::to_string(static_cast<int>(n->info.role));
+            payload += ",\"s\":";
+            payload += std::to_string(n->info.state);
+            payload += ",\"x\":";
+            payload += std::to_string(static_cast<int>(n->bounds_window.min_x));
+            payload += ",\"y\":";
+            payload += std::to_string(static_cast<int>(n->bounds_window.min_y));
+            payload += ",\"w\":";
+            payload += std::to_string(static_cast<int>(n->bounds_window.width()));
+            payload += ",\"h\":";
+            payload += std::to_string(static_cast<int>(n->bounds_window.height()));
+            payload += ",\"n\":\"";
+            append_escaped(n->info.name);
+            payload += "\",\"v\":\"";
+            append_escaped(n->info.value);
+            payload += "\"}";
+        }
+        payload.push_back(']');
+        EM_ASM({
+            try {
+                var stage = document.getElementById('ktui-stage') || document.body;
+                var root = document.getElementById('ktui-a11y-root');
+                if (!root) {
+                    root = document.createElement('div');
+                    root.id = 'ktui-a11y-root';
+                    root.setAttribute('role', 'application');
+                    root.addEventListener('click', function(ev) {
+                        var el = ev.target && ev.target.closest ? ev.target.closest('[data-ktui-id]') : null;
+                        if (!el || !Module._ktui_web_on_a11y_action) return;
+                        var id = parseInt(el.getAttribute('data-ktui-id'), 10) || 0;
+                        var kind = (el.tagName === 'INPUT' && el.type === 'checkbox') ? 2 : 1;
+                        Module._ktui_web_on_a11y_action($1, id, kind, 0, 0);
+                    });
+                    root.addEventListener('focusin', function(ev) {
+                        var el = ev.target && ev.target.closest ? ev.target.closest('[data-ktui-id]') : null;
+                        if (!el || !Module._ktui_web_on_a11y_action) return;
+                        var id = parseInt(el.getAttribute('data-ktui-id'), 10) || 0;
+                        Module._ktui_web_on_a11y_action($1, id, 0, 0, 0);
+                    });
+                    root.addEventListener('input', function(ev) {
+                        var el = ev.target && ev.target.closest ? ev.target.closest('[data-ktui-id]') : null;
+                        if (!el || !Module._ktui_web_on_a11y_action) return;
+                        var id = parseInt(el.getAttribute('data-ktui-id'), 10) || 0;
+                        if (el.type === 'range') {
+                            Module._ktui_web_on_a11y_action($1, id, 4, 0, parseFloat(el.value) || 0);
+                        } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+                            var ptr = stringToNewUTF8(el.value || '');
+                            Module._ktui_web_on_a11y_action($1, id, 3, ptr, 0);
+                            _free(ptr);
+                        }
+                    });
+                    stage.appendChild(root);
+                }
+                var nodes = JSON.parse(UTF8ToString($0));
+                var html = [];
+                for (var i = 0; i < nodes.length; ++i) {
+                    var n = nodes[i];
+                    var tag = 'div';
+                    var extra = '';
+                    if (n.r === 3 || n.r === 4) { tag = 'button'; extra = ' type="button"'; }
+                    else if (n.r === 5 || n.r === 7) { tag = 'input'; extra = ' type="checkbox"' + ((n.s & 8) ? ' checked' : ''); }
+                    else if (n.r === 8 || n.r === 10) { tag = 'input'; extra = ' type="' + (n.r === 10 ? 'password' : 'text') + '" value="' + n.v.replace(/"/g, '&quot;') + '"'; }
+                    else if (n.r === 9) { tag = 'textarea'; }
+                    else if (n.r === 11) { tag = 'input'; extra = ' type="range"'; }
+                    else if (n.r === 22) { extra = ' role="text"'; }
+                    var dis = (n.s & 4) ? ' disabled aria-disabled="true"' : '';
+                    var lbl = n.n ? (' aria-label="' + n.n.replace(/"/g, '&quot;') + '"') : '';
+                    html.push('<' + tag + ' class="ktui-a11y-node" data-ktui-id="' + n.id + '"' + extra + dis + lbl +
+                              ' style="left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px;">' +
+                              (tag === 'button' || tag === 'div' ? n.n : (tag === 'textarea' ? n.v : '')) +
+                              (tag === 'input' ? '' : '</' + tag + '>'));
+                }
+                root.innerHTML = html.join('');
+            } catch (e) {}
+        }, payload.c_str(), m_win_id);
+    }
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        if (m_a11y_bridge) {
+            if (const SemanticNode* sn = m_a11y_bridge->find_semantic_node(node_id)) {
+                const bool is_text = (sn->info.role == A11yRole::TextField ||
+                                      sn->info.role == A11yRole::MultilineTextField ||
+                                      sn->info.role == A11yRole::PasswordField);
+                if (is_text) {
+                    EM_ASM({
+                        var inp = document.getElementById('ktui_ime_input');
+                        if (!inp) return;
+                        inp.type = ($4 ? 'password' : 'text');
+                        inp.value = UTF8ToString($5);
+                        inp.setAttribute('aria-label', UTF8ToString($6));
+                        inp.style.left = $0 + 'px';
+                        inp.style.top = $1 + 'px';
+                        inp.style.width = Math.max(2, $2) + 'px';
+                        inp.style.height = Math.max(2, $3) + 'px';
+                    }, static_cast<int>(sn->bounds_window.min_x),
+                       static_cast<int>(sn->bounds_window.min_y),
+                       static_cast<int>(sn->bounds_window.width()),
+                       static_cast<int>(sn->bounds_window.height()),
+                       (sn->info.role == A11yRole::PasswordField) ? 1 : 0,
+                       sn->info.value.c_str(),
+                       sn->info.name.c_str());
+                }
+            }
+        }
+        EM_ASM({
+            var root = document.getElementById('ktui-a11y-root');
+            if (!root) return;
+            var el = root.querySelector('[data-ktui-id="' + $0 + '"]');
+            if (el) el.setAttribute('aria-current', 'true');
+        }, static_cast<int>(node_id));
+    }
+
+    bool dispatch_web_a11y_action(uint32_t node_id, const A11yAction& act) {
+        return m_a11y_bridge ? m_a11y_bridge->perform_semantic_action(node_id, act) : false;
+    }
     void set_cursor(CursorShape cursor) override {
         if (m_cursor == cursor) return;
         m_cursor = cursor;
@@ -717,6 +874,7 @@ private:
     float m_opacity{1.0f};
     float m_last_dpi_scale{1.0f};
     CursorShape m_cursor{CursorShape::Arrow};
+    IA11yBridge* m_a11y_bridge{nullptr};
 
     Fn<void(WebWindow*)> m_on_destroyed;
     Fn<void()> m_paint_handler;
@@ -1021,6 +1179,19 @@ extern "C" {
     EMSCRIPTEN_KEEPALIVE
     inline void ktui_web_on_viewport_resize() {
         if (WebBackend::instance()) WebBackend::instance()->handle_viewport_resize();
+    }
+
+    EMSCRIPTEN_KEEPALIVE
+    inline void ktui_web_on_a11y_action(int win_id, uint32_t node_id, int action_kind, const char* text_val, double num_val) {
+        if (auto* b = WebBackend::instance()) {
+            if (auto* w = b->find_window(win_id)) {
+                A11yAction act{};
+                act.kind = static_cast<A11yActionKind>(action_kind);
+                if (text_val) act.text_value = text_val;
+                act.numeric_value = num_val;
+                w->dispatch_web_a11y_action(node_id, act);
+            }
+        }
     }
 }
 

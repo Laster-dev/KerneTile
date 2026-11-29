@@ -78,6 +78,38 @@ public:
         mark_needs_paint();
     }
 
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_state.is_disabled;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Slider;
+        out.has_range = true;
+        out.range_min = m_data.min_value;
+        out.range_max = m_data.max_value;
+        out.range_value = m_data.value;
+        out.range_step = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.05;
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_state.is_disabled) return false;
+        const float step = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.05f;
+        if (action.kind == A11yActionKind::SetRangeValue) {
+            set_value(static_cast<float>(action.numeric_value), true);
+            return true;
+        }
+        if (action.kind == A11yActionKind::Increment) {
+            set_value(m_data.value + step, true);
+            return true;
+        }
+        if (action.kind == A11yActionKind::Decrement) {
+            set_value(m_data.value - step, true);
+            return true;
+        }
+        return false;
+    }
+
     void set_extended_props(SliderOrientation orientation,
                             float height,
                             float tick_frequency,

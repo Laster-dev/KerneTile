@@ -91,6 +91,28 @@ public:
         mark_needs_paint();
     }
 
+    void scroll_child_into_view(RenderBox* descendant) override {
+        if (!descendant || m_size.y <= 0.0f || m_physics.max_scroll() <= 0.0f) return;
+        const float rel_top = descendant->global_offset().y - global_offset().y;
+        const float rel_bot = rel_top + descendant->size().y;
+        constexpr float kMargin = 16.0f;
+        float target = m_physics.offset();
+        if (rel_top < kMargin) {
+            target += (rel_top - kMargin);
+        } else if (rel_bot > m_size.y - kMargin) {
+            target += (rel_bot - (m_size.y - kMargin));
+        } else {
+            return;
+        }
+        target = std::clamp(target, 0.0f, m_physics.max_scroll());
+        m_physics.jump_to(target);
+        if (auto* content = m_child_box ? m_child_box.get() : (first_child() ? first_child()->as_render_box() : nullptr)) {
+            content->set_offset(Vec2{0.0f, -m_physics.offset()});
+        }
+        m_scrollbar.notify_activity();
+        mark_needs_paint();
+    }
+
     void perform_layout() override {
         float target_w = m_width > 0.0f ? m_constraints.constrain_width(m_width)
                                         : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 240.0f);

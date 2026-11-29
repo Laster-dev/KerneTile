@@ -470,6 +470,81 @@ public:
         m_data.on_click = std::move(cb);
     }
 
+    void set_toggleable(bool toggleable) {
+        m_data.toggleable = toggleable;
+        if (m_data.toggleable) {
+            m_data.variant = m_data.checked ? ButtonVariant::Accent : ButtonVariant::Standard;
+        }
+        mark_needs_paint();
+    }
+
+    void set_checked(bool v) {
+        if (m_data.checked != v || (m_data.toggleable && m_data.variant != (v ? ButtonVariant::Accent : ButtonVariant::Standard))) {
+            m_data.checked = v;
+            if (m_data.toggleable) {
+                m_data.variant = m_data.checked ? ButtonVariant::Accent : ButtonVariant::Standard;
+            }
+            mark_needs_paint();
+        }
+    }
+
+    [[nodiscard]] bool checked() const noexcept { return m_data.checked; }
+    [[nodiscard]] bool is_toggleable() const noexcept { return m_data.toggleable; }
+
+    void set_on_checked_change(Fn<void(bool)> cb) {
+        m_data.on_checked_change = std::move(cb);
+    }
+
+    void wrap_on_change(Fn<void(bool)> extra) {
+        auto prev = std::move(m_data.on_checked_change);
+        m_data.on_checked_change = [prev = std::move(prev), extra = std::move(extra)](bool v) {
+            if (extra) extra(v);
+            if (prev) prev(v);
+        };
+    }
+
+    void toggle() {
+        if (m_state.is_disabled || m_state.is_loading) return;
+        m_data.checked = !m_data.checked;
+        if (m_data.toggleable) {
+            m_data.variant = m_data.checked ? ButtonVariant::Accent : ButtonVariant::Standard;
+        }
+        mark_needs_paint();
+        if (m_data.on_checked_change) {
+            m_data.on_checked_change(m_data.checked);
+        }
+    }
+
+    void trigger_activate() {
+        if (m_state.is_disabled || m_state.is_loading) return;
+        if (m_data.toggleable) {
+            toggle();
+        }
+        if (m_data.on_click) {
+            m_data.on_click();
+        }
+    }
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_state.is_disabled || m_state.is_loading;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = m_data.toggleable ? A11yRole::ToggleButton : A11yRole::Button;
+        out.name = m_data.text.empty() ? m_data.icon : m_data.text;
+        if (m_state.is_disabled || m_state.is_loading) out.state |= A11yState_Disabled;
+        if (m_data.toggleable && m_data.checked) out.state |= A11yState_Checked;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_state.is_disabled || m_state.is_loading) return false;
+        if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle) {
+            trigger_activate();
+            return true;
+        }
+        return false;
+    }
+
 private:
     void setup_behavior() {
         on_pointer_enter = [this](PointerEvent&) {
@@ -551,14 +626,13 @@ private:
                     ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
                     : m_state.is_hovered;
                 bool should_click = (m_state.is_pressed && inside);
-                auto cb = should_click ? m_data.on_click : Fn<void()>{};
                 m_state.is_pressed = false;
                 is_active = false;
                 m_tactile_press.on_up();
                 mark_needs_paint();
-                if (cb) {
+                if (should_click && (m_data.toggleable || m_data.on_click)) {
                     ev.stop_propagation();
-                    cb();
+                    trigger_activate();
                 }
             }
         };
@@ -576,9 +650,8 @@ private:
                     if (m_data.enable_ripple) {
                         begin_ripple(Vec2{m_size.x * 0.5f, m_size.y * 0.5f});
                     }
-                    if (m_data.on_click) {
-                        m_data.on_click();
-                    }
+                    ev.stop_propagation();
+                    trigger_activate();
                     mark_needs_paint();
                 }
             }
@@ -648,6 +721,10 @@ struct Button : BindableMixin<Button, RenderButton> {
     bool tactile_press{false};
     float tactile_press_scale{0.962f};
     float tactile_tilt_shift{3.0f};
+    std::string svg_path{""};
+    bool toggleable{false};
+    bool checked{false};
+    Fn<void(bool)> on_checked_change{nullptr};
 
     Button& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
     Button&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
@@ -682,9 +759,15 @@ private:
     void apply_desc_to_node(const std::shared_ptr<RenderButton>& node) {
         node->set_text(m_desc.text);
         node->set_icon(m_desc.icon);
+        node->set_svg_path(m_desc.svg_path);
         node->set_variant(m_desc.variant);
         node->set_size_mode(m_desc.size);
         node->set_click_handler(m_desc.on_click);
+        node->set_toggleable(m_desc.toggleable);
+        if (m_desc.toggleable) {
+            node->set_checked(m_desc.checked);
+            node->set_on_checked_change(m_desc.on_checked_change);
+        }
         node->set_loading(m_desc.loading);
         node->set_disabled(m_desc.disabled);
         node->set_focusable(m_desc.focusable);
@@ -716,5 +799,63 @@ KTUI_NOINLINE inline Button::operator WidgetPtr() const& {
 KTUI_NOINLINE inline Button::operator WidgetPtr() && {
     return make_widget<ButtonWidget>(std::move(*this));
 }
+
+// ==================== 双向绑定与 ToggleButton 轻量语法糖 ====================
+using RenderToggleButton = RenderButton;
+
+inline void ktui_bind_two_way(const std::shared_ptr<RenderButton>& node, Property<bool>& prop, BindingGroup& bg) {
+    auto guard = std::make_shared<bool>(false);
+    node->set_toggleable(true);
+    node->set_checked(prop.get());
+    std::weak_ptr<RenderButton> weak = node;
+    bg.subscribe(prop, [weak, guard](bool v) {
+        if (!*guard) {
+            if (auto n = weak.lock()) n->set_checked(v);
+        }
+    });
+    Property<bool>* p = &prop;
+    auto alive = prop.alive_token();
+    node->wrap_on_change([p, guard, alive](bool v) {
+        *guard = true;
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
+        *guard = false;
+    });
+}
+
+struct ToggleButton : BindableMixin<ToggleButton, RenderButton> {
+    bool checked{false};
+    std::string text;
+    std::string svg_path;
+    bool disabled{false};
+    std::optional<bool> enable_pointer_reveal{std::nullopt};
+    bool tactile_press{false};
+    Fn<void(bool)> on_change{nullptr};
+
+    operator WidgetPtr() const& {
+        Button b;
+        b.text = text;
+        b.svg_path = svg_path;
+        b.disabled = disabled;
+        b.enable_pointer_reveal = enable_pointer_reveal;
+        b.tactile_press = tactile_press;
+        b.toggleable = true;
+        b.checked = checked;
+        b.on_checked_change = on_change;
+        return static_cast<WidgetPtr>(std::move(b));
+    }
+
+    operator WidgetPtr() && {
+        Button b;
+        b.text = std::move(text);
+        b.svg_path = std::move(svg_path);
+        b.disabled = disabled;
+        b.enable_pointer_reveal = enable_pointer_reveal;
+        b.tactile_press = tactile_press;
+        b.toggleable = true;
+        b.checked = checked;
+        b.on_checked_change = std::move(on_change);
+        return static_cast<WidgetPtr>(std::move(b));
+    }
+};
 
 } // namespace ktui

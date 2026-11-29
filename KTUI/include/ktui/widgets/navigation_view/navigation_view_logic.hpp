@@ -820,6 +820,152 @@ private:
 
     void update_animations();
 
+    // ==================== 左侧菜单完整键盘子项焦点导航 ====================
+    enum class NavKbdTargetKind : uint8_t { ChromeBack, ChromeToggle, MainRow, FooterRow };
+    struct NavKbdTarget {
+        NavKbdTargetKind kind{NavKbdTargetKind::MainRow};
+        int row_index{-1};
+        Rect rect{};          // 当前视觉局部坐标矩形（含 m_menu_scroll.offset()）
+        float content_y{0.0f}; // 主菜单区未滚动的相对 Y（用于自动滚动跟随）
+        float height{36.0f};
+    };
+
+    std::vector<NavKbdTarget> collect_kbd_targets(NavigationPaneDisplayMode eff) const {
+        std::vector<NavKbdTarget> out;
+        if (eff == NavigationPaneDisplayMode::Top) {
+            if (m_data.is_back_button_visible) {
+                out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(6.0f, 4.0f, 38.0f, 36.0f), 0.0f, 36.0f});
+            }
+            return out;
+        }
+        const float pane_w = current_pane_width(eff);
+        const bool compact_hide = (m_pane_open_anim < 0.35f);
+
+        // 1. 顶部 Back / Toggle 按钮
+        if (m_data.is_back_button_visible && m_data.is_pane_toggle_button_visible) {
+            if (m_pane_open_anim > 0.35f) {
+                out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(4.0f, 4.0f, 36.0f, 36.0f), 0.0f, 36.0f});
+            }
+            float tx = 4.0f + 38.0f * m_pane_open_anim;
+            float tw = 40.0f - 4.0f * m_pane_open_anim;
+            out.push_back({NavKbdTargetKind::ChromeToggle, -1, Rect::from_xywh(tx, 4.0f, tw, 36.0f), 0.0f, 36.0f});
+        } else if (m_data.is_back_button_visible) {
+            out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(4.0f, 4.0f, 40.0f, 36.0f), 0.0f, 36.0f});
+        } else if (m_data.is_pane_toggle_button_visible) {
+            out.push_back({NavKbdTargetKind::ChromeToggle, -1, Rect::from_xywh(4.0f, 4.0f, 40.0f, 36.0f), 0.0f, 36.0f});
+        }
+
+        // 2. 主菜单区可见项
+        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
+        const float scroll_y = m_menu_scroll.offset();
+        float content_y = 2.0f;
+        const int main_count = static_cast<int>(m_main_rows.size());
+        for (int i = 0; i < main_count; ) {
+            const auto& row = m_main_rows[static_cast<size_t>(i)];
+            if (!row.item) { ++i; continue; }
+            if (compact_hide && (row.depth > 0 || row.item->kind == NavigationItemKind::Header)) { ++i; continue; }
+
+            if (row.depth > 0 && row.parent) {
+                const NavigationViewItem* grp_parent = row.parent;
+                int j = i;
+                float full_h = 0.0f;
+                while (j < main_count && m_main_rows[static_cast<size_t>(j)].depth > 0 &&
+                       m_main_rows[static_cast<size_t>(j)].parent == grp_parent) {
+                    full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
+                    ++j;
+                }
+                float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
+                if (ef > 0.5f) {
+                    float cy = content_y;
+                    for (int k = i; k < j; ++k) {
+                        const auto& crow = m_main_rows[static_cast<size_t>(k)];
+                        if (crow.item && crow.item->kind == NavigationItemKind::Item && !crow.item->disabled) {
+                            Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + cy - scroll_y, std::max(1.0f, pane_w - 8.0f), crow.height);
+                            out.push_back({NavKbdTargetKind::MainRow, k, r, cy, crow.height});
+                        }
+                        cy += crow.height + 2.0f;
+                    }
+                }
+                content_y += full_h * ef;
+                i = j;
+                continue;
+            }
+
+            if (row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
+                Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + content_y - scroll_y, std::max(1.0f, pane_w - 8.0f), row.height);
+                out.push_back({NavKbdTargetKind::MainRow, i, r, content_y, row.height});
+            }
+            content_y += row.height + 2.0f;
+            ++i;
+        }
+
+        // 3. 底部 Footer 项（含 Settings）
+        float footer_h = compute_left_footer_height();
+        float fy = size().y - footer_h + 6.0f;
+        for (int i = 0; i < static_cast<int>(m_footer_rows.size()); ++i) {
+            const auto& row = m_footer_rows[static_cast<size_t>(i)];
+            if (row.item && row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
+                Rect r = Rect::from_xywh(4.0f, fy, std::max(1.0f, pane_w - 8.0f), row.height);
+                out.push_back({NavKbdTargetKind::FooterRow, i, r, 0.0f, row.height});
+            }
+            fy += row.height + 2.0f;
+        }
+        return out;
+    }
+
+    void scroll_kbd_target_into_view(const NavKbdTarget& target, NavigationPaneDisplayMode eff) {
+        if (target.kind != NavKbdTargetKind::MainRow) return;
+        const float pane_w = current_pane_width(eff);
+        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
+        const float vp_h = menu_vp.height();
+        if (vp_h <= 0.0f) return;
+        const float total_h = compute_left_menu_total_height();
+        const float max_s = std::max(0.0f, total_h - vp_h);
+        m_menu_scroll.set_max_scroll(max_s);
+        if (max_s <= 0.0f) return;
+
+        const float cur = m_menu_scroll.offset();
+        constexpr float kPad = 8.0f;
+        float next = cur;
+        if (target.content_y - kPad < cur) {
+            next = target.content_y - kPad;
+        } else if (target.content_y + target.height + kPad > cur + vp_h) {
+            next = target.content_y + target.height + kPad - vp_h;
+        } else {
+            return;
+        }
+        next = std::clamp(next, 0.0f, max_s);
+        m_menu_scroll.jump_to(next);
+        m_menu_scrollbar.notify_activity();
+    }
+
+public:
+    [[nodiscard]] Rect focus_ring_local_rect() const noexcept override {
+        if (!m_kbd_focused) return Rect{};
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        auto targets = collect_kbd_targets(eff);
+        if (m_kbd_focus_idx < 0 || m_kbd_focus_idx >= static_cast<int>(targets.size())) {
+            return Rect{};
+        }
+        Rect r = targets[static_cast<size_t>(m_kbd_focus_idx)].rect;
+        if (targets[static_cast<size_t>(m_kbd_focus_idx)].kind == NavKbdTargetKind::MainRow) {
+            Rect vp = compute_left_menu_viewport(size().y, current_pane_width(eff));
+            r.min_y = std::max(r.min_y, vp.min_y);
+            r.max_y = std::min(r.max_y, vp.max_y);
+            if (r.max_y <= r.min_y) return Rect{};
+        }
+        return r;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Toolbar;
+        out.name = m_data.pane_title.empty() ? "Navigation" : m_data.pane_title;
+    }
+
+private:
+    bool m_kbd_focused{false};
+    int m_kbd_focus_idx{-1};
+
     NavigationViewData m_data;
     NavigationViewItem m_settings_item;
     std::vector<FlatRow> m_main_rows;

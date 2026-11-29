@@ -16,59 +16,106 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <mutex>
 
 namespace kernetile::compute {
 namespace {
 using namespace hal;
 using namespace hal::d3d12;
 
+std::shared_ptr<ComputePipeline> acquire_shared_compute_pipeline(D3D12Device& device) {
+    static std::mutex s_pso_mutex;
+    static std::weak_ptr<ComputePipeline> s_pso_cache;
+    static ID3D12Device* s_pso_device = nullptr;
+
+    std::lock_guard<std::mutex> lock(s_pso_mutex);
+    if (s_pso_device == device.get_native_device()) {
+        if (auto existing = s_pso_cache.lock()) {
+            return existing;
+        }
+    }
+
+    std::unique_ptr<ComputePipeline> raw;
+#if defined(KT_PRECOMPILED_DXBC)
+    raw = device.create_compute_pipeline({ui_compute_dxbc, sizeof(ui_compute_dxbc)});
+#else
+    ComPtr<ID3DBlob> binary, errors;
+    const auto status = D3DCompile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+        nullptr, nullptr, "compose", "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &binary, &errors);
+    if (FAILED(status) && errors) {
+        KT_LOG_ERR("D3D12 Shader: %s", static_cast<const char*>(errors->GetBufferPointer()));
+    }
+    if (!throw_if_failed(status, "Compile UI tile shader") || !binary) {
+        return nullptr;
+    }
+    raw = device.create_compute_pipeline(
+        {static_cast<const uint8_t*>(binary->GetBufferPointer()), binary->GetBufferSize()});
+#endif
+    if (!raw) return nullptr;
+    std::shared_ptr<ComputePipeline> shared(std::move(raw));
+    s_pso_device = device.get_native_device();
+    s_pso_cache = shared;
+    return shared;
+}
+
 class D3D12Backend final : public Backend {
 public:
     static constexpr size_t kFramesInFlight = 2;
 
     explicit D3D12Backend(void* window, bool prefer_warp)
-        : m_window(window), m_device(prefer_warp, prefer_warp, false, window) {
-        if (!m_device.is_valid()) {
+        : m_window(window),
+          m_device(D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window)) {
+        if (!m_device || !m_device->is_valid()) {
+            m_failed = true;
+            return;
+        }
+        // 每窗口独立一个极轻量的 256-slot 着色器可见描述符堆 (~8 KB)，避免多窗口共享 D3D12Device 时描述符槽位竞态
+        D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
+        heap_desc.NumDescriptors = 256;
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(m_device->get_native_device()->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&m_srv_uav_heap)))) {
             m_failed = true;
             return;
         }
         for (auto& slot : m_slots) {
-            if (FAILED(m_device.get_native_device()->CreateCommandAllocator(
+            if (FAILED(m_device->get_native_device()->CreateCommandAllocator(
                     D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&slot.allocator)))) {
                 m_failed = true;
                 return;
             }
         }
-#if defined(KT_PRECOMPILED_DXBC)
-        m_pipeline = m_device.create_compute_pipeline({ui_compute_dxbc, sizeof(ui_compute_dxbc)});
-#else
-        ComPtr<ID3DBlob> binary, errors;
-        const auto status = D3DCompile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
-            nullptr, nullptr, "compose", "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &binary, &errors);
-        if (FAILED(status) && errors) {
-            KT_LOG_ERR("D3D12 Shader: %s", static_cast<const char*>(errors->GetBufferPointer()));
-        }
-        if (!throw_if_failed(status, "Compile UI tile shader") || !binary) {
+        m_pipeline = acquire_shared_compute_pipeline(*m_device);
+        if (!m_pipeline) {
             m_failed = true;
             return;
         }
-        m_pipeline = m_device.create_compute_pipeline(
-            {static_cast<const uint8_t*>(binary->GetBufferPointer()), binary->GetBufferSize()});
-#endif
     }
 
     ~D3D12Backend() override {
-        if (m_device.is_valid()) m_device.wait_idle();
+        if (m_device && m_device->is_valid()) {
+            wait_all_frames();
+        }
     }
 
-    bool ready() const noexcept override { return !m_failed && m_device.is_valid() && m_pipeline != nullptr; }
+    bool ready() const noexcept override {
+        return !m_failed && m_device && m_device->is_valid() && m_pipeline != nullptr && m_srv_uav_heap != nullptr;
+    }
 
     bool submit(const Frame& frame) override {
         if (!ready() || frame.width == 0 || frame.height == 0) return false;
         auto& slot = m_slots[m_frame_slot];
         if (!slot.allocator) return false;
         // 仅等待当前帧槽对应的 GPU Fence 完成，实现 2 帧并发流水线而非每帧全队列 wait_idle
-        m_device.wait_fence(slot.fence_value);
+        m_device->wait_fence(slot.fence_value);
+        // 上一轮全量/大图集上传已完成，及时释放大型 Upload Staging 缓冲区，避免每窗口常驻数 MB 映射堆
+        if (slot.atlas_upload && slot.atlas_upload->get_size_bytes() > 65536) {
+            slot.atlas_upload.reset();
+        }
+        if (slot.color_atlas_upload && slot.color_atlas_upload->get_size_bytes() > 65536) {
+            slot.color_atlas_upload.reset();
+        }
         if (FAILED(slot.allocator->Reset())) {
             return false;
         }
@@ -82,7 +129,7 @@ public:
         }
         // 每帧槽复用同一个 ID3D12GraphicsCommandList，并隔离着色器可见描述符槽位，彻底杜绝并发帧写覆盖与句柄耗尽
         if (!slot.recorder) {
-            slot.recorder = m_device.create_command_recorder(slot.allocator.Get());
+            slot.recorder = m_device->create_command_recorder(slot.allocator.Get(), m_srv_uav_heap.Get());
             if (!slot.recorder || !static_cast<D3D12CommandRecorder&>(*slot.recorder).is_valid()) {
                 slot.recorder.reset();
                 return false;
@@ -108,12 +155,12 @@ public:
         }
         commands.resource_barrier(back, ResourceState::CopyDst, ResourceState::Present);
         commands.close();
-        m_device.execute_command_list(commands.get_native_list());
+        m_device->execute_command_list(commands.get_native_list());
         m_swapchain->present(false);
-        if (FAILED(m_device.get_native_device()->GetDeviceRemovedReason())) {
+        if (FAILED(m_device->get_native_device()->GetDeviceRemovedReason())) {
             return false;
         }
-        slot.fence_value = m_device.signal_fence();
+        slot.fence_value = m_device->signal_fence();
         m_frame_slot = (m_frame_slot + 1) % kFramesInFlight;
         return true;
     }
@@ -122,7 +169,7 @@ private:
     struct FrameSlot {
         ComPtr<ID3D12CommandAllocator> allocator;
         std::unique_ptr<CommandRecorder> recorder;
-        std::array<std::unique_ptr<D3D12Buffer>, 4> uploads;
+        std::unique_ptr<D3D12Buffer> upload_buf; // 单块合并 Upload Buffer，消除 4×64KB 最小提交对齐浪费
         std::unique_ptr<D3D12Buffer> atlas_upload;
         std::unique_ptr<D3D12Buffer> color_atlas_upload;
         uint64_t fence_value{0};
@@ -130,26 +177,28 @@ private:
 
     void wait_all_frames() {
         for (const auto& slot : m_slots) {
-            m_device.wait_fence(slot.fence_value);
+            m_device->wait_fence(slot.fence_value);
         }
     }
 
     void resize(const Frame& frame) {
         if (!m_swapchain) {
-            m_swapchain = m_device.create_swapchain(m_window, frame.width, frame.height);
+            m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height);
         } else if (m_swapchain->get_width() != frame.width || m_swapchain->get_height() != frame.height) {
             wait_all_frames();
             m_swapchain->resize(frame.width, frame.height);
         }
-        // 按 256px 步长向上对齐容量复用 m_output UAV 纹理，避免拖动缩放窗口时每变化 1px 就销毁重建 GPU 纹理
-        const bool need_output = !m_output ||
+        // 按 256px 步长向上对齐容量复用 m_output UAV 纹理；大幅缩小时自动收缩释放显存
+        const uint32_t cap_w = ((frame.width + 255u) / 256u) * 256u;
+        const uint32_t cap_h = ((frame.height + 255u) / 256u) * 256u;
+        const bool need_grow = !m_output ||
             m_output->get_width() < frame.width ||
             m_output->get_height() < frame.height;
-        if (need_output) {
+        const bool need_shrink = m_output &&
+            (uint64_t(m_output->get_width()) * m_output->get_height() > uint64_t(cap_w) * cap_h * 2ull);
+        if (need_grow || need_shrink) {
             if (m_output) wait_all_frames();
-            const uint32_t cap_w = ((frame.width + 255u) / 256u) * 256u;
-            const uint32_t cap_h = ((frame.height + 255u) / 256u) * 256u;
-            m_output = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+            m_output = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{cap_w, cap_h, TextureFormat::RGBA8_UNORM, true});
             m_scene.reset();
         }
@@ -162,11 +211,12 @@ private:
         }
     }
 
-    D3D12Buffer& upload_buffer(FrameSlot& slot, size_t index, size_t size) {
-        auto& buffer = slot.uploads[index];
-        if (!buffer || buffer->get_size_bytes() < size) {
-            buffer = std::make_unique<D3D12Buffer>(m_device.get_native_device(),
-                BufferDesc{size, BufferUsage::Upload});
+    D3D12Buffer& ensure_upload_buf(FrameSlot& slot, size_t total_size) {
+        auto& buffer = slot.upload_buf;
+        if (!buffer || buffer->get_size_bytes() < total_size) {
+            const size_t alloc_size = std::max<size_t>(65536, (total_size + 4095u) & ~size_t(4095u));
+            buffer = std::make_unique<D3D12Buffer>(m_device->get_native_device(),
+                BufferDesc{alloc_size, BufferUsage::Upload});
         }
         return *buffer;
     }
@@ -174,7 +224,7 @@ private:
     D3D12Buffer& atlas_upload_buffer(FrameSlot& slot, size_t size) {
         auto& buffer = slot.atlas_upload;
         if (!buffer || buffer->get_size_bytes() < size) {
-            buffer = std::make_unique<D3D12Buffer>(m_device.get_native_device(),
+            buffer = std::make_unique<D3D12Buffer>(m_device->get_native_device(),
                 BufferDesc{std::max<size_t>(256, size), BufferUsage::Upload});
         }
         return *buffer;
@@ -183,7 +233,7 @@ private:
     D3D12Buffer& color_atlas_upload_buffer(FrameSlot& slot, size_t size) {
         auto& buffer = slot.color_atlas_upload;
         if (!buffer || buffer->get_size_bytes() < size) {
-            buffer = std::make_unique<D3D12Buffer>(m_device.get_native_device(),
+            buffer = std::make_unique<D3D12Buffer>(m_device->get_native_device(),
                 BufferDesc{std::max<size_t>(256, size), BufferUsage::Upload});
         }
         return *buffer;
@@ -194,8 +244,8 @@ private:
             m_atlas->get_desc().width != frame.atlas_width ||
             m_atlas->get_desc().height != frame.atlas_height;
         if (recreate_atlas) {
-            if (m_atlas) m_device.wait_idle();
-            m_atlas = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+            if (m_atlas) wait_all_frames();
+            m_atlas = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{frame.atlas_width, frame.atlas_height, TextureFormat::R8_UNORM, false});
         }
 
@@ -247,7 +297,7 @@ private:
                 m_color_atlas->get_width() != ca_w || m_color_atlas->get_height() != ca_h;
             if (recreate_color) {
                 if (m_color_atlas) wait_all_frames();
-                m_color_atlas = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+                m_color_atlas = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                     TextureDesc{ca_w, ca_h, TextureFormat::RGBA8_UNORM, false});
             }
             std::vector<DirtyRect> full_color_rect_storage;
@@ -292,10 +342,21 @@ private:
         commands.set_compute_pipeline(*m_pipeline);
         const std::array input{std::as_bytes(frame.primitives), std::as_bytes(frame.indices),
                                std::as_bytes(frame.tiles), std::as_bytes(frame.clips)};
+        std::array<size_t, 4> offsets{};
+        size_t total_upload = 0;
+        for (size_t i = 0; i < input.size(); ++i) {
+            offsets[i] = total_upload;
+            const size_t sz = std::max<size_t>(sizeof(core::UiPrimitive), input[i].size());
+            total_upload += (sz + 255u) & ~size_t(255u);
+        }
+        auto& merged_buf = ensure_upload_buf(slot, total_upload);
+        auto* mapped_base = static_cast<uint8_t*>(merged_buf.map());
+        const uint64_t gpu_base = merged_buf.get_gpu_virtual_address();
         for (uint32_t i = 0; i < input.size(); ++i) {
-            auto& buffer = upload_buffer(slot, i, std::max<size_t>(sizeof(core::UiPrimitive), input[i].size()));
-            if (!input[i].empty()) std::memcpy(buffer.map(), input[i].data(), input[i].size());
-            commands.set_storage_buffer(i, buffer);
+            if (!input[i].empty()) {
+                std::memcpy(mapped_base + offsets[i], input[i].data(), input[i].size());
+            }
+            commands.get_native_list()->SetComputeRootShaderResourceView(i, gpu_base + offsets[i]);
         }
         const auto count = static_cast<uint32_t>(frame.tiles.size());
         const auto groups_x = std::min(count, 1024u);
@@ -322,6 +383,16 @@ private:
         const D3D12Texture& ca_tex = m_color_atlas ? *m_color_atlas : *m_atlas;
 
         if (backdrop_split == 0xFFFFFFFFu) {
+            // 连续 120 帧未使用背景模糊时自动释放离屏模糊纹理，避免关闭弹出层后永久占用显存
+            if (m_scene || m_blur_a || m_blur_b) {
+                if (++m_blur_idle_frames >= 120u) {
+                    wait_all_frames();
+                    m_scene.reset();
+                    m_blur_a.reset();
+                    m_blur_b.reset();
+                    m_blur_idle_frames = 0u;
+                }
+            }
             commands.set_descriptor_base(base_desc);
             commands.resource_barrier(*m_output, m_output->get_current_state(), ResourceState::UnorderedAccess);
             commands.set_storage_texture(0, *m_output);
@@ -331,18 +402,19 @@ private:
             commands.dispatch(groups_x, groups_y, 1);
             return;
         }
+        m_blur_idle_frames = 0u;
 
         // 惰性分配背景场景与 1/4 分辨率模糊纹理 (无弹出层时零显存开销)
         if (!m_scene) {
-            m_scene = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+            m_scene = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{m_output->get_width(), m_output->get_height(), TextureFormat::RGBA8_UNORM, true});
         }
         const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
         const uint32_t bh = std::max(1u, (frame.height + 3u) / 4u);
         if (!m_blur_a) {
-            m_blur_a = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+            m_blur_a = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{bw, bh, TextureFormat::RGBA8_UNORM, true});
-            m_blur_b = std::make_unique<D3D12Texture>(m_device.get_native_device(),
+            m_blur_b = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{bw, bh, TextureFormat::RGBA8_UNORM, true});
         }
 
@@ -385,13 +457,15 @@ private:
     }
 
     void* m_window;
-    D3D12Device m_device;
-    std::unique_ptr<ComputePipeline> m_pipeline;
+    std::shared_ptr<D3D12Device> m_device;
+    std::shared_ptr<ComputePipeline> m_pipeline;
+    ComPtr<ID3D12DescriptorHeap> m_srv_uav_heap;
     std::unique_ptr<Swapchain> m_swapchain;
     std::unique_ptr<D3D12Texture> m_output, m_atlas, m_color_atlas;
     std::unique_ptr<D3D12Texture> m_scene, m_blur_a, m_blur_b;
     std::array<FrameSlot, kFramesInFlight> m_slots;
     size_t m_frame_slot{0};
+    uint32_t m_blur_idle_frames{0};
     bool m_failed = false;
 };
 } // namespace

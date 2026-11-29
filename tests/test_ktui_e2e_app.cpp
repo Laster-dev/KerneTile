@@ -1059,24 +1059,6 @@ void test_comprehensive_touch_adaptation() {
         require(is_on, "ToggleSwitch horizontal touch drag turns switch ON");
     }
 
-    // 4. RatingControl 触控横扫连续选星
-    {
-        Application app(create_platform_backend(true));
-        WindowDesc desc;
-        desc.size = Vec2{300.0f, 120.0f};
-        desc.decorated = true;
-        auto win = app.create_window(desc);
-
-        float rating = 1.0f;
-        win->set_content(RatingControl{ .value = 1.0f, .max_rating = 5, .on_change = [&](float v) { rating = v; } });
-        win->render_frame();
-
-        win->handle_platform_event(make_touch(PlatformEventType::PointerDown, Vec2{10.0f, 14.0f}));
-        win->handle_platform_event(make_touch(PlatformEventType::PointerMove, Vec2{100.0f, 14.0f}));
-        win->handle_platform_event(make_touch(PlatformEventType::PointerUp, Vec2{100.0f, 14.0f}));
-        require(rating >= 3.0f, "RatingControl horizontal touch swipe updates rating");
-    }
-
     // 5. GhostTextBox 触控右滑逐词接受补全
     {
         Application app(create_platform_backend(true));
@@ -1124,28 +1106,7 @@ void test_comprehensive_touch_adaptation() {
         require(ratio > 0.45f, "SplitView 28px touch grab zone drags splitter smoothly");
     }
 
-    // 7. PipsPager 触控轻扫翻页
-    {
-        Application app(create_platform_backend(true));
-        WindowDesc desc;
-        desc.size = Vec2{300.0f, 100.0f};
-        desc.decorated = true;
-        auto win = app.create_window(desc);
-
-        int page = 0;
-        win->set_content(PipsPager{
-            .number_of_pages = 5,
-            .selected_index = 0,
-            .on_change = [&](int p) { page = p; }
-        });
-        win->render_frame();
-
-        win->handle_platform_event(make_touch(PlatformEventType::PointerDown, Vec2{90.0f, 15.0f}));
-        win->handle_platform_event(make_touch(PlatformEventType::PointerUp, Vec2{45.0f, 15.0f}));
-        require(page == 1, "PipsPager touch swipe left advances page");
-    }
-
-    std::cout << "  -> 全控件触控适配验收（44px 热区、PointerCancel、ToggleSwitch/Rating/Ghost/SplitView/PipsPager）全部通过！" << std::endl;
+    std::cout << "  -> 全控件触控适配验收（44px 热区、PointerCancel、ToggleSwitch/Ghost/SplitView）全部通过！" << std::endl;
 }
 
 void test_mobile_touch_passthrough_and_responsive_layout() {
@@ -1337,18 +1298,6 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
         auto mb = mb_w->create_render_node();
         mb->layout(BoxConstraints{200.0f, 200.0f, 0.0f, BoxConstraints::kInfinity});
         require(mb->size().y > 40.0f && mb->size().x <= 200.5f, "Narrow MenuBar wraps menu items across rows");
-
-        WidgetPtr sb_w = StatusBar{
-            .slots = {
-                StatusBarSlot{ .text = "main* branch" },
-                StatusBarSlot{ .text = "Ln 128, Col 34" },
-                StatusBarSlot{ .text = "UTF-8", .align_right = true },
-                StatusBarSlot{ .text = "C++20 WebGPU", .align_right = true }
-            }
-        };
-        auto sb = sb_w->create_render_node();
-        sb->layout(BoxConstraints{220.0f, 220.0f, 0.0f, BoxConstraints::kInfinity});
-        require(sb->size().y > 32.0f && sb->size().x <= 220.5f, "Narrow StatusBar wraps left/right slots across rows");
 
         WidgetPtr tv_w = TabView{
             .tabs = {

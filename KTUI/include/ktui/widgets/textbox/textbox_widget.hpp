@@ -29,6 +29,11 @@ struct TextBox : BindableMixin<TextBox, RenderTextBox> {
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_submit{nullptr};
 
+    // 内建幽灵文本补全参数（替代独立 GhostTextBox 控件）
+    std::vector<std::string> ghost_suggestions{};
+    Fn<std::string(const std::string&)> ghost_predictor{nullptr};
+    Fn<void(const std::string&)> on_ghost_accepted{nullptr};
+
     operator WidgetPtr() const&;
 
     operator WidgetPtr() &&;
@@ -102,6 +107,11 @@ private:
                              m_desc.background_color, m_desc.border_color, m_desc.focused_border_color,
                              m_desc.text_color, m_desc.placeholder_color,
                              font_sz.value_or(13.0f), m_desc.on_change, m_desc.on_submit);
+        if (!m_desc.ghost_suggestions.empty() || m_desc.ghost_predictor) {
+            node->set_ghost_suggestions(m_desc.ghost_suggestions);
+            node->set_ghost_predictor(m_desc.ghost_predictor);
+            node->set_on_ghost_accepted(m_desc.on_ghost_accepted);
+        }
     }
 
     TextBox m_desc;
@@ -114,9 +124,40 @@ inline TextBox::operator WidgetPtr() && {
     return make_widget<TextBoxWidget>(std::move(*this));
 }
 
-// ==================== 100% 向后兼容别名 (Type Aliases) ====================
+// ==================== 100% 向后兼容别名 & 轻量语法糖 ====================
 using TextInput = TextBox;
 using RenderTextInput = RenderTextBox;
 using TextInputWidget = TextBoxWidget;
+using RenderGhostTextBox = RenderTextBox;
+
+struct GhostTextBox : BindableMixin<GhostTextBox, RenderTextBox> {
+    std::string text{""};
+    std::string placeholder{FrameworkStrings::current().ghost_placeholder};
+    std::vector<std::string> suggestions{};
+    Fn<std::string(const std::string&)> predictor{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
+    Fn<void(const std::string&)> on_accepted{nullptr};
+
+    operator WidgetPtr() const& {
+        TextBox tb;
+        tb.text = text;
+        tb.placeholder = placeholder;
+        tb.on_change = on_change;
+        tb.ghost_suggestions = suggestions;
+        tb.ghost_predictor = predictor;
+        tb.on_ghost_accepted = on_accepted;
+        return static_cast<WidgetPtr>(std::move(tb));
+    }
+    operator WidgetPtr() && {
+        TextBox tb;
+        tb.text = std::move(text);
+        tb.placeholder = std::move(placeholder);
+        tb.on_change = std::move(on_change);
+        tb.ghost_suggestions = std::move(suggestions);
+        tb.ghost_predictor = std::move(predictor);
+        tb.on_ghost_accepted = std::move(on_accepted);
+        return static_cast<WidgetPtr>(std::move(tb));
+    }
+};
 
 } // namespace ktui

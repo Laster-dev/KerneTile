@@ -21,7 +21,38 @@ namespace ktui {
 class RenderExpander : public RenderBox {
 public:
     RenderExpander() noexcept {
+        is_focusable = true;
         setup_behavior();
+        on_key = [this](KeyEvent& ev) {
+            if (!m_disabled && ev.type == PlatformEventType::KeyDown && (ev.key_code == 13 || ev.key_code == 32)) {
+                set_expanded_value(!m_expanded);
+                if (m_on_expanded_changed) m_on_expanded_changed(m_expanded);
+                ev.stop_propagation();
+            }
+        };
+    }
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_disabled; }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Button;
+        out.name = m_header;
+        out.description = m_subtitle;
+        if (m_disabled) out.state |= A11yState_Disabled;
+        out.state |= m_expanded ? A11yState_Expanded : A11yState_Collapsed;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_disabled) return false;
+        if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle ||
+            action.kind == A11yActionKind::Expand || action.kind == A11yActionKind::Collapse) {
+            bool next = (action.kind == A11yActionKind::Expand) ? true
+                      : (action.kind == A11yActionKind::Collapse) ? false : !m_expanded;
+            set_expanded_value(next);
+            if (m_on_expanded_changed) m_on_expanded_changed(m_expanded);
+            return true;
+        }
+        return false;
     }
 
     ~RenderExpander() override = default;

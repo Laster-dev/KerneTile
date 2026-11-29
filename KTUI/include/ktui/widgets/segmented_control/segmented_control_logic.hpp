@@ -20,8 +20,27 @@ namespace ktui {
 class RenderSegmentedControl : public RenderBox {
 public:
     RenderSegmentedControl() noexcept {
+        is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
+        on_key = [this](KeyEvent& ev) {
+            if (ev.type == PlatformEventType::KeyDown && !m_items.empty()) {
+                if (ev.key_code == 37) { // Left
+                    select(m_selected > 0 ? m_selected - 1 : static_cast<int>(m_items.size()) - 1);
+                    ev.stop_propagation();
+                } else if (ev.key_code == 39) { // Right
+                    select((m_selected + 1) % static_cast<int>(m_items.size()));
+                    ev.stop_propagation();
+                }
+            }
+        };
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::TabList;
+        if (m_selected >= 0 && m_selected < static_cast<int>(m_items.size())) {
+            out.value = m_items[static_cast<size_t>(m_selected)].label;
+        }
     }
 
     ~RenderSegmentedControl() override = default;

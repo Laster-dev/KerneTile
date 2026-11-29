@@ -91,6 +91,27 @@ public:
         return m_state.is_disabled;
     }
 
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_state.is_disabled;
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::CheckBox;
+        out.name = m_data.label;
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+        if (m_data.state == CheckState::Checked) out.state |= A11yState_Checked;
+        else if (m_data.state == CheckState::Indeterminate) out.state |= A11yState_Mixed;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_state.is_disabled) return false;
+        if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle) {
+            toggle();
+            return true;
+        }
+        return false;
+    }
+
     void set_disabled(bool dis) noexcept {
         if (m_state.is_disabled != dis) {
             m_state.is_disabled = dis;

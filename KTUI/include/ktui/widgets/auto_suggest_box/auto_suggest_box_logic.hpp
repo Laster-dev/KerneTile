@@ -558,6 +558,8 @@ private:
             if (orig_focus) orig_focus(e);
             if (!m_disabled && e.gained_focus) {
                 open_or_update_popup();
+            } else if (!e.gained_focus) {
+                close_popup();
             }
             mark_needs_paint();
         };
@@ -565,6 +567,10 @@ private:
         m_input->on_key = [this, orig_key](KeyEvent& e) {
             if (m_disabled) return;
             if (e.type == PlatformEventType::KeyDown) {
+                if (e.key_code == 9) { // Tab 切走焦点前主动收起下拉列表
+                    close_popup();
+                    return;
+                }
                 if (e.key_code == 40) { // Down
                     if (!m_popup) open_or_update_popup();
                     if (m_popup && !m_filtered.empty()) {

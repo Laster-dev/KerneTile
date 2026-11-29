@@ -249,9 +249,8 @@ void GalleryApp::spawn_child_window() {
         return;
     }
 
-    auto note = std::make_shared<Property<std::string>>("独立渲染与事件循环窗口 #" + std::to_string(idx));
-    child_notes.push_back(note);
-    auto raw_child = child_win.get();
+    std::weak_ptr<Window> weak_child = child_win;
+    const std::string note_text = "独立渲染与事件循环窗口 #" + std::to_string(idx);
 
     child_win->set_content(Box {
         .padding = EdgeInsets(14.0f, 16.0f),
@@ -262,7 +261,7 @@ void GalleryApp::spawn_child_window() {
                 make_card(VStack {
                     .spacing = 8.0f,
                     .children = {
-                        Text { .font_size = 13.5f }.bind(&RenderText::set_text, *note),
+                        Text { .text = note_text, .font_size = 13.5f },
                         Text { .text = "主窗口与子窗口独立合成、共享主题与响应式状态。", .font_size = 12.0f }.bind(&RenderText::set_color, muted_text),
                         HStack {
                             .align_items = AlignItems::Center,
@@ -281,8 +280,8 @@ void GalleryApp::spawn_child_window() {
                                 Button {
                                     .text = "关闭此窗口",
                                     .variant = ButtonVariant::Danger,
-                                    .on_click = [raw_child]() {
-                                        if (raw_child) raw_child->close();
+                                    .on_click = [weak_child]() {
+                                        if (auto w = weak_child.lock()) w->close();
                                     }
                                 }
                             }
@@ -369,25 +368,13 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
     auto build_page_by_id = [this](const std::string& page_id) -> WidgetPtr {
         struct Route { const char* id; WidgetPtr(*fn)(GalleryApp&); };
         static constexpr Route kRoutes[] = {
-            {"geek_inspector_grid",  pages::build_inspector_grid_page},
-            {"geek_hex_viewer",      pages::build_hex_viewer_page},
-            {"geek_terminal",        pages::build_terminal_page},
-            {"geek_syntax_filter",   pages::build_syntax_filter_page},
-            {"geek_status_bar",      pages::build_status_bar_page},
-            {"pro_query_filter",     pages::build_query_filter_page},
-            {"pro_scrub_number",     pages::build_scrub_number_box_page},
-            {"pro_hold_confirm",     pages::build_hold_confirm_button_page},
             {"pro_ghost_text",       pages::build_ghost_text_box_page},
-            {"pro_minimap_time",     pages::build_minimap_timeline_page},
-            {"pro_ip_port",          pages::build_ip_port_input_page},
-            {"pro_spotlight_tour",   pages::build_spotlight_tour_page},
             {"layout_flex",          pages::build_layout_flex_page},
             {"layout_wrap",          pages::build_layout_wrap_page},
             {"layout_grid",          pages::build_layout_grid_page},
             {"layout_zstack",        pages::build_layout_zstack_page},
             {"layout_align",         pages::build_layout_align_page},
             {"layout_split_view",    pages::build_layout_split_view_page},
-            {"layout_dock_panel",    pages::build_layout_dock_panel_page},
             {"layout_visibility",    pages::build_layout_visibility_page},
             {"button",               pages::build_button_page},
             {"toggle_button",        pages::build_toggle_button_page},
@@ -399,12 +386,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"radio_card",           pages::build_radio_card_page},
             {"combobox",             pages::build_combobox_page},
             {"slider",               pages::build_slider_page},
-            {"calendar_date_picker", pages::build_calendar_date_picker_page},
-            {"time_picker",          pages::build_time_picker_page},
-            {"color_picker",         pages::build_color_picker_page},
-            {"rating_control",       pages::build_rating_control_page},
             {"label",                pages::build_label_page},
-            {"rich_text_block",      pages::build_rich_text_block_page},
             {"textbox",              pages::build_textbox_page},
             {"text_area",            pages::build_text_area_page},
             {"auto_suggest_box",     pages::build_auto_suggest_box_page},
@@ -418,12 +400,9 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"tree_view",            pages::build_tree_view_page},
             {"virtual_list",         pages::build_virtual_list_page},
             {"data_grid",            pages::build_data_grid_page},
-            {"flip_view",            pages::build_flip_view_page},
-            {"pips_pager",           pages::build_pips_pager_page},
             {"command_bar",          pages::build_command_bar_page},
             {"menu_flyout",          pages::build_menu_flyout_page},
             {"content_dialog",       pages::build_content_dialog_page},
-            {"teaching_tip",         pages::build_teaching_tip_page},
             {"tooltip",              pages::build_tooltip_page},
             {"info_bar",             pages::build_info_bar_page},
             {"info_badge",           pages::build_info_badge_page},
@@ -441,8 +420,6 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"tactile_hero_transition",   pages::build_tactile_hero_transition_page},
             {"tactile_micro_tilt",        pages::build_tactile_micro_tilt_page},
             {"tactile_spring_caret",      pages::build_tactile_spring_caret_page},
-            {"tactile_scroll_parallax",   pages::build_tactile_scroll_parallax_page},
-            {"tactile_rolling_counter",   pages::build_tactile_rolling_counter_page},
             {"tactile_concentric_radius", pages::build_tactile_concentric_radius_page},
             {"polish_showcase",         pages::build_polish_showcase_page},
             {"squircle",             pages::build_squircle_page},
@@ -489,15 +466,12 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"tactile_hero_transition",   "共享元素转场",       "New"},
                 {"tactile_micro_tilt",        "微倾斜与按压缩放",   "New"},
                 {"tactile_spring_caret",      "弹簧光滑输入光标",   "New"},
-                {"tactile_scroll_parallax",   "滚动吸顶与阻尼视差", "New"},
-                {"tactile_rolling_counter",   "翻滚数值与微交叉",   "New"},
                 {"tactile_concentric_radius", "同心嵌套圆角几何",   "New"}
             }),
             NavigationViewItem::header("控件"),
             make_cat("cat_basic_input", "基本输入", NavigationIcon::BasicInput, true, {
                 {"button",               "Button",                nullptr},
                 {"toggle_button",        "ToggleButton",          nullptr},
-                {"pro_hold_confirm",     "HoldConfirmButton",     "New"},
                 {"dropdown_button",      "DropDownButton",        nullptr},
                 {"segmented_control",    "SegmentedControl",      nullptr},
                 {"checkbox",             "CheckBox",              nullptr},
@@ -505,28 +479,16 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"radio_button",         "RadioButton",           nullptr},
                 {"radio_card",           "RadioCard",             nullptr},
                 {"combobox",             "ComboBox",              nullptr},
-                {"slider",               "Slider",                nullptr},
-                {"pro_minimap_time",     "MinimapTimelineSlider", "New"},
-                {"color_picker",         "ColorPicker",           nullptr},
-                {"rating_control",       "RatingControl",         nullptr}
+                {"slider",               "Slider",                nullptr}
             }),
             make_cat("cat_collections", "集合", NavigationIcon::Collections, false, {
                 {"tree_view",           "TreeView",      nullptr},
                 {"virtual_list",        "VirtualList",   nullptr},
-                {"data_grid",           "DataGrid",      nullptr},
-                {"flip_view",           "FlipView",      nullptr},
-                {"geek_inspector_grid", "InspectorGrid", "New"},
-                {"geek_hex_viewer",     "HexViewer",     "New"}
-            }),
-            make_cat("cat_datetime", "日期和时间", NavigationIcon::DateTime, false, {
-                {"calendar_date_picker", "CalendarDatePicker", nullptr},
-                {"time_picker",          "TimePicker",         nullptr}
+                {"data_grid",           "DataGrid",      nullptr}
             }),
             make_cat("cat_dialogs", "对话框和浮出控件", NavigationIcon::Dialogs, false, {
                 {"content_dialog",     "ContentDialog",     nullptr},
-                {"file_dialog",        "FileDialog 文件框", "New"},
-                {"teaching_tip",       "TeachingTip",       nullptr},
-                {"pro_spotlight_tour", "SpotlightTour",     "New"}
+                {"file_dialog",        "FileDialog 文件框", "New"}
             }),
             make_cat("cat_layout", "布局", NavigationIcon::LayoutPanel, false, {
                 {"layout_flex",       "Flex (HStack/VStack)", nullptr},
@@ -535,7 +497,6 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"layout_zstack",     "ZStack & Positioned",  nullptr},
                 {"layout_align",      "Align & AspectRatio",  nullptr},
                 {"layout_split_view", "SplitView 可拖拽分隔", nullptr},
-                {"layout_dock_panel", "DockPanel 拖拽停靠",   "New"},
                 {"layout_visibility", "Visibility 显隐控制",  nullptr},
                 {"expander",          "Expander",             nullptr},
                 {"settings_card",     "SettingsCard",         "New"}
@@ -547,14 +508,12 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             }),
             make_cat("cat_menus", "菜单和工具栏", NavigationIcon::MenusToolbars, false, {
                 {"command_bar",     "CommandBar", nullptr},
-                {"menu_flyout",     "MenuFlyout", nullptr},
-                {"geek_status_bar", "StatusBar",  "New"}
+                {"menu_flyout",     "MenuFlyout", nullptr}
             }),
             make_cat("cat_nav", "导航", NavigationIcon::Navigation, false, {
                 {"navigation_view", "NavigationView", nullptr},
                 {"tab_view",        "TabView",        nullptr},
-                {"breadcrumb_bar",  "BreadcrumbBar",  nullptr},
-                {"pips_pager",      "PipsPager",      nullptr}
+                {"breadcrumb_bar",  "BreadcrumbBar",  nullptr}
             }),
             make_cat("cat_status", "状态和信息", NavigationIcon::Info, false, {
                 {"info_bar",      "InfoBar",      nullptr},
@@ -565,22 +524,16 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"tooltip",       "Tooltip",      nullptr}
             }),
             make_cat("cat_system", "系统", NavigationIcon::System, false, {
-                {"drag_drop",     "Drag & Drop 拖放", "New"},
-                {"geek_terminal", "Terminal",         "New"}
+                {"drag_drop",     "Drag & Drop 拖放", "New"}
             }),
             make_cat("cat_text", "文本", NavigationIcon::Text, false, {
                 {"label",              "Label",              nullptr},
-                {"rich_text_block",    "RichTextBlock",      "New"},
                 {"textbox",            "TextBox",            nullptr},
                 {"text_area",          "TextArea",           nullptr},
                 {"auto_suggest_box",   "AutoSuggestBox",     nullptr},
                 {"pro_ghost_text",     "GhostTextBox",       "New"},
-                {"geek_syntax_filter", "SyntaxFilterBar",    "New"},
-                {"pro_query_filter",   "QueryFilterBuilder", "New"},
-                {"pro_ip_port",        "IpPortInput",        "New"},
                 {"password_box",       "PasswordBox",        nullptr},
-                {"number_box",         "NumberBox",          nullptr},
-                {"pro_scrub_number",   "ScrubNumberBox",     "New"}
+                {"number_box",         "NumberBox",          nullptr}
             })
         },
         .footer_items = {
