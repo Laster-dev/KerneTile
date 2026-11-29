@@ -211,6 +211,7 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
         '#  pragma comment(lib, "gdi32.lib")\n',
         '#  pragma comment(lib, "imm32.lib")\n',
         '#  pragma comment(lib, "ole32.lib")\n',
+        '#  pragma comment(lib, "oleaut32.lib")\n',
         '#  pragma comment(lib, "dwrite.lib")\n',
         '#  pragma comment(lib, "windowscodecs.lib")\n',
         "#  if !defined(KERNETILE_PURE_GDI)\n",
@@ -288,6 +289,7 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
     # 3. Platform-specific backends (Windows / Emscripten / Android / Linux)
     lines.append("#if defined(_WIN32)\n")
     append_unit("src/text/dwrite_text_engine.cpp")
+    append_unit("KTUI/src/pal/win32_uia.cpp")
     append_unit("KTUI/src/pal/win32_backend.cpp")
     lines.append("#  if !defined(KERNETILE_PURE_GDI)\n")
     append_unit("src/hal/d3d12/d3d12_device.cpp")
@@ -418,6 +420,8 @@ module;
 // Platform headers
 #if defined(_WIN32)
 #  include <windows.h>
+#  include <ole2.h>
+#  include <uiautomation.h>
 #  include <dwrite_1.h>
 #  include <imm.h>
 #  include <shellapi.h>
