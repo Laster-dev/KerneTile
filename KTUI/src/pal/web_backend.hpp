@@ -740,14 +740,17 @@ public:
                     var n = nodes[i];
                     var tag = 'div';
                     var extra = '';
+                    var escAttr = function(s) {
+                        return (s || '').split(String.fromCharCode(34)).join('&quot;');
+                    };
                     if (n.r === 3 || n.r === 4) { tag = 'button'; extra = ' type="button"'; }
                     else if (n.r === 5 || n.r === 7) { tag = 'input'; extra = ' type="checkbox"' + ((n.s & 8) ? ' checked' : ''); }
-                    else if (n.r === 8 || n.r === 10) { tag = 'input'; extra = ' type="' + (n.r === 10 ? 'password' : 'text') + '" value="' + n.v.replace(/"/g, '&quot;') + '"'; }
+                    else if (n.r === 8 || n.r === 10) { tag = 'input'; extra = ' type="' + (n.r === 10 ? 'password' : 'text') + '" value="' + escAttr(n.v) + '"'; }
                     else if (n.r === 9) { tag = 'textarea'; }
                     else if (n.r === 11) { tag = 'input'; extra = ' type="range"'; }
                     else if (n.r === 22) { extra = ' role="text"'; }
                     var dis = (n.s & 4) ? ' disabled aria-disabled="true"' : '';
-                    var lbl = n.n ? (' aria-label="' + n.n.replace(/"/g, '&quot;') + '"') : '';
+                    var lbl = n.n ? (' aria-label="' + escAttr(n.n) + '"') : '';
                     html.push('<' + tag + ' class="ktui-a11y-node" data-ktui-id="' + n.id + '"' + extra + dis + lbl +
                               ' style="left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px;">' +
                               (tag === 'button' || tag === 'div' ? n.n : (tag === 'textarea' ? n.v : '')) +
