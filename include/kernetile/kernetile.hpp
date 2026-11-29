@@ -21,10 +21,6 @@
 #include "kernetile/tile/tile_binner.hpp"
 #include "kernetile/tile/dirty_tracker.hpp"
 
-#include "kernetile/ring/vring_types.hpp"
-#include "kernetile/ring/lockfree_ring.hpp"
-#include "kernetile/ring/submission_channel.hpp"
-
 #include "kernetile/atlas/atlas_types.hpp"
 #include "kernetile/atlas/shelf_packer.hpp"
 #include "kernetile/atlas/dynamic_atlas.hpp"
@@ -38,14 +34,6 @@
 #include "kernetile/fx/dual_kawase_blur.hpp"
 #include "kernetile/fx/clip_stack.hpp"
 
-#include "kernetile/input/pointer_events.hpp"
-#include "kernetile/input/pointer_pipeline.hpp"
-#include "kernetile/input/key_codes.hpp"
-#include "kernetile/input/ime_state_machine.hpp"
-
-#include "kernetile/platform/presentation_sync.hpp"
-
 #include "kernetile/cpu/cpu_rasterizer.hpp"
-#include "kernetile/cpu/image_compare.hpp"
 
 #include "kernetile/renderer.hpp"

@@ -569,7 +569,7 @@ struct Pivot : BindableMixin<Pivot, RenderPivot> {
     bool show_divider{false};
     bool liquid_indicator{false};
     Fn<WidgetPtr(int)> content_builder{nullptr};
-    Fn<void(int)> on_selection_changed{nullptr};
+    Fn<void(int)> on_change{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -585,9 +585,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderPivot>& node, Property
         }
     });
     Property<int>* p = &prop;
-    node->wrap_on_selected([p, guard](int idx) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selected([p, guard, alive](int idx) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         *guard = false;
     });
 }
@@ -622,7 +623,7 @@ private:
             m_desc.equal_width,
             m_desc.show_divider,
             m_desc.content_builder,
-            m_desc.on_selection_changed
+            m_desc.on_change
         );
         node->set_liquid_indicator(m_desc.liquid_indicator);
     }

@@ -16,13 +16,13 @@ WidgetPtr make_demo_tile(const std::string& label, Color bg, float w = -1.0f, fl
         .border_width = 1.0f,
         .corner_radius = 6.0f,
         .padding = EdgeInsets(6.0f, 12.0f),
+        .alignment = Alignment::center(),
         .child = Text {
             .text = label,
             .font_size = 12.5f,
             .color = Color::white(),
             .font_weight = FontWeight::Medium
-        },
-        .alignment = Alignment::center()
+        }
     };
 }
 
@@ -39,7 +39,7 @@ WidgetPtr build_layout_split_view_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("SplitView 可拖拽分隔面板", 22.0f),
             app.make_muted("支持水平与垂直双栏自由嵌套、悬停高亮 Fluent 把手、ResizeEW/ResizeNS 光标自动切换、最小尺寸保护与双击重置。", 12.5f),
             Expanded {

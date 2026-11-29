@@ -25,34 +25,34 @@ WidgetPtr build_scrub_number_box_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("ScrubNumberBox (微调 Scrubbing 数字框)", 24.0f),
             app.make_muted("Blender / Figma 风格参数输入框：按住左右拖动无级调节数值，按住 Shift 10× 加速，Alt 0.1× 精细微调；单击进入键盘编辑，双击恢复默认值。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Grid {
                         .min_item_width = 220.0f,
                         .column_spacing = 12.0f,
                         .row_spacing = 10.0f,
-                        .content = {
+                        .children = {
                             ScrubNumberBox {
                                 .label = "Position X", .value = 120.0, .min_value = -500.0, .max_value = 500.0, .step = 1.0, .precision = 1, .unit = "px",
-                                .on_changed = [state, refresh](double v) { (*state)[0] = v; refresh(); }
+                                .on_change = [state, refresh](double v) { (*state)[0] = v; refresh(); }
                             },
                             ScrubNumberBox {
                                 .label = "Rotation", .value = 15.0, .min_value = -180.0, .max_value = 180.0, .step = 0.5, .precision = 1, .unit = "°",
-                                .on_changed = [state, refresh](double v) { (*state)[1] = v; refresh(); }
+                                .on_change = [state, refresh](double v) { (*state)[1] = v; refresh(); }
                             },
                             ScrubNumberBox {
                                 .label = "Opacity", .value = 85.0, .min_value = 0.0, .max_value = 100.0, .step = 1.0, .precision = 0, .unit = "%",
-                                .on_changed = [state, refresh](double v) { (*state)[2] = v; refresh(); }
+                                .on_change = [state, refresh](double v) { (*state)[2] = v; refresh(); }
                             },
                             ScrubNumberBox {
                                 .label = "Blur Radius", .value = 12.0, .min_value = 0.0, .max_value = 64.0, .step = 0.5, .precision = 1, .unit = "px",
-                                .on_changed = [state, refresh](double v) { (*state)[3] = v; refresh(); }
+                                .on_change = [state, refresh](double v) { (*state)[3] = v; refresh(); }
                             }
                         }
                     },

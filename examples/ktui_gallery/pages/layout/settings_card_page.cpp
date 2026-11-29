@@ -26,7 +26,7 @@ WidgetPtr build_settings_card_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 6.0f,
-        .content = {
+        .children = {
             app.make_page_title("SettingsCard & SettingsExpander"),
             app.make_muted("对标 Windows 11 设置应用与 CommunityToolkit.WinUI.Controls：支持前置矢量图标、主副标题、右侧任意真实控件嵌套、可点击导航卡片与可展开设置卡片组。"),
             Box { .height = 4.0f },
@@ -35,7 +35,7 @@ WidgetPtr build_settings_card_page(GalleryApp& app) {
                 .header = "硬件加速合成",
                 .description = "启用 D3D12 Compute Shader 瓦片渲染，显著降低高刷屏 CPU 占用",
                 .header_icon_svg = kIconSparkle,
-                .content = ToggleSwitch {
+                .child = ToggleSwitch {
                     .checked = hw_accel->get(),
                     .on_change = [hw_accel, status](bool on) {
                         hw_accel->set(on);
@@ -70,7 +70,7 @@ WidgetPtr build_settings_card_page(GalleryApp& app) {
                         .header = "更新通道",
                         .description = "选择稳定版、预览版或每日构建通道",
                         .is_nested = true,
-                        .content = ComboBox {
+                        .child = ComboBox {
                             .items = {"Stable 稳定版", "Beta 预览版", "Canary 每日构建"},
                             .selected_index = 0,
                             .width = 160.0f,
@@ -83,7 +83,7 @@ WidgetPtr build_settings_card_page(GalleryApp& app) {
                         .header = "界面缩放比例",
                         .description = "拖动右侧 Slider 实时调整缩放百分比",
                         .is_nested = true,
-                        .content = Slider {
+                        .child = Slider {
                             .value = font_scale->get(),
                             .min_value = 75.0f,
                             .max_value = 150.0f,
@@ -99,7 +99,7 @@ WidgetPtr build_settings_card_page(GalleryApp& app) {
                         .header = "重置全部高级设置",
                         .description = "将所有配置恢复到出厂默认值",
                         .is_nested = true,
-                        .content = Button {
+                        .child = Button {
                             .text = "重置",
                             .on_click = [status]() { status->set("已重置所有高级设置"); }
                         }

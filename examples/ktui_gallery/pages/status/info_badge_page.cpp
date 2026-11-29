@@ -10,18 +10,18 @@ WidgetPtr build_info_badge_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("InfoBadge", 22.0f),
             app.make_muted("WinUI 3 状态角标，提供数字（支持 99+ 溢出）、圆点与矢量图标三种形态，覆盖 5 种 Fluent 2 语义色。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "动态数字角标与 5 种语义形态", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             InfoBadge { .severity = InfoBadgeSeverity::Attention }.bind(&RenderInfoBadge::set_value, app.badge_count),
                             InfoBadge { .value = 128, .severity = InfoBadgeSeverity::Critical },
                             InfoBadge { .value = -1, .severity = InfoBadgeSeverity::Success },
@@ -32,7 +32,7 @@ WidgetPtr build_info_badge_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "未读数 +1",
                                 .variant = ButtonVariant::Accent,

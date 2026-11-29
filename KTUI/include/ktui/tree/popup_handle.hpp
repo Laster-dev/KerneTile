@@ -4,7 +4,6 @@
 #include <ktui/tree/overlay.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 
 namespace ktui {

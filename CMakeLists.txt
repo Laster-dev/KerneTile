@@ -14,7 +14,8 @@ if (DEFINED ENV{CCACHE_ENABLE})
     endif()
 endif()
 
-# 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查
+# 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 if (MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -144,6 +145,7 @@ else()
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static-libstdc++ -static-libgcc")
     endif()
 endif()
+endif() # CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
 
 option(KERNETILE_GPU_COMPUTE "Enable GPU tile composition for the window renderer" ON)
 option(KERNETILE_WINDOWS_PURE_GDI "Build Windows pure CPU + GDI backend without D3D12/DXGI (minimal RAM & binary size)" OFF)
@@ -387,14 +389,17 @@ target_link_libraries(kernetile_engine PUBLIC
     kernetile_tile
     kernetile_text
     kernetile_fx
-    kernetile_input
-    kernetile_platform
     kernetile_cpu
 )
 
 # ==================== KTUI 跨平台现代 C++20 声明式 UI 框架 ====================
+option(KERNETILE_BUILD_KTUI "Build KTUI declarative UI framework" ON)
+option(KERNETILE_BUILD_EXAMPLES "Build KTUI Gallery example application" ON)
+
+if (KERNETILE_BUILD_KTUI)
 add_subdirectory(KTUI)
 
+if (KERNETILE_BUILD_EXAMPLES)
 # KTUI Gallery 桌面 / Web / Android 官方控件陈列室应用程序
 file(GLOB_RECURSE KTUI_GALLERY_PAGE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/ktui_gallery/pages/*.cpp"
@@ -449,6 +454,8 @@ if (EMSCRIPTEN)
             "$<TARGET_FILE_DIR:ktui_gallery>/index.html"
     )
 endif()
+endif() # KERNETILE_BUILD_EXAMPLES
+endif() # KERNETILE_BUILD_KTUI
 
 # ==================== 自动化单元测试套件 (默认关闭，按需开启) ====================
 option(BUILD_TESTING "Enable KerneTile and KTUI unit test suite" OFF)
@@ -464,7 +471,7 @@ if (BUILD_TESTING)
     function(add_kernetile_test test_name source_file)
         add_executable(${test_name} ${source_file})
         target_link_libraries(${test_name} PRIVATE kernetile_engine)
-        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endfunction()
 
     function(add_ktui_test test_name source_file)
@@ -475,7 +482,7 @@ if (BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/include
         )
         target_link_libraries(${test_name} PRIVATE ${ARGN})
-        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endfunction()
 
     # 核心引擎守护测试套件 (精简高覆盖，兼顾编译与 CI 速度)

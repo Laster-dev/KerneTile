@@ -10,7 +10,7 @@ struct TextBox : BindableMixin<TextBox, RenderTextBox> {
     std::string placeholder{""};
 
     float height{0.0f};           // 0 表示按主题解析默认值 28px
-    float corner_radius{0.0f};    // 0 表示按主题解析默认值 3px
+    float corner_radius{-1.0f};   // 负值表示按主题解析默认值，0.0f 表示显式直角
     EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)}; // 负值代表采用主题解析默认值
     Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
@@ -45,9 +45,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTextBox>& node, Proper
     });
     auto prev = node->data().on_change;
     Property<std::string>* p = &prop;
-    node->set_on_change([prev = std::move(prev), p, guard](const std::string& val) {
+    auto alive = prop.alive_token();
+    node->set_on_change([prev = std::move(prev), p, guard, alive](const std::string& val) {
         *guard = true;
-        p->set(val);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
         *guard = false;
     });
@@ -76,8 +77,6 @@ public:
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderTextBox>& node) {
-        node->set_text(m_desc.text);
-        node->set_placeholder(m_desc.placeholder);
         node->set_is_password(m_desc.is_password);
         node->set_read_only(m_desc.is_read_only);
         node->set_disabled(m_desc.disabled);
@@ -91,7 +90,7 @@ private:
         std::optional<Color> txt = (m_desc.text_color.r >= 0.0f) ? std::optional<Color>(m_desc.text_color) : std::nullopt;
         std::optional<Color> ph = (m_desc.placeholder_color.r >= 0.0f) ? std::optional<Color>(m_desc.placeholder_color) : std::nullopt;
         std::optional<float> h = (m_desc.height > 0.0f) ? std::optional<float>(m_desc.height) : std::nullopt;
-        std::optional<float> radius = (m_desc.corner_radius > 0.0f) ? std::optional<float>(m_desc.corner_radius) : std::nullopt;
+        std::optional<float> radius = (m_desc.corner_radius >= 0.0f) ? std::optional<float>(m_desc.corner_radius) : std::nullopt;
         std::optional<EdgeInsets> pad = (m_desc.padding.left >= 0.0f) ? std::optional<EdgeInsets>(m_desc.padding) : std::nullopt;
         std::optional<float> font_sz = (m_desc.font_size > 0.0f) ? std::optional<float>(m_desc.font_size) : std::nullopt;
 

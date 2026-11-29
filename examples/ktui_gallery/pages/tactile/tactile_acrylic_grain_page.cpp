@@ -980,7 +980,7 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("零纹理亚克力微颗粒噪点 (Zero-Texture Acrylic Micro-Grain)", 22.0f),
             app.make_muted(
                 "基于确定性 PCG 整数空间哈希逐像素生成零均值三角分布物理微颗粒，在磨砂玻璃与云母表面打破纯数学模糊的电子塑料感与渐变色带，"
@@ -990,11 +990,11 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             ToggleSwitch {
                                 .checked = state->backdrop_grain_on.get(),
                                 .label = "全局云母底板开启微颗粒 (Window::set_acrylic_grain_enabled)",
@@ -1007,11 +1007,11 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->amp_label),
                                     Slider {
                                         .value = state->grain_amount.get(),
@@ -1029,7 +1029,7 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->scale_label),
                                     Slider {
                                         .value = state->grain_scale.get(),
@@ -1057,7 +1057,7 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "声明式 Box 亚克力颗粒表面集成", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Box {
                         .border_width = 1.0f,
@@ -1070,7 +1070,7 @@ WidgetPtr build_tactile_acrylic_grain_page(GalleryApp& app) {
                         .child = HStack {
                             .justify = JustifyContent::SpaceBetween,
                             .align_items = AlignItems::Center,
-                            .content = {
+                            .children = {
                                 Text { .text = "Box { .acrylic_grain = true, .directional_rim = true }", .font_size = 12.5f, .font_weight = FontWeight::Medium, .overflow = TextOverflow::Wrap },
                                 app.make_muted("微颗粒噪点 + 方向性高光描边一键叠加", 11.5f)
                             }

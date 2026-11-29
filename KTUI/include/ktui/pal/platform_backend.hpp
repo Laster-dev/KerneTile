@@ -116,6 +116,7 @@ public:
     virtual bool init() = 0;
     virtual void poll_events() = 0;
     virtual void wait_events(uint32_t timeout_ms = 0) = 0;
+    virtual void wake() {}
 
     // 创建顶层窗口
     virtual std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) = 0;

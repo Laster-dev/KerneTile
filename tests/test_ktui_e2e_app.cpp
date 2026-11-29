@@ -26,10 +26,10 @@ void test_designated_initializer_syntax_and_tree_building() {
     auto ide_panel = VStack {
         .spacing = 6.0f,
         .padding = EdgeInsets(8.0f),
-        .content = {
+        .children = {
             HStack {
                 .spacing = 4.0f,
-                .content = {
+                .children = {
                     Box { .width = 16.0f, .height = 16.0f, .background_color = Color{0.20f, 0.55f, 0.95f, 1.0f} },
                     Text { .text = "Project Symbols", .font_size = 13.0f }
                 }
@@ -42,7 +42,7 @@ void test_designated_initializer_syntax_and_tree_building() {
             },
             HStack {
                 .spacing = 6.0f,
-                .content = {
+                .children = {
                     Button {
                         .text = "Build",
                         .height = 26.0f,
@@ -204,7 +204,7 @@ void test_paint_context_primitive_emission_and_clip_stack() {
     auto desktop_view = VStack {
         .spacing = 4.0f,
         .padding = EdgeInsets(6.0f),
-        .content = {
+        .children = {
             Box {
                 .width = 100.0f,
                 .height = 26.0f,
@@ -219,7 +219,7 @@ void test_paint_context_primitive_emission_and_clip_stack() {
             Box {
                 .child = VStack {
                     .spacing = 2.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "Line 1: Kernel initialized successfully." },
                         Text { .text = "Line 2: 16x16 tile binning ready." }
                     }
@@ -1025,7 +1025,7 @@ void test_comprehensive_touch_adaptation() {
         }
         win->set_content(ScrollView{
             .height = 220.0f,
-            .child = VStack{ .spacing = 6.0f, .content = std::move(rows) }
+            .child = VStack{ .spacing = 6.0f, .children = std::move(rows) }
         });
         win->render_frame();
 
@@ -1068,7 +1068,7 @@ void test_comprehensive_touch_adaptation() {
         auto win = app.create_window(desc);
 
         float rating = 1.0f;
-        win->set_content(RatingControl{ .value = 1.0f, .max_rating = 5, .on_value_changed = [&](float v) { rating = v; } });
+        win->set_content(RatingControl{ .value = 1.0f, .max_rating = 5, .on_change = [&](float v) { rating = v; } });
         win->render_frame();
 
         win->handle_platform_event(make_touch(PlatformEventType::PointerDown, Vec2{10.0f, 14.0f}));
@@ -1136,7 +1136,7 @@ void test_comprehensive_touch_adaptation() {
         win->set_content(PipsPager{
             .number_of_pages = 5,
             .selected_index = 0,
-            .on_selected_index_changed = [&](int p) { page = p; }
+            .on_change = [&](int p) { page = p; }
         });
         win->render_frame();
 
@@ -1187,11 +1187,11 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
             .pane_display_mode = NavigationPaneDisplayMode::LeftMinimal,
             .is_pane_open = true,
             .is_search_box_visible = false,
-            .content = Button{
+            .child = Button{
                 .text = "底层全屏巨型按钮",
                 .on_click = [&]() { underlying_clicks++; }
             },
-            .on_selection_changed = [&](const std::string& id) { selected_nav = id; }
+            .on_change = [&](const std::string& id) { selected_nav = id; }
         });
         // 推进抽屉展开动画至完全打开 (m_pane_open_anim -> 1.0，NavigationView 使用 steady_clock)
         for (int i = 0; i < 20; ++i) {
@@ -1224,7 +1224,7 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
         WidgetPtr card_w = SettingsCard{
             .header = "窗口背景材质 (Backdrop)",
             .description = "实时切换云母材质或在移动端自动双行堆叠展示长描述文本",
-            .content = ComboBox{
+            .child = ComboBox{
                 .items = {"无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)"},
                 .selected_index = 1,
                 .width = 180.0f
@@ -1247,7 +1247,7 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
     {
         WidgetPtr row_w = HStack{
             .spacing = 10.0f,
-            .content = {
+            .children = {
                 Button{ .text = "操作按钮一 (110px)" },
                 Button{ .text = "操作按钮二 (110px)" },
                 Button{ .text = "操作按钮三 (110px)" },
@@ -1274,7 +1274,7 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
     {
         WidgetPtr sp_row_w = HStack{
             .spacing = 10.0f,
-            .content = {
+            .children = {
                 Text{ .text = "这是一段比较长的移动端说明标题用来验证横向防溢出折行表现" },
                 Spacer{},
                 Button{ .text = "立即切换主题" }
@@ -1291,7 +1291,7 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
 
         WidgetPtr exp_row_w = HStack{
             .spacing = 8.0f,
-            .content = {
+            .children = {
                 Button{ .text = "固定前置按钮A (120px)" },
                 Expanded{ .child = Text{ .text = "中间说明内容在窄屏不应当被压成零宽", .overflow = TextOverflow::Wrap } },
                 Button{ .text = "固定后置按钮B (120px)" }
@@ -1429,7 +1429,7 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
             .child = VStack{
                 .align_items = AlignItems::Stretch,
                 .spacing = 8.0f,
-                .content = std::move(items)
+                .children = std::move(items)
             }
         });
         win->render_frame(true);
@@ -1627,7 +1627,7 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
             .align_items = AlignItems::Stretch,
             .spacing = 16.0f,
             .padding = EdgeInsets{24.0f, 24.0f, 24.0f, 24.0f},
-            .content = {
+            .children = {
                 TextBox{
                     .text = "Hello KerneTile World Selection",
                     .placeholder = "input"
@@ -1765,7 +1765,7 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
     {
         win->set_content(VStack{
             .padding = EdgeInsets{24.0f, 24.0f, 24.0f, 24.0f},
-            .content = {
+            .children = {
                 TextArea{
                     .text = "Alpha Beta\nGamma Delta",
                     .width = 360.0f,

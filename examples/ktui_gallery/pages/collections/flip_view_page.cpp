@@ -12,7 +12,7 @@ WidgetPtr build_flip_view_page(GalleryApp& app) {
             .child = VStack {
                 .align_items = AlignItems::Center,
                 .spacing = 8.0f,
-                .content = {
+                .children = {
                     Text { .text = title, .font_size = 18.0f, .color = Color{1.0f, 1.0f, 1.0f, 0.96f}, .overflow = TextOverflow::Wrap },
                     Text { .text = desc, .font_size = 12.5f, .color = Color{1.0f, 1.0f, 1.0f, 0.80f}, .overflow = TextOverflow::Wrap }
                 }
@@ -23,13 +23,13 @@ WidgetPtr build_flip_view_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("FlipView", 22.0f),
             app.make_muted("WinUI 3 轮播视图，支持悬停左右翻页按钮、触控滑动切页与平滑位移过渡，下方与 PipsPager 双向绑定联动。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     FlipView {
                         .items = {
                             make_slide("01 · KerneTile 16×16 瓦片渲染", "纯 C++20 零依赖 2D 计算着色器与 AVX2 软光栅双引擎", Color{0.08f, 0.34f, 0.62f, 0.85f}),

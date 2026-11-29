@@ -56,14 +56,14 @@ WidgetPtr build_query_filter_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("QueryFilterBuilder (结构化查询构建器)", 24.0f),
             app.make_muted("Linear / Jira / GitHub Issues 风格单行分词筛选框：输入 status: 自动弹出枚举下拉，选中化为胶囊，支持方向键/退格逐个删除与纯文本表达式双向切换。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     with_ref(QueryFilterBuilder {
                         .schema = schema,
                         .initial_tokens = {
@@ -71,7 +71,7 @@ WidgetPtr build_query_filter_page(GalleryApp& app) {
                             QueryFilterToken{ "priority", "high" }
                         },
                         .placeholder = "输入 status: / priority: / owner: 或点击展开字段建议...",
-                        .on_changed = [expr_text](const std::vector<QueryFilterToken>& tokens, const std::string& expr) {
+                        .on_change = [expr_text](const std::vector<QueryFilterToken>& tokens, const std::string& expr) {
                             expr_text->set("已匹配 " + std::to_string(tokens.size()) + " 个条件  |  表达式: " + (expr.empty() ? "(空)" : expr));
                         }
                     }, ref_slot),
@@ -80,7 +80,7 @@ WidgetPtr build_query_filter_page(GalleryApp& app) {
 
                     HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "+ env:prod",
                                 .on_click = [ref_slot]() {

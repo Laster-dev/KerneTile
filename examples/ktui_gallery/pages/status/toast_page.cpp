@@ -10,7 +10,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -24,17 +24,17 @@ WidgetPtr build_toast_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "Toast", "Windows 11 悬浮通知吐司，支持高斯软阴影、滑入/滑出动效、底部倒计时进度条（悬停自动暂停）与多条自动堆叠。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "触发不同语义与方位的 Toast 通知", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "信息通知 (右下角)",
                                 .variant = ButtonVariant::Accent,

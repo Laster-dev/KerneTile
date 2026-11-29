@@ -19,6 +19,7 @@ public:
         JustifyContent justify = JustifyContent::FlexStart;
         AlignItems align_items = AlignItems::FlexStart;
         float gap = 0.0f;
+        bool allow_reflow = true;
     };
 
     static void layout_flex(RenderBox* container, const BoxConstraints& constraints, const Params& params) {
@@ -105,7 +106,7 @@ public:
         // 1. 当水平 Row 未显式声明 Flexible 收缩且固有宽度超出可用容器宽度时，自动多行折排，绝不强行压扁按钮或截断文本。
         // 2. 若包含 Expanded/Flexible 子项且可用空间在窄屏 (< 580px) 被固定兄弟节点挤压到不足以容纳非 Spacer 内容时，同样自动折行。
         bool should_reflow = false;
-        if (is_horizontal && params.direction == FlexDirection::Row && main_bounded && N > 1) {
+        if (params.allow_reflow && is_horizontal && params.direction == FlexDirection::Row && main_bounded && N > 1) {
             bool fixed_overflow = (fixed_main_used > max_main_constraint + 1.0f);
             float rem = max_main_constraint - fixed_main_used;
             bool grow_squeezed = (total_grow > 0.0f && fixed_count > 0 && (rem <= 1.0f || (rem / total_grow) < 72.0f));

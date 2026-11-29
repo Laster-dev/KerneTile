@@ -68,7 +68,6 @@
 
 // 渲染合成与绘制上下文
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/ui_compositor.hpp>
 
-// C++20 指定初始化器声明式桌面控件库 (由 widgets/widgets.h 统一总管)
-#include <ktui/widgets/widgets.h>
+// C++20 指定初始化器声明式桌面控件库 (由 widgets/widgets.hpp 统一总管)
+#include <ktui/widgets/widgets.hpp>

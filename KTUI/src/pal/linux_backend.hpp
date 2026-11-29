@@ -17,6 +17,10 @@
 #include <cmath>
 #include <algorithm>
 
+#include <poll.h>
+#include <unistd.h>
+#include <fcntl.h>
+
 #if defined(KTUI_HAS_X11)
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -26,7 +30,6 @@
 #if defined(KTUI_HAS_XI2)
 #include <X11/extensions/XInput2.h>
 #endif
-#include <poll.h>
 
 #ifdef CursorShape
 #undef CursorShape
@@ -137,6 +140,7 @@ static inline KeyModifiers x11_state_to_modifiers(unsigned int state) {
     mods.shift = (state & ShiftMask) != 0;
     mods.ctrl  = (state & ControlMask) != 0;
     mods.alt   = (state & Mod1Mask) != 0;
+    mods.meta  = (state & Mod4Mask) != 0;
     return mods;
 }
 #endif
@@ -1019,6 +1023,13 @@ public:
     }
 
     bool init() override {
+        if (m_wake_pipe[0] < 0 && ::pipe(m_wake_pipe) == 0) {
+            for (int fd : m_wake_pipe) {
+                int fl = ::fcntl(fd, F_GETFL, 0);
+                if (fl >= 0) ::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+                ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+            }
+        }
 #if defined(KTUI_HAS_X11)
         XInitThreads();
         XSetErrorHandler([](Display* dpy, XErrorEvent* ev) -> int {
@@ -1424,28 +1435,53 @@ public:
     // 0% CPU 极低功耗事件等待 (对标 Windows MsgWaitForMultipleObjects)
     void wait_events(uint32_t timeout_ms = 0) override {
         m_dispatcher.process_tasks();
+        int timeout = (timeout_ms == 0) ? -1 : static_cast<int>(timeout_ms);
 #if defined(KTUI_HAS_X11)
         if (m_display) {
             XFlush(m_display);
             if (XPending(m_display) == 0) {
-                int fd = ConnectionNumber(m_display);
-                struct pollfd pfd{};
-                pfd.fd = fd;
-                pfd.events = POLLIN;
-                int timeout = (timeout_ms == 0) ? -1 : static_cast<int>(timeout_ms);
-                poll(&pfd, 1, timeout);
+                struct pollfd pfds[2]{};
+                nfds_t nfds = 0;
+                pfds[nfds].fd = ConnectionNumber(m_display);
+                pfds[nfds].events = POLLIN;
+                ++nfds;
+                if (m_wake_pipe[0] >= 0) {
+                    pfds[nfds].fd = m_wake_pipe[0];
+                    pfds[nfds].events = POLLIN;
+                    ++nfds;
+                }
+                poll(pfds, nfds, timeout);
+                drain_wake_pipe();
             }
-        } else {
-            if (timeout_ms > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
-            }
+        } else if (m_wake_pipe[0] >= 0) {
+            struct pollfd pfd{};
+            pfd.fd = m_wake_pipe[0];
+            pfd.events = POLLIN;
+            poll(&pfd, 1, timeout);
+            drain_wake_pipe();
+        } else if (timeout_ms > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         }
 #else
-        if (timeout_ms > 0) {
+        if (m_wake_pipe[0] >= 0) {
+            struct pollfd pfd{};
+            pfd.fd = m_wake_pipe[0];
+            pfd.events = POLLIN;
+            poll(&pfd, 1, timeout);
+            drain_wake_pipe();
+        } else if (timeout_ms > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         }
 #endif
         poll_events();
+    }
+
+    void wake() override {
+        if (m_wake_pipe[1] >= 0) {
+            const uint8_t b = 1;
+            ssize_t r = ::write(m_wake_pipe[1], &b, 1);
+            (void)r;
+        }
     }
 
     std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) override {
@@ -1562,12 +1598,25 @@ public:
             m_display = nullptr;
         }
 #endif
+        for (int& fd : m_wake_pipe) {
+            if (fd >= 0) {
+                ::close(fd);
+                fd = -1;
+            }
+        }
     }
 
 private:
+    void drain_wake_pipe() noexcept {
+        if (m_wake_pipe[0] < 0) return;
+        uint8_t buf[64];
+        while (::read(m_wake_pipe[0], buf, sizeof(buf)) > 0) {}
+    }
+
     LinuxDispatcher m_dispatcher;
     LinuxVSyncSource m_vsync;
     LinuxFontResolver m_font_resolver;
+    int m_wake_pipe[2]{-1, -1};
 
 #if defined(KTUI_HAS_X11)
     Display* m_display{nullptr};

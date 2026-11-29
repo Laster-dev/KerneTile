@@ -36,6 +36,7 @@ void Window::on_render_box_destroyed(RenderBox* box) noexcept {
         if (w) {
             w->m_event_dispatcher.forget_node(box);
             w->m_focus_manager.forget_node(box);
+            w->m_overlay_manager.forget_node(box);
 #if KTUI_INSPECTOR_ACTIVE
             UiInspector::forget_node(w->m_inspector, box);
 #endif
@@ -884,6 +885,9 @@ void Window::init_internal_hooks() {
         }
         if (allow_close) {
             m_is_closed = true;
+#if KTUI_INSPECTOR_ACTIVE
+            UiInspector::close_devtools_window(this);
+#endif
             m_renderer.reset();
             std::vector<uint8_t>().swap(m_framebuffer);
             m_overlay_manager.dismiss_all();

@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -295,9 +294,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioButton>& node, Pr
     });
     auto prev = node->data().on_select;
     Property<int>* p = &prop;
-    node->set_on_select([prev = std::move(prev), p, guard](int val) {
+    auto alive = prop.alive_token();
+    node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
         *guard = true;
-        p->set(val);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
         *guard = false;
     });
@@ -367,13 +367,13 @@ struct RadioGroup {
             return HStack {
                 .align_items = AlignItems::Center,
                 .spacing = spacing > 0.0f ? spacing : 16.0f,
-                .content = std::move(items)
+                .children = std::move(items)
             };
         }
         return VStack {
             .align_items = AlignItems::FlexStart,
             .spacing = spacing,
-            .content = std::move(items)
+            .children = std::move(items)
         };
     }
 
@@ -394,13 +394,13 @@ struct RadioGroup {
             return HStack {
                 .align_items = AlignItems::Center,
                 .spacing = spacing > 0.0f ? spacing : 16.0f,
-                .content = std::move(items)
+                .children = std::move(items)
             };
         }
         return VStack {
             .align_items = AlignItems::FlexStart,
             .spacing = spacing,
-            .content = std::move(items)
+            .children = std::move(items)
         };
     }
 };
@@ -739,9 +739,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioCard>& node, Prop
     });
     auto prev = node->data().on_select;
     Property<int>* p = &prop;
-    node->set_on_select([prev = std::move(prev), p, guard](int val) {
+    auto alive = prop.alive_token();
+    node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
         *guard = true;
-        p->set(val);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
         *guard = false;
     });
@@ -822,7 +823,7 @@ struct RadioCardGroup {
         return HStack {
             .align_items = AlignItems::Center,
             .spacing = spacing,
-            .content = std::move(items)
+            .children = std::move(items)
         };
     }
 
@@ -847,7 +848,7 @@ struct RadioCardGroup {
         return HStack {
             .align_items = AlignItems::Center,
             .spacing = spacing,
-            .content = std::move(items)
+            .children = std::move(items)
         };
     }
 };

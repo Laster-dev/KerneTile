@@ -983,7 +983,7 @@ WidgetPtr build_tactile_font_gamma_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("文字光渗补偿 (Irradiation Illusion Compensation)", 22.0f),
             app.make_muted(
                 "根据前景与背景相对亮度极性（深底浅字 vs 浅底深字）及物理字号动态计算 R8 覆盖率 Gamma 权重，"
@@ -993,11 +993,11 @@ WidgetPtr build_tactile_font_gamma_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             ToggleSwitch {
                                 .checked = state->font_gamma_on.get(),
                                 .label = "全局文字光渗补偿 (Window::set_font_gamma_enabled)",
@@ -1031,7 +1031,7 @@ WidgetPtr build_tactile_font_gamma_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "多字号阶梯自适应衰减（小字强补偿，大字平滑收敛至 γ = 1.0）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("小字号（10px~14px）下光渗/发虚效应最为显著；随着物理像素字号增大，Gamma 自动线性收敛。", 12.0f),
                     FontGammaLadder {}

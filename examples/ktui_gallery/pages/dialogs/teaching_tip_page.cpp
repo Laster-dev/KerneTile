@@ -10,18 +10,18 @@ WidgetPtr build_teaching_tip_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("TeachingTip", 22.0f),
             app.make_muted("WinUI 3 功能引导气泡，复用 FluentPopupSurface 真高斯阴影与 130ms 缓出动效，带指向目标锚点的矢量三角尾标。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "触发引导气泡", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "弹出带尾标引导气泡",
                                 .variant = ButtonVariant::Accent,

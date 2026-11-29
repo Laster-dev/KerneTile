@@ -6,7 +6,6 @@
 #include "spring_presets.hpp"
 #include "animation_transaction.hpp"
 #include <vector>
-#include <functional>
 #include <optional>
 
 namespace ktui {

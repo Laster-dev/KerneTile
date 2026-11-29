@@ -49,14 +49,14 @@ WidgetPtr build_terminal_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 10.0f,
-        .content = {
+        .children = {
             app.make_page_title("Terminal"),
             app.make_muted("对标微软开源 Windows Terminal (TermControl)：完整 VT500/ANSI/256色/24-bit TrueColor、双屏缓冲、WinUIScrollBar 历史回滚、IME 中文输入、Ctrl+Shift+F 内联搜索、OSC 9;4 进度条，并通过 ITerminalBackend 自由对接任意后端。"),
             // 工具栏：后端切换 + 配色方案 + 光标样式 + 快捷操作
             Wrap {
                 .spacing = 8.0f,
                 .run_spacing = 6.0f,
-                .content = {
+                .children = {
                     ComboBox {
                         .items = {
                             "DemoShell (内置演示)",

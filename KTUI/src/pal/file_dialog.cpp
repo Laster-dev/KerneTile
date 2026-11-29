@@ -102,6 +102,9 @@ FileDialogResult show_win32_dialog(const FileDialogOptions& opt) {
                 folder_item->Release();
             }
         }
+        if (hshell) {
+            FreeLibrary(hshell);
+        }
     }
 
     std::vector<std::wstring> filter_names;

@@ -3,7 +3,6 @@
 #include "../button/button_logic.hpp"
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
-#include <functional>
 #include <memory>
 #include <string>
 #include <ktui/pal/platform_types.hpp>

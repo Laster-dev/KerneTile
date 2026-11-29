@@ -204,7 +204,7 @@ struct Wrap : BindableMixin<Wrap, RenderWrap> {
     JustifyContent alignment{JustifyContent::FlexStart};
     AlignItems cross_alignment{AlignItems::Center};
     EdgeInsets padding{EdgeInsets::zero()};
-    std::vector<WidgetPtr> content{};
+    std::vector<WidgetPtr> children{};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -220,8 +220,8 @@ public:
             m_desc.direction, m_desc.spacing, m_desc.run_spacing,
             m_desc.alignment, m_desc.cross_alignment, m_desc.padding);
         m_child_boxes.clear();
-        m_child_boxes.reserve(m_desc.content.size());
-        for (auto& w : m_desc.content) {
+        m_child_boxes.reserve(m_desc.children.size());
+        for (auto& w : m_desc.children) {
             if (w) {
                 auto cb = w->create_render_node();
                 w->set_render_node(cb);
@@ -241,8 +241,8 @@ public:
             wrap->set_cross_alignment(m_desc.cross_alignment);
             wrap->set_padding(m_desc.padding);
             m_child_boxes.clear();
-            m_child_boxes.reserve(m_desc.content.size());
-            for (auto& w : m_desc.content) {
+            m_child_boxes.reserve(m_desc.children.size());
+            for (auto& w : m_desc.children) {
                 if (w) {
                     auto existing = w->render_node();
                     if (!existing) {

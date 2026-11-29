@@ -16,13 +16,13 @@ WidgetPtr make_demo_tile(const std::string& label, Color bg, float w = -1.0f, fl
         .border_width = 1.0f,
         .corner_radius = 6.0f,
         .padding = EdgeInsets(6.0f, 12.0f),
+        .alignment = Alignment::center(),
         .child = Text {
             .text = label,
             .font_size = 12.5f,
             .color = Color::white(),
             .font_weight = FontWeight::Medium
-        },
-        .alignment = Alignment::center()
+        }
     };
 }
 
@@ -59,7 +59,7 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("ZStack & Positioned 层叠与边角定位", 22.0f),
             app.make_muted("ZStack 按声明顺序从底到顶叠加多个图层；Positioned 可把任意子图层独立钉在父容器的四边或四角（例如商品/视频卡片上的左上角标签、右上角未读角标、底部半透明标题条）。", 12.5f),
 
@@ -67,7 +67,7 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "Positioned 实战：媒体/信息卡片多图层独立锚定", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Box {
                         .height = 176.0f,
@@ -77,11 +77,11 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
                         .corner_radius = 8.0f,
                         .child = ZStack {
                             .alignment = Alignment::center(),
-                            .content = {
+                            .children = {
                                 VStack {
                                     .align_items = AlignItems::Center,
                                     .spacing = 4.0f,
-                                    .content = {
+                                    .children = {
                                         Text { .text = "底层主视觉内容 (居中对齐)", .font_size = 15.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
                                         app.make_muted("其余三个浮层由 Positioned 分别锚定在左上、右上和底部全宽", 12.0f)
                                     }
@@ -107,12 +107,12 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
                                         .border_width = 1.0f,
                                         .corner_radius = 6.0f,
                                         .padding = EdgeInsets(0.0f, 12.0f),
+                                        .alignment = Alignment::center_left(),
                                         .child = Text {
                                             .text = "底部通栏标题条: Positioned { .left = 12, .right = 12, .bottom = 12, .height = 34 }",
                                             .font_size = 12.0f,
                                             .color = Color::white()
-                                        },
-                                        .alignment = Alignment::center_left()
+                                        }
                                     }
                                 }
                             }
@@ -125,20 +125,20 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "ZStack 九宫格全局对齐 (Alignment)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     app.make_accent(app.layout_zstack_align_label, 12.0f),
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 16.0f,
-                        .content = {
+                        .children = {
                             Box {
                                 .width = 230.0f,
                                 .child = Grid {
                                     .columns = 3,
                                     .column_spacing = 6.0f,
                                     .row_spacing = 6.0f,
-                                    .content = {
+                                    .children = {
                                         align_btn(0, "左上"), align_btn(1, "中上"), align_btn(2, "右上"),
                                         align_btn(3, "左中"), align_btn(4, "居中"), align_btn(5, "右中"),
                                         align_btn(6, "左下"), align_btn(7, "中下"), align_btn(8, "右下")
@@ -155,7 +155,7 @@ WidgetPtr build_layout_zstack_page(GalleryApp& app) {
                                     .child = ZStack {
                                         .alignment = app.layout_zstack_align.get(),
                                         .padding = EdgeInsets(10.0f, 10.0f),
-                                        .content = {
+                                        .children = {
                                             Box {
                                                 .width = 110.0f,
                                                 .height = 56.0f,

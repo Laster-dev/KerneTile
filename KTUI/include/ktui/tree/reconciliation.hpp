@@ -3,8 +3,6 @@
 #include "render_box.hpp"
 #include <memory>
 #include <vector>
-#include <unordered_map>
-#include <functional>
 #include <string>
 
 namespace ktui {

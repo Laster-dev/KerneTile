@@ -447,7 +447,7 @@ struct SegmentedControl : BindableMixin<SegmentedControl, RenderSegmentedControl
     float liquid_smooth_k{14.0f};
     bool inset_shadow{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
-    Fn<void(int)> on_selected_index_changed{nullptr};
+    Fn<void(int)> on_change{nullptr};
 
     SegmentedControl& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
     SegmentedControl&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
@@ -467,9 +467,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderSegmentedControl>& nod
         }
     });
     Property<int>* p = &prop;
-    node->wrap_on_selected([p, guard](int idx) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selected([p, guard, alive](int idx) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         *guard = false;
     });
 }
@@ -494,7 +495,7 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderSegmentedControl>& node) {
-        node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.on_selected_index_changed);
+        node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.on_change);
         node->set_liquid_indicator(m_desc.liquid_indicator, m_desc.liquid_smooth_k);
         node->set_inset_shadow(m_desc.inset_shadow);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);

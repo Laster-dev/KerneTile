@@ -388,7 +388,7 @@ struct ScrubNumberBox : BindableMixin<ScrubNumberBox, RenderScrubNumberBox> {
     double step{1.0};
     int precision{1};
     std::string unit{""};
-    Fn<void(double)> on_changed{nullptr};
+    Fn<void(double)> on_change{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -402,11 +402,11 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         return make_render_node<RenderScrubNumberBox>(
             m_desc.label, m_desc.value, m_desc.min_value, m_desc.max_value,
-            m_desc.step, m_desc.precision, m_desc.unit, m_desc.on_changed);
+            m_desc.step, m_desc.precision, m_desc.unit, m_desc.on_change);
     }
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderScrubNumberBox>(node)) {
-            n->set_on_changed(m_desc.on_changed);
+            n->set_on_changed(m_desc.on_change);
         }
     }
 private:

@@ -452,9 +452,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Prope
     });
     auto prev = node->data().on_change;
     Property<bool>* p = &prop;
-    node->set_change_handler([prev = std::move(prev), p, guard](bool is_chk) {
+    auto alive = prop.alive_token();
+    node->set_change_handler([prev = std::move(prev), p, guard, alive](bool is_chk) {
         *guard = true;
-        p->set(is_chk);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(is_chk); }
         if (prev) prev(is_chk);
         *guard = false;
     });
@@ -471,9 +472,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Prope
     });
     auto prev = node->data().on_state_change;
     Property<CheckState>* p = &prop;
-    node->set_state_change_handler([prev = std::move(prev), p, guard](CheckState st) {
+    auto alive = prop.alive_token();
+    node->set_state_change_handler([prev = std::move(prev), p, guard, alive](CheckState st) {
         *guard = true;
-        p->set(st);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(st); }
         if (prev) prev(st);
         *guard = false;
     });

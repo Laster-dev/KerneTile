@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -450,9 +449,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleSwitch>& node, P
     });
     auto prev = node->data().on_change;
     Property<bool>* p = &prop;
-    node->set_on_change([prev = std::move(prev), p, guard](bool val) {
+    auto alive = prop.alive_token();
+    node->set_on_change([prev = std::move(prev), p, guard, alive](bool val) {
         *guard = true;
-        p->set(val);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
         *guard = false;
     });

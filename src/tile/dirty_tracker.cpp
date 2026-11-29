@@ -107,7 +107,9 @@ const DirtyTrackingResult& DirtyTracker::update(
     m_force_all_dirty = false;
 
     m_result.dirty_count = static_cast<uint32_t>(m_result.dirty_coords.size());
-    m_result.culling_ratio = 1.0 - (static_cast<double>(m_result.dirty_count) / static_cast<double>(total_tiles));
+    m_result.culling_ratio = (total_tiles > 0)
+        ? (1.0 - (static_cast<double>(m_result.dirty_count) / static_cast<double>(total_tiles)))
+        : 1.0;
     m_result.dispatch_group_count_x = m_result.dirty_count;
     m_result.dispatch_group_count_y = 1;
     m_result.dispatch_group_count_z = 1;

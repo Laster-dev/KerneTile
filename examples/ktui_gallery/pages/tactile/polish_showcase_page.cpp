@@ -130,7 +130,7 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             .child = HStack {
                 .justify = JustifyContent::SpaceBetween,
                 .align_items = AlignItems::Center,
-                .content = {
+                .children = {
                     Text { .text = "橡皮筋越界测试条目 #" + std::to_string(i), .font_size = 13.0f, .font_weight = FontWeight::Medium },
                     app.make_muted("滚到顶/底后继续滚轮或拖拽", 11.5f)
                 }
@@ -141,7 +141,7 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("渲染质感与微交互特性 (Visual & Tactile Polish)", 22.0f),
             app.make_muted(
                 "基础画质增强（IGN 蓝噪点抖动、分数 DPI 像素吸附、橡皮筋回弹）已默认深度融入框架并支持随时手动关闭；"
@@ -152,14 +152,14 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .spacing = 2.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "1. 8-bit IGN 抖动去色带 (Interleaved Gradient Noise)", .font_size = 14.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                                     app.make_muted("写入 RGBA8 前叠加 ±0.5 LSB 无纹理梯度噪声（仅 3 条算术指令），消除云母、大渐变与大半径高斯阴影的阶梯色带。", 12.0f)
                                 }
@@ -183,14 +183,14 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .spacing = 2.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "2. 分数 DPI 物理像素吸附 (125% / 150% 锐利发丝线)", .font_size = 14.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                                     app.make_muted("轴对齐 1px 边框与分割线宽度取整至至少 1 物理像素，直边吸附半像素网格，告别非整数缩放发虚。", 12.0f)
                                 }
@@ -214,12 +214,12 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "3. 指针高光跟随 (Fluent Pointer Reveal / Specular Sheen)", .font_size = 14.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                     Text { .font_size = 12.0f }.bind(&RenderText::set_text, *reveal_status),
                     HStack {
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "Accent + Pointer Reveal",
                                 .variant = ButtonVariant::Accent,
@@ -258,7 +258,7 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "4. 橡皮筋越界回弹 (Rubber-Band Overscroll)", .font_size = 14.5f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("下方 ScrollView 已启用 rubber_band_overscroll = true：滑到顶/底后继续滚轮或拖拽，位移按 f(x) = (x*d*c)/(d+c*x) 阻尼拉扯并由二阶解析弹簧回弹。", 12.0f),
                     Box {
@@ -271,7 +271,7 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
                             .child = VStack {
                                 .align_items = AlignItems::Stretch,
                                 .spacing = 6.0f,
-                                .content = std::move(scroll_items)
+                                .children = std::move(scroll_items)
                             },
                             .rubber_band_overscroll = true
                         }
@@ -283,14 +283,14 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .spacing = 2.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "5. 等宽数字排版 (DirectWrite tnum / tabular_nums)", .font_size = 14.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                                     app.make_muted("切换窄数字 “111,111.11” 与宽数字 “888,888.88” 对照横向稳定性。", 12.0f)
                                 }
@@ -317,7 +317,7 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
                     },
                     HStack {
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             Expanded {
                                 .child = Box {
                                     .border_color = Color{0.92f, 0.35f, 0.35f, 0.40f},
@@ -327,11 +327,11 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
                                     .theme_card = true,
                                     .child = VStack {
                                         .spacing = 4.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("默认比例数字 (tabular_nums = false) — 会左右跳动", 11.5f),
                                             HStack {
                                                 .spacing = 4.0f,
-                                                .content = {
+                                                .children = {
                                                     Text { .font_size = 20.0f, .font_weight = FontWeight::SemiBold, .tabular_nums = false }
                                                         .bind(&RenderText::set_text, *sample_counter),
                                                     Text { .text = "USD", .font_size = 13.0f }
@@ -351,11 +351,11 @@ WidgetPtr build_polish_showcase_page(GalleryApp& app) {
                                     .theme_card = true,
                                     .child = VStack {
                                         .spacing = 4.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("等宽数字 (tabular_nums = true) — 零横向抖动", 11.5f),
                                             HStack {
                                                 .spacing = 4.0f,
-                                                .content = {
+                                                .children = {
                                                     Text { .font_size = 20.0f, .font_weight = FontWeight::SemiBold, .tabular_nums = true }
                                                         .bind(&RenderText::set_text, *sample_counter),
                                                     Text { .text = "USD", .font_size = 13.0f }

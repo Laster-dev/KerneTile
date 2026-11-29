@@ -249,7 +249,7 @@ void UiInspector::toggle_devtools_window(Window* target) {
     WidgetPtr tree_widget = TreeView {
         .nodes = std::move(initial_roots),
         .selection_mode = TreeViewSelectionMode::Single,
-        .on_selection_changed = [weak_host](const std::string& id, const std::string&) {
+        .on_change = [weak_host](const std::string& id, const std::string&) {
             if (auto h = weak_host.lock()) {
                 auto it = h->id_to_node.find(id);
                 if (h->target && it != h->id_to_node.end()) {
@@ -271,12 +271,12 @@ void UiInspector::toggle_devtools_window(Window* target) {
         .child = VStack {
             .align_items = AlignItems::Stretch,
             .spacing = 10.0f,
-            .content = {
+            .children = {
                 // 1. 顶部操作工具栏
                 HStack {
                     .align_items = AlignItems::Center,
                     .spacing = 8.0f,
-                    .content = {
+                    .children = {
                         Button {
                             .text = "拾取元素 (Pick)",
                             .variant = ButtonVariant::Accent,
@@ -325,11 +325,11 @@ void UiInspector::toggle_devtools_window(Window* target) {
                     .child = VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 5.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 10.0f,
-                                .content = {
+                                .children = {
                                     Text {
                                         .text = "-- FPS",
                                         .font_size = 18.0f,
@@ -351,7 +351,7 @@ void UiInspector::toggle_devtools_window(Window* target) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "热力图例:", .font_size = 11.0f },
                                     Box { .width = 12.0f, .height = 10.0f, .background_color = Color{0.10f, 0.86f, 0.48f, 0.90f}, .corner_radius = 2.0f },
                                     Text { .text = "单次刷新", .font_size = 11.0f },
@@ -381,7 +381,7 @@ void UiInspector::toggle_devtools_window(Window* target) {
                     .child = VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 4.0f,
-                        .content = {
+                        .children = {
                             Text {
                                 .text = "未选中控件",
                                 .font_size = 12.5f,

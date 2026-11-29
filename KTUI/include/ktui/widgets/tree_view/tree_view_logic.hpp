@@ -50,6 +50,7 @@ public:
         mark_needs_layout();
     }
 
+    void set_selected_id(const std::string& id) { set_selected_id_value(id); }
     void set_selected_id_value(const std::string& id) {
         if (m_selected_id != id) {
             m_selected_id = id;
@@ -825,7 +826,7 @@ struct TreeView : BindableMixin<TreeView, RenderTreeView> {
     std::string selected_id{std::string{}};
     float width{0.0f};
     float height{0.0f};
-    Fn<void(const std::string&, const std::string&)> on_selection_changed{nullptr};
+    Fn<void(const std::string&, const std::string&)> on_change{nullptr};
     Fn<void(const std::vector<std::string>&)> on_checked_changed{nullptr};
     std::vector<TreeListColumn> columns{}; // 非空时自动启用多列 TreeListView 模式
     bool rubber_band_overscroll{true};
@@ -849,9 +850,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTreeView>& node, Prope
         }
     });
     Property<std::string>* p = &prop;
-    node->wrap_on_selection_changed([p, guard](const std::string& id, const std::string&) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selection_changed([p, guard, alive](const std::string& id, const std::string&) {
         *guard = true;
-        p->set(id);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(id); }
         *guard = false;
     });
 }
@@ -882,7 +884,7 @@ private:
             m_desc.selected_id,
             m_desc.width,
             m_desc.height,
-            m_desc.on_selection_changed,
+            m_desc.on_change,
             m_desc.on_checked_changed,
             m_desc.columns);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);

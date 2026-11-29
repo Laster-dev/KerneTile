@@ -295,7 +295,7 @@ struct RatingControl : BindableMixin<RatingControl, RenderRatingControl> {
     bool allow_half_stars{false};
     float star_size{22.0f};
     std::string caption{std::string{}};
-    Fn<void(float)> on_value_changed{nullptr};
+    Fn<void(float)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -312,9 +312,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRatingControl>& node, 
         }
     });
     Property<float>* p = &prop;
-    node->wrap_on_value_changed([p, guard](float v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_value_changed([p, guard, alive](float v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }
@@ -342,7 +343,7 @@ private:
         node->set_properties(
             m_desc.value, m_desc.max_rating, m_desc.is_read_only,
             m_desc.is_clear_enabled, m_desc.allow_half_stars, m_desc.star_size,
-            m_desc.caption, m_desc.on_value_changed);
+            m_desc.caption, m_desc.on_change);
     }
 
     RatingControl m_desc;

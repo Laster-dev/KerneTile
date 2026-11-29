@@ -44,14 +44,14 @@ WidgetPtr build_syntax_filter_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("SyntaxFilterBar (语法感知过滤输入框)", 24.0f),
             app.make_muted("直接继承单一 RenderTextBox：Wireshark 风格底色状态灯（合法浅绿 / 警告浅黄 / 语法错误浅红），支持字段名 Tab 自动补全。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     capture_box(SyntaxFilterBar {
                         .text = "ip == 10.0.0.1 && port > 1024",
                         .on_evaluated = [diag_text](const std::string&, SyntaxFilterState, const std::string& diag) {
@@ -61,7 +61,7 @@ WidgetPtr build_syntax_filter_page(GalleryApp& app) {
                     app.make_accent(*diag_text, 12.5f, FontWeight::Medium),
                     HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "合法示例 (绿)",
                                 .on_click = [ref]() {

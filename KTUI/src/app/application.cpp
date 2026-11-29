@@ -1,4 +1,6 @@
 #include <ktui/app/application.hpp>
+#include <ktui/animation/frame_clock.hpp>
+#include <ktui/animation/motion.hpp>
 #include <ktui/pal/clipboard.hpp>
 #include <algorithm>
 
@@ -57,6 +59,12 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
     }
 
     m_dispatcher.bind_current_thread_as_ui_thread();
+    if (m_backend) {
+        IPlatformBackend* backend_raw = m_backend.get();
+        m_dispatcher.set_wake_callback([backend_raw]() {
+            backend_raw->wake();
+        });
+    }
 
     // 主题切换时自动刷新全部窗口
     theme.subscribe([this](const Theme&) {
@@ -72,6 +80,7 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
 }
 
 Application::~Application() {
+    m_dispatcher.set_wake_callback(nullptr);
     // 先销毁所有窗口
     m_windows.clear();
 
@@ -87,6 +96,7 @@ Application::~Application() {
 
 void Application::step_frame() {
     pump_events(false, 0);
+    AnimationManager::instance().tick_all(FrameClock::global().dt());
 
     for (auto& win : m_windows) {
         if (win && !win->is_closed()) {
@@ -170,6 +180,7 @@ int Application::run() {
             if (elapsed_since_render + kFrameJitterTolerance >= frame_interval) {
                 // 到达显示器原生刷新周期，准时推进并呈现新帧
                 last_render_time = now;
+                AnimationManager::instance().tick_all(FrameClock::global().dt());
                 for (auto& win : m_windows) {
                     if (win && !win->is_closed() && win->root_render_box()) {
                         bool needs_paint = win->needs_redraw() ||
@@ -257,6 +268,7 @@ uint32_t Application::compute_wait_timeout() const {
             }
         }
     }
+    if (m_dispatcher.has_pending_tasks()) return 1;
     if (has_dirty) return 8; // 120 FPS 高刷平滑推进连续动效 (进度条、滑块拖拽、加载圈等)
     if (min_blink_wait > 0) return min_blink_wait; // 精确休眠直到下次光标闪烁，0% CPU！
     return 0; // 完全闲置，平台消息队列彻底挂起休眠，0% CPU！
@@ -265,6 +277,9 @@ uint32_t Application::compute_wait_timeout() const {
 void Application::quit(int exit_code) {
     m_running = false;
     m_exit_code = exit_code;
+    if (m_backend) {
+        m_backend->wake();
+    }
 }
 
 void Application::pump_events(bool wait, uint32_t timeout_ms) {
@@ -281,8 +296,21 @@ void Application::pump_events(bool wait, uint32_t timeout_ms) {
 }
 
 void Application::step(float dt) {
-    (void)dt;
+    if (dt > 0.0f) {
+        FrameClock::global().advance_virtual(dt);
+        AnimationManager::instance().tick_all(dt);
+    }
     pump_events(false);
+    for (auto& win : m_windows) {
+        if (win && !win->is_closed() && win->root_render_box()) {
+            bool needs_paint = win->needs_redraw() ||
+                win->root_render_box()->needs_paint() ||
+                win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout();
+            if (needs_paint) {
+                win->render_frame();
+            }
+        }
+    }
     cleanup_closed_windows();
 }
 

@@ -8,12 +8,12 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("VirtualList", 22.0f),
             HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     app.make_muted("视口虚拟化高性能列表：100,000 条记录仍保持 O(1) 内存与 120 FPS 丝滑滚动。", 12.5f),
                     Label { .text = "O(1) 视口裁剪", .variant = LabelVariant::Accent, .pill = true }
                 }
@@ -33,7 +33,7 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
                             .child = HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 12.0f,
-                                .content = {
+                                .children = {
                                     Label {
                                         .text = "#" + std::to_string(idx + 1),
                                         .variant = (idx % 5 == 0) ? LabelVariant::Accent : LabelVariant::Caption,

@@ -38,12 +38,12 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("DataGrid", 22.0f),
             HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Expanded {
                         .flex = 1.0f,
                         .child = app.make_muted("高性能虚拟化数据表格：支持拖拽调列宽、平滑行选中、Win32 拉框多选 (Ctrl/Shift) 及省略号/裁剪溢出模式切换。", 12.5f)
@@ -54,7 +54,7 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
                             SegmentedItem{ .label = "直接裁剪" }
                         },
                         .selected_index = 0,
-                        .on_selected_index_changed = [dg_overflow](int idx) {
+                        .on_change = [dg_overflow](int idx) {
                             dg_overflow->set(idx == 0 ? DataGridCellOverflow::Ellipsis : DataGridCellOverflow::Clip);
                         }
                     }

@@ -18,18 +18,18 @@ WidgetPtr build_hold_confirm_button_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("HoldConfirmButton (防误触长按确认按钮)", 24.0f),
             app.make_muted("无需弹窗打断心流：支持胶囊进度条与圆形 360° 进度环两种形态，按住满时长触发高危操作，中途松手平滑回弹取消。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 14.0f,
-                .content = {
+                .children = {
                     Text { .text = "胶囊进度条样式 (PillBar)", .font_size = 13.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             HoldConfirmButton {
                                 .text = "长按 1.5s 删除生产数据库",
                                 .holding_text = "正在解锁删除",
@@ -69,7 +69,7 @@ WidgetPtr build_hold_confirm_button_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 20.0f,
-                        .content = {
+                        .children = {
                             HoldConfirmButton {
                                 .text = "删除",
                                 .hold_duration_sec = 1.5f,

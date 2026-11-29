@@ -17,20 +17,20 @@ WidgetPtr build_auto_suggest_box_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("AutoSuggestBox", 22.0f),
             app.make_muted("WinUI 3 自动补全搜索框，内置清除与搜索按钮、真高斯阴影悬浮候选列表，支持 ↑/↓/Enter/Esc 键盘导航。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "快速检索 KTUI 控件", .font_size = 14.0f },
                     AutoSuggestBox {
                         .placeholder = "输入控件名 (如 Tab, Box, Bar, Tree)...",
                         .header = "控件搜索",
                         .items = kAllControls,
                         .width = 272.0f,
-                        .on_text_changed = [&app](const std::string& q) {
+                        .on_change = [&app](const std::string& q) {
                             app.suggest_status.set(q.empty() ? "已清空搜索词，点击输入框可浏览全部候选" : ("正在过滤关键字: " + q));
                         },
                         .on_suggestion_chosen = [&app](const std::string& chosen) {

@@ -14,8 +14,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
+#define STBI_NO_STDIO
+#include <stb_image.h>
 #endif
 
 namespace ktui {
@@ -96,73 +96,83 @@ bool load_windows_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::v
     const std::wstring path = get_windows_wallpaper_path();
     if (path.empty()) return false;
 
-    const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool did_co_init = SUCCEEDED(co_hr);
+    HANDLE hfile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hfile == INVALID_HANDLE_VALUE) return false;
 
-    bool ok = false;
-    {
-        using Microsoft::WRL::ComPtr;
-        ComPtr<IWICImagingFactory> factory;
-        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                      IID_PPV_ARGS(&factory));
-        if (SUCCEEDED(hr) && factory) {
-            ComPtr<IWICBitmapDecoder> decoder;
-            hr = factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                    WICDecodeMetadataCacheOnDemand, &decoder);
-            if (SUCCEEDED(hr) && decoder) {
-                ComPtr<IWICBitmapFrameDecode> frame;
-                if (SUCCEEDED(decoder->GetFrame(0, &frame)) && frame) {
-                    UINT orig_w = 0, orig_h = 0;
-                    frame->GetSize(&orig_w, &orig_h);
-                    if (orig_w > 0 && orig_h > 0) {
-                        // 对齐 CUI.Core：降采样到 <=256px 抹除高频细节，仅保留壁纸宏观色彩倾向
-                        constexpr UINT kMaxDim = 256;
-                        UINT target_w = orig_w;
-                        UINT target_h = orig_h;
-                        if (target_w > kMaxDim || target_h > kMaxDim) {
-                            if (target_w >= target_h) {
-                                target_h = static_cast<UINT>((static_cast<uint64_t>(target_h) * kMaxDim) / target_w);
-                                target_w = kMaxDim;
-                            } else {
-                                target_w = static_cast<UINT>((static_cast<uint64_t>(target_w) * kMaxDim) / target_h);
-                                target_h = kMaxDim;
-                            }
-                        }
-                        target_w = std::max(target_w, 16u);
-                        target_h = std::max(target_h, 16u);
+    LARGE_INTEGER fsize{};
+    if (!GetFileSizeEx(hfile, &fsize) || fsize.QuadPart <= 0 || fsize.QuadPart > 64LL * 1024 * 1024) {
+        CloseHandle(hfile);
+        return false;
+    }
 
-                        ComPtr<IWICBitmapSource> src = frame;
-                        ComPtr<IWICBitmapScaler> scaler;
-                        if ((target_w != orig_w || target_h != orig_h) &&
-                            SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && scaler &&
-                            SUCCEEDED(scaler->Initialize(frame.Get(), target_w, target_h, WICBitmapInterpolationModeLinear))) {
-                            src = scaler;
-                        }
+    std::vector<uint8_t> bytes(static_cast<size_t>(fsize.QuadPart));
+    DWORD total_read = 0;
+    while (total_read < bytes.size()) {
+        DWORD chunk = 0;
+        if (!ReadFile(hfile, bytes.data() + total_read,
+                      static_cast<DWORD>(bytes.size() - total_read), &chunk, nullptr) || chunk == 0) {
+            break;
+        }
+        total_read += chunk;
+    }
+    CloseHandle(hfile);
+    if (total_read == 0) return false;
 
-                        ComPtr<IWICFormatConverter> converter;
-                        if (SUCCEEDED(factory->CreateFormatConverter(&converter)) && converter &&
-                            SUCCEEDED(converter->Initialize(src.Get(), GUID_WICPixelFormat32bppRGBA,
-                                                            WICBitmapDitherTypeNone, nullptr, 0.0,
-                                                            WICBitmapPaletteTypeMedianCut))) {
-                            const UINT stride = target_w * 4;
-                            std::vector<uint8_t> pixels(static_cast<size_t>(stride) * target_h);
-                            if (SUCCEEDED(converter->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data()))) {
-                                out_w = target_w;
-                                out_h = target_h;
-                                out_rgba = std::move(pixels);
-                                ok = true;
-                            }
-                        }
-                    }
-                }
+    int orig_w = 0, orig_h = 0, comp = 0;
+    unsigned char* decoded = stbi_load_from_memory(bytes.data(), static_cast<int>(total_read),
+                                                   &orig_w, &orig_h, &comp, 4);
+    if (!decoded || orig_w <= 0 || orig_h <= 0) {
+        if (decoded) stbi_image_free(decoded);
+        return false;
+    }
+
+    // 降采样到 <=256px 抹除高频细节，仅保留壁纸宏观色彩倾向（复用内置 stb_image，零 WIC/COM 依赖）
+    constexpr uint32_t kMaxDim = 256;
+    uint32_t target_w = static_cast<uint32_t>(orig_w);
+    uint32_t target_h = static_cast<uint32_t>(orig_h);
+    if (target_w > kMaxDim || target_h > kMaxDim) {
+        if (target_w >= target_h) {
+            target_h = static_cast<uint32_t>((static_cast<uint64_t>(target_h) * kMaxDim) / target_w);
+            target_w = kMaxDim;
+        } else {
+            target_w = static_cast<uint32_t>((static_cast<uint64_t>(target_w) * kMaxDim) / target_h);
+            target_h = kMaxDim;
+        }
+    }
+    target_w = std::max(target_w, 16u);
+    target_h = std::max(target_h, 16u);
+
+    std::vector<uint8_t> pixels(static_cast<size_t>(target_w) * target_h * 4);
+    for (uint32_t y = 0; y < target_h; ++y) {
+        float sy = (static_cast<float>(y) + 0.5f) * static_cast<float>(orig_h) / static_cast<float>(target_h) - 0.5f;
+        int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, orig_h - 1);
+        int y1 = std::min(y0 + 1, orig_h - 1);
+        float fy = std::clamp(sy - static_cast<float>(y0), 0.0f, 1.0f);
+        for (uint32_t x = 0; x < target_w; ++x) {
+            float sx = (static_cast<float>(x) + 0.5f) * static_cast<float>(orig_w) / static_cast<float>(target_w) - 0.5f;
+            int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, orig_w - 1);
+            int x1 = std::min(x0 + 1, orig_w - 1);
+            float fx = std::clamp(sx - static_cast<float>(x0), 0.0f, 1.0f);
+
+            const uint8_t* p00 = decoded + (static_cast<size_t>(y0) * orig_w + x0) * 4;
+            const uint8_t* p10 = decoded + (static_cast<size_t>(y0) * orig_w + x1) * 4;
+            const uint8_t* p01 = decoded + (static_cast<size_t>(y1) * orig_w + x0) * 4;
+            const uint8_t* p11 = decoded + (static_cast<size_t>(y1) * orig_w + x1) * 4;
+            uint8_t* dst = pixels.data() + (static_cast<size_t>(y) * target_w + x) * 4;
+            for (int c = 0; c < 4; ++c) {
+                float top = p00[c] + (p10[c] - p00[c]) * fx;
+                float bot = p01[c] + (p11[c] - p01[c]) * fx;
+                dst[c] = static_cast<uint8_t>(std::clamp(std::lround(top + (bot - top) * fy), 0L, 255L));
             }
         }
     }
 
-    if (did_co_init) {
-        CoUninitialize();
-    }
-    return ok;
+    stbi_image_free(decoded);
+    out_w = target_w;
+    out_h = target_h;
+    out_rgba = std::move(pixels);
+    return true;
 }
 #endif
 

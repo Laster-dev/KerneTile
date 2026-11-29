@@ -3,7 +3,6 @@
 #include "theme.hpp"
 #include <vector>
 #include <optional>
-#include <functional>
 
 namespace ktui {
 

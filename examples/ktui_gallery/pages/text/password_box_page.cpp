@@ -12,7 +12,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -26,12 +26,12 @@ WidgetPtr build_password_box_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "PasswordBox", "WinUI 3 密码输入框，支持 Peek 按住窥视、Hidden 严格隐藏与掩码态安全禁复制。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "按住窥视模式 (PasswordRevealMode::Peek)", .font_size = 14.0f },
                     PasswordBox {
                         .placeholder = "输入访问密码...",
@@ -51,12 +51,12 @@ WidgetPtr build_password_box_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "其他显隐模式对比 (Hidden / Visible)", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             PasswordBox {
                                 .password = "Secret123",
                                 .header = "严格隐藏 (Hidden)",

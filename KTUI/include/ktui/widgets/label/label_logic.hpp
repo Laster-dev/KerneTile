@@ -55,6 +55,7 @@ public:
         else mark_needs_paint();
     }
 
+    void set_text(const std::string& t) { set_text_value(t); }
     void set_text_value(const std::string& t) {
         if (m_text != t) {
             m_text = t;

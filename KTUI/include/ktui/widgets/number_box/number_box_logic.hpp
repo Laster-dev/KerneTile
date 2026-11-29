@@ -163,6 +163,7 @@ public:
         mark_needs_paint();
     }
 
+    void set_value(double v) { set_numeric_value(v); }
     void set_numeric_value(double v) {
         double clamped = clamp_and_round(v);
         if (std::abs(m_value - clamped) > 1e-9) {
@@ -542,7 +543,7 @@ struct NumberBox : BindableMixin<NumberBox, RenderNumberBox> {
     float width{180.0f};
     bool disabled{false};
     bool smooth_caret{true};
-    Fn<void(double)> on_value_changed{nullptr};
+    Fn<void(double)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -559,9 +560,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderNumberBox>& node, Prop
         }
     });
     Property<double>* p = &prop;
-    node->wrap_on_value_changed([p, guard](double v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_value_changed([p, guard, alive](double v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }
@@ -591,7 +593,7 @@ private:
             m_desc.small_change, m_desc.large_change, m_desc.precision,
             m_desc.accepts_expression, m_desc.spin_button_placement,
             m_desc.placeholder, m_desc.header, m_desc.width, m_desc.disabled,
-            m_desc.on_value_changed);
+            m_desc.on_change);
         if (nb->input_box()) nb->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 

@@ -19,7 +19,7 @@ inline void RenderTerminal::ensure_find_bar() {
         .child = HStack {
             .align_items = AlignItems::Center,
             .spacing = 4.0f,
-            .content = {
+            .children = {
                 TextBox {
                     .placeholder = FrameworkStrings::current().find_placeholder,
                     .on_change = [this](const std::string& q) {

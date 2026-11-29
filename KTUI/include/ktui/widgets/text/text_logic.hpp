@@ -87,38 +87,59 @@ public:
 
         Vec2 measured = TextMeasure::measure(m_text, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
         float max_w = m_constraints.max_width;
-        const auto stops = kernetile::text::grapheme_boundaries(m_text);
-        const auto next_stop = [&stops](size_t pos) { return *std::upper_bound(stops.begin(), stops.end(), pos); };
+        const bool has_newline = !m_text.empty() && (m_text.find('\n') != std::string::npos || m_text.find('\r') != std::string::npos);
+        const bool needs_wrap = !m_text.empty() && (has_newline || (m_overflow == TextOverflow::Wrap && max_w < BoxConstraints::kInfinity && measured.x > max_w));
 
-        if (m_overflow == TextOverflow::Wrap && max_w < BoxConstraints::kInfinity && measured.x > max_w && !m_text.empty()) {
-            // UTF-8 码点安全自动换行
+        if (needs_wrap) {
+            const auto stops = kernetile::text::grapheme_boundaries(m_text);
+            const auto next_stop = [&stops](size_t pos) { return *std::upper_bound(stops.begin(), stops.end(), pos); };
+            const bool soft_wrap = (m_overflow == TextOverflow::Wrap && max_w < BoxConstraints::kInfinity);
+            // UTF-8 码点安全自动换行与显式换行拆分
             size_t line_start = 0;
             size_t pos = 0;
+            float max_line_w = 0.0f;
             while (pos < m_text.size()) {
                 size_t next = next_stop(pos);
                 if (m_text[pos] == '\n' || m_text[pos] == '\r') {
-                    m_wrapped_lines.emplace_back(m_text.substr(line_start, pos - line_start));
+                    std::string line = m_text.substr(line_start, pos - line_start);
+                    if (!soft_wrap) {
+                        max_line_w = std::max(max_line_w, TextMeasure::measure_width(line, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
+                    }
+                    m_wrapped_lines.emplace_back(std::move(line));
                     line_start = next;
                     pos = next;
                     continue;
                 }
-                float w = TextMeasure::measure_width(std::string_view(m_text).substr(line_start, next - line_start), m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
-                if (w > max_w && pos > line_start) {
-                    m_wrapped_lines.emplace_back(m_text.substr(line_start, pos - line_start));
-                    line_start = pos;
-                } else {
-                    pos = next;
+                if (soft_wrap) {
+                    float w = TextMeasure::measure_width(std::string_view(m_text).substr(line_start, next - line_start), m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
+                    if (w > max_w && pos > line_start) {
+                        m_wrapped_lines.emplace_back(m_text.substr(line_start, pos - line_start));
+                        line_start = pos;
+                        continue;
+                    }
+                    max_line_w = std::max(max_line_w, w);
                 }
+                pos = next;
             }
             if (line_start < m_text.size()) {
-                m_wrapped_lines.emplace_back(m_text.substr(line_start));
+                std::string tail = m_text.substr(line_start);
+                if (!soft_wrap) {
+                    max_line_w = std::max(max_line_w, TextMeasure::measure_width(tail, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
+                }
+                m_wrapped_lines.emplace_back(std::move(tail));
             }
             float line_h = TextMeasure::measure({}, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums).y;
             m_cached_line_height = line_h;
-            m_size = m_constraints.constrain(Vec2{max_w, line_h * static_cast<float>(std::max<size_t>(1, m_wrapped_lines.size()))});
+            float target_w = soft_wrap ? std::min(max_w, std::max(max_line_w, measured.x)) : max_line_w;
+            if (soft_wrap && m_wrapped_lines.size() > 1 && !has_newline) {
+                target_w = max_w;
+            }
+            m_size = m_constraints.constrain(Vec2{target_w, line_h * static_cast<float>(std::max<size_t>(1, m_wrapped_lines.size()))});
         } else {
             m_size = m_constraints.constrain(measured);
             if (m_overflow == TextOverflow::Ellipsis && measured.x > m_size.x + 0.5f && !m_text.empty()) {
+                const auto stops = kernetile::text::grapheme_boundaries(m_text);
+                const auto next_stop = [&stops](size_t pos) { return *std::upper_bound(stops.begin(), stops.end(), pos); };
                 float ellipsis_w = TextMeasure::measure_width("...", m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
                 float avail_w = std::max(0.0f, m_size.x - ellipsis_w);
                 size_t pos = 0;
@@ -135,9 +156,37 @@ public:
         }
     }
 
+    void set_role(TextRole role) {
+        if (m_role != role) {
+            m_role = role;
+            mark_needs_paint();
+        }
+    }
+
     void paint(PaintContext& context) override {
-        // alpha < 0 表示自动跟随当前深浅色主题的 text_primary，彻底消除浅色模式下白字问题
-        const Color draw_col = (m_color.a < 0.0f) ? ThemeContext::current().colors.text_primary : m_color;
+        // alpha < 0 表示自动跟随当前深浅色主题的语义角色色板，彻底消除浅色模式下白字问题
+        Color draw_col = m_color;
+        if (draw_col.a < 0.0f) {
+            const auto& colors = ThemeContext::current().colors;
+            switch (m_role) {
+                case TextRole::Secondary:
+                case TextRole::Subtitle:
+                    draw_col = colors.text_secondary;
+                    break;
+                case TextRole::Muted:
+                case TextRole::Caption:
+                    draw_col = colors.text_muted;
+                    break;
+                case TextRole::Accent:
+                    draw_col = colors.primary;
+                    break;
+                case TextRole::Primary:
+                case TextRole::Title:
+                default:
+                    draw_col = colors.text_primary;
+                    break;
+            }
+        }
         if (m_text.empty() || draw_col.a <= 0.001f) return;
         if (context.has_clip() && m_size.x > 0.0f && m_size.y > 0.0f &&
             !context.is_rect_visible(bounds(), 4.0f)) {
@@ -146,7 +195,7 @@ public:
 
         // 强制硬件视口裁剪，绝不允许文本溢出自身包围盒
         context.push_clip(bounds(), 0.0f);
-        if (m_overflow == TextOverflow::Wrap && !m_wrapped_lines.empty()) {
+        if (!m_wrapped_lines.empty()) {
             float line_h = (m_cached_line_height > 0.0f)
                 ? m_cached_line_height
                 : TextMeasure::measure("A", m_font_size, m_font_weight, false, m_font_family, m_tabular_nums).y;
@@ -175,6 +224,7 @@ private:
     TextOverflow m_overflow{TextOverflow::Ellipsis};
     bool m_tabular_nums{false};
     std::string m_font_family{""};
+    TextRole m_role{TextRole::Primary};
 };
 
 class TextWidget;
@@ -189,6 +239,7 @@ struct Text : BindableMixin<Text, RenderText> {
     TextOverflow overflow{TextOverflow::Ellipsis};
     bool tabular_nums{false};
     std::string font_family{""};
+    TextRole role{TextRole::Primary};
 
     operator WidgetPtr() const&;
 
@@ -203,10 +254,12 @@ public:
     ~TextWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        return make_render_node<RenderText>(
+        auto node = make_render_node<RenderText>(
             m_desc.text, m_desc.font_size, m_desc.color,
             m_desc.font_weight, m_desc.overflow,
             m_desc.tabular_nums, m_desc.font_family);
+        node->set_role(m_desc.role);
+        return node;
     }
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
@@ -218,6 +271,7 @@ public:
             text_box->set_overflow(m_desc.overflow);
             text_box->set_tabular_nums(m_desc.tabular_nums);
             text_box->set_font_family(m_desc.font_family);
+            text_box->set_role(m_desc.role);
         }
     }
 

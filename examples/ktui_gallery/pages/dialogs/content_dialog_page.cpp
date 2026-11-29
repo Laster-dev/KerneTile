@@ -10,7 +10,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -24,17 +24,17 @@ WidgetPtr build_content_dialog_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "ContentDialog", "WinUI 3 模态对话框，具备 1.05x->1.00x 缩放弹出动效、64dp 高斯软阴影与平滑 Smoke 遮罩层。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "模态对话框演示", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "弹出保存确认框 (3 按钮)",
                                 .variant = ButtonVariant::Accent,

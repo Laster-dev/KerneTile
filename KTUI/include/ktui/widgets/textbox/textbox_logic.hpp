@@ -24,7 +24,6 @@
 #include <chrono>
 #include <cmath>
 #include <cwctype>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>

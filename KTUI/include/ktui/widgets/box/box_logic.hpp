@@ -388,13 +388,13 @@ struct Box : BindableMixin<Box, RenderDecoratedBox> {
     float tactile_tilt_shift{3.5f};
     bool concentric_inner{false};
     float concentric_min_radius{2.0f};
-    WidgetPtr child{nullptr};
     bool clip_content{true};
     float min_width{-1.0f};
     float max_width{-1.0f};
     float min_height{-1.0f};
     float max_height{-1.0f};
     std::optional<Alignment> alignment{std::nullopt};
+    WidgetPtr child{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;

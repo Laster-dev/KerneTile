@@ -77,13 +77,13 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("TreeView", 22.0f),
             app.make_muted("WinUI 3 层级树形视图：平滑展开/折叠高度与箭头旋转动画、单选/多选三态联动、以及多列可调宽 TreeListView 模式。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "多列树形表格 (TreeListView，支持表头拖拽调列宽 + 平滑折叠)", .font_size = 14.0f },
                     TreeView {
                         .nodes = std::move(tree_list_nodes),
@@ -102,13 +102,13 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "单选文件目录树 (SelectionMode::Single)", .font_size = 14.0f },
                     TreeView {
                         .nodes = std::move(project_tree),
                         .selection_mode = TreeViewSelectionMode::Single,
                         .height = 220.0f,
-                        .on_selection_changed = [&app](const std::string& id, const std::string& label) {
+                        .on_change = [&app](const std::string& id, const std::string& label) {
                             app.tree_single_status.set("当前选中节点: " + label + " (" + id + ")");
                         }
                     }.bind_two_way(app.tree_single_selected),
@@ -118,7 +118,7 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "多选三态勾选树 (SelectionMode::Multiple)", .font_size = 14.0f },
                     TreeView {
                         .nodes = std::move(feature_tree),

@@ -12,7 +12,6 @@
 #endif
 #include <windows.h>
 #include <vector>
-#include <unordered_map>
 
 namespace ktui {
 
@@ -156,6 +155,7 @@ public:
     bool init() override;
     void poll_events() override;
     void wait_events(uint32_t timeout_ms = 0) override;
+    void wake() override;
 
     std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) override;
 
@@ -186,6 +186,7 @@ private:
     Fn<void(const PlatformEvent&)> m_event_callback;
     std::vector<std::pair<HWND, Win32Window*>> m_window_map;
     HANDLE m_wait_timer = nullptr;
+    DWORD m_ui_thread_id = 0;
     bool m_class_registered = false;
 };
 

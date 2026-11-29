@@ -469,7 +469,7 @@ struct SettingsCard : BindableMixin<SettingsCard, RenderSettingsCard> {
     bool is_click_enabled{false};
     bool disabled{false};
     bool is_nested{false};
-    WidgetPtr content{nullptr};
+    WidgetPtr child{nullptr};
     Fn<void()> on_click{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     bool directional_rim{false};
@@ -491,8 +491,8 @@ public:
                              m_desc.is_nested, m_desc.on_click);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         node->set_directional_rim(m_desc.directional_rim);
-        if (m_desc.content) {
-            node->set_content_box(m_desc.content->create_render_node());
+        if (m_desc.child) {
+            node->set_content_box(m_desc.child->create_render_node());
         }
         return node;
     }

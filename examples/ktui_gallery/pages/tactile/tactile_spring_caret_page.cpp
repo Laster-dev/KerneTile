@@ -978,18 +978,18 @@ WidgetPtr build_tactile_spring_caret_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("平滑弹簧输入光标 + 呼吸渐变闪烁 (Spring Caret)", 22.0f),
             app.make_muted("通过 SpringCaretSolver 将原本离散瞬移的光标改造为 520 N/m 高频物理滑行，静止后使用 1.08s 周期余弦呼吸渐变取代生硬的 0/1 闪灭。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 14.0f,
-                            .content = {
+                            .children = {
                                 ToggleSwitch {
                                     .checked = state->smooth_on.get(),
                                     .label = "启用平滑弹簧光标 + 呼吸闪烁 (.smooth_caret)",

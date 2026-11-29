@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -84,6 +83,7 @@ public:
         m_on_change = std::move(on_change);
     }
 
+    void set_text(const std::string& v) { set_text_value(v); }
     void set_text_value(const std::string& v) {
         if (m_text != v) {
             m_text = v;

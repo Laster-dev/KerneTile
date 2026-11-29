@@ -20,9 +20,9 @@ struct BoxConstraints {
     constexpr BoxConstraints() noexcept = default;
     constexpr BoxConstraints(float min_w, float max_w, float min_h, float max_h) noexcept
         : min_width(std::max(0.0f, min_w)),
-          max_width(std::max(min_w, max_w)),
+          max_width(std::max(min_width, max_w)),
           min_height(std::max(0.0f, min_h)),
-          max_height(std::max(min_h, max_h)) {}
+          max_height(std::max(min_height, max_h)) {}
 
     // 便捷工厂：创建严格紧约束 (Tight Constraints: min == max)
     [[nodiscard]] static constexpr BoxConstraints tight(Vec2 size) noexcept {

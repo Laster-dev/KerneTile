@@ -8,26 +8,26 @@ WidgetPtr build_color_picker_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("ColorPicker", 22.0f),
             app.make_muted("WinUI 3 弹出式颜色选择器，点击色块按钮弹出固定尺寸（324px）真高斯阴影色盘，支持 SV 色盘拖拽、色相彩虹条与透明度滑条。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "弹出式固定尺寸 RGBA 选色器", .font_size = 14.0f },
                     ColorPicker {
                         .header = "主题强调色",
                         .is_alpha_enabled = true,
                         .width = 210.0f,
-                        .on_color_changed = [&app](const Color& c) {
+                        .on_change = [&app](const Color& c) {
                             app.color_status.set("当前颜色: " + RenderColorPicker::format_hex(c, true));
                         }
                     }.bind_two_way(app.picked_color),
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "Windows 蓝",
                                 .on_click = [&app]() {

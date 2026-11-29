@@ -51,6 +51,7 @@ public:
         mark_needs_layout();
     }
 
+    void set_tabs(const std::vector<TabViewItem>& tabs) { set_tabs_value(tabs); }
     void set_tabs_value(const std::vector<TabViewItem>& tabs) {
         if (m_tabs == tabs) return;
         m_tabs = tabs;
@@ -62,6 +63,7 @@ public:
         mark_needs_layout();
     }
 
+    void set_selected_index(int idx) { set_selected_index_value(idx); }
     void set_selected_index_value(int idx) {
         int clamped = m_tabs.empty() ? -1 : std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);
         if (m_selected_index != clamped) {
@@ -529,7 +531,7 @@ struct TabView : BindableMixin<TabView, RenderTabView> {
     float height{260.0f};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     Fn<WidgetPtr(const std::string&)> content_builder{nullptr};
-    Fn<void(int)> on_selection_changed{nullptr};
+    Fn<void(int)> on_change{nullptr};
     Fn<void(int)> on_tab_close{nullptr};
     Fn<void()> on_add_tab{nullptr};
 
@@ -548,9 +550,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTabView>& node, Proper
         }
     });
     Property<int>* p = &prop;
-    node->wrap_on_selection_changed([p, guard](int idx) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selection_changed([p, guard, alive](int idx) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         *guard = false;
     });
 }
@@ -578,7 +581,7 @@ private:
         tv->set_properties(
             m_desc.tabs, m_desc.selected_index, m_desc.is_add_tab_button_visible,
             m_desc.height, m_desc.content_builder,
-            m_desc.on_selection_changed, m_desc.on_tab_close, m_desc.on_add_tab);
+            m_desc.on_change, m_desc.on_tab_close, m_desc.on_add_tab);
         tv->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
     }
 

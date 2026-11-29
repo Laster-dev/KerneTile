@@ -42,7 +42,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             Text { .text = "设置", .font_size = 24.0f, .font_weight = FontWeight::SemiBold },
             Box { .height = 8.0f },
 
@@ -53,7 +53,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .header = "应用主题",
                 .description = "选择深色或浅色 Fluent 2 主题，切换时触发物理径向波纹过渡",
                 .header_icon_svg = kIconPalette,
-                .content = ComboBox {
+                .child = ComboBox {
                     .items = {"深色 (Dark)", "浅色 (Light)"},
                     .selected_index = app.app->current_theme().is_dark ? 0 : 1,
                     .width = 160.0f,
@@ -66,7 +66,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .header = "窗口背景材质 (Backdrop)",
                 .description = "实时切换 Windows 11 自算云母 (Mica / Mica Alt) 或无材质纯底",
                 .header_icon_svg = kIconLayers,
-                .content = ComboBox {
+                .child = ComboBox {
                     .items = {"无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)"},
                     .selected_index = cur_backdrop_idx,
                     .width = 180.0f,
@@ -82,7 +82,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .header = "8-bit IGN 抖动去色带",
                 .description = "为云母背景与柔和渐变叠加 ±0.5 LSB 无纹理噪声抖动，消除暗色阶梯色带",
                 .header_icon_svg = kIconSparkle,
-                .content = ToggleSwitch {
+                .child = ToggleSwitch {
                     .checked = dither_enabled->get(),
                     .on_change = [&app, dither_enabled](bool on) {
                         dither_enabled->set(on);
@@ -95,7 +95,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .header = "分数 DPI 物理像素吸附",
                 .description = "在 125% / 150% 缩放屏下对 1px 轴对齐边框与分割线对齐物理像素网格",
                 .header_icon_svg = kIconWindow,
-                .content = ToggleSwitch {
+                .child = ToggleSwitch {
                     .checked = snap_enabled->get(),
                     .on_change = [&app, snap_enabled](bool on) {
                         snap_enabled->set(on);
@@ -115,7 +115,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .header = "NavigationView 导航栏布局",
                 .description = "调整侧边栏展开模式、紧凑态或顶部水平导航",
                 .header_icon_svg = kIconNav,
-                .content = ComboBox {
+                .child = ComboBox {
                     .items = {
                         "Auto (响应式自动)",
                         "Left (左侧固定)",
@@ -153,7 +153,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                         .header = "窗口始终置顶 (Always on Top)",
                         .description = "将 KTUI Gallery 主窗口固定在所有其他桌面窗口上方",
                         .is_nested = true,
-                        .content = ToggleSwitch {
+                        .child = ToggleSwitch {
                             .checked = always_on_top->get(),
                             .on_change = [&app, always_on_top](bool on) {
                                 always_on_top->set(on);

@@ -22,22 +22,19 @@ public:
             return;
         }
 
-        // 旧节点失去焦点
-        if (m_focused_node) {
-            if (m_focused_node->on_focus) {
-                FocusEvent lost_event(false);
-                m_focused_node->on_focus(lost_event);
-            }
-        }
-
+        RenderBox* prev = m_focused_node;
         m_focused_node = node;
 
-        // 新节点获得焦点
-        if (m_focused_node) {
-            if (m_focused_node->on_focus) {
-                FocusEvent gain_event(true);
-                m_focused_node->on_focus(gain_event);
-            }
+        // 旧节点失去焦点（提前更新 m_focused_node，防止回调重入 request_focus 或销毁新节点导致悬空）
+        if (prev && prev->on_focus) {
+            FocusEvent lost_event(false);
+            prev->on_focus(lost_event);
+        }
+
+        // 若回调期间焦点未被重入改写或清除，再通知新节点获得焦点
+        if (m_focused_node == node && m_focused_node && m_focused_node->on_focus) {
+            FocusEvent gain_event(true);
+            m_focused_node->on_focus(gain_event);
         }
     }
 

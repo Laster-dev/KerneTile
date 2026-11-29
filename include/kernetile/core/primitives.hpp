@@ -50,6 +50,24 @@ struct alignas(16) UiPrimitive {
     uint16_t flags{0};              // PrimitiveFlags 枚举标志
     uint16_t clip_index{INVALID_INDEX_U16}; // 关联的 ClipRect 索引
     float shadow_offset_y{0.0f};    // 阴影垂直偏移
+
+    // 类型安全标志查询（零开销，不改变 80B 严格 GPU 二进制布局）
+    [[nodiscard]] constexpr bool has_flag(PrimitiveFlags f) const noexcept {
+        return (flags & static_cast<uint16_t>(f)) != 0;
+    }
+
+    // 这些特殊图元会复用 shadow_*/border_width/atlas_* 字段存储特效参数，而非解析阴影
+    [[nodiscard]] constexpr bool uses_shadow_fields_as_shadow() const noexcept {
+        constexpr uint16_t kAliasedMask =
+            static_cast<uint16_t>(PrimitiveFlags::HasLinearGradient) |
+            static_cast<uint16_t>(PrimitiveFlags::IsPointerReveal) |
+            static_cast<uint16_t>(PrimitiveFlags::HasDirectionalRim) |
+            static_cast<uint16_t>(PrimitiveFlags::HasAcrylicGrain) |
+            static_cast<uint16_t>(PrimitiveFlags::IsBackdropFilter) |
+            static_cast<uint16_t>(PrimitiveFlags::HasInsetShadow) |
+            static_cast<uint16_t>(PrimitiveFlags::IsMetaball);
+        return (flags & kAliasedMask) == 0;
+    }
 };
 
 // ============================================================================

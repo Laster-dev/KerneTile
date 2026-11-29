@@ -49,24 +49,24 @@ WidgetPtr build_ip_port_input_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("IpPortInput (IPv4 + 端口分段输入控件)", 24.0f),
             app.make_muted("原生支持 4 段 IPv4（0~255）+ 端口（0~65535）分段输入：输满 3 位或按 '.' 自动跳下一段，按 ':' 直达端口，Backspace 自动回跳，上下键微调并实时识别网段类型。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "服务端点 (IP:Port):", .font_size = 13.0f, .font_weight = FontWeight::Medium },
                             with_ref(IpPortInput {
                                 .ip = "192.168.1.1",
                                 .port = 8080,
                                 .show_port = true,
-                                .on_changed = [ep_text, ref_slot](const std::string& ip, uint16_t port) {
+                                .on_change = [ep_text, ref_slot](const std::string& ip, uint16_t port) {
                                     std::string cat = "LAN";
                                     if (auto b = ref_slot->lock()) cat = static_cast<RenderIpPortInput*>(b.get())->address_category();
                                     ep_text->set("当前服务地址: " + ip + ":" + std::to_string(port) + "  (" + cat + ")");
@@ -78,7 +78,7 @@ WidgetPtr build_ip_port_input_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "纯 IPv4 网关地址:", .font_size = 13.0f, .font_weight = FontWeight::Medium },
                             IpPortInput { .ip = "10.0.0.1", .port = 0, .show_port = false }
                         }
@@ -88,7 +88,7 @@ WidgetPtr build_ip_port_input_page(GalleryApp& app) {
 
                     HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "本地调试 127.0.0.1:3000",
                                 .on_click = [ref_slot]() {

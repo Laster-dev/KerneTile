@@ -13,7 +13,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -27,7 +27,7 @@ WidgetPtr build_tab_view_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "TabView", "WinUI 3 多标签页控件 (Windows Terminal / Edge 风格)：选中标签无缝融底、单标签关闭 (×) 与动态新建 (+)。"),
             TabView {
                 .is_add_tab_button_visible = true,
@@ -38,13 +38,13 @@ WidgetPtr build_tab_view_page(GalleryApp& app) {
                         .child = VStack {
                             .align_items = AlignItems::Stretch,
                             .spacing = 10.0f,
-                            .content = {
+                            .children = {
                                 Label { .text = "当前标签页: " + tab_id, .variant = LabelVariant::Subtitle },
                                 app.make_muted("点击顶部「+」可动态新建标签页，点击标签右侧「×」可关闭可关闭标签页；首标签「欢迎页」设置为不可关闭 (is_closable = false)。", 13.0f),
                                 HStack {
                                     .align_items = AlignItems::Center,
                                     .spacing = 8.0f,
-                                    .content = {
+                                    .children = {
                                         Label { .text = "Tab ID: " + tab_id, .variant = LabelVariant::Accent, .pill = true },
                                         Label { .text = "GPU 硬件合成", .variant = LabelVariant::Success, .pill = true }
                                     }
@@ -53,7 +53,7 @@ WidgetPtr build_tab_view_page(GalleryApp& app) {
                         }
                     };
                 },
-                .on_selection_changed = [&app](int idx) {
+                .on_change = [&app](int idx) {
                     app.tab_selected.set(idx);
                 },
                 .on_tab_close = [&app](int idx) {

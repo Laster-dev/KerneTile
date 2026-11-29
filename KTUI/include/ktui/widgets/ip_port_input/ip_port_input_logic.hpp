@@ -259,7 +259,7 @@ struct IpPortInput : BindableMixin<IpPortInput, RenderIpPortInput> {
     std::string ip{"192.168.1.1"};
     uint16_t port{8080};
     bool show_port{true};
-    Fn<void(const std::string&, uint16_t)> on_changed{nullptr};
+    Fn<void(const std::string&, uint16_t)> on_change{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -271,11 +271,11 @@ public:
     explicit IpPortInputWidget(IpPortInput&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        return make_render_node<RenderIpPortInput>(m_desc.ip, m_desc.port, m_desc.show_port, m_desc.on_changed);
+        return make_render_node<RenderIpPortInput>(m_desc.ip, m_desc.port, m_desc.show_port, m_desc.on_change);
     }
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderIpPortInput>(node)) {
-            n->set_on_changed(m_desc.on_changed);
+            n->set_on_changed(m_desc.on_change);
         }
     }
 private:

@@ -194,7 +194,7 @@ WidgetPtr GalleryApp::make_page_title(const std::string& title, float font_size)
     return HStack {
         .align_items = AlignItems::Center,
         .spacing = 8.0f,
-        .content = {
+        .children = {
             Flexible {
                 .child = Text {
                     .text = title,
@@ -258,16 +258,16 @@ void GalleryApp::spawn_child_window() {
         .child = VStack {
             .align_items = AlignItems::Stretch,
             .spacing = 10.0f,
-            .content = {
+            .children = {
                 make_card(VStack {
                     .spacing = 8.0f,
-                    .content = {
+                    .children = {
                         Text { .font_size = 13.5f }.bind(&RenderText::set_text, *note),
                         Text { .text = "主窗口与子窗口独立合成、共享主题与响应式状态。", .font_size = 12.0f }.bind(&RenderText::set_color, muted_text),
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 8.0f,
-                            .content = {
+                            .children = {
                                 Button {
                                     .text = "主计数 +1",
                                     .variant = ButtonVariant::Accent,

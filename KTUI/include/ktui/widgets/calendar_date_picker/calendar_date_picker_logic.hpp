@@ -663,6 +663,7 @@ public:
         m_on_range_changed = std::move(on_range_changed);
     }
 
+    void set_date(const CalendarDate& d) { set_date_value(d); }
     void set_date_value(const CalendarDate& d) {
         if (m_date != d) {
             m_date = d;
@@ -912,7 +913,7 @@ struct CalendarDatePicker : BindableMixin<CalendarDatePicker, RenderCalendarDate
     float width{220.0f};
     bool disabled{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
-    Fn<void(const CalendarDate&)> on_date_changed{nullptr};
+    Fn<void(const CalendarDate&)> on_change{nullptr};
 
     // 日期区间选择扩展
     bool range_mode{false};
@@ -935,9 +936,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderCalendarDatePicker>& n
         }
     });
     Property<CalendarDate>* p = &prop;
-    node->wrap_on_date_changed([p, guard](const CalendarDate& d) {
+    auto alive = prop.alive_token();
+    node->wrap_on_date_changed([p, guard, alive](const CalendarDate& d) {
         *guard = true;
-        p->set(d);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(d); }
         *guard = false;
     });
 }
@@ -970,7 +972,7 @@ private:
             m_desc.max_date,
             m_desc.width,
             m_desc.disabled,
-            m_desc.on_date_changed,
+            m_desc.on_change,
             m_desc.range_mode,
             m_desc.start_date,
             m_desc.end_date,

@@ -32,6 +32,9 @@ public:
     }
 
     [[nodiscard]] constexpr TileCoord get_tile_coord(uint32_t tile_id) const noexcept {
+        if (m_num_tiles_x == 0) {
+            return TileCoord{0, 0};
+        }
         return TileCoord{
             .x = tile_id % m_num_tiles_x,
             .y = tile_id / m_num_tiles_x
@@ -43,6 +46,10 @@ public:
         float min_x, float min_y, float max_x, float max_y,
         uint32_t& out_tx0, uint32_t& out_ty0, uint32_t& out_tx1, uint32_t& out_ty1) const noexcept
     {
+        if (m_num_tiles_x == 0 || m_num_tiles_y == 0) {
+            out_tx0 = out_ty0 = out_tx1 = out_ty1 = 0;
+            return;
+        }
         float r_x = (max_x > min_x) ? (max_x - 0.001f) : max_x;
         float r_y = (max_y > min_y) ? (max_y - 0.001f) : max_y;
 

@@ -33,8 +33,10 @@ public:
         bool italic = false) = 0;
 };
 
+#if defined(_WIN32)
 // 工厂函数: 创建 Windows DirectWrite 原生硬件文本引擎 (0 MB 额外依赖)
 [[nodiscard]] std::unique_ptr<ITextEngine> create_directwrite_engine();
+#endif
 
 // 自动工厂: 根据当前操作系统与驱动环境选择最优引擎
 [[nodiscard]] std::unique_ptr<ITextEngine> create_text_engine();

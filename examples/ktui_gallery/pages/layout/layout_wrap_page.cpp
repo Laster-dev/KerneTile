@@ -53,18 +53,18 @@ WidgetPtr build_layout_wrap_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Wrap 流式自动换行布局", 22.0f),
             app.make_muted("当主轴可用宽度不足时自动折行，适用于标签云、筛选 Chip、响应式工具栏；拖拽窗口边缘即可观察实时重排。", 12.5f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "行内对齐与行列间距控制", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             SegmentedControl {
                                 .items = {
                                     SegmentedItem{ .label = "左对齐" },
@@ -72,7 +72,7 @@ WidgetPtr build_layout_wrap_page(GalleryApp& app) {
                                     SegmentedItem{ .label = "右对齐" },
                                     SegmentedItem{ .label = "两端对齐" }
                                 },
-                                .on_selected_index_changed = [&app](int idx) {
+                                .on_change = [&app](int idx) {
                                     static constexpr JustifyContent kMap[] = {
                                         JustifyContent::FlexStart,
                                         JustifyContent::Center,
@@ -99,7 +99,7 @@ WidgetPtr build_layout_wrap_page(GalleryApp& app) {
                             .spacing = app.layout_wrap_spacing.get(),
                             .run_spacing = app.layout_wrap_spacing.get(),
                             .alignment = app.layout_wrap_align.get(),
-                            .content = {
+                            .children = {
                                 make_chip("C++20 Modules", kBlue),
                                 make_chip("Direct3D 12 Compute", kTeal),
                                 make_chip("Vulkan SPIR-V", kPurple),

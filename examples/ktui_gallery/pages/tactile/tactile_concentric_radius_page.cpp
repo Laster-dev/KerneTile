@@ -985,19 +985,19 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
             .align_items = AlignItems::Stretch,
             .spacing = 16.0f,
             .padding = EdgeInsets(24.0f, 20.0f),
-            .content = {
+            .children = {
                 Text { .text = "同心嵌套圆角几何推导 (Concentric Nested Corner Radius)", .font_size = 24.0f, .font_weight = FontWeight::Bold },
                 app.make_muted("遵循 inner_r = max(min_r, outer_r - padding) 同心圆曲率原则：在运行时零额外渲染开销的前提下，自动沿场景父节点推导出角缝绝对等宽的嵌套圆角。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         Text { .font_size = 12.5f, .tabular_nums = true }.bind(&RenderText::set_text, state->metric_label),
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 16.0f,
-                            .content = {
+                            .children = {
                                 Text { .text = "Outer R", .font_size = 12.0f },
                                 Slider {
                                     .value = state->outer_r.get(),
@@ -1022,7 +1022,7 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
                 Wrap {
                     .spacing = 16.0f,
                     .run_spacing = 12.0f,
-                    .content = {
+                    .children = {
                         Box {
                             .width = 264.0f,
                             .background_color = Color{0.12f, 0.44f, 0.90f, 0.16f},
@@ -1040,7 +1040,7 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
                                 .child = VStack {
                                     .align_items = AlignItems::Stretch,
                                     .spacing = 6.0f,
-                                    .content = {
+                                    .children = {
                                         Text { .text = "✓ 自动同心推导 (.concentric_inner = true)", .font_size = 13.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                                         app.make_muted("三层嵌套盒自动沿祖先间距收敛出同圆心弧度，四角缝隙完全平行。", 11.5f),
                                         Box {
@@ -1050,8 +1050,8 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
                                             .border_width = 1.0f,
                                             .concentric_inner = true,
                                             .concentric_min_radius = 4.0f,
-                                            .child = Text { .text = "第三层自动同心胶囊", .font_size = 12.0f },
-                                            .alignment = Alignment::center()
+                                            .alignment = Alignment::center(),
+                                            .child = Text { .text = "第三层自动同心胶囊", .font_size = 12.0f }
                                         }
                                     }
                                 }
@@ -1075,7 +1075,7 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
                                 .child = VStack {
                                     .align_items = AlignItems::Stretch,
                                     .spacing = 6.0f,
-                                    .content = {
+                                    .children = {
                                         Text { .text = "✗ 硬编码等大圆角对照组 (R = 28px)", .font_size = 13.5f, .font_weight = FontWeight::SemiBold },
                                         app.make_muted("内外直接复用相同圆角会造成角落夹缝变宽、圆心错位视觉疲劳。", 11.5f),
                                         Box {
@@ -1084,8 +1084,8 @@ WidgetPtr build_tactile_concentric_radius_page(GalleryApp& app) {
                                             .border_color = Color{0.98f, 0.56f, 0.38f, 0.50f},
                                             .border_width = 1.0f,
                                             .corner_radius = 20.0f,
-                                            .child = Text { .text = "固定圆角对照组", .font_size = 12.0f },
-                                            .alignment = Alignment::center()
+                                            .alignment = Alignment::center(),
+                                            .child = Text { .text = "固定圆角对照组", .font_size = 12.0f }
                                         }
                                     }
                                 }

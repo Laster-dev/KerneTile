@@ -65,7 +65,13 @@ std::string load_svg_file_cached(const std::string& path) {
         std::fclose(fp);
     }
 #endif
-    file_cache.emplace_back(path, content);
+    static constexpr size_t kMaxFileCache = 256;
+    if (!content.empty()) {
+        if (file_cache.size() >= kMaxFileCache) {
+            file_cache.erase(file_cache.begin());
+        }
+        file_cache.emplace_back(path, content);
+    }
     return content;
 }
 
@@ -105,18 +111,21 @@ void rotate_r8_bilinear(const uint8_t* src, uint32_t w, uint32_t h, float angle_
     }
 }
 
-// 缓存未旋转的基础 NanoSVG 光栅化 R8 蒙版，供静态渲染与旋转采样复用
-const std::vector<uint8_t>& rasterize_base_r8(uint64_t base_key, std::string_view svg_xml,
-                                              uint32_t px_w, uint32_t px_h) {
+// 缓存未旋转的基础 NanoSVG 光栅化 R8 蒙版，返回 shared_ptr 杜绝并发扩容悬空引用
+std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key, std::string_view svg_xml,
+                                                              uint32_t px_w, uint32_t px_h) {
     static LightMutex mtx;
-    static std::vector<std::pair<uint64_t, std::vector<uint8_t>>> base_cache;
+    static std::vector<std::pair<uint64_t, std::shared_ptr<const std::vector<uint8_t>>>> base_cache;
+    static constexpr size_t kMaxBaseCache = 512;
 
-    LightLock lock(mtx);
-    for (const auto& kv : base_cache) {
-        if (kv.first == base_key) return kv.second;
+    {
+        LightLock lock(mtx);
+        for (const auto& kv : base_cache) {
+            if (kv.first == base_key) return kv.second;
+        }
     }
 
-    std::vector<uint8_t> alpha_mask(static_cast<size_t>(px_w) * px_h, 0);
+    auto alpha_mask = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(px_w) * px_h, 0);
 
     // nsvgParse 会原地修改输入字符串，必须拷贝一份以 '\0' 结尾的缓冲区
     std::string mutable_xml(svg_xml);
@@ -135,16 +144,26 @@ const std::vector<uint8_t>& rasterize_base_r8(uint64_t base_key, std::string_vie
                           static_cast<int>(px_w), static_cast<int>(px_h),
                           static_cast<int>(px_w) * 4);
 
-            for (size_t i = 0; i < alpha_mask.size(); ++i) {
-                alpha_mask[i] = rgba[i * 4 + 3];
+            for (size_t i = 0; i < alpha_mask->size(); ++i) {
+                (*alpha_mask)[i] = rgba[i * 4 + 3];
             }
             nsvgDeleteRasterizer(rast);
         }
         nsvgDelete(image);
     }
 
-    base_cache.emplace_back(base_key, std::move(alpha_mask));
-    return base_cache.back().second;
+    std::shared_ptr<const std::vector<uint8_t>> result = std::move(alpha_mask);
+    {
+        LightLock lock(mtx);
+        for (const auto& kv : base_cache) {
+            if (kv.first == base_key) return kv.second;
+        }
+        if (base_cache.size() >= kMaxBaseCache) {
+            base_cache.erase(base_cache.begin());
+        }
+        base_cache.emplace_back(base_key, result);
+    }
+    return result;
 }
 
 } // namespace
@@ -177,13 +196,13 @@ void SvgEngine::draw_svg_xml(PaintContext& ctx,
         return;
     }
 
-    const auto& base_mask = rasterize_base_r8(base_key, svg_xml, px_w, px_h);
+    auto base_mask = rasterize_base_r8(base_key, svg_xml, px_w, px_h);
     if (angle_bucket == 0) {
-        ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, base_mask.data(), tint);
+        ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, base_mask->data(), tint);
     } else {
         std::vector<uint8_t> rotated(static_cast<size_t>(px_w) * px_h, 0);
         float quant_rad = (static_cast<float>(angle_bucket) / 120.0f) * kTwoPi;
-        rotate_r8_bilinear(base_mask.data(), px_w, px_h, quant_rad, rotated.data());
+        rotate_r8_bilinear(base_mask->data(), px_w, px_h, quant_rad, rotated.data());
         ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, rotated.data(), tint);
     }
 }

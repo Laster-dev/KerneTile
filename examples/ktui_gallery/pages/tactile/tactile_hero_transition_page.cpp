@@ -1043,7 +1043,7 @@ private:
                         .child = VStack {
                             .align_items = AlignItems::Stretch,
                             .spacing = 10.0f,
-                            .content = {
+                            .children = {
                                 Box {
                                     .width = 36.0f,
                                     .height = 36.0f,
@@ -1069,7 +1069,7 @@ private:
                 .child = Wrap {
                     .spacing = 12.0f,
                     .run_spacing = 12.0f,
-                    .content = std::move(cards)
+                    .children = std::move(cards)
                 }
             };
         } else {
@@ -1092,11 +1092,11 @@ private:
                         .child = VStack {
                             .align_items = AlignItems::Stretch,
                             .spacing = 12.0f,
-                            .content = {
+                            .children = {
                                 Wrap {
                                     .spacing = 12.0f,
                                     .run_spacing = 10.0f,
-                                    .content = {
+                                    .children = {
                                         Box {
                                             .width = 44.0f,
                                             .height = 44.0f,
@@ -1106,7 +1106,7 @@ private:
                                         VStack {
                                             .align_items = AlignItems::Stretch,
                                             .spacing = 3.0f,
-                                            .content = {
+                                            .children = {
                                                 Text { .text = std::string(s.title) + "  (已连接展开)", .font_size = 18.0f, .font_weight = FontWeight::Bold, .overflow = TextOverflow::Wrap },
                                                 Text { .text = "SpringSolver 正沿用离场瞬时几何边界、G2 圆角与 OkLab 色域执行连续飞行", .font_size = 12.0f, .overflow = TextOverflow::Wrap }
                                             }
@@ -1127,7 +1127,7 @@ private:
                                 Wrap {
                                     .spacing = 10.0f,
                                     .run_spacing = 8.0f,
-                                    .content = {
+                                    .children = {
                                         Button {
                                             .text = "返回并再次触发飞行",
                                             .variant = ButtonVariant::Accent,
@@ -1215,18 +1215,18 @@ WidgetPtr build_tactile_hero_transition_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("跨页面共享元素转场 (Connected / Hero Transition)", 22.0f),
             app.make_muted("通过 ktui::Hero + HeroCoordinator 在视图卸载与新建瞬间衔接绝对屏幕矩形、G2 超椭圆圆角、Elevation 投影高度与 OkLab 表面色彩。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Wrap {
                         .spacing = 12.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Text { .font_size = 12.5f, .tabular_nums = true }.bind(&RenderText::set_text, state->spring_label),
                             Button {
                                 .text = "重置为三卡网格",
@@ -1237,11 +1237,11 @@ WidgetPtr build_tactile_hero_transition_page(GalleryApp& app) {
                     Wrap {
                         .spacing = 14.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "Stiffness", .font_size = 12.0f },
                                     Slider {
                                         .value = state->stiffness.get(),
@@ -1255,7 +1255,7 @@ WidgetPtr build_tactile_hero_transition_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "Damping", .font_size = 12.0f },
                                     Slider {
                                         .value = state->damping.get(),
@@ -1286,7 +1286,7 @@ WidgetPtr build_tactile_hero_transition_page(GalleryApp& app) {
             app.make_card(Wrap {
                 .spacing = 12.0f,
                 .run_spacing = 10.0f,
-                .content = {
+                .children = {
                     Hero {
                         .tag = "gallery_cross_route_chip",
                         .corner_radius = 12.0f,
@@ -1297,14 +1297,14 @@ WidgetPtr build_tactile_hero_transition_page(GalleryApp& app) {
                         .child = Box {
                             .width = 180.0f,
                             .height = 54.0f,
-                            .child = Text { .text = "NavigationView 路由同步已接入", .font_size = 12.0f },
-                            .alignment = Alignment::center()
+                            .alignment = Alignment::center(),
+                            .child = Text { .text = "NavigationView 路由同步已接入", .font_size = 12.0f }
                         }
                     },
                     VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 4.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "NavigationView 自动 Route Epoch 递进", .font_size = 13.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                             app.make_muted("RenderNavigationView::set_content_box 每次切页都会递增 HeroCoordinator 纪元并承接跨页同名 Hero 标签。", 12.0f)
                         }

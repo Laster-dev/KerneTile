@@ -51,19 +51,19 @@ WidgetPtr build_file_dialog_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("FileDialog 原生文件对话框", 22.0f),
             app.make_muted("跨平台操作系统原生文件 / 文件夹选择器（Win32 COM IFileOpenDialog / IFileSaveDialog，按需延迟加载 shell32.dll；Linux zenity/kdialog；Web <input type=\"file\">；Headless Mock 可测）。", 12.5f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "原生系统弹窗触发器", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 10.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "打开单个文件...",
                                 .variant = ButtonVariant::Accent,
@@ -139,15 +139,15 @@ WidgetPtr build_file_dialog_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             Text { .text = "返回路径结果", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                             HStack {
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Button {
                                         .text = "复制结果",
                                         .on_click = [&app]() {

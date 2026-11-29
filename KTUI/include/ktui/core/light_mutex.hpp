@@ -2,6 +2,10 @@
 
 #include <atomic>
 
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#include <immintrin.h>
+#endif
+
 namespace ktui {
 
 // 零 CRT/libcpmt 依赖的轻量跨平台自旋锁 (彻底避免 Windows MSVC std::mutex 拖入 _Sys_errtab 与 EH4 异常运行时)
@@ -14,7 +18,11 @@ public:
     void lock() noexcept {
         while (m_flag.test_and_set(std::memory_order_acquire)) {
 #if defined(__cpp_lib_atomic_flag_test)
-            while (m_flag.test(std::memory_order_relaxed)) {}
+            while (m_flag.test(std::memory_order_relaxed)) {
+                cpu_relax();
+            }
+#else
+            cpu_relax();
 #endif
         }
     }
@@ -24,6 +32,15 @@ public:
     }
 
 private:
+    static inline void cpu_relax() noexcept {
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+        _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+        asm volatile("yield" ::: "memory");
+#endif
+    }
     std::atomic_flag m_flag = ATOMIC_FLAG_INIT;
 };
 

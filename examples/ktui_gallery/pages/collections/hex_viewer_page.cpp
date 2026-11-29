@@ -28,7 +28,7 @@ WidgetPtr build_hex_viewer_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("HexViewer (十六进制字节流查看与编辑格)", 24.0f),
             app.make_muted("三栏等宽矩阵（Offset + 自适应 8/16/24/32 字节 Hex + ASCII），支持按住拖动连续选择、Hex ↔ ASCII 双向联动高亮、就地半字节编辑与 LE/BE 解码。", 13.0f),
             Expanded {

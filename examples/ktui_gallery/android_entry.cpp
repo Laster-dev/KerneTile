@@ -79,11 +79,11 @@ struct AndroidStudioState {
             .child = VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 14.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "KerneTile Studio (Android)", .font_size = 18.0f },
                             Button {
                                 .on_click = [this]() {
@@ -94,12 +94,12 @@ struct AndroidStudioState {
                     },
                     card(VStack {
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             Text { .font_size = 15.0f }.bind(&RenderText::set_text, count_text),
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 10.0f,
-                                .content = {
+                                .children = {
                                     Button {
                                         .text = "+ 增加",
                                         .variant = ButtonVariant::Accent,
@@ -121,7 +121,7 @@ struct AndroidStudioState {
                     card(HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 20.0f,
-                        .content = {
+                        .children = {
                             Checkbox { .label = "步长 10 (+10)", .on_change = [this](bool) { refresh_count(); } }.bind_two_way(step_ten),
                             ToggleSwitch { .label = "锁定按钮", .on_change = [this](bool) { refresh_count(); } }.bind_two_way(locked)
                         }
@@ -129,7 +129,7 @@ struct AndroidStudioState {
                     card(VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "单行文本输入 (支持软键盘与双向绑定):" }.bind(&RenderText::set_color, muted_text),
                             TextInput {
                                 .placeholder = "点击此处唤起键盘输入...",

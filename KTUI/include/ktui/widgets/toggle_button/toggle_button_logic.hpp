@@ -117,9 +117,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleButton>& node, P
         }
     });
     Property<bool>* p = &prop;
-    node->wrap_on_change([p, guard](bool v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_change([p, guard, alive](bool v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }

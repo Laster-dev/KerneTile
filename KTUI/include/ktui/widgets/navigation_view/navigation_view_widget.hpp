@@ -26,9 +26,9 @@ struct NavigationView : BindableMixin<NavigationView, RenderNavigationView> {
     float compact_mode_threshold_width{641.0f};
     float expanded_mode_threshold_width{900.0f};
 
-    WidgetPtr content{nullptr};
+    WidgetPtr child{nullptr};
     Fn<WidgetPtr(const std::string&)> page_builder{nullptr};
-    Fn<void(const std::string&)> on_selection_changed{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
@@ -54,10 +54,11 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node,
     });
     auto prev = node->data().on_selection_changed;
     Property<std::string>* p = &prop;
+    auto alive = prop.alive_token();
     node->set_callbacks(
-        [prev = std::move(prev), p, guard](const std::string& id) {
+        [prev = std::move(prev), p, guard, alive](const std::string& id) {
             *guard = true;
-            p->set(id);
+            if (auto ag = alive.lock(); ag && *ag) { p->set(id); }
             if (prev) prev(id);
             *guard = false;
         },
@@ -76,12 +77,13 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node,
     });
     auto prev = node->data().on_pane_toggled;
     Property<bool>* p = &prop;
+    auto alive = prop.alive_token();
     node->set_callbacks(
         node->data().on_selection_changed,
         node->data().on_back_requested,
-        [prev = std::move(prev), p, guard](bool open) {
+        [prev = std::move(prev), p, guard, alive](bool open) {
             *guard = true;
-            p->set(open);
+            if (auto ag = alive.lock(); ag && *ag) { p->set(open); }
             if (prev) prev(open);
             *guard = false;
         });
@@ -120,15 +122,15 @@ private:
         node->set_search_options(m_desc.is_search_box_visible, m_desc.search_placeholder);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
 
-        node->set_callbacks(m_desc.on_selection_changed, m_desc.on_back_requested, m_desc.on_pane_toggled);
+        node->set_callbacks(m_desc.on_change, m_desc.on_back_requested, m_desc.on_pane_toggled);
 
         if (!m_desc.selected_id.empty()) {
             node->set_selected_id(m_desc.selected_id, false, true);
         }
         if (m_desc.page_builder) {
             node->set_page_builder(m_desc.page_builder);
-        } else if (m_desc.content) {
-            node->set_content_widget(m_desc.content);
+        } else if (m_desc.child) {
+            node->set_content_widget(m_desc.child);
         }
     }
 

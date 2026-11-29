@@ -24,7 +24,7 @@ WidgetPtr build_layout_dock_panel_page(GalleryApp& app) {
             .child = VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 6.0f,
-                .content = {
+                .children = {
                     Text { .text = heading, .font_size = 13.0f, .font_weight = FontWeight::SemiBold },
                     Text { .text = line1, .font_size = 12.0f }.bind(&RenderText::set_color, app.muted_text),
                     Text { .text = line2, .font_size = 12.0f }.bind(&RenderText::set_color, app.muted_text)
@@ -39,33 +39,33 @@ WidgetPtr build_layout_dock_panel_page(GalleryApp& app) {
                 .id = "explorer",
                 .title = "解决方案",
                 .zone = DockZone::Left,
-                .content = make_pane_body("KerneTile.sln", "├─ renderer.cpp", "└─ dock_panel.hpp")
+                .child = make_pane_body("KerneTile.sln", "├─ renderer.cpp", "└─ dock_panel.hpp")
             },
             DockPane {
                 .id = "editor",
                 .title = "renderer.cpp",
                 .zone = DockZone::Center,
-                .content = make_pane_body("主代码编辑区", "按住标题栏拖到中心五向指南针即可停靠。", "拖到另一面板标题栏可合并为多标签页。")
+                .child = make_pane_body("主代码编辑区", "按住标题栏拖到中心五向指南针即可停靠。", "拖到另一面板标题栏可合并为多标签页。")
             },
             DockPane {
                 .id = "preview",
                 .title = "设计视图",
                 .zone = DockZone::Center,
-                .content = make_pane_body("可视化设计器 (同区标签 2)", "点击顶部标签切换，或拖出拆分停靠。", "拖拽相邻分隔条可实时调节面板宽高。"),
+                .child = make_pane_body("可视化设计器 (同区标签 2)", "点击顶部标签切换，或拖出拆分停靠。", "拖拽相邻分隔条可实时调节面板宽高。"),
                 .closable = true
             },
             DockPane {
                 .id = "inspector",
                 .title = "属性",
                 .zone = DockZone::Right,
-                .content = make_pane_body("属性检查器", "Theme: Fluent 2", "FPS: VSync"),
+                .child = make_pane_body("属性检查器", "Theme: Fluent 2", "FPS: VSync"),
                 .closable = true
             },
             DockPane {
                 .id = "output",
                 .title = "输出终端",
                 .zone = DockZone::Bottom,
-                .content = make_pane_body("构建输出", "[64/64] Linking ktui_gallery.exe", "100% tests passed (36/36)"),
+                .child = make_pane_body("构建输出", "[64/64] Linking ktui_gallery.exe", "100% tests passed (36/36)"),
                 .closable = true
             }
         },
@@ -87,14 +87,14 @@ WidgetPtr build_layout_dock_panel_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     VStack {
                         .spacing = 4.0f,
-                        .content = {
+                        .children = {
                             app.make_page_title("DockPanel (Visual Studio + Fluent 2 拖拽停靠)", 22.0f),
                             app.make_accent(app.layout_dock_status, 12.5f)
                         }

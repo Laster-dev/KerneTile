@@ -12,7 +12,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -28,12 +28,12 @@ WidgetPtr build_rich_text_block_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "RichTextBlock", "WinUI 3 富文本排版控件：支持多段落混排、多字号基线对齐、粗体/斜体/下划线/删除线/荧光高亮、内联代码胶囊、可点击超链接与拖拽选区复制。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "混排文档、内联代码与交互式超链接", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     RichTextBlock {
                         .paragraphs = {
@@ -89,7 +89,7 @@ WidgetPtr build_rich_text_block_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "单段快捷写法 (.runs = {...}) 与只读不可选模式", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     RichTextBlock {
                         .runs = {

@@ -250,11 +250,10 @@ public:
         (void)enabled; (void)grid;
     }
 
-#if !defined(NDEBUG)
-    // 仅 Debug 模式编译：标记业务场景图元录制结束（后续推入的调试浮层不计入场景脏瓦片统计）
+    // 标记业务场景图元录制结束（Debug 模式下后续推入的调试浮层不计入场景脏瓦片统计；Release 下为空实现以保持 ABI/vtable 稳定）
     virtual void mark_scene_end() {}
 
-    // 仅 Debug 模式编译：业务场景（不含调试浮层）帧统计与脏瓦片列表，供 F12 DevTools 零自激观测使用
+    // 业务场景（不含调试浮层）帧统计与脏瓦片列表，供 F12 DevTools 零自激观测使用
     virtual const FrameStats& get_last_scene_stats() const {
         return get_last_frame_stats();
     }
@@ -262,7 +261,6 @@ public:
     virtual const std::vector<tile::DirtyTileInfo>& get_last_scene_dirty_tiles() const {
         return get_last_dirty_tiles();
     }
-#endif
 
     // 性能指标查询
     virtual const FrameStats& get_last_frame_stats() const = 0;

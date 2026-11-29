@@ -31,7 +31,7 @@ public:
     }
     Property(Property&& other) noexcept
         : m_value(std::move(other.m_value)), m_version(other.m_version) {}
-    Property& operator=(Property&& other) noexcept {
+    Property& operator=(Property&& other) {
         if (this != &other) {
             set(other.m_value);
         }
@@ -126,6 +126,46 @@ private:
     bool m_needs_compact = false;
     mutable std::shared_ptr<bool> m_alive;
     inline static std::atomic<uint64_t> s_next_listener_id{0};
+};
+
+// 值语义共享状态句柄 (State<T>): 内部持有 shared_ptr<Property<T>>，可安全按值拷贝、跨 lambda / 控件绑定，彻底根除悬空引用
+template <typename T>
+class State {
+public:
+    State() : m_prop(std::make_shared<Property<T>>()) {}
+    explicit State(T initial_value) : m_prop(std::make_shared<Property<T>>(std::move(initial_value))) {}
+    explicit State(std::shared_ptr<Property<T>> prop)
+        : m_prop(prop ? std::move(prop) : std::make_shared<Property<T>>()) {}
+
+    const T& get() const { return m_prop->get(); }
+    const T& value() const { return m_prop->value(); }
+    operator const T&() const { return m_prop->get(); }
+
+    void set(const T& new_value, uint64_t transaction_token = 0) const {
+        m_prop->set(new_value, transaction_token);
+    }
+
+    const State& operator=(const T& new_value) const {
+        m_prop->set(new_value);
+        return *this;
+    }
+
+    uint64_t subscribe(typename Property<T>::Listener listener) const {
+        return m_prop->subscribe(std::move(listener));
+    }
+
+    uint64_t subscribe(Fn<void(const T&)> simple_listener) const {
+        return m_prop->subscribe(std::move(simple_listener));
+    }
+
+    void unsubscribe(uint64_t id) const { m_prop->unsubscribe(id); }
+    uint64_t version() const { return m_prop->version(); }
+
+    Property<T>& property() const noexcept { return *m_prop; }
+    const std::shared_ptr<Property<T>>& shared() const noexcept { return m_prop; }
+
+private:
+    std::shared_ptr<Property<T>> m_prop;
 };
 
 } // namespace ktui

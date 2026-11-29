@@ -11,7 +11,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f, .overflow = TextOverflow::Wrap }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -30,12 +30,12 @@ WidgetPtr build_slider_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "Slider", "WinUI 3 滑块家族：连续滑块、刻度步进、双滑块区间 (RangeSlider) 与竖向滑块。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .font_size = 14.0f }.bind(&RenderText::set_text, app.slider_text),
                     Slider {
                         .min_value = 0.0f,
@@ -54,7 +54,7 @@ WidgetPtr build_slider_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .font_size = 14.0f }.bind(&RenderText::set_text, *tick_val_text),
                     Slider {
                         .value = 40.0f,
@@ -75,7 +75,7 @@ WidgetPtr build_slider_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .font_size = 14.0f }.bind(&RenderText::set_text, *range_text),
                     Slider {
                         .min_value = 0.0f,
@@ -99,16 +99,16 @@ WidgetPtr build_slider_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "竖向滑块 (Vertical Slider & Vertical Range)", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 42.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Slider {
                                         .value = 65.0f,
                                         .min_value = 0.0f,
@@ -126,7 +126,7 @@ WidgetPtr build_slider_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Slider {
                                         .value = 50.0f,
                                         .min_value = 0.0f,
@@ -143,7 +143,7 @@ WidgetPtr build_slider_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Slider {
                                         .min_value = 0.0f,
                                         .max_value = 100.0f,

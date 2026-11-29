@@ -14,23 +14,23 @@ WidgetPtr build_calendar_date_picker_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("CalendarDatePicker", 22.0f),
             app.make_muted("WinUI 3 日历日期选择器：带滑入弹出动画、滚轮/翻页平滑切月、单日与日期区间选择（含悬停实时预览连带）。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "双向绑定单日选择", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::FlexEnd,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             CalendarDatePicker {
                                 .placeholder = "请选择日期",
                                 .header = "发布日期",
                                 .width = 240.0f,
-                                .on_date_changed = [&app](const CalendarDate& d) {
+                                .on_change = [&app](const CalendarDate& d) {
                                     app.date_status.set("当前选中日期: " + d.format_iso());
                                 }
                             }.bind_two_way(app.picked_date),
@@ -50,7 +50,7 @@ WidgetPtr build_calendar_date_picker_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "日期区间选择 (Date Range)", .font_size = 14.0f },
                     CalendarDatePicker {
                         .placeholder = "请选择起止日期",
@@ -69,7 +69,7 @@ WidgetPtr build_calendar_date_picker_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "限定可选范围 (仅限本月内)", .font_size = 14.0f },
                     CalendarDatePicker {
                         .date = today,

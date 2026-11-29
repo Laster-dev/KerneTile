@@ -17,7 +17,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -630,7 +629,7 @@ struct Button : BindableMixin<Button, RenderButton> {
 
     // 显式覆盖样式参数 (若指定则优先于变体默认值，实现 100% 自由定制与向下兼容)
     float height{0.0f};
-    float corner_radius{0.0f};
+    float corner_radius{-1.0f};                   // 负值代表采用主题解析默认值，0.0f 代表显式直角
     EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)}; // 负值代表采用主题/尺寸解析默认值
     Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}}; // r < 0 代表未显式指定
     Color hover_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
@@ -699,7 +698,7 @@ private:
         std::optional<Color> txt = (m_desc.text_color.r >= 0.0f) ? std::optional<Color>(m_desc.text_color) : std::nullopt;
         std::optional<Color> border = (m_desc.border_color.r >= 0.0f) ? std::optional<Color>(m_desc.border_color) : std::nullopt;
         std::optional<float> h = (m_desc.height > 0.0f) ? std::optional<float>(m_desc.height) : std::nullopt;
-        std::optional<float> radius = (m_desc.corner_radius > 0.0f) ? std::optional<float>(m_desc.corner_radius) : std::nullopt;
+        std::optional<float> radius = (m_desc.corner_radius >= 0.0f) ? std::optional<float>(m_desc.corner_radius) : std::nullopt;
         std::optional<EdgeInsets> pad = (m_desc.padding.left >= 0.0f) ? std::optional<EdgeInsets>(m_desc.padding) : std::nullopt;
         std::optional<float> font_sz = (m_desc.font_size > 0.0f) ? std::optional<float>(m_desc.font_size) : std::nullopt;
         bool border_w_explicit = (m_desc.border_width >= 0.0f);

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <ktui/widgets/widget.hpp>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>

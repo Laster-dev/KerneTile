@@ -48,7 +48,10 @@ public:
         if (FAILED(status) && errors) {
             KT_LOG_ERR("D3D12 Shader: %s", static_cast<const char*>(errors->GetBufferPointer()));
         }
-        throw_if_failed(status, "Compile UI tile shader");
+        if (!throw_if_failed(status, "Compile UI tile shader") || !binary) {
+            m_failed = true;
+            return;
+        }
         m_pipeline = m_device.create_compute_pipeline(
             {static_cast<const uint8_t*>(binary->GetBufferPointer()), binary->GetBufferSize()});
 #endif

@@ -392,7 +392,7 @@ struct PipsPager : BindableMixin<PipsPager, RenderPipsPager> {
     int selected_index{0};
     int max_visible_pips{7};
     bool show_nav_buttons{true};
-    Fn<void(int)> on_selected_index_changed{nullptr};
+    Fn<void(int)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -409,9 +409,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderPipsPager>& node, Prop
         }
     });
     Property<int>* p = &prop;
-    node->wrap_on_selected([p, guard](int idx) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selected([p, guard, alive](int idx) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         *guard = false;
     });
 }
@@ -439,7 +440,7 @@ private:
         node->set_properties(
             m_desc.number_of_pages, m_desc.selected_index,
             m_desc.max_visible_pips, m_desc.show_nav_buttons,
-            m_desc.on_selected_index_changed);
+            m_desc.on_change);
     }
 
     PipsPager m_desc;

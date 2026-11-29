@@ -981,7 +981,7 @@ WidgetPtr build_tactile_inset_shadow_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("解析高斯内阴影 (Analytic SDF Inset Shadow)", 22.0f),
             app.make_muted(
                 "利用向内收缩平移的超椭圆有向距离场与解析高斯误差函数 erf() 直接计算凹槽内阴影，无需任何离屏 FBO Pass 即可呈现细腻凹陷纵深。",
@@ -990,15 +990,15 @@ WidgetPtr build_tactile_inset_shadow_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 16.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->blur_label),
                                     Slider {
                                         .value = state->blur.get(),
@@ -1016,7 +1016,7 @@ WidgetPtr build_tactile_inset_shadow_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->spread_label),
                                     Slider {
                                         .value = state->spread.get(),
@@ -1034,7 +1034,7 @@ WidgetPtr build_tactile_inset_shadow_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->offset_label),
                                     Slider {
                                         .value = state->offset_y.get(),
@@ -1064,12 +1064,12 @@ WidgetPtr build_tactile_inset_shadow_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "声明式组件内阴影实战 (Box & ToggleSwitch)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 16.0f,
-                        .content = {
+                        .children = {
                             Box {
                                 .width = 264.0f,
                                 .border_color = Color{0.5f, 0.55f, 0.65f, 0.16f},

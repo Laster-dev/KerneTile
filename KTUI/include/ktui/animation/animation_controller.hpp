@@ -4,7 +4,6 @@
 
 #include "spring_curve.hpp"
 #include "animated_value.hpp"
-#include <functional>
 #include <vector>
 #include <cmath>
 #include <algorithm>

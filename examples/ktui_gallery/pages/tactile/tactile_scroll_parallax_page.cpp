@@ -982,7 +982,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
             .child = HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Box {
                         .width = 28.0f,
                         .height = 28.0f,
@@ -992,7 +992,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                     VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 2.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "Scroll-Linked Section #" + std::to_string(i + 1), .font_size = 13.0f, .font_weight = FontWeight::SemiBold },
                             app.make_muted("scroll_offset == 0 时吸顶头部完全融合；向下滚动后横幅以阻尼视差滞后上移且吸顶分隔线渐隐浮现。", 11.5f)
                         }
@@ -1005,18 +1005,18 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("滚动吸顶渐显分隔线与阻尼视差 (Scroll-Linked Header & Parallax)", 22.0f),
             app.make_muted("直接依据 SmoothScrollPhysics::offset() 驱动，无额外定时器开销：顶部分隔线从 0 透明渐显，头部视差横幅呈滞后纵深退隐。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         Wrap {
                             .spacing = 14.0f,
                             .run_spacing = 8.0f,
-                            .content = {
+                            .children = {
                                 Slider {
                                     .value = state->parallax_ratio.get(),
                                     .min_value = 0.0f,
@@ -1035,6 +1035,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                             .corner_radius = 12.0f,
                             .theme_card = true,
                             .directional_rim = true,
+                            .clip_content = true,
                             .child = StickyParallaxScrollView {
                                 .height = 330.0f,
                                 .parallax_height = 132.0f,
@@ -1049,7 +1050,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                                     .child = HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 10.0f,
-                                        .content = {
+                                        .children = {
                                             Text { .text = "Sticky TitleBar (下滚后底部自动渐显 1px 蚀刻线与阴影)", .font_size = 13.0f, .font_weight = FontWeight::SemiBold },
                                             Spacer {},
                                             Text { .text = "Offset-Linked", .font_size = 11.5f }.bind(&RenderText::set_color, app.accent_text)
@@ -1065,7 +1066,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                                     .child = VStack {
                                         .align_items = AlignItems::Stretch,
                                         .spacing = 6.0f,
-                                        .content = {
+                                        .children = {
                                             Text { .text = "Damped Parallax Hero Banner", .font_size = 18.0f, .font_weight = FontWeight::Bold },
                                             app.make_muted("以 0.42x 速率阻尼退隐，与下方正文列表形成细腻层深视差。", 12.0f)
                                         }
@@ -1075,10 +1076,9 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                                     .align_items = AlignItems::Stretch,
                                     .spacing = 8.0f,
                                     .padding = EdgeInsets(12.0f, 12.0f),
-                                    .content = std::move(body_rows)
+                                    .children = std::move(body_rows)
                                 }
-                            }.bind(&RenderStickyParallaxScrollView::set_parallax_ratio, state->parallax_ratio),
-                            .clip_content = true
+                            }.bind(&RenderStickyParallaxScrollView::set_parallax_ratio, state->parallax_ratio)
                         }
                     }
                 }),
@@ -1086,7 +1086,7 @@ WidgetPtr build_tactile_scroll_parallax_page(GalleryApp& app) {
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 8.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "VirtualList .scroll_hairline 吸顶渐显对比", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         VirtualList {
                             .item_count = 120,

@@ -282,9 +282,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderInfoBar>& node, Proper
         }
     });
     Property<bool>* p = &prop;
-    node->wrap_on_close([p, guard]() {
+    auto alive = prop.alive_token();
+    node->wrap_on_close([p, guard, alive]() {
         *guard = true;
-        p->set(false);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(false); }
         *guard = false;
     });
 }

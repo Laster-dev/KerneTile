@@ -1000,7 +1000,7 @@ WidgetPtr build_tactile_micro_tilt_page(GalleryApp& app) {
             .child = VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 8.0f,
-                .content = {
+                .children = {
                     Text { .text = title, .font_size = 15.0f, .font_weight = FontWeight::SemiBold },
                     app.make_muted(desc, 11.5f),
                     Spacer {},
@@ -1019,18 +1019,18 @@ WidgetPtr build_tactile_micro_tilt_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("指针感知微倾斜与按压缩放 (Pointer-Aware Micro-Tilt & Press)", 22.0f),
             app.make_muted("结合鼠标相对控件中心力臂 (nx, ny) 驱动三通道 SpringSolver：按下微缩放、偏心力臂微位移、方向性玻璃边缘高光倾角随光标实时偏转。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 18.0f,
-                            .content = {
+                            .children = {
                                 ToggleSwitch {
                                     .checked = state->tactile_on.get(),
                                     .label = "启用触感物理 (.tactile_press)",
@@ -1047,7 +1047,7 @@ WidgetPtr build_tactile_micro_tilt_page(GalleryApp& app) {
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 16.0f,
-                            .content = {
+                            .children = {
                                 Text { .text = "Press Scale", .font_size = 12.0f },
                                 Slider {
                                     .value = state->press_scale.get(),
@@ -1072,12 +1072,12 @@ WidgetPtr build_tactile_micro_tilt_page(GalleryApp& app) {
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "1. Tactile Glass Cards (Box .tactile_press + .directional_rim + .acrylic_grain)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         Wrap {
                             .spacing = 14.0f,
                             .run_spacing = 14.0f,
-                            .content = {
+                            .children = {
                                 make_tactile_tile("Cobalt Slate", "蓝色亚克力磨砂面板 + 光标方向性高光倾转", Color{0.12f, 0.36f, 0.72f, 0.28f}),
                                 make_tactile_tile("Amber Quartz", "暖珀玻璃质地 + 按下杠杆重心下沉回弹", Color{0.78f, 0.40f, 0.12f, 0.26f}),
                                 make_tactile_tile("Jade Frosted", "翠绿亚克力晶粒 + SpringSolver 无缝速度交接", Color{0.10f, 0.56f, 0.42f, 0.26f})
@@ -1089,13 +1089,13 @@ WidgetPtr build_tactile_micro_tilt_page(GalleryApp& app) {
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "2. Tactile Buttons vs Static Control", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         Text { .font_size = 12.5f }.bind(&RenderText::set_text, state->status_label),
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 12.0f,
-                            .content = {
+                            .children = {
                                 Button {
                                     .text = "Accent Tactile 按压回弹",
                                     .variant = ButtonVariant::Accent,

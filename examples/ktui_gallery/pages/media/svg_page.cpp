@@ -15,22 +15,22 @@ WidgetPtr build_svg_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("NanoSVG 矢量图形", 22.0f),
             app.make_muted("由 NanoSVG 解析光栅化并缓存至 KerneTile DynamicAtlas，全后端单图元 80B 硬件加速渲染。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "动态主题换色与 HiDPI 矢量图标", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 28.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Svg { .path = kShieldPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f }.bind(&RenderSvg::set_tint, app.accent_text),
                                     app.make_muted("36px 强调色", 11.5f)
                                 }
@@ -38,7 +38,7 @@ WidgetPtr build_svg_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Svg { .path = kRocketPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f },
                                     app.make_muted("36px 主题前景", 11.5f)
                                 }
@@ -46,7 +46,7 @@ WidgetPtr build_svg_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Svg { .path = kHeartPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f, .tint = Color{0.95f, 0.32f, 0.42f, 1.0f} },
                                     app.make_muted("36px 语义红", 11.5f)
                                 }

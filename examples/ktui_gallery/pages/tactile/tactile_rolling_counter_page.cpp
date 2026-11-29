@@ -983,19 +983,19 @@ WidgetPtr build_tactile_rolling_counter_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("滚动翻滚数值与状态微交叉动画 (Rolling Counter Digits)", 22.0f),
             app.make_muted("配合 tabular_nums 等宽数位槽，按数值增减方向在安全裁剪窗口内以二阶物理弹簧滚轮切换，默认保持纯净字体本色（可按需开启 OkLab 增减微光）。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 14.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "1. RollingNumber 整数 / 浮点数字物理翻滚计数", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 24.0f,
-                            .content = {
+                            .children = {
                                 Box {
                                     .width = 240.0f,
                                     .corner_radius = 12.0f,
@@ -1005,7 +1005,7 @@ WidgetPtr build_tactile_rolling_counter_page(GalleryApp& app) {
                                     .child = VStack {
                                         .align_items = AlignItems::Stretch,
                                         .spacing = 4.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("Tile Primitives", 11.5f),
                                             RollingNumber {
                                                 .value = state->count_val.get(),
@@ -1025,7 +1025,7 @@ WidgetPtr build_tactile_rolling_counter_page(GalleryApp& app) {
                                     .child = VStack {
                                         .align_items = AlignItems::Stretch,
                                         .spacing = 4.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("Frame Pacing", 11.5f),
                                             RollingNumber {
                                                 .value = state->latency_ms.get(),
@@ -1041,7 +1041,7 @@ WidgetPtr build_tactile_rolling_counter_page(GalleryApp& app) {
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 10.0f,
-                            .content = {
+                            .children = {
                                 Button {
                                     .text = "-100",
                                     .on_click = [state]() {
@@ -1092,11 +1092,11 @@ WidgetPtr build_tactile_rolling_counter_page(GalleryApp& app) {
                 app.make_card(HStack {
                     .align_items = AlignItems::Center,
                     .spacing = 14.0f,
-                    .content = {
+                    .children = {
                         VStack {
                             .align_items = AlignItems::Stretch,
                             .spacing = 4.0f,
-                            .content = {
+                            .children = {
                                 Text { .text = "2. CrossfadeText 状态文案交叉滑动切换", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                                 CrossfadeText {
                                     .text = state->stage_text.get(),

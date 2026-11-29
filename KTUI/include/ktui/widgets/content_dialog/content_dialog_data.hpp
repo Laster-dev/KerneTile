@@ -3,7 +3,6 @@
 #include <ktui/core/strings.hpp>
 #include <ktui/widgets/widget.hpp>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>

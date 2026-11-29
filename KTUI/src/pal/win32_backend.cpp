@@ -1054,6 +1054,7 @@ Win32Backend::~Win32Backend() {
 }
 
 bool Win32Backend::init() {
+    m_ui_thread_id = GetCurrentThreadId();
     if (m_class_registered) return true;
 
     // 自动启用 Windows Per-Monitor DPI 感知 V2，彻底杜绝系统拉伸导致的文字模糊
@@ -1124,6 +1125,12 @@ void Win32Backend::wait_events(uint32_t timeout_ms) {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, timeout_ms, QS_ALLINPUT);
         }
         poll_events();
+    }
+}
+
+void Win32Backend::wake() {
+    if (m_ui_thread_id != 0) {
+        PostThreadMessageW(m_ui_thread_id, WM_NULL, 0, 0);
     }
 }
 

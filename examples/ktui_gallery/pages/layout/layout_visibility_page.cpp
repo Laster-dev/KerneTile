@@ -16,13 +16,13 @@ WidgetPtr make_demo_tile(const std::string& label, Color bg, float w = -1.0f, fl
         .border_width = 1.0f,
         .corner_radius = 6.0f,
         .padding = EdgeInsets(6.0f, 12.0f),
+        .alignment = Alignment::center(),
         .child = Text {
             .text = label,
             .font_size = 12.5f,
             .color = Color::white(),
             .font_weight = FontWeight::Medium
-        },
-        .alignment = Alignment::center()
+        }
     };
 }
 
@@ -53,26 +53,26 @@ WidgetPtr build_layout_visibility_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Visibility 响应式显隐控制", 22.0f),
             app.make_muted("无需重建控件树，通过绑定 Property<bool> 即可动态切换 Collapse（折叠不占空间）或 Hidden（隐藏绘制与命中但保留原布局占位）。", 12.5f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "Collapse 折叠 vs Hidden 保留占位对比", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 16.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             ToggleSwitch { .label = "显示 Collapse 项 (隐藏时折叠宽度为 0)" }.bind_two_way(app.layout_vis_collapse),
                             ToggleSwitch { .label = "显示 Hidden 项 (隐藏时保留占位)" }.bind_two_way(app.layout_vis_hidden)
                         }
                     },
                     make_stage_box(HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             make_demo_tile("固定项 1", kBlue, 96.0f, 40.0f),
                             Visibility {
                                 .visible = app.layout_vis_collapse.get(),

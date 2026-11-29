@@ -25,9 +25,11 @@ const BinningResult& TileBinner::bin_primitives(
 
     // 0. O(1) 增量预计算所有裁剪链的有效交集包围盒与圆角标志 (免除每个图元重复沿父链回溯)
     m_resolved_clips.resize(clip_count);
+    constexpr uint32_t kFeatherMask = core::kClipFlagFeatherTop | core::kClipFlagFeatherBottom;
     for (uint32_t c = 0; c < clip_count; ++c) {
         const auto& cl = clips[c];
-        ResolvedClip rc{cl.min_x, cl.min_y, cl.max_x, cl.max_y, cl.corner_radius > 0.0f ? uint8_t(1) : uint8_t(0)};
+        const bool non_solid_clip = (cl.corner_radius > 0.0f) || ((cl.flags & kFeatherMask) != 0);
+        ResolvedClip rc{cl.min_x, cl.min_y, cl.max_x, cl.max_y, non_solid_clip ? uint8_t(1) : uint8_t(0)};
         if (cl.parent_index != core::INVALID_INDEX_U32 && cl.parent_index < c) {
             const auto& prc = m_resolved_clips[cl.parent_index];
             rc.min_x = std::max(rc.min_x, prc.min_x);
@@ -44,7 +46,7 @@ const BinningResult& TileBinner::bin_primitives(
                 rc.min_y = std::max(rc.min_y, pcl.min_y);
                 rc.max_x = std::min(rc.max_x, pcl.max_x);
                 rc.max_y = std::min(rc.max_y, pcl.max_y);
-                if (pcl.corner_radius > 0.0f) rc.has_radius = 1;
+                if (pcl.corner_radius > 0.0f || (pcl.flags & kFeatherMask) != 0) rc.has_radius = 1;
                 cur = pcl.parent_index;
             }
         }

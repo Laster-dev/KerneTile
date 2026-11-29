@@ -5,7 +5,6 @@
 #include <ktui/binding/binding.hpp>
 #include <ktui/core/strings.hpp>
 #include <ktui/widgets/widget.hpp>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>

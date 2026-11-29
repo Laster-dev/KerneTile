@@ -3,7 +3,6 @@
 #include "../widget.hpp"
 #include <ktui/core/strings.hpp>
 #include <ktui/binding/binding.hpp>
-#include <functional>
 #include <memory>
 #include <string>
 #include <ktui/pal/platform_types.hpp>

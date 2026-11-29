@@ -1,6 +1,6 @@
 #pragma once
 
-#include <functional>
+#include <ktui/core/fn.hpp>
 #include <type_traits>
 #include <utility>
 

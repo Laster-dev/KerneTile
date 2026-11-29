@@ -9,13 +9,13 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("SegmentedControl", 22.0f),
             app.make_muted("Fluent 2 分段选择器，内置 FrameClock 驱动的平滑滑动激活胶囊底板与底部主题色微指示条。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "视图切换分段栏", .font_size = 14.0f },
                     SegmentedControl {
                         .items = {
@@ -24,7 +24,7 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
                             SegmentedItem{ .label = "详情" }
                         },
                         .width = 280.0f,
-                        .on_selected_index_changed = [&app](int idx) {
+                        .on_change = [&app](int idx) {
                             if (idx >= 0 && idx < 3) {
                                 app.seg_status.set(std::string("当前视图模式: ") + kModes[idx]);
                             }

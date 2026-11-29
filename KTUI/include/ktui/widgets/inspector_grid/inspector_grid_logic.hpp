@@ -704,7 +704,7 @@ private:
 struct InspectorGrid : BindableMixin<InspectorGrid, RenderInspectorGrid> {
     std::vector<InspectorRow> rows{};
     float key_column_ratio{0.44f};
-    Fn<void(size_t, const std::string&)> on_value_changed{nullptr};
+    Fn<void(size_t, const std::string&)> on_change{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -716,11 +716,11 @@ public:
     explicit InspectorGridWidget(InspectorGrid&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        return make_render_node<RenderInspectorGrid>(m_desc.rows, m_desc.key_column_ratio, m_desc.on_value_changed);
+        return make_render_node<RenderInspectorGrid>(m_desc.rows, m_desc.key_column_ratio, m_desc.on_change);
     }
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderInspectorGrid>(node)) {
-            n->set_on_value_changed(m_desc.on_value_changed);
+            n->set_on_value_changed(m_desc.on_change);
         }
     }
 private:

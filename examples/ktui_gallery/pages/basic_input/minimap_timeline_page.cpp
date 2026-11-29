@@ -66,14 +66,14 @@ WidgetPtr build_minimap_timeline_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("MinimapTimelineSlider (时间轴缩略图范围选择器)", 24.0f),
             app.make_muted("日志与监控大盘利器：轨道内嵌迷你波形缩略图，异常峰值以橙红色醒目标出；拖拽左右手柄缩放区间，拖拽选区框整体平移聚焦波峰。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     with_ref(MinimapTimelineSlider {
                         .samples = samples,
                         .start_ratio = 0.25f,
@@ -94,7 +94,7 @@ WidgetPtr build_minimap_timeline_page(GalleryApp& app) {
 
                     HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "聚焦波峰 #1 (07:30)",
                                 .variant = ButtonVariant::Accent,

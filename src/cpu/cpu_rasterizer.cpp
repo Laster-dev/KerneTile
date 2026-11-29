@@ -39,6 +39,8 @@ public:
             return;
         }
 
+        std::lock_guard<std::mutex> submit_lock(m_submit_mutex);
+
         using RawFn = std::remove_reference_t<Fn>;
         auto thunk = [](void* ctx, uint32_t idx) {
             (*static_cast<RawFn*>(ctx))(idx);
@@ -136,6 +138,7 @@ private:
     }
 
     std::vector<std::thread> m_workers;
+    std::mutex m_submit_mutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
     std::mutex m_done_mutex;

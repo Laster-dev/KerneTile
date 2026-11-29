@@ -31,8 +31,8 @@ public:
         std::vector<RenderDockPanel::LivePane> live;
         live.reserve(m_desc.panes.size());
         for (auto& p : m_desc.panes) {
-            std::shared_ptr<RenderBox> box = p.content ? p.content->create_render_node() : nullptr;
-            if (p.content && box) p.content->set_render_node(box);
+            std::shared_ptr<RenderBox> box = p.child ? p.child->create_render_node() : nullptr;
+            if (p.child && box) p.child->set_render_node(box);
             live.push_back(RenderDockPanel::LivePane{
                 p.id, p.title, p.zone, p.zone, p.closable, false, false, std::move(box), {}, {}
             });

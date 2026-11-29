@@ -12,7 +12,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -26,12 +26,12 @@ WidgetPtr build_toggle_switch_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "ToggleSwitch", "WinUI 3 拨动开关，支持物理弹簧滑动胶囊与按压形变。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "状态开关示例", .font_size = 14.0f },
                     ToggleSwitch {
                         .label = "锁定计数器按钮 (联动 Button 页面)",

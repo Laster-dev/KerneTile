@@ -247,7 +247,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("Apple 风格 G² 连续曲率超椭圆圆角 (Squircle)", 22.0f),
             app.make_muted(
                 "KerneTile 已在底层 SDF 管线（D3D12 / Vulkan / WebGPU / CPU 全后端）全局启用 Apple 风格连续曲率超椭圆圆角。"
@@ -258,11 +258,11 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Wrap {
                         .spacing = 12.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Text { .text = "为什么普通圆角会有“折痕”？", .font_size = 14.5f, .font_weight = FontWeight::SemiBold },
                             ToggleSwitch {
                                 .checked = true,
@@ -285,17 +285,17 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "实时 SDF 渲染演练场（拖动滑块直观看拐角顺滑度与等宽描边）", .font_size = 14.5f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                     Grid {
                         .min_item_width = 230.0f,
                         .column_spacing = 16.0f,
                         .row_spacing = 10.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .align_items = AlignItems::Stretch,
                                 .spacing = 4.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .overflow = TextOverflow::Wrap }.bind(&RenderText::set_text, *radius_label),
                                     Slider {
                                         .min_value = 4.0f,
@@ -315,7 +315,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Stretch,
                                 .spacing = 4.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .overflow = TextOverflow::Wrap }.bind(&RenderText::set_text, *border_label),
                                     Slider {
                                         .min_value = 0.0f,
@@ -337,18 +337,18 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                     Wrap {
                         .spacing = 18.0f,
                         .run_spacing = 14.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 108.0f,
                                         .height = 108.0f,
                                         .background_color = Color{0.04f, 0.52f, 1.0f, 1.0f},
                                         .corner_radius = 24.0f,
-                                        .child = Text { .text = "App", .font_size = 20.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "App", .font_size = 20.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold }
                                     }.bind(&RenderDecoratedBox::set_corner_radius, *radius_prop),
                                     app.make_muted("macOS / iOS 图标风格", 11.5f)
                                 }
@@ -356,7 +356,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 108.0f,
                                         .height = 108.0f,
@@ -364,8 +364,8 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                                         .border_color = Color{0.10f, 0.78f, 0.52f, 0.95f},
                                         .border_width = 2.0f,
                                         .corner_radius = 24.0f,
-                                        .child = Text { .text = "Stroke", .font_size = 15.0f, .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "Stroke", .font_size = 15.0f, .font_weight = FontWeight::SemiBold }
                                     }.bind(&RenderDecoratedBox::set_corner_radius, *radius_prop)
                                      .bind(&RenderDecoratedBox::set_border_width, *border_prop),
                                     app.make_muted("一阶梯度校正等宽描边", 11.5f)
@@ -374,7 +374,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 176.0f,
                                         .height = 108.0f,
@@ -385,7 +385,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                                         .padding = EdgeInsets(14.0f),
                                         .child = VStack {
                                             .justify = JustifyContent::SpaceBetween,
-                                            .content = {
+                                            .children = {
                                                 Text { .text = "Fluent Card", .font_size = 15.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
                                                 Text { .text = "L4 Superellipse · 零 pow()", .font_size = 11.5f, .color = Color{1.0f, 1.0f, 1.0f, 0.82f} }
                                             }
@@ -397,12 +397,13 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 160.0f,
                                         .height = 108.0f,
                                         .background_color = Color{0.92f, 0.42f, 0.16f, 0.92f},
                                         .corner_radius = 24.0f,
+                                        .alignment = Alignment::center(),
                                         .child = Box {
                                             .width = 124.0f,
                                             .height = 72.0f,
@@ -410,10 +411,9 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                                             .border_color = Color{1.0f, 1.0f, 1.0f, 0.65f},
                                             .border_width = 1.5f,
                                             .corner_radius = 16.0f,
-                                            .child = Text { .text = "同心嵌套", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::Medium },
-                                            .alignment = Alignment::center()
-                                        },
-                                        .alignment = Alignment::center()
+                                            .alignment = Alignment::center(),
+                                            .child = Text { .text = "同心嵌套", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::Medium }
+                                        }
                                     }.bind(&RenderDecoratedBox::set_corner_radius, *radius_prop),
                                     app.make_muted("嵌套圆角视觉贴合", 11.5f)
                                 }
@@ -427,24 +427,24 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "智能正圆 / 胶囊自适应保护（ratio = r / min_half）", .font_size = 14.5f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("当圆角半径逼近短边一半（ratio ≥ 0.90）时自动平滑回退至 L₂ 标准正圆，确保 RadioButton、Slider 滑块、头像与胶囊按钮绝不被画方。", 12.0f),
                     Wrap {
                         .spacing = 22.0f,
                         .run_spacing = 12.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 76.0f,
                                         .height = 76.0f,
                                         .background_color = Color{0.00f, 0.47f, 0.84f, 0.90f},
                                         .corner_radius = 16.0f,
-                                        .child = Text { .text = "0.42", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "0.42", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold }
                                     },
                                     app.make_muted("100% 超椭圆", 11.5f)
                                 }
@@ -452,14 +452,14 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 76.0f,
                                         .height = 76.0f,
                                         .background_color = Color{0.06f, 0.62f, 0.56f, 0.90f},
                                         .corner_radius = 29.0f,
-                                        .child = Text { .text = "0.76", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "0.76", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold }
                                     },
                                     app.make_muted("平滑过渡区", 11.5f)
                                 }
@@ -467,7 +467,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 76.0f,
                                         .height = 76.0f,
@@ -475,8 +475,8 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                                         .border_color = Color{1.0f, 1.0f, 1.0f, 0.45f},
                                         .border_width = 2.0f,
                                         .corner_radius = 38.0f,
-                                        .child = Text { .text = "1.00", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "1.00", .font_size = 13.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold }
                                     },
                                     app.make_muted("100% 标准正圆", 11.5f)
                                 }
@@ -484,7 +484,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                             VStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 6.0f,
-                                .content = {
+                                .children = {
                                     Box {
                                         .width = 148.0f,
                                         .height = 44.0f,
@@ -492,8 +492,8 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
                                         .border_color = Color{1.0f, 1.0f, 1.0f, 0.35f},
                                         .border_width = 1.5f,
                                         .corner_radius = 22.0f,
-                                        .child = Text { .text = "Pill 胶囊 1.00", .font_size = 12.5f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                        .alignment = Alignment::center()
+                                        .alignment = Alignment::center(),
+                                        .child = Text { .text = "Pill 胶囊 1.00", .font_size = 12.5f, .color = Color::white(), .font_weight = FontWeight::SemiBold }
                                     },
                                     app.make_muted("胶囊按钮完美保圆", 11.5f)
                                 }
@@ -507,7 +507,7 @@ WidgetPtr build_squircle_page(GalleryApp& app) {
             SettingsCard {
                 .header = "全后端解析 SDF 零开销实现",
                 .description = "D3D12 (HLSL) · Vulkan (SPIR-V) · WebGPU (WGSL) · CPU 多线程瓦片光栅器像素级一致，全程零 pow() 指令，覆盖矩形、描边、图片圆角与裁剪栈。",
-                .content = Text { .text = "G² L₄ Squircle", .font_size = 12.0f, .font_weight = FontWeight::SemiBold }
+                .child = Text { .text = "G² L₄ Squircle", .font_size = 12.0f, .font_weight = FontWeight::SemiBold }
             }
         }
     });

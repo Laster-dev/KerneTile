@@ -81,11 +81,11 @@ class VStackWidget;
 // 零开销原生字段 + 链式 .bind(...) 按需绑定任意属性
 struct VStack : BindableMixin<VStack, RenderFlexBox> {
     JustifyContent justify{JustifyContent::FlexStart};
-    AlignItems align_items{AlignItems::FlexStart};
+    AlignItems align_items{AlignItems::Stretch};
     float spacing{6.0f}; // 桌面紧凑标准间距 6px，绝不 16px/24px
     EdgeInsets padding{EdgeInsets::zero()};
     bool reverse{false};
-    std::vector<WidgetPtr> content{};
+    std::vector<WidgetPtr> children{};
 
     operator WidgetPtr() const&;
 
@@ -109,9 +109,9 @@ public:
         );
 
         m_child_render_boxes.clear();
-        m_child_render_boxes.reserve(m_desc.content.size());
+        m_child_render_boxes.reserve(m_desc.children.size());
 
-        for (auto& w : m_desc.content) {
+        for (auto& w : m_desc.children) {
             if (w) {
                 auto child_box = w->create_render_node();
                 w->set_render_node(child_box);
@@ -132,8 +132,8 @@ public:
 
             // 增量同步子节点
             m_child_render_boxes.clear();
-            m_child_render_boxes.reserve(m_desc.content.size());
-            for (auto& w : m_desc.content) {
+            m_child_render_boxes.reserve(m_desc.children.size());
+            for (auto& w : m_desc.children) {
                 if (w) {
                     auto existing = w->render_node();
                     if (!existing) {

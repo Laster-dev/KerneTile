@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <type_traits>
@@ -11,7 +12,8 @@ namespace ktui {
 // 非模板共享存储基类：所有 Fn<R(Args...)> 签名共用同一份拷贝/移动/析构实现，杜绝按签名模板膨胀
 struct FnStorage {
     static constexpr size_t kBufSize = 24;
-    using ManageFn = void (*)(void* dst, const void* src);
+    enum class Op : unsigned char { Destroy = 0, Copy = 1, Move = 2 };
+    using ManageFn = void (*)(Op op, void* dst, void* src);
 
     FnStorage() noexcept = default;
     FnStorage(const FnStorage& other) { copy_from(other); }
@@ -36,7 +38,7 @@ struct FnStorage {
 
     void reset() noexcept {
         if (m_raw_invoke) {
-            if (m_manage) m_manage(nullptr, m_buf);
+            if (m_manage) m_manage(Op::Destroy, nullptr, m_buf);
             m_raw_invoke = nullptr;
             m_manage = nullptr;
         }
@@ -47,7 +49,7 @@ struct FnStorage {
         m_raw_invoke = other.m_raw_invoke;
         m_manage = other.m_manage;
         if (m_manage) {
-            m_manage(m_buf, other.m_buf);
+            m_manage(Op::Copy, m_buf, const_cast<unsigned char*>(other.m_buf));
         } else {
             std::memcpy(m_buf, other.m_buf, kBufSize);
         }
@@ -58,13 +60,12 @@ struct FnStorage {
         m_raw_invoke = other.m_raw_invoke;
         m_manage = other.m_manage;
         if (m_manage) {
-            m_manage(m_buf, other.m_buf);
-            other.reset();
+            m_manage(Op::Move, m_buf, other.m_buf);
         } else {
             std::memcpy(m_buf, other.m_buf, kBufSize);
-            other.m_raw_invoke = nullptr;
-            other.m_manage = nullptr;
         }
+        other.m_raw_invoke = nullptr;
+        other.m_manage = nullptr;
     }
 
     alignas(std::max_align_t) unsigned char m_buf[kBufSize]{};
@@ -74,7 +75,7 @@ struct FnStorage {
 
 // 极致零膨胀轻量回调容器 (ktui::Fn)
 // - 小型平凡可拷贝 lambda (sizeof <= 24)：仅生成 1 个静态 invoke 函数，m_manage == nullptr
-// - 非平凡或大于 24B：仅生成 1 个 invoke + 1 个统一的 manage 函数
+// - 非平凡或大于 24B：仅生成 1 个 invoke + 1 个统一的 manage 函数（移动时零堆分配）
 template <typename Sig>
 class Fn;
 
@@ -116,11 +117,14 @@ public:
             };
             m_raw_invoke = reinterpret_cast<void (*)()>(inv);
             if constexpr (!std::is_trivially_copyable_v<DF> || !std::is_trivially_destructible_v<DF>) {
-                m_manage = [](void* dst, const void* src) {
-                    if (dst) {
+                m_manage = [](Op op, void* dst, void* src) {
+                    if (op == Op::Destroy) {
+                        reinterpret_cast<DF*>(src)->~DF();
+                    } else if (op == Op::Copy) {
                         ::new (dst) DF(*reinterpret_cast<const DF*>(src));
                     } else {
-                        reinterpret_cast<const DF*>(src)->~DF();
+                        ::new (dst) DF(std::move(*reinterpret_cast<DF*>(src)));
+                        reinterpret_cast<DF*>(src)->~DF();
                     }
                 };
             }
@@ -137,14 +141,17 @@ public:
                 }
             };
             m_raw_invoke = reinterpret_cast<void (*)()>(inv);
-            m_manage = [](void* dst, const void* src) {
+            m_manage = [](Op op, void* dst, void* src) {
                 DF* src_fn = nullptr;
                 std::memcpy(&src_fn, src, sizeof(src_fn));
-                if (dst) {
+                if (op == Op::Destroy) {
+                    delete src_fn;
+                } else if (op == Op::Copy) {
                     DF* copy = new DF(*src_fn);
                     std::memcpy(dst, &copy, sizeof(copy));
                 } else {
-                    delete src_fn;
+                    // 堆对象直接转移所有权指针，零额外堆分配
+                    std::memcpy(dst, &src_fn, sizeof(src_fn));
                 }
             };
         }
@@ -161,6 +168,13 @@ public:
         if constexpr (std::is_void_v<R>) {
             if (inv) inv(m_buf, std::forward<Args>(args)...);
         } else {
+            if (!inv) {
+                if constexpr (std::is_default_constructible_v<R>) {
+                    return R{};
+                } else {
+                    std::abort();
+                }
+            }
             return inv(m_buf, std::forward<Args>(args)...);
         }
     }

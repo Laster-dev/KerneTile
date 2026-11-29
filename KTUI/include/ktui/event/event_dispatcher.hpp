@@ -3,7 +3,6 @@
 #include "event_types.hpp"
 #include "hit_test_tree.hpp"
 #include <ktui/tree/render_box.hpp>
-#include <unordered_set>
 #include <vector>
 #include <algorithm>
 
@@ -54,14 +53,16 @@ public:
 
         // 触控按下时清理任何残留的鼠标 :hover 状态，彻底杜绝触控屏「点完一直高亮悬停」
         if (event.type == PlatformEventType::PointerDown && event.device_kind == PointerDeviceKind::Touch && !m_hovered_nodes.empty()) {
-            std::vector<RenderBox*> prev_hovered(m_hovered_nodes.begin(), m_hovered_nodes.end());
+            m_exited_scratch.assign(m_hovered_nodes.begin(), m_hovered_nodes.end());
             m_hovered_nodes.clear();
-            for (RenderBox* old_node : prev_hovered) {
+            m_tree_mutated = false;
+            for (RenderBox* old_node : m_exited_scratch) {
                 old_node->is_hovered = false;
                 if (old_node->on_pointer_exit) {
                     PointerEvent exit_ev = event;
                     exit_ev.type = PlatformEventType::PointerMove;
                     old_node->on_pointer_exit(exit_ev);
+                    if (m_tree_mutated) return;
                 }
             }
         }
@@ -78,11 +79,15 @@ public:
             event.type == PlatformEventType::PointerMove ||
             event.type == PlatformEventType::PointerUp) {
             const auto& path = result.path();
+            m_tree_mutated = false;
             for (auto it = path.rbegin(); it != path.rend(); ++it) {
                 RenderBox* target = it->target;
                 if (!target || !target->on_pointer_preview) continue;
                 event.local_position = it->local_position;
                 target->on_pointer_preview(event);
+                if (m_tree_mutated) {
+                    return;
+                }
                 if (event.gesture_capture_target != nullptr) {
                     RenderBox* capturer = event.gesture_capture_target;
                     // 取消先前被手指按下的底层子控件 (例如 Button/Toggle)，派发正式 PointerCancel 防止滚动后误触发点击
@@ -100,44 +105,58 @@ public:
             }
         }
 
-        // ==================== 1. Hover 状态流转管理 ====================
+        // ==================== 1. Hover 状态流转管理（扁平复用缓冲，每次鼠标移动零堆分配） ====================
         if (event.type == PlatformEventType::PointerMove && event.device_kind != PointerDeviceKind::Touch) {
-            std::unordered_set<RenderBox*> current_targets;
-            for (const auto& entry : result.path()) {
-                current_targets.insert(entry.target);
-            }
+            auto contains = [](const std::vector<RenderBox*>& vec, RenderBox* ptr) noexcept {
+                return std::find(vec.begin(), vec.end(), ptr) != vec.end();
+            };
 
-            // 处理 Exit: 存在于旧列表但不存在于新列表的节点 (先拷贝防止回调期间销毁/修改集合导致迭代器失效)
-            std::vector<RenderBox*> exited_nodes;
-            for (RenderBox* old_node : m_hovered_nodes) {
-                if (current_targets.find(old_node) == current_targets.end()) {
-                    exited_nodes.push_back(old_node);
+            m_current_hover_scratch.clear();
+            for (const auto& entry : result.path()) {
+                if (entry.target && !contains(m_current_hover_scratch, entry.target)) {
+                    m_current_hover_scratch.push_back(entry.target);
                 }
             }
-            m_hovered_nodes = std::move(current_targets);
 
-            for (RenderBox* old_node : exited_nodes) {
+            // 处理 Exit: 存在于旧列表但不存在于新列表的节点
+            m_exited_scratch.clear();
+            for (RenderBox* old_node : m_hovered_nodes) {
+                if (!contains(m_current_hover_scratch, old_node)) {
+                    m_exited_scratch.push_back(old_node);
+                }
+            }
+            m_hovered_nodes.swap(m_current_hover_scratch);
+
+            m_tree_mutated = false;
+            for (RenderBox* old_node : m_exited_scratch) {
                 old_node->is_hovered = false;
                 if (old_node->on_pointer_exit) {
                     PointerEvent exit_event = event;
                     exit_event.type = PlatformEventType::PointerMove;
                     old_node->on_pointer_exit(exit_event);
+                    if (m_tree_mutated) {
+                        return;
+                    }
                 }
             }
 
             // 处理 Enter: 存在于新列表但不存在于旧列表的节点
-            std::vector<RenderBox*> entered_nodes;
+            m_entered_scratch.clear();
             for (RenderBox* new_node : m_hovered_nodes) {
                 if (!new_node->is_hovered) {
-                    entered_nodes.push_back(new_node);
+                    m_entered_scratch.push_back(new_node);
                 }
             }
-            for (RenderBox* new_node : entered_nodes) {
+            m_tree_mutated = false;
+            for (RenderBox* new_node : m_entered_scratch) {
                 new_node->is_hovered = true;
                 if (new_node->on_pointer_enter) {
                     PointerEvent enter_event = event;
                     enter_event.type = PlatformEventType::PointerMove;
                     new_node->on_pointer_enter(enter_event);
+                    if (m_tree_mutated) {
+                        return;
+                    }
                 }
             }
         }
@@ -151,10 +170,13 @@ public:
             m_drag_candidate = nullptr;
             if (event.button == PointerButton::Primary) {
                 for (const auto& entry : result.path()) {
-                    if (entry.target && entry.target->is_draggable && entry.target->on_drag_start) {
-                        m_drag_candidate = entry.target;
-                        m_drag_start_pos = event.position;
-                        break;
+                    if (entry.target && entry.target->is_draggable) {
+                        auto* dh = entry.target->drag_handlers_if_any();
+                        if (dh && dh->on_drag_start) {
+                            m_drag_candidate = entry.target;
+                            m_drag_start_pos = event.position;
+                            break;
+                        }
                     }
                 }
             }
@@ -162,48 +184,57 @@ public:
 
         // ==================== 2.5 窗口内控件拖拽会话 ====================
         if (event.type == PlatformEventType::PointerMove) {
-            if (!m_is_dragging && m_drag_candidate && m_drag_candidate->on_drag_start) {
-                float dx = event.position.x - m_drag_start_pos.x;
-                float dy = event.position.y - m_drag_start_pos.y;
-                const float drag_slop_sq = (event.device_kind == PointerDeviceKind::Touch)
-                    ? (touch::kTouchSlopPx * touch::kTouchSlopPx)
-                    : 25.0f;
-                if (dx * dx + dy * dy >= drag_slop_sq) { // 鼠标 5px / 触控 10px 拖拽启动阈值
-                    DragPayload payload;
-                    payload.source = m_drag_candidate;
-                    DragEvent start_ev(DragEventType::DragStart, event.position, std::move(payload), event.modifiers);
-                    start_ev.local_position = event.position - m_drag_candidate->global_offset();
-                    m_drag_candidate->on_drag_start(start_ev);
-                    if (start_ev.accepted || !start_ev.payload.empty()) {
-                        m_is_dragging = true;
-                        m_drag_source = m_drag_candidate;
-                        m_drag_payload = std::move(start_ev.payload);
-                        m_drag_payload.source = m_drag_source;
-                        m_drop_target = nullptr;
-                    } else {
-                        m_drag_candidate = nullptr;
+            if (!m_is_dragging && m_drag_candidate) {
+                auto* cand_dh = m_drag_candidate->drag_handlers_if_any();
+                if (cand_dh && cand_dh->on_drag_start) {
+                    float dx = event.position.x - m_drag_start_pos.x;
+                    float dy = event.position.y - m_drag_start_pos.y;
+                    const float drag_slop_sq = (event.device_kind == PointerDeviceKind::Touch)
+                        ? (touch::kTouchSlopPx * touch::kTouchSlopPx)
+                        : 25.0f;
+                    if (dx * dx + dy * dy >= drag_slop_sq) { // 鼠标 5px / 触控 10px 拖拽启动阈值
+                        DragPayload payload;
+                        payload.source = m_drag_candidate;
+                        DragEvent start_ev(DragEventType::DragStart, event.position, std::move(payload), event.modifiers);
+                        start_ev.local_position = event.position - m_drag_candidate->global_offset();
+                        cand_dh->on_drag_start(start_ev);
+                        if (start_ev.accepted || !start_ev.payload.empty()) {
+                            m_is_dragging = true;
+                            m_drag_source = m_drag_candidate;
+                            m_drag_payload = std::move(start_ev.payload);
+                            m_drag_payload.source = m_drag_source;
+                            m_drop_target = nullptr;
+                        } else {
+                            m_drag_candidate = nullptr;
+                        }
                     }
                 }
             }
             if (m_is_dragging) {
                 RenderBox* new_drop = find_drop_target(result);
                 if (new_drop != m_drop_target) {
-                    if (m_drop_target && m_drop_target->on_drag_leave) {
-                        DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
-                        leave_ev.local_position = event.position - m_drop_target->global_offset();
-                        m_drop_target->on_drag_leave(leave_ev);
+                    if (m_drop_target) {
+                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_leave) {
+                            DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
+                            leave_ev.local_position = event.position - m_drop_target->global_offset();
+                            dh->on_drag_leave(leave_ev);
+                        }
                     }
                     m_drop_target = new_drop;
-                    if (m_drop_target && m_drop_target->on_drag_enter) {
-                        DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
-                        enter_ev.local_position = event.position - m_drop_target->global_offset();
-                        m_drop_target->on_drag_enter(enter_ev);
+                    if (m_drop_target) {
+                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_enter) {
+                            DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
+                            enter_ev.local_position = event.position - m_drop_target->global_offset();
+                            dh->on_drag_enter(enter_ev);
+                        }
                     }
                 }
-                if (m_drop_target && m_drop_target->on_drag_over) {
-                    DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
-                    over_ev.local_position = event.position - m_drop_target->global_offset();
-                    m_drop_target->on_drag_over(over_ev);
+                if (m_drop_target) {
+                    if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_over) {
+                        DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
+                        over_ev.local_position = event.position - m_drop_target->global_offset();
+                        dh->on_drag_over(over_ev);
+                    }
                 }
                 return;
             }
@@ -213,17 +244,21 @@ public:
             RenderBox* drop_node = find_drop_target(result);
             if (!drop_node) drop_node = m_drop_target;
             bool dropped = false;
-            if (drop_node && drop_node->on_drop) {
-                DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
-                drop_ev.local_position = event.position - drop_node->global_offset();
-                drop_node->on_drop(drop_ev);
-                dropped = drop_ev.accepted;
+            if (drop_node) {
+                if (auto* dh = drop_node->drag_handlers_if_any(); dh && dh->on_drop) {
+                    DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
+                    drop_ev.local_position = event.position - drop_node->global_offset();
+                    dh->on_drop(drop_ev);
+                    dropped = drop_ev.accepted;
+                }
             }
-            if (m_drag_source && m_drag_source->on_drag_end) {
-                DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
-                end_ev.local_position = event.position - m_drag_source->global_offset();
-                end_ev.accepted = dropped;
-                m_drag_source->on_drag_end(end_ev);
+            if (m_drag_source) {
+                if (auto* dh = m_drag_source->drag_handlers_if_any(); dh && dh->on_drag_end) {
+                    DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
+                    end_ev.local_position = event.position - m_drag_source->global_offset();
+                    end_ev.accepted = dropped;
+                    dh->on_drag_end(end_ev);
+                }
             }
             end_drag_session();
             if (m_active_target) {
@@ -254,8 +289,14 @@ public:
                     if (target->on_pointer_up) target->on_pointer_up(event);
                     break;
                 case PlatformEventType::PointerMove:
-                case PlatformEventType::PointerScroll:
                     if (target->on_pointer_move) target->on_pointer_move(event);
+                    break;
+                case PlatformEventType::PointerScroll:
+                    if (target->on_pointer_scroll) {
+                        target->on_pointer_scroll(event);
+                    } else if (target->on_pointer_move) {
+                        target->on_pointer_move(event);
+                    }
                     break;
                 default:
                     break;
@@ -306,9 +347,10 @@ public:
         m_tree_mutated = false;
         for (const auto& entry : result.path()) {
             RenderBox* target = entry.target;
-            if (!target || !target->on_drop) continue;
+            auto* dh = target ? target->drag_handlers_if_any() : nullptr;
+            if (!dh || !dh->on_drop) continue;
             ev.local_position = entry.local_position;
-            target->on_drop(ev);
+            dh->on_drop(ev);
             if (ev.accepted || ev.is_propagation_stopped() || m_tree_mutated) {
                 return true;
             }
@@ -324,12 +366,13 @@ public:
         RenderBox* current = focused_node ? focused_node : root;
 
         // 沿父节点链冒泡
+        m_tree_mutated = false;
         while (current) {
             if (current->on_key) {
                 current->on_key(event);
             }
 
-            if (event.is_propagation_stopped()) {
+            if (event.is_propagation_stopped() || m_tree_mutated) {
                 break;
             }
 
@@ -338,12 +381,12 @@ public:
     }
 
     [[nodiscard]] RenderBox* active_target() const noexcept { return m_active_target; }
-    [[nodiscard]] const std::unordered_set<RenderBox*>& hovered_nodes() const noexcept { return m_hovered_nodes; }
+    [[nodiscard]] const std::vector<RenderBox*>& hovered_nodes() const noexcept { return m_hovered_nodes; }
 
     void forget_node(RenderBox* node) noexcept {
         if (!node) return;
         m_tree_mutated = true;
-        m_hovered_nodes.erase(node);
+        m_hovered_nodes.erase(std::remove(m_hovered_nodes.begin(), m_hovered_nodes.end(), node), m_hovered_nodes.end());
         if (m_active_target == node) {
             m_active_target = nullptr;
             m_gesture_captured = false;
@@ -395,7 +438,9 @@ public:
 private:
     static RenderBox* find_drop_target(const HitTestResult& result) noexcept {
         for (const auto& entry : result.path()) {
-            if (entry.target && (entry.target->is_drop_target || entry.target->on_drop || entry.target->on_drag_over)) {
+            if (!entry.target) continue;
+            auto* dh = entry.target->drag_handlers_if_any();
+            if (entry.target->is_drop_target || (dh && (dh->on_drop || dh->on_drag_over))) {
                 return entry.target;
             }
         }
@@ -410,7 +455,10 @@ private:
         m_drag_payload = DragPayload{};
     }
 
-    std::unordered_set<RenderBox*> m_hovered_nodes;
+    std::vector<RenderBox*> m_hovered_nodes;
+    std::vector<RenderBox*> m_current_hover_scratch;
+    std::vector<RenderBox*> m_exited_scratch;
+    std::vector<RenderBox*> m_entered_scratch;
     RenderBox* m_active_target{nullptr};
     bool m_gesture_captured{false};
     bool m_tree_mutated{false};

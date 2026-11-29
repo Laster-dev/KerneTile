@@ -338,9 +338,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderSplitView>& node, Prop
         }
     });
     Property<float>* p = &prop;
-    node->wrap_on_ratio_changed([p, guard](float r) {
+    auto alive = prop.alive_token();
+    node->wrap_on_ratio_changed([p, guard, alive](float r) {
         *guard = true;
-        p->set(r);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(r); }
         *guard = false;
     });
 }

@@ -211,7 +211,7 @@ struct GhostTextBox : BindableMixin<GhostTextBox, RenderGhostTextBox> {
     std::string placeholder{FrameworkStrings::current().ghost_placeholder};
     std::vector<std::string> suggestions{};
     Fn<std::string(const std::string&)> predictor{nullptr};
-    Fn<void(const std::string&)> on_changed{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_accepted{nullptr};
 
     operator WidgetPtr() const&;
@@ -226,12 +226,12 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         return make_render_node<RenderGhostTextBox>(
             m_desc.text, m_desc.placeholder, m_desc.suggestions,
-            m_desc.predictor, m_desc.on_changed, m_desc.on_accepted);
+            m_desc.predictor, m_desc.on_change, m_desc.on_accepted);
     }
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderGhostTextBox>(node)) {
             n->set_suggestions(m_desc.suggestions);
-            n->set_on_changed(m_desc.on_changed);
+            n->set_on_changed(m_desc.on_change);
             n->set_on_accepted(m_desc.on_accepted);
         }
     }

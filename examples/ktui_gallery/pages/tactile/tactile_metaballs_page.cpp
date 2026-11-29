@@ -983,7 +983,7 @@ WidgetPtr build_tactile_metaballs_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("灵动岛式液态融合 (SDF Smooth-Minimum Metaballs)", 22.0f),
             app.make_muted(
                 "采用多项式平滑并集算子 (Polynomial smin) 在单图元内完成相邻圆角胶囊的距离场融合，支持原生抗锯齿、OkLab 双色融汇与实时描边。",
@@ -992,11 +992,11 @@ WidgetPtr build_tactile_metaballs_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 16.0f,
-                        .content = {
+                        .children = {
                             ToggleSwitch {
                                 .checked = state->pointer_follow.get(),
                                 .label = "指针磁性液滴交互",
@@ -1017,11 +1017,11 @@ WidgetPtr build_tactile_metaballs_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->k_label),
                                     Slider {
                                         .value = state->smooth_k.get(),
@@ -1039,7 +1039,7 @@ WidgetPtr build_tactile_metaballs_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->sep_label),
                                     Slider {
                                         .value = state->separation.get(),
@@ -1074,13 +1074,13 @@ WidgetPtr build_tactile_metaballs_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "控件液态粘连拉伸实战 (SegmentedControl & ToggleSwitch)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("点击分段选项或开关，观察指示胶囊与滞后微液滴之间的平滑 SDF 粘连拉丝过渡。", 12.0f),
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             SegmentedControl {
                                 .items = {
                                     SegmentedItem{ .label = "灵动岛" },

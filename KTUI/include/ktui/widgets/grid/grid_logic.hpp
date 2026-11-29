@@ -291,7 +291,7 @@ struct Grid : BindableMixin<Grid, RenderGrid> {
     float row_spacing{8.0f};
     float cell_height{-1.0f};
     EdgeInsets padding{EdgeInsets::zero()};
-    std::vector<WidgetPtr> content{};
+    std::vector<WidgetPtr> children{};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -307,8 +307,8 @@ public:
             m_desc.columns, m_desc.min_item_width, m_desc.column_weights,
             m_desc.column_spacing, m_desc.row_spacing, m_desc.cell_height, m_desc.padding);
         m_child_boxes.clear();
-        m_child_boxes.reserve(m_desc.content.size());
-        for (auto& w : m_desc.content) {
+        m_child_boxes.reserve(m_desc.children.size());
+        for (auto& w : m_desc.children) {
             if (w) {
                 auto cb = w->create_render_node();
                 w->set_render_node(cb);
@@ -329,8 +329,8 @@ public:
             grid->set_cell_height(m_desc.cell_height);
             grid->set_padding(m_desc.padding);
             m_child_boxes.clear();
-            m_child_boxes.reserve(m_desc.content.size());
-            for (auto& w : m_desc.content) {
+            m_child_boxes.reserve(m_desc.children.size());
+            for (auto& w : m_desc.children) {
                 if (w) {
                     auto existing = w->render_node();
                     if (!existing) {

@@ -56,6 +56,7 @@ public:
         else mark_needs_paint();
     }
 
+    void set_expanded(bool v) { set_expanded_value(v); }
     void set_expanded_value(bool v) {
         if (m_expanded != v) {
             m_expanded = v;
@@ -358,7 +359,7 @@ struct Expander : BindableMixin<Expander, RenderExpander> {
     bool disabled{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     EdgeInsets content_padding{14.0f, 16.0f};
-    WidgetPtr content{nullptr};
+    WidgetPtr child{nullptr};
     Fn<void(bool)> on_expanded_changed{nullptr};
 
     operator WidgetPtr() const&;
@@ -376,9 +377,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderExpander>& node, Prope
         }
     });
     Property<bool>* p = &prop;
-    node->wrap_on_expanded_changed([p, guard](bool v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_expanded_changed([p, guard, alive](bool v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }
@@ -391,8 +393,8 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderExpander>();
-        if (m_desc.content) {
-            m_content_box = m_desc.content->create_render_node();
+        if (m_desc.child) {
+            m_content_box = m_desc.child->create_render_node();
             node->set_content_box(m_content_box);
         }
         apply(node);
@@ -401,10 +403,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto ex = std::static_pointer_cast<RenderExpander>(node)) {
-            if (m_desc.content) {
-                if (m_content_box) m_desc.content->update_render_node(m_content_box);
+            if (m_desc.child) {
+                if (m_content_box) m_desc.child->update_render_node(m_content_box);
                 else {
-                    m_content_box = m_desc.content->create_render_node();
+                    m_content_box = m_desc.child->create_render_node();
                     ex->set_content_box(m_content_box);
                 }
             }

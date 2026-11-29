@@ -245,7 +245,7 @@ struct FlipView : BindableMixin<FlipView, RenderFlipView> {
     int selected_index{0};
     float width{0.0f};
     float height{200.0f};
-    Fn<void(int)> on_selected_index_changed{nullptr};
+    Fn<void(int)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -262,9 +262,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderFlipView>& node, Prope
         }
     });
     Property<int>* p = &prop;
-    node->wrap_on_selected([p, guard](int idx) {
+    auto alive = prop.alive_token();
+    node->wrap_on_selected([p, guard, alive](int idx) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         *guard = false;
     });
 }
@@ -289,7 +290,7 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderFlipView>& node) {
-        node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.height, m_desc.on_selected_index_changed);
+        node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.height, m_desc.on_change);
     }
 
     FlipView m_desc;

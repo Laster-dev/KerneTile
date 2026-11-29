@@ -1400,10 +1400,10 @@ void test_m22_headless_window_pointer_reveal() {
             .is_pane_toggle_button_visible = false,
             .is_back_button_visible = false,
             .is_settings_visible = false,
-            .content = VStack{
+            .child = VStack{
                 .spacing = 10.0f,
                 .padding = EdgeInsets(16.0f),
-                .content = {
+                .children = {
                     SettingsCard{
                         .header = "Clickable Card",
                         .description = "With reveal",
@@ -1413,7 +1413,7 @@ void test_m22_headless_window_pointer_reveal() {
                         .header = "Static Card with Child",
                         .description = "Non-clickable card still reveals",
                         .is_click_enabled = false,
-                        .content = Button{.text = "Child"}.pointer_reveal(true)
+                        .child = Button{.text = "Child"}.pointer_reveal(true)
                     }.pointer_reveal(true),
                     SettingsCard{
                         .header = "Nested Disabled Card",
@@ -1482,7 +1482,7 @@ void test_m22_headless_window_pointer_reveal() {
         win->set_content(VStack{
             .spacing = 12.0f,
             .padding = EdgeInsets(16.0f),
-            .content = {
+            .children = {
                 Button{.text = "1.5x Reveal"}.pointer_reveal(true),
                 SettingsCard{
                     .header = "1.5x Card",

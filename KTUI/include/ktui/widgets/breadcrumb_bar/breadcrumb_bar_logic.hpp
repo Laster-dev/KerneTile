@@ -43,6 +43,7 @@ public:
         m_on_sibling_selected = std::move(on_sibling_selected);
     }
 
+    void set_items(const std::vector<BreadcrumbItem>& items) { set_items_value(items); }
     void set_items_value(const std::vector<BreadcrumbItem>& items) {
         if (m_items != items) {
             m_items = items;

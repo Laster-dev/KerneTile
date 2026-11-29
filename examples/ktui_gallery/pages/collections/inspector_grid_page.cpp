@@ -65,7 +65,7 @@ WidgetPtr build_inspector_grid_page(GalleryApp& app) {
     return app.make_full_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("InspectorGrid (紧凑型属性检查器网格)", 24.0f),
             app.make_muted("工程参数表高密度双列布局：按数据类型直接复用原生 CheckBox、NumberBox 与 TextBox，支持拖拽中线实时调节列宽、非默认值高亮与一键复制。", 13.0f),
             Expanded {
@@ -73,7 +73,7 @@ WidgetPtr build_inspector_grid_page(GalleryApp& app) {
                 .child = capture_box(InspectorGrid {
                     .rows = rows,
                     .key_column_ratio = 0.42f,
-                    .on_value_changed = [status, ref](size_t idx, const std::string& val) {
+                    .on_change = [status, ref](size_t idx, const std::string& val) {
                         std::string k = "#" + std::to_string(idx);
                         if (auto b = ref->lock()) {
                             auto* g = static_cast<RenderInspectorGrid*>(b.get());
@@ -87,7 +87,7 @@ WidgetPtr build_inspector_grid_page(GalleryApp& app) {
                 .justify = JustifyContent::SpaceBetween,
                 .align_items = AlignItems::Center,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Expanded {
                         .flex = 1.0f,
                         .child = app.make_accent(*status, 12.0f, FontWeight::Medium)

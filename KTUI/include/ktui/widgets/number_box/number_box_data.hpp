@@ -5,7 +5,6 @@
 #include <ktui/core/strings.hpp>
 #include <ktui/binding/binding.hpp>
 #include <ktui/pal/platform_types.hpp>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>

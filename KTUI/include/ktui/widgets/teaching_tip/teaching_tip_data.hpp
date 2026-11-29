@@ -2,7 +2,6 @@
 
 #include "../widget.hpp"
 #include <ktui/core/strings.hpp>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>

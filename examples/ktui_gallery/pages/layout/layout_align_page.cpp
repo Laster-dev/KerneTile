@@ -16,13 +16,13 @@ WidgetPtr make_demo_tile(const std::string& label, Color bg, float w = -1.0f, fl
         .border_width = 1.0f,
         .corner_radius = 6.0f,
         .padding = EdgeInsets(6.0f, 12.0f),
+        .alignment = Alignment::center(),
         .child = Text {
             .text = label,
             .font_size = 12.5f,
             .color = Color::white(),
             .font_weight = FontWeight::Medium
-        },
-        .alignment = Alignment::center()
+        }
     };
 }
 
@@ -53,21 +53,21 @@ WidgetPtr build_layout_align_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Align / Center / AspectRatio / Divider", 22.0f),
             app.make_muted("基础单子项几何约束与装饰原语：固定比例缩放容器、单子项对齐包装以及主题自适应横/竖分隔线。", 12.5f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "AspectRatio 固定宽高比 & Divider 分隔线", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Divider {},
                     Wrap {
                         .spacing = 14.0f,
                         .run_spacing = 12.0f,
                         .cross_alignment = AlignItems::Center,
-                        .content = {
+                        .children = {
                             Box {
                                 .width = 176.0f,
                                 .child = AspectRatio {
@@ -99,7 +99,7 @@ WidgetPtr build_layout_align_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 8.0f,
-                .content = {
+                .children = {
                     Text { .text = "Center & Padding 居中包装", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     make_stage_box(
                         Center {

@@ -14,7 +14,7 @@ enum class WindowBackdrop : uint8_t {
 };
 
 // 自算云母壁纸缓存与 4x4 屏幕空间色场采样器
-// 参照 D:\CUI\CUI.Core\ui\framework\render\GraphicsContext.cpp Homemade Mica 原理：
+// Homemade Mica 原理：
 //   1. Windows 读取系统壁纸 (SPI_GETDESKWALLPAPER / TranscodedWallpaper) 并降采样至 <=256px
 //   2. 使用 KerneTile 内置 DualKawaseBlur 一次性离线强模糊 (0 运行时磁盘/IPC 开销)
 //   3. 按窗口相对当前显示器的屏幕坐标采样 4x4 双线性色场并按主题叠加

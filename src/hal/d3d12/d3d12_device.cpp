@@ -199,7 +199,7 @@ void D3D12Device::init_root_signatures() {
 
     // 静态采样器 (Clamp s0)
     D3D12_STATIC_SAMPLER_DESC sampler{};
-    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -209,7 +209,6 @@ void D3D12Device::init_root_signatures() {
 
     D3D12_ROOT_SIGNATURE_DESC compute_sig_desc{};
     compute_sig_desc.NumParameters = 7;
-    sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     compute_sig_desc.pParameters = root_params;
     compute_sig_desc.NumStaticSamplers = 1;
     compute_sig_desc.pStaticSamplers = &sampler;
@@ -217,14 +216,14 @@ void D3D12Device::init_root_signatures() {
 
     ComPtr<ID3DBlob> serialized_sig;
     ComPtr<ID3DBlob> error_blob;
-    throw_if_failed(
-        D3D12SerializeRootSignature(&compute_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
-        "Serialize Compute Root Signature failed"
-    );
-    throw_if_failed(
-        m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_compute_root_signature)),
-        "Create Compute Root Signature failed"
-    );
+    if (throw_if_failed(
+            D3D12SerializeRootSignature(&compute_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
+            "Serialize Compute Root Signature failed") && serialized_sig) {
+        throw_if_failed(
+            m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_compute_root_signature)),
+            "Create Compute Root Signature failed"
+        );
+    }
 
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     // 2. 图形根签名 (Graphics Blit Root Signature)
@@ -248,14 +247,16 @@ void D3D12Device::init_root_signatures() {
     gfx_sig_desc.pStaticSamplers = &sampler;
     gfx_sig_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-    throw_if_failed(
-        D3D12SerializeRootSignature(&gfx_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
-        "Serialize Graphics Root Signature failed"
-    );
-    throw_if_failed(
-        m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_graphics_root_signature)),
-        "Create Graphics Root Signature failed"
-    );
+    serialized_sig.Reset();
+    error_blob.Reset();
+    if (throw_if_failed(
+            D3D12SerializeRootSignature(&gfx_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
+            "Serialize Graphics Root Signature failed") && serialized_sig) {
+        throw_if_failed(
+            m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_graphics_root_signature)),
+            "Create Graphics Root Signature failed"
+        );
+    }
 }
 
 void D3D12Device::init_blit_pso() {

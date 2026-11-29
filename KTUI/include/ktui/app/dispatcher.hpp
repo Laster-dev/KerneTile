@@ -26,11 +26,24 @@ public:
         m_ui_thread_id = std::this_thread::get_id();
     }
 
+    // 绑定平台事件循环唤醒回调（当后台线程投递任务时立即唤醒空闲休眠的 UI 主循环）
+    void set_wake_callback(Fn<void()> wake_cb) {
+        LightLock lock(m_mutex);
+        m_wake_callback = std::move(wake_cb);
+    }
+
     // 从任意后台线程投递异步任务到 UI 主线程队列
     void post_task(Fn<void()> task) override {
         if (!task) return;
-        LightLock lock(m_mutex);
-        m_pending_tasks.push_back(std::move(task));
+        Fn<void()> wake_cb;
+        {
+            LightLock lock(m_mutex);
+            m_pending_tasks.push_back(std::move(task));
+            wake_cb = m_wake_callback;
+        }
+        if (wake_cb) {
+            wake_cb();
+        }
     }
 
     // 由 UI 主循环调用，消费并执行当前积压的全部任务
@@ -87,6 +100,7 @@ private:
     std::thread::id m_ui_thread_id;
     mutable LightMutex m_mutex;
     std::vector<Fn<void()>> m_pending_tasks;
+    Fn<void()> m_wake_callback;
 };
 
 } // namespace ktui

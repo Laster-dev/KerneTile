@@ -248,7 +248,7 @@ struct ZStack : BindableMixin<ZStack, RenderZStack> {
     Alignment alignment{Alignment::top_left()};
     StackFit fit{StackFit::Loose};
     EdgeInsets padding{EdgeInsets::zero()};
-    std::vector<WidgetPtr> content{};
+    std::vector<WidgetPtr> children{};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -262,9 +262,9 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderZStack>(m_desc.alignment, m_desc.fit, m_desc.padding);
         m_child_render_boxes.clear();
-        m_child_render_boxes.reserve(m_desc.content.size());
+        m_child_render_boxes.reserve(m_desc.children.size());
 
-        for (auto& w : m_desc.content) {
+        for (auto& w : m_desc.children) {
             if (w) {
                 auto child_box = w->create_render_node();
                 w->set_render_node(child_box);
@@ -281,8 +281,8 @@ public:
             z_box->set_fit(m_desc.fit);
             z_box->set_padding(m_desc.padding);
             m_child_render_boxes.clear();
-            m_child_render_boxes.reserve(m_desc.content.size());
-            for (auto& w : m_desc.content) {
+            m_child_render_boxes.reserve(m_desc.children.size());
+            for (auto& w : m_desc.children) {
                 if (w) {
                     auto existing = w->render_node();
                     if (!existing) {

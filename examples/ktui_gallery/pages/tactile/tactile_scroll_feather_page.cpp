@@ -1006,7 +1006,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
             .child = HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Box {
                         .width = 8.0f,
                         .height = 28.0f,
@@ -1016,7 +1016,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
                     VStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 2.0f,
-                        .content = {
+                        .children = {
                             Text { .text = kTitles[i], .font_size = 13.0f, .font_weight = FontWeight::SemiBold },
                             app.make_muted("滚出上下裁剪边界时直接乘以 Clip Smoothstep 覆盖系数，零额外离屏纹理开销", 11.0f)
                         }
@@ -1035,18 +1035,18 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
     auto scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("列表边缘渐隐羽化 (Scroll Edge Alpha Feathering)", 22.0f),
             app.make_muted("基于底层 ClipRect 调制：当 ScrollView 或 VirtualList 上/下仍有未展示内容时自动开启羽化遮罩，贴边自动收敛消除裁剪硬切线。", 13.0f),
 
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 12.0f,
-                    .content = {
+                    .children = {
                         HStack {
                             .align_items = AlignItems::Center,
                             .spacing = 18.0f,
-                            .content = {
+                            .children = {
                                 ToggleSwitch {
                                     .checked = state->feather_on.get(),
                                     .label = "启用边缘羽化 (.edge_feather)",
@@ -1072,7 +1072,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 10.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "1. ScrollView 卡片流动态渐隐 (滚动至顶部/底部自动消隐对应端)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         ScrollView {
                             .height = 240.0f,
@@ -1080,7 +1080,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
                                 .align_items = AlignItems::Stretch,
                                 .spacing = 8.0f,
                                 .padding = EdgeInsets(4.0f, 10.0f),
-                                .content = std::move(scroll_items)
+                                .children = std::move(scroll_items)
                             },
                             .rubber_band_overscroll = true,
                             .edge_feather = state->feather_on.get(),
@@ -1093,7 +1093,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
                 app.make_card(VStack {
                     .align_items = AlignItems::Stretch,
                     .spacing = 10.0f,
-                    .content = {
+                    .children = {
                         Text { .text = "2. VirtualList 1,000 行虚拟列表边缘羽化 (滚动条保持锐利，内容优雅虚化)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                         VirtualList {
                             .item_count = 1000,
@@ -1109,7 +1109,7 @@ WidgetPtr build_tactile_scroll_feather_page(GalleryApp& app) {
                                     .child = HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 10.0f,
-                                        .content = {
+                                        .children = {
                                             Box {
                                                 .width = 10.0f,
                                                 .height = 10.0f,

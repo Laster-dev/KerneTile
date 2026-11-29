@@ -85,7 +85,7 @@ public:
             m_hovered = false;
             mark_needs_paint();
         };
-        on_drag_start = [this](DragEvent& ev) {
+        drag_handlers().on_drag_start = [this](DragEvent& ev) {
             m_dragging = true;
             ev.accepted = true;
             ev.payload.mime_type = "application/x-ktui-kanban-task";
@@ -98,7 +98,7 @@ public:
             }
             mark_needs_paint();
         };
-        on_drag_end = [this](DragEvent& ev) {
+        drag_handlers().on_drag_end = [this](DragEvent& ev) {
             m_dragging = false;
             auto state = m_state;
             auto* app_ptr = m_app;
@@ -173,7 +173,7 @@ public:
         is_drop_target = true;
         rebuild_children();
 
-        on_drag_enter = [this](DragEvent& ev) {
+        drag_handlers().on_drag_enter = [this](DragEvent& ev) {
             if (ev.payload.mime_type == "application/x-ktui-kanban-task") {
                 m_drag_over = true;
                 ev.accepted = true;
@@ -184,13 +184,13 @@ public:
                 mark_needs_paint();
             }
         };
-        on_drag_over = [this](DragEvent& ev) {
+        drag_handlers().on_drag_over = [this](DragEvent& ev) {
             if (ev.payload.mime_type == "application/x-ktui-kanban-task") {
                 m_drag_over = true;
                 ev.accepted = true;
             }
         };
-        on_drag_leave = [this](DragEvent&) {
+        drag_handlers().on_drag_leave = [this](DragEvent&) {
             if (m_drag_over) {
                 m_drag_over = false;
                 if (m_state) {
@@ -200,7 +200,7 @@ public:
                 mark_needs_paint();
             }
         };
-        on_drop = [this](DragEvent& ev) {
+        drag_handlers().on_drop = [this](DragEvent& ev) {
             m_drag_over = false;
             if (ev.payload.mime_type == "application/x-ktui-kanban-task" && m_state) {
                 ev.accepted = true;
@@ -335,24 +335,24 @@ class RenderOsFileDropZone : public RenderBox {
 public:
     explicit RenderOsFileDropZone(GalleryApp* app) : m_app(app) {
         is_drop_target = true;
-        on_drag_enter = [this](DragEvent& ev) {
+        drag_handlers().on_drag_enter = [this](DragEvent& ev) {
             if (!ev.payload.files.empty() || ev.payload.mime_type == "text/uri-list") {
                 m_highlighted = true;
                 ev.accepted = true;
                 mark_needs_paint();
             }
         };
-        on_drag_over = [this](DragEvent& ev) {
+        drag_handlers().on_drag_over = [this](DragEvent& ev) {
             if (!ev.payload.files.empty() || ev.payload.mime_type == "text/uri-list") {
                 m_highlighted = true;
                 ev.accepted = true;
             }
         };
-        on_drag_leave = [this](DragEvent&) {
+        drag_handlers().on_drag_leave = [this](DragEvent&) {
             m_highlighted = false;
             mark_needs_paint();
         };
-        on_drop = [this](DragEvent& ev) {
+        drag_handlers().on_drop = [this](DragEvent& ev) {
             m_highlighted = false;
             if (!ev.payload.files.empty()) {
                 ev.accepted = true;
@@ -438,7 +438,7 @@ WidgetPtr build_drag_drop_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Drag & Drop 拖放与文件投放", 22.0f),
             app.make_muted("统一拖拽事件协议：同时支持窗口内控件拖拽（5px 防误触阈值 + DragPayload MIME 载荷 + 悬停高亮投放区）与操作系统文件拖放（Win32 WM_DROPFILES / Web HTML5 Drop）。", 12.5f),
 
@@ -446,11 +446,11 @@ WidgetPtr build_drag_drop_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             Text { .text = "窗口内控件拖拽：三列任务看板 (is_draggable / is_drop_target)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                             Button {
                                 .text = "重置看板",
@@ -465,7 +465,7 @@ WidgetPtr build_drag_drop_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Stretch,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Expanded {
                                 .child = make_widget<TaskDropColumnWidget>(
                                     0, "待处理", Color{0.00f, 0.56f, 0.92f, 1.0f}, board_state, col_registry, &app)
@@ -497,15 +497,15 @@ WidgetPtr build_drag_drop_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             Text { .text = "操作系统文件拖放 (WM_DROPFILES / HTML5 Drop)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                             HStack {
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Button {
                                         .text = "复制路径",
                                         .on_click = [&app]() {

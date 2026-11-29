@@ -8,7 +8,6 @@
 #include <ktui/layout/box_constraints.hpp>
 #include <memory>
 #include <vector>
-#include <functional>
 #include <algorithm>
 
 namespace ktui {
@@ -394,10 +393,14 @@ public:
                     PointerEvent ev(PlatformEventType::PointerScroll, pos, PointerButton::None);
                     ev.delta = delta;
                     for (const auto& h : hit_res.path()) {
-                        if (h.target && h.target->on_pointer_move) {
+                        if (h.target && (h.target->on_pointer_scroll || h.target->on_pointer_move)) {
                             PointerEvent tev = ev;
                             tev.local_position = h.local_position;
-                            h.target->on_pointer_move(tev);
+                            if (h.target->on_pointer_scroll) {
+                                h.target->on_pointer_scroll(tev);
+                            } else {
+                                h.target->on_pointer_move(tev);
+                            }
                             if (tev.is_propagation_stopped()) break;
                         }
                     }
@@ -501,6 +504,19 @@ public:
             }
         }
         return false;
+    }
+
+    // 节点析构时清理悬垂的浮层捕获/悬停指针
+    void forget_node(RenderBox* node) noexcept {
+        if (!node) return;
+        if (m_captured_target == node) {
+            m_captured_target = nullptr;
+            m_captured_id = 0;
+        }
+        if (m_hovered_target == node) {
+            m_hovered_target = nullptr;
+            m_hovered_id = 0;
+        }
     }
 
 private:

@@ -16,13 +16,13 @@ WidgetPtr make_demo_tile(const std::string& label, Color bg, float w = -1.0f, fl
         .border_width = 1.0f,
         .corner_radius = 6.0f,
         .padding = EdgeInsets(6.0f, 12.0f),
+        .alignment = Alignment::center(),
         .child = Text {
             .text = label,
             .font_size = 12.5f,
             .color = Color::white(),
             .font_weight = FontWeight::Medium
-        },
-        .alignment = Alignment::center()
+        }
     };
 }
 
@@ -57,7 +57,7 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Grid 二维网格布局 (固定列 / 权重轨道 / 响应式自适应 / 跨列)", 22.0f),
             app.make_muted("支持固定列数、CSS fr 比例权重轨道、min_item_width 响应式 auto-fit 列数以及 GridItem 跨列合并。", 12.5f),
 
@@ -65,18 +65,18 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "固定列网格 + GridItem 跨列 (column_span)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             SegmentedControl {
                                 .items = {
                                     SegmentedItem{ .label = "2 列" },
                                     SegmentedItem{ .label = "3 列" },
                                     SegmentedItem{ .label = "4 列" }
                                 },
-                                .on_selected_index_changed = [&app](int idx) {
+                                .on_change = [&app](int idx) {
                                     app.layout_grid_cols.set(static_cast<uint32_t>(idx + 2));
                                 }
                             }.bind_two_way(app.layout_grid_cols_idx),
@@ -98,7 +98,7 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
                             .column_spacing = app.layout_grid_gap.get(),
                             .row_spacing = app.layout_grid_gap.get(),
                             .cell_height = 48.0f,
-                            .content = {
+                            .children = {
                                 GridItem { .column_span = 2, .child = make_demo_tile("横跨 2 列 (column_span = 2)", kBlue) },
                                 make_demo_tile("单元格 2", kTeal),
                                 make_demo_tile("单元格 3", kPurple),
@@ -117,14 +117,14 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 8.0f,
-                .content = {
+                .children = {
                     Text { .text = "比例权重轨道 (column_weights = {1, 2, 1})", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     make_stage_box(Grid {
                         .column_weights = {1.0f, 2.0f, 1.0f},
                         .column_spacing = 8.0f,
                         .row_spacing = 8.0f,
                         .cell_height = 52.0f,
-                        .content = {
+                        .children = {
                             make_demo_tile("侧边栏 (1fr)", kPurple),
                             make_demo_tile("主工作区 (2fr)", kBlue),
                             make_demo_tile("属性检查器 (1fr)", kTeal)
@@ -137,7 +137,7 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 8.0f,
-                .content = {
+                .children = {
                     Text { .text = "响应式自适应网格 (min_item_width = 160px)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("等价 CSS repeat(auto-fit, minmax(160px, 1fr))，随窗口宽度自动增减每行列数。", 12.0f),
                     make_stage_box(Grid {
@@ -145,7 +145,7 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
                         .column_spacing = 8.0f,
                         .row_spacing = 8.0f,
                         .cell_height = 56.0f,
-                        .content = {
+                        .children = {
                             make_demo_tile("GPU 帧耗时: 0.42ms", kBlue),
                             make_demo_tile("脏瓦片剔除: 99.9%", kGreen),
                             make_demo_tile("活跃图集: 2048px", kTeal),

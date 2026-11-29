@@ -22,18 +22,18 @@ WidgetPtr build_home_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("KTUI Gallery", 24.0f),
             app.make_muted("对标 Windows 11 WinUI 3 Gallery · 49 个独立控件与布局展厅 · 云母平滑聚焦 · 圆形涟漪主题切换 · 跨平台触控手势", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "布局系统 (Layout)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "Flex (HStack/VStack)", "layout_flex"),
                             nav_chip(app, "Wrap 流式换行", "layout_wrap"),
                             nav_chip(app, "Grid 二维网格", "layout_grid"),
@@ -49,12 +49,12 @@ WidgetPtr build_home_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "基础输入 (Basic Input)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "Button", "button", true),
                             nav_chip(app, "DropDown / SplitButton", "dropdown_button"),
                             nav_chip(app, "CheckBox", "checkbox"),
@@ -76,12 +76,12 @@ WidgetPtr build_home_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "文本与数值 (Text & Numbers)", .font_size = 14.0f },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "Label", "label"),
                             nav_chip(app, "TextBox", "textbox"),
                             nav_chip(app, "TextArea", "text_area", true),
@@ -95,12 +95,12 @@ WidgetPtr build_home_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "导航、容器与工具栏 (Navigation, Containers & Toolbars)", .font_size = 14.0f },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "NavigationView", "navigation_view"),
                             nav_chip(app, "TabView", "tab_view"),
                             nav_chip(app, "BreadcrumbBar", "breadcrumb_bar"),
@@ -119,12 +119,12 @@ WidgetPtr build_home_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "弹窗、状态与图形 (Dialogs, Status & Vector)", .font_size = 14.0f },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "ContentDialog", "content_dialog"),
                             nav_chip(app, "TeachingTip", "teaching_tip"),
                             nav_chip(app, "Tooltip", "tooltip", true),
@@ -142,12 +142,12 @@ WidgetPtr build_home_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "质感交互 (Optical & Perceptual Polish)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 8.0f,
                         .run_spacing = 8.0f,
-                        .content = {
+                        .children = {
                             nav_chip(app, "文字光渗补偿 (Font Gamma)", "tactile_font_gamma", true),
                             nav_chip(app, "方向性玻璃高光 (Directional Rim)", "tactile_directional_rim", true),
                             nav_chip(app, "OkLab 色彩插值", "tactile_oklab", true),

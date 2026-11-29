@@ -223,7 +223,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
         return VStack {
             .align_items = AlignItems::Center,
             .spacing = 6.0f,
-            .content = {
+            .children = {
                 Box {
                     .width = 164.0f,
                     .height = 104.0f,
@@ -248,7 +248,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Image 彩色位图与动图", 22.0f),
             app.make_muted("全后端 RGBA8 动态图集纹理渲染（CPU / D3D12 / Vulkan / WebGPU），基于裁剪版 stb_image 原生支持 PNG / JPG / BMP / GIF（含多帧动图）、预乘 Alpha、圆角 SDF 裁剪、超大图自动缩放与壁纸铺底。", 12.5f),
 
@@ -256,11 +256,11 @@ WidgetPtr build_image_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             Text { .text = "交互式图像预览台（支持直接拖入 PNG / JPG / GIF / BMP）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                             Button {
                                 .text = "打开本地图片...",
@@ -309,7 +309,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                     Wrap {
                         .spacing = 16.0f,
                         .run_spacing = 12.0f,
-                        .content = {
+                        .children = {
                             Box {
                                 .width = 272.0f,
                                 .height = 200.0f,
@@ -318,6 +318,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                 .border_width = 1.0f,
                                 .corner_radius = 10.0f,
                                 .padding = EdgeInsets(8.0f),
+                                .alignment = Alignment::center(),
                                 .child = Image {
                                     .source = app.image_active_src.get(),
                                     .auto_play = app.image_auto_play.get(),
@@ -334,17 +335,16 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                  .bind(&RenderImage::set_stretch, app.image_stretch)
                                  .bind(&RenderImage::set_corner_radius, app.image_corner_radius)
                                  .bind(&RenderImage::set_opacity, app.image_opacity)
-                                 .bind(&RenderImage::set_tint, app.image_tint),
-                                .alignment = Alignment::center()
+                                 .bind(&RenderImage::set_tint, app.image_tint)
                             },
                             VStack {
                                 .align_items = AlignItems::Stretch,
                                 .spacing = 10.0f,
-                                .content = {
+                                .children = {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 8.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("内置纹理:", 12.0f),
                                             SegmentedControl {
                                                 .items = {
@@ -353,7 +353,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                                     SegmentedItem{ .label = "色彩测试卡" },
                                                     SegmentedItem{ .label = "雷达动图" }
                                                 },
-                                                .on_selected_index_changed = [&app](int idx) {
+                                                .on_change = [&app](int idx) {
                                                     if (idx == 0) {
                                                         app.image_active_src.set(app.demo_img_gradient);
                                                         refresh_image_status(app, "霓虹流体渐变");
@@ -374,7 +374,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 8.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("动图播放:", 12.0f),
                                             ToggleSwitch {
                                                 .checked = app.image_auto_play.get(),
@@ -385,7 +385,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 8.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("填充模式:", 12.0f),
                                             SegmentedControl {
                                                 .items = {
@@ -394,7 +394,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                                     SegmentedItem{ .label = "Fill" },
                                                     SegmentedItem{ .label = "None" }
                                                 },
-                                                .on_selected_index_changed = [&app](int idx) {
+                                                .on_change = [&app](int idx) {
                                                     static constexpr ImageStretch kMap[] = {
                                                         ImageStretch::Uniform,
                                                         ImageStretch::UniformToFill,
@@ -412,7 +412,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 8.0f,
-                                        .content = {
+                                        .children = {
                                             app.make_muted("色调滤镜:", 12.0f),
                                             SegmentedControl {
                                                 .items = {
@@ -421,7 +421,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                                     SegmentedItem{ .label = "冰蓝" },
                                                     SegmentedItem{ .label = "霓虹粉" }
                                                 },
-                                                .on_selected_index_changed = [&app](int idx) {
+                                                .on_change = [&app](int idx) {
                                                     static const Color kTints[] = {
                                                         Color{1.00f, 1.00f, 1.00f, 1.0f},
                                                         Color{1.00f, 0.84f, 0.56f, 1.0f},
@@ -436,7 +436,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 10.0f,
-                                        .content = {
+                                        .children = {
                                             Text { .font_size = 12.0f }
                                                 .bind(&RenderText::set_text, app.image_radius_label)
                                                 .bind(&RenderText::set_color, app.muted_text),
@@ -456,7 +456,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     HStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 10.0f,
-                                        .content = {
+                                        .children = {
                                             Text { .font_size = 12.0f }
                                                 .bind(&RenderText::set_text, app.image_opacity_label)
                                                 .bind(&RenderText::set_color, app.muted_text),
@@ -485,14 +485,14 @@ WidgetPtr build_image_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "壁纸铺底演示（ZStack + ImageStretch::UniformToFill，实时同步当前加载的图片/壁纸/GIF）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                     Box {
                         .height = 156.0f,
                         .corner_radius = 10.0f,
                         .child = ZStack {
                             .alignment = Alignment::center(),
-                            .content = {
+                            .children = {
                                 Image {
                                     .source = app.image_active_src.get(),
                                     .auto_play = app.image_auto_play.get(),
@@ -511,7 +511,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                                     .child = VStack {
                                         .align_items = AlignItems::Center,
                                         .spacing = 4.0f,
-                                        .content = {
+                                        .children = {
                                             Text { .text = "KerneTile 壁纸容器示例", .font_size = 15.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
                                             Text { .text = "将任意 PNG / JPG / GIF 拖入窗口或点击上方打开按钮即可实时替换此壁纸", .font_size = 12.0f, .color = Color{0.9f, 0.92f, 0.96f, 0.9f}, .overflow = TextOverflow::Wrap }
                                         }
@@ -527,12 +527,12 @@ WidgetPtr build_image_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "四种 ImageStretch 缩放模式对比（源图 160x120，容器 158x98）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     Wrap {
                         .spacing = 14.0f,
                         .run_spacing = 10.0f,
-                        .content = {
+                        .children = {
                             make_stretch_sample("Uniform (完整等比)", ImageStretch::Uniform),
                             make_stretch_sample("UniformToFill (等比裁切)", ImageStretch::UniformToFill),
                             make_stretch_sample("Fill (拉伸填满)", ImageStretch::Fill),

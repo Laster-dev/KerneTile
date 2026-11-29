@@ -982,7 +982,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("方向性玻璃高光内描边 (Directional Fresnel Rim)", 22.0f),
             app.make_muted(
                 "基于 G2 超椭圆有向距离场梯度法向 N 与受光方向向量 L 进行点积与掠射 Fresnel 增强，"
@@ -992,11 +992,11 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             ToggleSwitch {
                                 .checked = state->rim_pointer_follow.get(),
                                 .label = "指针追踪光源",
@@ -1016,11 +1016,11 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->rim_angle_label),
                                     Slider {
                                         .value = state->rim_angle_deg.get(),
@@ -1039,7 +1039,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->rim_glow_label),
                                     Slider {
                                         .value = state->rim_inner_glow.get(),
@@ -1057,7 +1057,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
                             HStack {
                                 .align_items = AlignItems::Center,
                                 .spacing = 8.0f,
-                                .content = {
+                                .children = {
                                     Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->rim_intensity_label),
                                     Slider {
                                         .value = state->rim_intensity.get(),
@@ -1091,7 +1091,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "声明式 Box 玻璃描边集成示例", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     app.make_muted("任意容器只需设置 .directional_rim = true，即可启用高光内描边并自适应当前深/浅主题。", 12.0f),
                     Box {
@@ -1106,7 +1106,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
                         .child = HStack {
                             .justify = JustifyContent::SpaceBetween,
                             .align_items = AlignItems::Center,
-                            .content = {
+                            .children = {
                                 Text { .text = "左上顶光 · Box { .directional_rim = true }", .font_size = 12.5f, .font_weight = FontWeight::Medium },
                                 app.make_muted("rim_light_dir = (-0.25, -0.97)", 11.5f)
                             }
@@ -1124,7 +1124,7 @@ WidgetPtr build_tactile_directional_rim_page(GalleryApp& app) {
                         .child = HStack {
                             .justify = JustifyContent::SpaceBetween,
                             .align_items = AlignItems::Center,
-                            .content = {
+                            .children = {
                                 Text { .text = "右上斜光超椭圆 · corner_radius = 18px", .font_size = 12.5f, .font_weight = FontWeight::Medium },
                                 app.make_muted("rim_light_dir = (0.60, -0.80)", 11.5f)
                             }

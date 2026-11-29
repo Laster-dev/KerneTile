@@ -45,14 +45,14 @@ WidgetPtr build_status_bar_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("StatusBar (结构化分段式状态栏)", 24.0f),
             app.make_muted("经典 24~26px 工程底部状态栏：左侧常驻选中统计与偏移信息，右侧放编码、换行符、刷新频率等可点击切换槽位（复用 MenuFlyout）。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 14.0f,
-                .content = {
+                .children = {
                     capture_box(StatusBar {
                         .slots = {
                             StatusBarSlot{"conn",   "已连接 D3D12",         false, Color{0.10f, 0.72f, 0.45f, 1.0f}},
@@ -69,7 +69,7 @@ WidgetPtr build_status_bar_page(GalleryApp& app) {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             app.make_accent(*status, 12.5f, FontWeight::Medium),
                             Button {
                                 .text = "模拟选中 +1",

@@ -10,7 +10,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -110,7 +110,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
                     .maximum = 24.0,
                     .small_change = 1.0,
                     .width = 92.0f,
-                    .on_value_changed = [st, refresh_st](double v) {
+                    .on_change = [st, refresh_st](double v) {
                         st->font_pt = v;
                         refresh_st();
                     }
@@ -127,7 +127,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
             MenuFlyoutItem::widget(HStack {
                 .align_items = AlignItems::Center,
                 .spacing = 6.0f,
-                .content = {
+                .children = {
                     Button { .text = "剪切", .height = 26.0f, .on_click = [&app]() { app.menu_status.set("快捷工具栏: 剪切"); } },
                     Button { .text = "复制", .height = 26.0f, .on_click = [&app]() { app.menu_status.set("快捷工具栏: 复制"); } },
                     Button { .text = "粘贴", .height = 26.0f, .on_click = [&app]() { app.menu_status.set("快捷工具栏: 粘贴"); } }
@@ -143,7 +143,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
                 },
                 .selected_index = st->density_idx,
                 .width = 228.0f,
-                .on_selected_index_changed = [st, refresh_st](int idx) {
+                .on_change = [st, refresh_st](int idx) {
                     st->density_idx = idx;
                     refresh_st();
                 }
@@ -152,7 +152,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
             MenuFlyoutItem::widget(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 4.0f,
-                .content = {
+                .children = {
                     Text { .font_size = 11.5f }.bind(&RenderText::set_text, *op_label).bind(&RenderText::set_color, app.muted_text),
                     Slider {
                         .value = st->opacity,
@@ -175,7 +175,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
                 .sub_items = {
                     MenuFlyoutItem::widget(RatingControl {
                         .value = static_cast<float>(st->rating),
-                        .on_value_changed = [&app, st](float r) {
+                        .on_change = [&app, st](float r) {
                             st->rating = static_cast<double>(r);
                             app.menu_status.set("子菜单内嵌 RatingControl 评分: " + std::to_string(static_cast<int>(r)) + " 星");
                         }
@@ -202,13 +202,13 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "MenuFlyout & ContextMenu", "WinUI 3 悬浮菜单与上下文菜单：支持顶部菜单栏、多级级联子菜单、内联 ToggleSwitch 开关、Radio 单选分组与内嵌自定义控件。"),
             // 1. 顶部菜单栏 (WinUI 3 MenuBar：无边框透明横条 + 悬停平滑滑块 + 展开态 Hot-Track 无缝切换)
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "顶部菜单栏 (WinUI 3 MenuBar，展开后滑动即可无缝切换)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     MenuBar {
                         .items = {
@@ -238,7 +238,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "多级级联 & 开关型 / 单选分组右键菜单", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     ContextMenuArea {
                         .child = Box {
@@ -256,7 +256,7 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "内嵌自定义控件右键菜单 (内置按钮栏 + Slider 滑块 + 开关)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     ContextMenuArea {
                         .child = Box {

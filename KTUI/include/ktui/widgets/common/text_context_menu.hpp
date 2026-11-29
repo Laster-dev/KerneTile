@@ -6,7 +6,6 @@
 #include <ktui/pal/clipboard.hpp>
 #include <ktui/widgets/menu_flyout/menu_flyout_logic.hpp>
 
-#include <functional>
 #include <string>
 #include <vector>
 

@@ -83,9 +83,10 @@ public:
         m_avail.idx.store(current_idx, std::memory_order_release);
 
         // 通知抑制机制 (Notification Suppression)
-        // 仅当消费者未处于繁忙忙碌状态 (未置 VRING_USED_F_NO_NOTIFY) 且提供了事件对象时，触发跨线程内核唤醒
+        // 必须插入全序屏障，防止 StoreLoad 重排导致生产者读到旧的 NO_NOTIFY 而丢失唤醒
         if (event != nullptr) {
-            bool need_notify = (m_used.flags.load(std::memory_order_relaxed) & VRING_USED_F_NO_NOTIFY) == 0;
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            bool need_notify = (m_used.flags.load(std::memory_order_acquire) & VRING_USED_F_NO_NOTIFY) == 0;
             if (need_notify) {
                 event->notify();
             }

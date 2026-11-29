@@ -1,22 +1,34 @@
 # KTUI 子工程构建配置
 
-# 按需可选编译的桌面集成模块（默认关闭，确保核心二进制零额外体积开销）
+# 按需可选编译的桌面集成与媒体模块
 option(KTUI_ENABLE_SYSTEM_TRAY "Enable optional native OS system tray icon module" OFF)
 option(KTUI_ENABLE_RICH_CLIPBOARD "Enable optional native clipboard image/file format module" OFF)
 option(KTUI_ENABLE_INSPECTOR "Enable Debug-only F12 DevTools UI Inspector overlay (strictly stripped in Release)" ON)
+option(KTUI_ENABLE_SVG "Enable built-in NanoSVG vector icon rasterizer" ON)
+option(KTUI_ENABLE_IMAGE_DECODER "Enable built-in stb_image PNG/JPEG/BMP/GIF decoder" ON)
+option(KTUI_ENABLE_FILE_DIALOG "Enable native OS file open/save dialog module" ON)
+option(KTUI_ENABLE_MICA_WALLPAPER "Enable homemade Mica desktop wallpaper sampler" ON)
 
 set(KTUI_PAL_SOURCES
     src/pal/headless_backend.cpp
     src/pal/platform_backend.cpp
-    src/pal/file_dialog.cpp
-    src/pal/mica_wallpaper.cpp
     src/app/application.cpp
     src/app/window.cpp
     src/app/devtools_window.cpp
-    src/presentation/svg_engine.cpp
-    src/presentation/image_decoder.cpp
 )
 
+if (KTUI_ENABLE_FILE_DIALOG)
+    list(APPEND KTUI_PAL_SOURCES src/pal/file_dialog.cpp)
+endif()
+if (KTUI_ENABLE_MICA_WALLPAPER)
+    list(APPEND KTUI_PAL_SOURCES src/pal/mica_wallpaper.cpp)
+endif()
+if (KTUI_ENABLE_SVG)
+    list(APPEND KTUI_PAL_SOURCES src/presentation/svg_engine.cpp)
+endif()
+if (KTUI_ENABLE_IMAGE_DECODER)
+    list(APPEND KTUI_PAL_SOURCES src/presentation/image_decoder.cpp)
+endif()
 if (KTUI_ENABLE_SYSTEM_TRAY)
     list(APPEND KTUI_PAL_SOURCES src/pal/system_tray.cpp)
 endif()
@@ -38,10 +50,10 @@ add_library(ktui_pal STATIC ${KTUI_PAL_SOURCES})
 target_include_directories(ktui_pal PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg
     ${CMAKE_SOURCE_DIR}/include
 )
 target_include_directories(ktui_pal PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
 )
 target_link_libraries(ktui_pal PUBLIC kernetile_core kernetile_engine)
@@ -56,7 +68,7 @@ if (KTUI_ENABLE_INSPECTOR)
     target_compile_definitions(ktui_pal PUBLIC $<$<CONFIG:Debug>:KTUI_ENABLE_INSPECTOR=1>)
 endif()
 if (WIN32)
-    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib windowscodecs.lib)
+    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib)
 elseif (EMSCRIPTEN)
     # Emscripten HTML5 / Canvas 2D 库由编译器内置提供
 elseif (ANDROID)

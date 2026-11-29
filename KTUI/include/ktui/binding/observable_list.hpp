@@ -1,7 +1,7 @@
 #pragma once
 
+#include <ktui/core/fn.hpp>
 #include <vector>
-#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <atomic>

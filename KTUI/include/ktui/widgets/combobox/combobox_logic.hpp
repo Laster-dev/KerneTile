@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -870,9 +869,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Prope
     });
     auto prev = node->data().on_change;
     Property<int>* p = &prop;
-    node->set_on_change([prev = std::move(prev), p, guard](int idx, const std::string& label) {
+    auto alive = prop.alive_token();
+    node->set_on_change([prev = std::move(prev), p, guard, alive](int idx, const std::string& label) {
         *guard = true;
-        p->set(idx);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(idx); }
         if (prev) prev(idx, label);
         *guard = false;
     });

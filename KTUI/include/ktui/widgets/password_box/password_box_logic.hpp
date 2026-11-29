@@ -2,6 +2,7 @@
 
 #include "password_box_data.hpp"
 #include "password_box_style.hpp"
+#include "../textbox/textbox_logic.hpp"
 #include "../common/fluent_icons.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
@@ -59,6 +60,7 @@ public:
         mark_needs_paint();
     }
 
+    void set_password(const std::string& v) { set_password_value(v); }
     void set_password_value(const std::string& v) {
         std::string clamped = clamp_length(v);
         if (m_password != clamped) {
@@ -319,9 +321,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderPasswordBox>& node, Pr
         }
     });
     Property<std::string>* p = &prop;
-    node->wrap_on_change([p, guard](const std::string& v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_change([p, guard, alive](const std::string& v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }

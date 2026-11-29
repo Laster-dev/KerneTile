@@ -8,18 +8,18 @@ WidgetPtr build_tooltip_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("Tooltip", 22.0f),
             app.make_muted("WinUI 3 悬浮提示浮层，悬停后经可配置延迟平滑淡入，自动上下防溢出翻转，且点击穿透不阻断交互。", 12.5f),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "基础按钮与不同延迟配置 (将鼠标悬停于控件上方)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 10.0f,
-                        .content = {
+                        .children = {
                             Tooltip {
                                 .text = "标准 WinUI 3 ToolTip (默认 400ms 延迟)",
                                 .child = Button { .text = "标准提示 (400ms)", .variant = ButtonVariant::Accent }
@@ -41,12 +41,12 @@ WidgetPtr build_tooltip_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "为标签、切换按钮与表单项挂载语义提示", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             Tooltip {
                                 .text = "当前 GPU 渲染管线已开启 16×16 瓦片脏区剔除",
                                 .delay_sec = 0.25f,

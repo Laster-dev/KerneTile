@@ -402,6 +402,7 @@ public:
         m_on_time_changed = std::move(on_time_changed);
     }
 
+    void set_time(const TimeOfDay& t) { set_time_value(t); }
     void set_time_value(const TimeOfDay& t) {
         if (m_time != t) { m_time = t; mark_needs_paint(); }
     }
@@ -595,7 +596,7 @@ struct TimePicker : BindableMixin<TimePicker, RenderTimePicker> {
     float width{190.0f};
     bool disabled{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
-    Fn<void(const TimeOfDay&)> on_time_changed{nullptr};
+    Fn<void(const TimeOfDay&)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -612,9 +613,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTimePicker>& node, Pro
         }
     });
     Property<TimeOfDay>* p = &prop;
-    node->wrap_on_time_changed([p, guard](const TimeOfDay& t) {
+    auto alive = prop.alive_token();
+    node->wrap_on_time_changed([p, guard, alive](const TimeOfDay& t) {
         *guard = true;
-        p->set(t);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(t); }
         *guard = false;
     });
 }
@@ -641,7 +643,7 @@ private:
     void apply(const std::shared_ptr<RenderTimePicker>& node) {
         node->set_properties(
             m_desc.time, m_desc.header, m_desc.use_24h, m_desc.minute_increment,
-            m_desc.width, m_desc.disabled, m_desc.on_time_changed);
+            m_desc.width, m_desc.disabled, m_desc.on_change);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
     }
 

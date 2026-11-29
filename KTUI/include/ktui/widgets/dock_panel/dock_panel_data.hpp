@@ -30,7 +30,7 @@ struct DockPane {
     std::string id;
     std::string title;
     DockZone zone{DockZone::Center};
-    WidgetPtr content{nullptr};
+    WidgetPtr child{nullptr};
     bool closable{false};
 };
 

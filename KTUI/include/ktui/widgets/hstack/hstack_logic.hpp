@@ -2,6 +2,7 @@
 
 #include "hstack_data.hpp"
 #include "hstack_style.hpp"
+#include "../vstack/vstack_logic.hpp"
 
 namespace ktui {
 
@@ -16,7 +17,7 @@ struct HStack : BindableMixin<HStack, RenderFlexBox> {
     float spacing{6.0f}; // 桌面紧凑标准间距 6px
     EdgeInsets padding{EdgeInsets::zero()};
     bool reverse{false};
-    std::vector<WidgetPtr> content{};
+    std::vector<WidgetPtr> children{};
 
     operator WidgetPtr() const&;
 
@@ -40,9 +41,9 @@ public:
         );
 
         m_child_render_boxes.clear();
-        m_child_render_boxes.reserve(m_desc.content.size());
+        m_child_render_boxes.reserve(m_desc.children.size());
 
-        for (auto& w : m_desc.content) {
+        for (auto& w : m_desc.children) {
             if (w) {
                 auto child_box = w->create_render_node();
                 w->set_render_node(child_box);
@@ -62,8 +63,8 @@ public:
             flex_box->set_padding(m_desc.padding);
 
             m_child_render_boxes.clear();
-            m_child_render_boxes.reserve(m_desc.content.size());
-            for (auto& w : m_desc.content) {
+            m_child_render_boxes.reserve(m_desc.children.size());
+            for (auto& w : m_desc.children) {
                 if (w) {
                     auto existing = w->render_node();
                     if (!existing) {

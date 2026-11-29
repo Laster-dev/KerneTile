@@ -11,7 +11,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -25,12 +25,12 @@ WidgetPtr build_progress_bar_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "ProgressBar", "WinUI 3 进度条，1px 居中轨道与 3px 药丸进度条，支持确定进度与不确定流光模式。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "确定进度 (Determinate)", .font_size = 14.0f },
                     ProgressBar { .width = 264.0f }.bind(app.progress_norm, [](RenderProgressBar& n, float v) { n.set_value(v, true); }),
                     Slider {
@@ -48,7 +48,7 @@ WidgetPtr build_progress_bar_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "不确定流光进度 (Indeterminate)", .font_size = 14.0f },
                     ProgressBar { .indeterminate = true, .width = 264.0f }
                 }

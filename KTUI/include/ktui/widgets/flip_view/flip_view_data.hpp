@@ -2,7 +2,6 @@
 
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
-#include <functional>
 #include <memory>
 #include <vector>
 #include <ktui/pal/platform_types.hpp>

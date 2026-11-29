@@ -57,19 +57,19 @@ WidgetPtr build_ghost_text_box_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("GhostTextBox (增量式幽灵文本补全)", 24.0f),
             app.make_muted("GitHub Copilot 风格行内半透明补全提示：每次按 Tab 仅补全到下一个空格（逐词补全），方便随时改写后续参数，按 Esc 忽略。", 13.0f),
 
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     with_ref(GhostTextBox {
                         .text = "SELECT ",
                         .placeholder = "输入 SELECT / git / kubectl / docker 体验行内幽灵补全...",
                         .suggestions = suggestions,
-                        .on_changed = [status_text](const std::string& val) {
+                        .on_change = [status_text](const std::string& val) {
                             status_text->set("当前输入: " + (val.empty() ? "(空)" : val));
                         },
                         .on_accepted = [status_text](const std::string& val) {
@@ -81,7 +81,7 @@ WidgetPtr build_ghost_text_box_page(GalleryApp& app) {
 
                     HStack {
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "试试 \"SELECT \"",
                                 .on_click = [ref_slot]() {

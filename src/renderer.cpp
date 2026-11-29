@@ -21,7 +21,10 @@ public:
                   std::clamp(config.atlas_size, 256u, 4096u),
                   atlas::AtlasFormat::R8_UNORM)
     {
-
+        m_dirty_tracker.reset();
+#if !defined(NDEBUG)
+        m_scene_dirty_tracker.reset();
+#endif
 
         // 2. 初始化文本与字形图集流式通道
         m_text_streamer = std::make_unique<text::TextStreamer>(text::shared_text_engine(), m_atlas);
@@ -847,7 +850,6 @@ public:
     bool present_computed_frame(bool force_present) override {
         if (compute_ready()) {
             const auto& dirty = m_last_dirty_result.dirty_tiles;
-            if (!m_gpu_full_frame && dirty.empty() && m_gpu_active) return true;
             if (!m_gpu_full_frame && dirty.empty() && !force_present) return m_gpu_active;
             m_compute_tiles.clear();
             auto append = [this](uint32_t x, uint32_t y, uint32_t id) {

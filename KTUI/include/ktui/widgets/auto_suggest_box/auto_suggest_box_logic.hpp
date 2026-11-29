@@ -272,6 +272,7 @@ public:
         mark_needs_paint();
     }
 
+    void set_text(const std::string& v) { set_text_value(v); }
     void set_text_value(const std::string& v) {
         if (m_text != v) {
             m_text = v;
@@ -283,6 +284,7 @@ public:
         }
     }
 
+    void set_items(const std::vector<std::string>& items) { set_items_value(items); }
     void set_items_value(const std::vector<std::string>& items) {
         if (m_items != items) {
             m_items = items;
@@ -626,7 +628,7 @@ struct AutoSuggestBox : BindableMixin<AutoSuggestBox, RenderAutoSuggestBox> {
     float width{280.0f};
     bool disabled{false};
     bool smooth_caret{true};
-    Fn<void(const std::string&)> on_text_changed{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_suggestion_chosen{nullptr};
     Fn<void(const std::string&)> on_query_submitted{nullptr};
 
@@ -645,9 +647,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderAutoSuggestBox>& node,
         }
     });
     Property<std::string>* p = &prop;
-    node->wrap_on_text_changed([p, guard](const std::string& v) {
+    auto alive = prop.alive_token();
+    node->wrap_on_text_changed([p, guard, alive](const std::string& v) {
         *guard = true;
-        p->set(v);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
         *guard = false;
     });
 }
@@ -675,7 +678,7 @@ private:
         node->set_properties(
             m_desc.text, m_desc.placeholder, m_desc.header, m_desc.items,
             m_desc.width, m_desc.disabled,
-            m_desc.on_text_changed, m_desc.on_suggestion_chosen, m_desc.on_query_submitted);
+            m_desc.on_change, m_desc.on_suggestion_chosen, m_desc.on_query_submitted);
         if (node->input_box()) node->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 

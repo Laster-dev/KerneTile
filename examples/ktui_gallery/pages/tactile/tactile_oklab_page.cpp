@@ -978,7 +978,7 @@ WidgetPtr build_tactile_oklab_page(GalleryApp& app) {
     WidgetPtr scroll = app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 14.0f,
-        .content = {
+        .children = {
             app.make_page_title("OkLab 感知均匀色彩插值 (OkLab Color Interpolation)", 22.0f),
             app.make_muted(
                 "在 CPU 光栅器与 GPU 渐变着色器、Theme::lerp、Motion::lerp 与 AnimatableTraits<Color> 中全面采用 OkLab 空间插值，"
@@ -988,7 +988,7 @@ WidgetPtr build_tactile_oklab_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "1. 渐变填充与中段彩度保真 (Linear sRGB vs OkLab)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     SegmentedControl {
                         .items = {
@@ -1009,14 +1009,14 @@ WidgetPtr build_tactile_oklab_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 12.0f,
-                        .content = {
+                        .children = {
                             VStack {
                                 .spacing = 2.0f,
-                                .content = {
+                                .children = {
                                     Text { .text = "2. 主题跨模态混合与状态颜色动画 (Theme::lerp / Motion::lerp)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
                                     app.make_muted("点击按钮触发全窗口 OkLab 主题交叉淡入，或拖动 t 滑块观察语义色与控件轨迹。", 12.0f)
                                 }
@@ -1039,7 +1039,7 @@ WidgetPtr build_tactile_oklab_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 14.0f,
-                        .content = {
+                        .children = {
                             Text { .font_size = 12.0f, .tabular_nums = true }.bind(&RenderText::set_text, state->morph_label),
                             Slider {
                                 .value = state->morph_t.get(),

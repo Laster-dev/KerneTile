@@ -10,7 +10,7 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
     return VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 4.0f,
-        .content = {
+        .children = {
             app.make_page_title(title, 22.0f),
             Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
         }
@@ -37,12 +37,12 @@ WidgetPtr build_breadcrumb_bar_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             page_header(app, "BreadcrumbBar", "WinUI 3 面包屑路径导航条：支持点击前段路径回溯、窄宽度自动折叠「...」浮层菜单，以及路径段 › / ▾ 同级兄弟节点下拉横跳。"),
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "交互式文件系统路径导航", .font_size = 14.0f },
                     BreadcrumbBar {
                         .font_size = 14.5f,
@@ -58,7 +58,7 @@ WidgetPtr build_breadcrumb_bar_page(GalleryApp& app) {
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 8.0f,
-                        .content = {
+                        .children = {
                             Button {
                                 .text = "进入子目录 (+)",
                                 .variant = ButtonVariant::Accent,
@@ -92,7 +92,7 @@ WidgetPtr build_breadcrumb_bar_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 10.0f,
-                .content = {
+                .children = {
                     Text { .text = "路径段同级兄弟下拉横跳 (Segment Sibling Jump)", .font_size = 14.0f },
                     BreadcrumbBar {
                         .font_size = 13.5f,
@@ -118,7 +118,7 @@ WidgetPtr build_breadcrumb_bar_page(GalleryApp& app) {
                     HStack {
                         .justify = JustifyContent::SpaceBetween,
                         .align_items = AlignItems::Center,
-                        .content = {
+                        .children = {
                             app.make_accent(*sibling_path, 12.0f),
                             Button {
                                 .text = "重置路径",

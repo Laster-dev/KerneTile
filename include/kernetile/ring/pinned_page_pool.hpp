@@ -82,9 +82,9 @@ public:
 
     // 获取当前空闲页数量
     [[nodiscard]] uint32_t get_available_page_count() const noexcept {
-        uint32_t head = m_head.load(std::memory_order_relaxed);
-        uint32_t tail = m_tail.load(std::memory_order_relaxed);
-        return (head >= tail) ? (head - tail) : 0;
+        uint32_t head = m_head.load(std::memory_order_acquire);
+        uint32_t tail = m_tail.load(std::memory_order_acquire);
+        return head - tail;
     }
 
     // 获取特定页的内存物理指针

@@ -106,19 +106,19 @@ WidgetPtr build_person_picture_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
         .spacing = 12.0f,
-        .content = {
+        .children = {
             app.make_page_title("PersonPicture", 22.0f),
             app.make_muted("WinUI 3 用户头像组件，支持本地/内存图片圆形等比裁剪、中英文姓名首字母自动提取、确定性 Fluent 配色与在线状态指示圆点。", 12.5f),
 #if defined(_WIN32)
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "图片头像展示 (Windows 系统用户头像)", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             PersonPicture { .display_name = sys_user.username, .diameter = 72.0f, .presence = PersonPresence::Available, .image = sys_user.image },
                             PersonPicture { .display_name = sys_user.username, .diameter = 56.0f, .presence = PersonPresence::Busy,      .image = sys_user.image },
                             PersonPicture { .display_name = sys_user.username, .diameter = 44.0f, .presence = PersonPresence::Away,      .image = sys_user.image },
@@ -132,12 +132,12 @@ WidgetPtr build_person_picture_page(GalleryApp& app) {
             app.make_card(VStack {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
-                .content = {
+                .children = {
                     Text { .text = "多尺寸首字母头像与在线状态指示点", .font_size = 14.0f },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 18.0f,
-                        .content = {
+                        .children = {
                             PersonPicture { .display_name = "Jane Doe", .diameter = 64.0f, .presence = PersonPresence::Available },
                             PersonPicture { .display_name = "林思远", .diameter = 52.0f, .presence = PersonPresence::Busy },
                             PersonPicture { .display_name = "Alex Chen", .diameter = 44.0f, .presence = PersonPresence::Away },

@@ -6,7 +6,6 @@
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
 #include <ktui/event/touch_metrics.hpp>
-#include <functional>
 
 namespace ktui {
 
@@ -167,18 +166,36 @@ public:
     Fn<void(PointerEvent&)> on_pointer_up;
     Fn<void(PointerEvent&)> on_pointer_cancel;  // 触控手势被祖先抢占或系统中断时回调 (彻底取消按压态防止误触点击)
     Fn<void(PointerEvent&)> on_pointer_move;
+    Fn<void(PointerEvent&)> on_pointer_scroll;
     Fn<void(PointerEvent&)> on_pointer_enter;
     Fn<void(PointerEvent&)> on_pointer_exit;
     Fn<void(KeyEvent&)> on_key;
     Fn<void(FocusEvent&)> on_focus;
 
-    // 拖拽与文件拖放回调 (窗口内控件拖拽 + OS 文件拖放统一协议)
-    Fn<void(DragEvent&)> on_drag_start;
-    Fn<void(DragEvent&)> on_drag_enter;
-    Fn<void(DragEvent&)> on_drag_over;
-    Fn<void(DragEvent&)> on_drag_leave;
-    Fn<void(DragEvent&)> on_drop;
-    Fn<void(DragEvent&)> on_drag_end;
+    // 拖拽与文件拖放回调 (按需惰性分配，避免非拖拽节点白占 240 字节)
+    struct DragHandlers {
+        Fn<void(DragEvent&)> on_drag_start;
+        Fn<void(DragEvent&)> on_drag_enter;
+        Fn<void(DragEvent&)> on_drag_over;
+        Fn<void(DragEvent&)> on_drag_leave;
+        Fn<void(DragEvent&)> on_drop;
+        Fn<void(DragEvent&)> on_drag_end;
+    };
+
+    DragHandlers& drag_handlers() {
+        if (!m_drag_handlers) {
+            m_drag_handlers = std::make_unique<DragHandlers>();
+        }
+        return *m_drag_handlers;
+    }
+
+    [[nodiscard]] const DragHandlers* drag_handlers_if_any() const noexcept {
+        return m_drag_handlers.get();
+    }
+
+    [[nodiscard]] DragHandlers* drag_handlers_if_any() noexcept {
+        return m_drag_handlers.get();
+    }
 
     // ==================== Flex Item 附加属性 ====================
     [[nodiscard]] const FlexItemData& flex_data() const noexcept { return m_flex_data; }
@@ -190,6 +207,7 @@ protected:
     Vec2 m_size{0.0f, 0.0f};
     Vec2 m_offset{0.0f, 0.0f};
     FlexItemData m_flex_data;
+    std::unique_ptr<DragHandlers> m_drag_handlers;
 };
 
 } // namespace ktui

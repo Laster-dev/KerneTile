@@ -381,6 +381,7 @@ public:
         m_on_color_changed = std::move(on_color_changed);
     }
 
+    void set_color(const Color& c) { set_color_value(c); }
     void set_color_value(const Color& c) {
         if (m_color != c) {
             m_color = c;
@@ -532,7 +533,7 @@ struct ColorPicker : BindableMixin<ColorPicker, RenderColorPicker> {
     bool is_alpha_enabled{true};
     float width{190.0f};
     bool disabled{false};
-    Fn<void(const Color&)> on_color_changed{nullptr};
+    Fn<void(const Color&)> on_change{nullptr};
 
     operator WidgetPtr() const&;
 
@@ -549,9 +550,10 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderColorPicker>& node, Pr
         }
     });
     Property<Color>* p = &prop;
-    node->wrap_on_color_changed([p, guard](const Color& c) {
+    auto alive = prop.alive_token();
+    node->wrap_on_color_changed([p, guard, alive](const Color& c) {
         *guard = true;
-        p->set(c);
+        if (auto ag = alive.lock(); ag && *ag) { p->set(c); }
         *guard = false;
     });
 }
@@ -578,7 +580,7 @@ private:
     void apply(const std::shared_ptr<RenderColorPicker>& node) {
         node->set_properties(
             m_desc.color, m_desc.header, m_desc.is_alpha_enabled, m_desc.width, m_desc.disabled,
-            m_desc.on_color_changed);
+            m_desc.on_change);
     }
 
     ColorPicker m_desc;
