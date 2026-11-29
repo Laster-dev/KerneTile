@@ -524,7 +524,7 @@ struct QueryFilterBuilder : BindableMixin<QueryFilterBuilder, RenderQueryFilterB
     std::vector<QueryFilterField> schema{};
     std::vector<QueryFilterToken> initial_tokens{};
     std::string placeholder{FrameworkStrings::current().query_filter_placeholder};
-    Fn<void(const std::vector<QueryFilterToken>&, const std::string&)> on_changed{nullptr};
+    Fn<void(const std::vector<QueryFilterToken>&, const std::string&)> on_change{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -537,12 +537,12 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         return make_render_node<RenderQueryFilterBuilder>(
-            m_desc.schema, m_desc.initial_tokens, m_desc.placeholder, m_desc.on_changed);
+            m_desc.schema, m_desc.initial_tokens, m_desc.placeholder, m_desc.on_change);
     }
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderQueryFilterBuilder>(node)) {
             n->set_schema(m_desc.schema);
-            n->set_on_changed(m_desc.on_changed);
+            n->set_on_changed(m_desc.on_change);
         }
     }
 private:

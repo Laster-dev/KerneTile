@@ -538,7 +538,7 @@ int main() {
         .child = ktui::VStack {
             .align_items = ktui::AlignItems::Center,
             .spacing = 14.0f,
-            .content = {
+            .children = {
                 ktui::Text { .text = "Hello, C++20 Module!", .font_size = 22.0f, .font_weight = ktui::FontWeight::SemiBold },
                 ktui::Text { .font_size = 13.0f }.bind(&ktui::RenderText::set_text, status),
                 ktui::Button {
@@ -577,7 +577,7 @@ int main() {
         .child = ktui::VStack {
             .align_items = ktui::AlignItems::Center,
             .spacing = 14.0f,
-            .content = {
+            .children = {
                 ktui::Text { .text = "Hello, KerneTile & KTUI!", .font_size = 22.0f, .font_weight = ktui::FontWeight::SemiBold },
                 ktui::Text { .font_size = 13.0f }.bind(&ktui::RenderText::set_text, status),
                 ktui::Button {

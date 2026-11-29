@@ -8,9 +8,15 @@
 
 #if defined(KERNETILE_ENABLE_LOGS) || !defined(NDEBUG)
 #include <cstdio>
+#if defined(_MSC_VER) && (!defined(_MSVC_TRADITIONAL) || _MSVC_TRADITIONAL)
+#define KT_LOG_INFO(fmt, ...) std::fprintf(stderr, "[KerneTile] " fmt "\n", __VA_ARGS__)
+#define KT_LOG_WARN(fmt, ...) std::fprintf(stderr, "[KerneTile WARN] " fmt "\n", __VA_ARGS__)
+#define KT_LOG_ERR(fmt, ...)  std::fprintf(stderr, "[KerneTile ERROR] " fmt "\n", __VA_ARGS__)
+#else
 #define KT_LOG_INFO(fmt, ...) std::fprintf(stderr, "[KerneTile] " fmt "\n" __VA_OPT__(,) __VA_ARGS__)
 #define KT_LOG_WARN(fmt, ...) std::fprintf(stderr, "[KerneTile WARN] " fmt "\n" __VA_OPT__(,) __VA_ARGS__)
 #define KT_LOG_ERR(fmt, ...)  std::fprintf(stderr, "[KerneTile ERROR] " fmt "\n" __VA_OPT__(,) __VA_ARGS__)
+#endif
 #else
 #define KT_LOG_INFO(fmt, ...) ((void)0)
 #define KT_LOG_WARN(fmt, ...) ((void)0)
