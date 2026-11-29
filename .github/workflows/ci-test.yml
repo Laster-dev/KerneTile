@@ -83,6 +83,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             python3 cmake ninja-build clang lld pkg-config \
             libpango1.0-dev libcairo2-dev libx11-dev libxi-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
             libvulkan-dev glslang-tools fonts-liberation
 
       - name: Configure & Build Tests (Linux Release)

@@ -89,4 +89,55 @@ else()
     else()
         target_link_libraries(ktui_pal PUBLIC pthread)
     endif()
+
+    # 可选原生 Wayland 后端（存在 wayland-client / wayland-protocols / xkbcommon / wayland-scanner 时自动启用，运行时无 WAYLAND_DISPLAY 自动回退 X11）
+    find_package(PkgConfig QUIET)
+    if (PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_CLIENT QUIET wayland-client)
+        pkg_check_modules(WAYLAND_PROTOCOLS QUIET wayland-protocols)
+        pkg_check_modules(XKBCOMMON QUIET xkbcommon)
+        find_program(WAYLAND_SCANNER wayland-scanner)
+        if (WAYLAND_CLIENT_FOUND AND WAYLAND_PROTOCOLS_FOUND AND XKBCOMMON_FOUND AND WAYLAND_SCANNER)
+            execute_process(
+                COMMAND ${PKG_CONFIG_EXECUTABLE} --variable=pkgdatadir wayland-protocols
+                OUTPUT_VARIABLE WAYLAND_PROTOCOLS_DIR
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+            )
+            set(KT_XDG_SHELL_XML "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+            if (EXISTS "${KT_XDG_SHELL_XML}")
+                enable_language(C)
+                set(KT_WL_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/wayland")
+                file(MAKE_DIRECTORY "${KT_WL_GEN_DIR}")
+                set(KT_XDG_H "${KT_WL_GEN_DIR}/xdg-shell-client-protocol.h")
+                set(KT_XDG_C "${KT_WL_GEN_DIR}/xdg-shell-client-protocol.c")
+                add_custom_command(
+                    OUTPUT "${KT_XDG_H}" "${KT_XDG_C}"
+                    COMMAND ${WAYLAND_SCANNER} client-header "${KT_XDG_SHELL_XML}" "${KT_XDG_H}"
+                    COMMAND ${WAYLAND_SCANNER} private-code  "${KT_XDG_SHELL_XML}" "${KT_XDG_C}"
+                    DEPENDS "${KT_XDG_SHELL_XML}"
+                    COMMENT "Generating Wayland xdg-shell client protocol"
+                )
+                target_sources(ktui_pal PRIVATE src/pal/wayland_backend.cpp "${KT_XDG_C}" "${KT_XDG_H}")
+                target_include_directories(ktui_pal PRIVATE "${KT_WL_GEN_DIR}" ${WAYLAND_CLIENT_INCLUDE_DIRS} ${XKBCOMMON_INCLUDE_DIRS})
+                target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND=1)
+                target_link_libraries(ktui_pal PUBLIC ${WAYLAND_CLIENT_LIBRARIES} ${XKBCOMMON_LIBRARIES})
+
+                set(KT_FRAC_XML "${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml")
+                if (EXISTS "${KT_FRAC_XML}")
+                    set(KT_FRAC_H "${KT_WL_GEN_DIR}/fractional-scale-v1-client-protocol.h")
+                    set(KT_FRAC_C "${KT_WL_GEN_DIR}/fractional-scale-v1-client-protocol.c")
+                    add_custom_command(
+                        OUTPUT "${KT_FRAC_H}" "${KT_FRAC_C}"
+                        COMMAND ${WAYLAND_SCANNER} client-header "${KT_FRAC_XML}" "${KT_FRAC_H}"
+                        COMMAND ${WAYLAND_SCANNER} private-code  "${KT_FRAC_XML}" "${KT_FRAC_C}"
+                        DEPENDS "${KT_FRAC_XML}"
+                        COMMENT "Generating Wayland fractional-scale-v1 client protocol"
+                    )
+                    target_sources(ktui_pal PRIVATE "${KT_FRAC_C}" "${KT_FRAC_H}")
+                    target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND_FRACTIONAL_SCALE=1)
+                endif()
+                message(STATUS "KTUI: Native Wayland backend enabled (with automatic X11 fallback)")
+            endif()
+        endif()
+    endif()
 endif()
