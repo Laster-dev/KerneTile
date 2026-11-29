@@ -72,7 +72,7 @@ EM_JS(int, start_webgpu, (const char* code, int win_id), {
         if (!states.has(id)) return;
         var canvas = document.createElement('canvas');
         canvas.setAttribute('aria-hidden', 'true');
-        canvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;display:none';
+        canvas.style.cssText = 'position:absolute;left:0;top:0;z-index:1;pointer-events:none;display:none';
         var parent = target.parentElement;
         if (!parent) throw new Error('Target canvas has no parent');
         if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
@@ -88,6 +88,7 @@ EM_JS(int, start_webgpu, (const char* code, int win_id), {
         state.blurV = shared.blurV;
         state.sampler = shared.sampler;
         state.ready = true;
+        console.info('KerneTile: WebGPU compute pipeline active (' + shared.format + ')');
         if (window._ktuiRequestFrame) window._ktuiRequestFrame();
     }).catch(onError);
     return id;
@@ -374,7 +375,7 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
         device.queue.submit([encoder.finish()]);
 
         var target = state.target;
-        var dpr = Math.max(1, window.devicePixelRatio || 1);
+        var dpr = Math.max(0.25, window.devicePixelRatio || 1);
         var left = target.offsetLeft + 'px';
         var top = target.offsetTop + 'px';
         var cssW = (width / dpr) + 'px';
