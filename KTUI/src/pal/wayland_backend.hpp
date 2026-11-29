@@ -78,7 +78,7 @@ class WaylandDispatcher final : public IPlatformDispatcher {
 public:
     explicit WaylandDispatcher(int wake_write_fd) : m_wake_write_fd(wake_write_fd) {}
 
-    void post(Fn<void()> task) override {
+    void post_task(Fn<void()> task) override {
         if (!task) return;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -87,52 +87,27 @@ public:
         wake();
     }
 
-    void post_delayed(Fn<void()> task, uint32_t delay_ms) override {
-        if (!task) return;
-        auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay_ms);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_delayed.push_back(DelayedTask{due, std::move(task)});
-        }
-        wake();
-    }
-
-    bool is_ui_thread() const noexcept override { return true; }
-
-    void process_tasks() {
+    size_t process_tasks() override {
         std::deque<Fn<void()>> ready;
-        const auto now = std::chrono::steady_clock::now();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             ready.swap(m_tasks);
-            auto it = m_delayed.begin();
-            while (it != m_delayed.end()) {
-                if (it->due <= now) {
-                    ready.push_back(std::move(it->task));
-                    it = m_delayed.erase(it);
-                } else {
-                    ++it;
-                }
-            }
         }
+        const size_t count = ready.size();
         for (auto& fn : ready) {
             if (fn) fn();
         }
+        return count;
+    }
+
+    bool has_pending_tasks() const override {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return !m_tasks.empty();
     }
 
     int next_timeout_ms(int max_timeout_ms) const {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_tasks.empty()) return 0;
-        if (m_delayed.empty()) return max_timeout_ms;
-        auto soonest = m_delayed.front().due;
-        for (const auto& d : m_delayed) {
-            if (d.due < soonest) soonest = d.due;
-        }
-        auto now = std::chrono::steady_clock::now();
-        if (soonest <= now) return 0;
-        auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(soonest - now).count();
-        if (max_timeout_ms < 0) return static_cast<int>(diff);
-        return static_cast<int>(std::min<int64_t>(diff, max_timeout_ms));
+        return m_tasks.empty() ? max_timeout_ms : 0;
     }
 
 private:
@@ -144,15 +119,9 @@ private:
         }
     }
 
-    struct DelayedTask {
-        std::chrono::steady_clock::time_point due;
-        Fn<void()> task;
-    };
-
     int m_wake_write_fd{-1};
     mutable std::mutex m_mutex;
     std::deque<Fn<void()>> m_tasks;
-    std::vector<DelayedTask> m_delayed;
 };
 
 class WaylandVSyncSource final : public IVSyncSource {
@@ -170,6 +139,7 @@ public:
             m_requests.end());
     }
 
+    bool is_sleeping() const override { return m_requests.empty(); }
     bool has_pending() const noexcept { return !m_requests.empty(); }
 
     void dispatch_frame(double timestamp_sec) {
@@ -434,7 +404,6 @@ private:
     WaylandWindow* m_pointer_window{nullptr};
     WaylandWindow* m_keyboard_window{nullptr};
     PointF m_pointer_pos{0.0f, 0.0f};
-    uint32_t m_pointer_buttons{0};
     KeyModifiers m_modifiers{};
 
     std::string m_clipboard_fallback;
