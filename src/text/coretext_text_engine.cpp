@@ -316,7 +316,7 @@ public:
             const float asc = static_cast<float>(CTFontGetAscent(font));
             const float desc = static_cast<float>(CTFontGetDescent(font)); // positive in CoreText
             const float lead = static_cast<float>(CTFontGetLeading(font));
-            const float lh = std::max(1.0f, asc + desc + lead);
+            const float lh = std::max(asc + desc + lead, size * 1.30f);
             res = FontMetrics{size, asc, -desc, lh};
         }
         if (m_metrics_cache.size() < 512) {
@@ -366,6 +366,7 @@ public:
 
         const CFArrayRef runs = CTLineGetGlyphRuns(line.get());
         const CFIndex run_count = runs ? CFArrayGetCount(runs) : 0;
+        const uint32_t base_font_id = canonical_font_id(font);
 
         std::vector<CGGlyph> glyphs;
         std::vector<CGPoint> positions;
@@ -382,6 +383,7 @@ public:
                 ? static_cast<CTFontRef>(CFDictionaryGetValue(run_attrs, kCTFontAttributeName))
                 : nullptr;
             if (!run_font) run_font = font;
+            const uint32_t run_font_id = (run_font == font) ? base_font_id : canonical_font_id(run_font);
 
             glyphs.resize(static_cast<size_t>(count));
             positions.resize(static_cast<size_t>(count));
@@ -398,7 +400,7 @@ public:
                 const CFIndex str_idx = std::clamp<CFIndex>(
                     indices[static_cast<size_t>(i)], 0, static_cast<CFIndex>(u16.units.size()));
                 GlyphPlacement gp{};
-                gp.glyph_id = remember(run_font, glyphs[static_cast<size_t>(i)]);
+                gp.glyph_id = remember(run_font, run_font_id, glyphs[static_cast<size_t>(i)]);
                 gp.x = static_cast<float>(positions[static_cast<size_t>(i)].x);
                 gp.y = result.metrics.ascender - static_cast<float>(positions[static_cast<size_t>(i)].y);
                 gp.advance_x = static_cast<float>(advances[static_cast<size_t>(i)].width);
@@ -555,13 +557,22 @@ private:
         return it->second.get();
     }
 
-    uint32_t remember(CTFontRef font, CGGlyph index) {
-        const uint64_t key = (reinterpret_cast<uintptr_t>(font) << 16u) ^ static_cast<uint64_t>(index);
+    uint32_t canonical_font_id(CTFontRef font) {
+        if (!font) return 0;
+        CFRef<CFStringRef> ps_name(CTFontCopyPostScriptName(font));
+        std::string key = cfstring_to_utf8(ps_name.get());
+        const long size_q = std::lround(static_cast<double>(CTFontGetSize(font)) * 100.0);
+        key.push_back('@');
+        key += std::to_string(size_q);
+        auto [it, inserted] = m_canonical_font_ids.try_emplace(
+            std::move(key), static_cast<uint32_t>(m_canonical_font_ids.size() + 1u));
+        return it->second;
+    }
+
+    uint32_t remember(CTFontRef font, uint32_t font_id, CGGlyph index) {
+        const uint64_t key = (static_cast<uint64_t>(font_id) << 16u) | static_cast<uint64_t>(index);
         auto it = m_glyph_lookup.find(key);
-        if (it != m_glyph_lookup.end() &&
-            it->second < m_glyphs.size() &&
-            m_glyphs[it->second].font.get() == font &&
-            m_glyphs[it->second].index == index) {
+        if (it != m_glyph_lookup.end() && it->second < m_glyphs.size()) {
             return glyph_marker + it->second;
         }
         const uint32_t slot = static_cast<uint32_t>(m_glyphs.size());
@@ -649,6 +660,7 @@ private:
     }
 
     std::unordered_map<uint64_t, CFRef<CTFontRef>> m_font_cache;
+    std::unordered_map<std::string, uint32_t> m_canonical_font_ids;
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
     std::unordered_map<uint64_t, float> m_tab_advance_cache;
     std::vector<GlyphEntry> m_glyphs;
