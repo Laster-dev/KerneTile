@@ -111,8 +111,8 @@ public:
         }
 
         MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
-        sd.minFilter = MTLSamplerMinFilterLinear;
-        sd.magFilter = MTLSamplerMagFilterLinear;
+        sd.minFilter = MTLSamplerMinMagFilterLinear;
+        sd.magFilter = MTLSamplerMinMagFilterLinear;
         sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
         sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
         m_sampler = [m_device newSamplerStateWithDescriptor:sd];
@@ -360,10 +360,11 @@ public:
 private:
     id<MTLBuffer> upload_buffer(size_t frame_slot, size_t buf_slot, std::span<const std::byte> bytes, size_t min_bytes) {
         const size_t required = std::max(min_bytes, bytes.size());
-        id<MTLBuffer>& buf = m_slot_buffers[frame_slot][buf_slot];
+        id<MTLBuffer> buf = m_slot_buffers[frame_slot][buf_slot];
         if (!buf || buf.length < required) {
             const size_t alloc_sz = buf ? std::max(required, static_cast<size_t>(buf.length) * 2u) : required;
             buf = [m_device newBufferWithLength:alloc_sz options:MTLResourceStorageModeShared];
+            m_slot_buffers[frame_slot][buf_slot] = buf;
         }
         if (buf && !bytes.empty()) {
             std::memcpy(buf.contents, bytes.data(), bytes.size());
@@ -418,7 +419,7 @@ private:
 
     void upload_r8_atlas(const Frame& frame) {
         if (frame.atlas.empty() || frame.atlas_width == 0 || frame.atlas_height == 0) return;
-        const bool recreate = !m_atlas_tex || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_h;
+        const bool recreate = !m_atlas_tex || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
                                                                                           width:frame.atlas_width
@@ -428,7 +429,7 @@ private:
             desc.storageMode = MTLStorageModeShared;
             m_atlas_tex = [m_device newTextureWithDescriptor:desc];
             m_atlas_w = frame.atlas_width;
-            m_atlas_h = frame.atlas_h;
+            m_atlas_h = frame.atlas_height;
             if (m_atlas_tex) {
                 [m_atlas_tex replaceRegion:MTLRegionMake2D(0, 0, frame.atlas_width, frame.atlas_height)
                                mipmapLevel:0

@@ -265,7 +265,7 @@ kernel void compose(
     sampler atlas_sampler [[sampler(0)]],
     uint2 group [[threadgroup_position_in_grid]],
     uint2 local [[thread_position_in_threadgroup]],
-    uint thread [[thread_index_in_threadgroup]])
+    uint tid [[thread_index_in_threadgroup]])
 {
     threadgroup uint tile_indices[64];
     uint tile_index = group.y * frame.groups_x + group.x;
@@ -292,8 +292,8 @@ kernel void compose(
 
     for (uint start = 0u; start < primitive_count; start += 64u) {
         uint count = min(64u, primitive_count - start);
-        if (thread < count) {
-            tile_indices[thread] = indices[tile.offset + start + thread];
+        if (tid < count) {
+            tile_indices[tid] = indices[tile.offset + start + tid];
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint i = 0u; i < count; ++i) {
@@ -520,7 +520,7 @@ inline void sample_gauss_1d(uint2 gid, float2 dir,
     if (gid.x >= dst_sz.x || gid.y >= dst_sz.y) return;
     float2 uv = (float2(gid) + 0.5f) / float2(dst_sz);
     float2 texel = dir * (1.9f / max(float2(dst_sz), float2(1.0f)));
-    constexpr float w[7] = {0.13625f, 0.12889f, 0.10932f, 0.08316f, 0.05674f, 0.03472f, 0.01904f};
+    const float w[7] = {0.13625f, 0.12889f, 0.10932f, 0.08316f, 0.05674f, 0.03472f, 0.01904f};
     float4 acc = blur_src.sample(blur_sampler, uv, level(0.0f)) * w[0];
     for (int k = 1; k <= 6; ++k) {
         float2 off = texel * float(k);
@@ -551,15 +551,15 @@ struct VertexOut {
 };
 
 vertex VertexOut fullscreen(uint index [[vertex_id]]) {
-    constexpr float2 positions[3] = {float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f)};
+    const float2 positions[3] = {float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f)};
     VertexOut out;
     out.position = float4(positions[index], 0.0f, 1.0f);
     return out;
 }
 
-fragment float4 present(VertexOut in [[stage_in]],
+fragment float4 present(VertexOut vert [[stage_in]],
                         texture2d<float, access::read> composed [[texture(0)]]) {
-    uint2 coord = min(uint2(in.position.xy),
+    uint2 coord = min(uint2(vert.position.xy),
                       uint2(max(1u, composed.get_width()) - 1u, max(1u, composed.get_height()) - 1u));
     return composed.read(coord);
 }
