@@ -14,11 +14,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#define STBI_NO_STDIO
-#include <stb_image.h>
 #elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
 #include "macos_backend.hpp"
 #include <cstdio>
+#endif
+
+#if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
 #define STBI_NO_STDIO
 #include <stb_image.h>
 #endif

@@ -249,6 +249,15 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
             "#endif\n\n"
         )
 
+    # 0. Internal shared diagnostic macros (ensure visible across all platform units)
+    expand_file(
+        ROOT / "include" / "kernetile" / "core" / "log.hpp",
+        PRIVATE_INCLUDE_DIRS,
+        visited,
+        lines,
+        is_source=False,
+    )
+
     # 1. Core cross-platform engine units
     common_sources = [
         "src/tile/tile_binner.cpp",

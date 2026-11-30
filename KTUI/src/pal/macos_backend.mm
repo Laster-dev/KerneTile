@@ -293,7 +293,7 @@ public:
     Rect screen_bounds() const override {
         if (m_window) {
             @autoreleasepool {
-                NSScreen* scr = m_window.screen ?: [NSScreen mainScreen];
+                NSScreen* scr = m_window.screen ? m_window.screen : [NSScreen mainScreen];
                 if (scr) {
                     NSRect f = scr.frame;
                     const CGFloat scr_h = primary_screen_height();
@@ -671,7 +671,7 @@ private:
             m_view.layer.contentsScale = m_dpi_scale;
         }
 
-        NSScreen* scr = m_window.screen ?: [NSScreen mainScreen];
+        NSScreen* scr = m_window.screen ? m_window.screen : [NSScreen mainScreen];
         if (scr) {
             if (@available(macOS 12.0, *)) {
                 const NSInteger fps = scr.maximumFramesPerSecond;
@@ -931,10 +931,12 @@ FileDialogResult macos_show_file_dialog(const FileDialogOptions& opt) {
         if (opt.kind == FileDialogKind::SaveFile) {
             NSSavePanel* panel = [NSSavePanel savePanel];
             if (!opt.title.empty()) {
-                panel.title = [NSString stringWithUTF8String:opt.title.c_str()] ?: @"";
+                NSString* t = [NSString stringWithUTF8String:opt.title.c_str()];
+                panel.title = t ? t : @"";
             }
             if (!opt.default_name.empty()) {
-                panel.nameFieldStringValue = [NSString stringWithUTF8String:opt.default_name.c_str()] ?: @"";
+                NSString* n = [NSString stringWithUTF8String:opt.default_name.c_str()];
+                panel.nameFieldStringValue = n ? n : @"";
             }
             if (!opt.default_dir.empty()) {
                 NSString* dir = [NSString stringWithUTF8String:opt.default_dir.c_str()];
@@ -954,7 +956,8 @@ FileDialogResult macos_show_file_dialog(const FileDialogOptions& opt) {
             panel.canChooseDirectories = (opt.kind == FileDialogKind::SelectFolder);
             panel.allowsMultipleSelection = (opt.kind == FileDialogKind::OpenMultipleFiles);
             if (!opt.title.empty()) {
-                panel.title = [NSString stringWithUTF8String:opt.title.c_str()] ?: @"";
+                NSString* t = [NSString stringWithUTF8String:opt.title.c_str()];
+                panel.title = t ? t : @"";
             }
             if (!opt.default_dir.empty()) {
                 NSString* dir = [NSString stringWithUTF8String:opt.default_dir.c_str()];
@@ -1000,9 +1003,11 @@ ClipboardImage macos_clipboard_get_image() {
         out.rgba8.assign(w * h * 4u, 0);
 
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        constexpr CGBitmapInfo kRgbaBitmapInfo =
+            static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+            static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
         CGContextRef ctx = CGBitmapContextCreate(
-            out.rgba8.data(), w, h, 8, w * 4u, cs,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            out.rgba8.data(), w, h, 8, w * 4u, cs, kRgbaBitmapInfo);
         CGColorSpaceRelease(cs);
         if (!ctx) {
             out = ClipboardImage{};
@@ -1020,9 +1025,12 @@ bool macos_clipboard_set_image(const ClipboardImage& image) {
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
         CGDataProviderRef provider = CGDataProviderCreateWithData(
             nullptr, image.rgba8.data(), image.rgba8.size(), nullptr);
+        constexpr CGBitmapInfo kRgbaBitmapInfo =
+            static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+            static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
         CGImageRef cg = CGImageCreate(
             image.width, image.height, 8, 32, static_cast<size_t>(image.width) * 4u, cs,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+            kRgbaBitmapInfo,
             provider, nullptr, false, kCGRenderingIntentDefault);
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(cs);
@@ -1231,9 +1239,12 @@ std::string macos_get_desktop_wallpaper_path() {
     if (!provider) return;
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    constexpr CGBitmapInfo kRgbaBitmapInfo =
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+        static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
     CGImageRef cg_img = CGImageCreate(
         width, height, 8, 32, static_cast<size_t>(width) * 4u, cs,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+        kRgbaBitmapInfo,
         provider, nullptr, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(cs);
     CGDataProviderRelease(provider);
