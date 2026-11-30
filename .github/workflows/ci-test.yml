@@ -6,6 +6,19 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: '选择要运行的测试平台'
+        required: true
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - macos
+          - macos-arm64
+          - macos-x64
+          - windows
+          - linux
 
 env:
   CCACHE_ENABLE: '1'
@@ -18,6 +31,7 @@ jobs:
   # ============================================================================
   test-windows:
     name: Tests (Windows x64)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -66,6 +80,7 @@ jobs:
   # ============================================================================
   test-linux:
     name: Tests (Linux x64)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -111,19 +126,10 @@ jobs:
   # ============================================================================
   # macOS 单元测试套件 & Metal/单文件 SDK 冒烟编译 (ARM64 & Intel x86_64)
   # ============================================================================
-  test-macos:
-    name: Tests (macOS ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            osx_arch: arm64
-          - arch: x64
-            runner: macos-15-intel
-            osx_arch: x86_64
+  test-macos-arm64:
+    name: Tests (macOS arm64)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos' || inputs.target == 'macos-arm64'
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -131,7 +137,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ci-test-macos-${{ matrix.arch }}
+          key: ci-test-macos-arm64
           max-size: 300M
 
       - name: Install Build Tools
@@ -139,15 +145,15 @@ jobs:
           which ninja >/dev/null 2>&1 || brew install ninja
           which ccache >/dev/null 2>&1 || brew install ccache
 
-      - name: Configure & Build Tests (macOS ${{ matrix.arch }} Release)
+      - name: Configure & Build Tests (macOS arm64 Release)
         run: |
           cmake -B build-ci-macos -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
+            -DCMAKE_OSX_ARCHITECTURES=arm64
           cmake --build build-ci-macos --parallel
 
-      - name: Run CTest Suite (macOS ${{ matrix.arch }})
+      - name: Run CTest Suite (macOS arm64)
         run: |
           ctest --test-dir build-ci-macos --output-on-failure
 
@@ -164,11 +170,66 @@ jobs:
         run: |
           python3 scripts/amalgamate.py --out dist/amalgamation
           cd dist/amalgamation
-          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch ${{ matrix.osx_arch }} \
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch arm64 \
             -c example_hello.cpp -o example_hello.o
-          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch ${{ matrix.osx_arch }} \
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch arm64 \
             -x objective-c++ -fobjc-arc -c kernetile.cpp -o kernetile.o
-          clang++ -arch ${{ matrix.osx_arch }} example_hello.o kernetile.o \
+          clang++ -arch arm64 example_hello.o kernetile.o \
+            -framework Cocoa -framework QuartzCore -framework CoreText \
+            -framework CoreGraphics -framework CoreFoundation -framework Metal \
+            -weak_framework UniformTypeIdentifiers -o smoke_macos
+          file smoke_macos
+          ls -lh smoke_macos
+
+  test-macos-x64:
+    name: Tests (macOS x64)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos' || inputs.target == 'macos-x64'
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ci-test-macos-x64
+          max-size: 300M
+
+      - name: Install Build Tools
+        run: |
+          which ninja >/dev/null 2>&1 || brew install ninja
+          which ccache >/dev/null 2>&1 || brew install ccache
+
+      - name: Configure & Build Tests (macOS x64 Release)
+        run: |
+          cmake -B build-ci-macos -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake --build build-ci-macos --parallel
+
+      - name: Run CTest Suite (macOS x64)
+        run: |
+          ctest --test-dir build-ci-macos --output-on-failure
+
+      - name: Smoke-Test Metal Shader Compilation
+        run: |
+          if xcrun -f metal >/dev/null 2>&1; then
+            xcrun -sdk macosx metal -c shaders/ui_compute.metal -o build-ci-macos/ui_compute.air
+            ls -lh build-ci-macos/ui_compute.air
+          else
+            echo "Metal CLI compiler not installed on runner; skipping offline AIR check."
+          fi
+
+      - name: Smoke-Test Single-File SDK (macOS hpp/cpp)
+        run: |
+          python3 scripts/amalgamate.py --out dist/amalgamation
+          cd dist/amalgamation
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch x86_64 \
+            -c example_hello.cpp -o example_hello.o
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch x86_64 \
+            -x objective-c++ -fobjc-arc -c kernetile.cpp -o kernetile.o
+          clang++ -arch x86_64 example_hello.o kernetile.o \
             -framework Cocoa -framework QuartzCore -framework CoreText \
             -framework CoreGraphics -framework CoreFoundation -framework Metal \
             -weak_framework UniformTypeIdentifiers -o smoke_macos

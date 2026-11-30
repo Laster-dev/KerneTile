@@ -62,11 +62,11 @@ def resolve_include(inc_name: str, current_file: Path, search_dirs: list[Path]) 
     return None
 
 
-def make_shader_header_inline(shader_rel: str) -> str:
+def make_shader_header_inline(shader_rel: str, var_name: str = "shader_source") -> str:
     shader_text = read_text(ROOT / shader_rel)
     return (
         "namespace kernetile::compute {\n"
-        'inline constexpr char shader_source[] = R"KT_AMALG_SHADER(\n'
+        f'inline constexpr char {var_name}[] = R"KT_AMALG_SHADER(\n'
         + shader_text
         + '\n)KT_AMALG_SHADER";\n'
         "} // namespace kernetile::compute\n"
@@ -81,6 +81,8 @@ def expand_file(
     *,
     is_source: bool = False,
     shader_rel: str | None = None,
+    overlay_shader_rel: str | None = None,
+    inlined_shaders: set[tuple[str, str]] | None = None,
     allow_reinclude_third_party: bool = False,
 ) -> None:
     resolved = path.resolve()
@@ -111,10 +113,26 @@ def expand_file(
         m = INCLUDE_RE.match(line)
         if m:
             inc_name = m.group(3)
-            # Generated shader header
+            # Generated shader headers
             if inc_name == "ui_compute_shader.hpp" and shader_rel:
-                out_lines.append(f"// Inlined shader from {shader_rel}\n")
-                out_lines.append(make_shader_header_inline(shader_rel))
+                key = (inc_name, shader_rel)
+                if inlined_shaders is None or key not in inlined_shaders:
+                    if inlined_shaders is not None:
+                        inlined_shaders.add(key)
+                    out_lines.append(f"// Inlined shader from {shader_rel}\n")
+                    out_lines.append(make_shader_header_inline(shader_rel, "shader_source"))
+                else:
+                    out_lines.append(f"// ({inc_name} from {shader_rel} already inlined)\n")
+                continue
+            if inc_name == "ui_overlay_blit_shader.hpp" and overlay_shader_rel:
+                key = (inc_name, overlay_shader_rel)
+                if inlined_shaders is None or key not in inlined_shaders:
+                    if inlined_shaders is not None:
+                        inlined_shaders.add(key)
+                    out_lines.append(f"// Inlined overlay shader from {overlay_shader_rel}\n")
+                    out_lines.append(make_shader_header_inline(overlay_shader_rel, "overlay_blit_shader_source"))
+                else:
+                    out_lines.append(f"// ({inc_name} from {overlay_shader_rel} already inlined)\n")
                 continue
 
             target = resolve_include(inc_name, resolved, search_dirs)
@@ -130,6 +148,8 @@ def expand_file(
                         out_lines,
                         is_source=True,
                         shader_rel=shader_rel,
+                        overlay_shader_rel=overlay_shader_rel,
+                        inlined_shaders=inlined_shaders,
                     )
                 else:
                     expand_file(
@@ -139,6 +159,8 @@ def expand_file(
                         out_lines,
                         is_source=False,
                         shader_rel=shader_rel,
+                        overlay_shader_rel=overlay_shader_rel,
+                        inlined_shaders=inlined_shaders,
                     )
                 continue
 
@@ -228,7 +250,15 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
         "#endif\n\n",
     ]
 
-    def append_unit(rel_path: str, *, shader_rel: str | None = None, reinclude_tp: bool = False) -> None:
+    inlined_shaders: set[tuple[str, str]] = set()
+
+    def append_unit(
+        rel_path: str,
+        *,
+        shader_rel: str | None = None,
+        overlay_shader_rel: str | None = None,
+        reinclude_tp: bool = False,
+    ) -> None:
         expand_file(
             ROOT / rel_path,
             PRIVATE_INCLUDE_DIRS,
@@ -236,6 +266,8 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
             lines,
             is_source=True,
             shader_rel=shader_rel,
+            overlay_shader_rel=overlay_shader_rel,
+            inlined_shaders=inlined_shaders,
             allow_reinclude_third_party=reinclude_tp,
         )
         # Guard against Windows header macro pollution between units
@@ -305,7 +337,17 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
     append_unit("KTUI/src/pal/win32_backend.cpp")
     lines.append("#  if !defined(KERNETILE_PURE_GDI)\n")
     append_unit("src/hal/d3d12/d3d12_device.cpp")
-    append_unit("src/compute/ui_compute_d3d12.cpp", shader_rel="shaders/ui_compute_d3d12.hlsl")
+    append_unit(
+        "src/compute/ui_compute_d3d12.cpp",
+        shader_rel="shaders/ui_compute_d3d12.hlsl",
+        overlay_shader_rel="shaders/ui_overlay_blit_d3d12.hlsl",
+    )
+    append_unit(
+        "src/compute/ui_compute_d3d11.cpp",
+        shader_rel="shaders/ui_compute_d3d12.hlsl",
+        overlay_shader_rel="shaders/ui_overlay_blit_d3d12.hlsl",
+    )
+    append_unit("src/compute/ui_compute_d3d9.cpp")
     lines.append("#  else\n")
     append_unit("src/compute/ui_compute_null.cpp")
     lines.append("#  endif\n")
@@ -452,6 +494,8 @@ module;
 #  include <wrl/client.h>
 #  if !defined(KERNETILE_PURE_GDI)
 #    include <d3d12.h>
+#    include <d3d11.h>
+#    include <d3d9.h>
 #    include <d3dcompiler.h>
 #    include <dxgi1_6.h>
 #  endif
