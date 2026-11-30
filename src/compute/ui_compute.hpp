@@ -8,6 +8,15 @@
 #include "kernetile/core/primitives.hpp"
 #include "kernetile/atlas/atlas_types.hpp"
 
+namespace kernetile {
+struct ExternalD3D12Target;
+struct ExternalD3D12DrawParams;
+struct ExternalD3D11Target;
+struct ExternalD3D11DrawParams;
+struct ExternalD3D9Target;
+struct ExternalD3D9DrawParams;
+}
+
 namespace kernetile::compute {
 
 inline constexpr uint32_t kRenderFlagIgnDithering = 0x1u;
@@ -47,8 +56,31 @@ public:
     virtual ~Backend() = default;
     virtual bool ready() const noexcept = 0;
     virtual bool submit(const Frame& frame) = 0;
+    virtual bool submit_external_d3d12(const Frame& frame, const ExternalD3D12DrawParams& params) {
+        (void)frame;
+        (void)params;
+        return false;
+    }
+    virtual bool submit_external_d3d11(const Frame& frame, const ExternalD3D11DrawParams& params) {
+        (void)frame;
+        (void)params;
+        return false;
+    }
+    virtual bool submit_external_d3d9(uint32_t width, uint32_t height, const uint8_t* rgba8_pixels,
+                                      bool dirty_updated, const ExternalD3D9DrawParams& params) {
+        (void)width;
+        (void)height;
+        (void)rgba8_pixels;
+        (void)dirty_updated;
+        (void)params;
+        return false;
+    }
+    virtual void invalidate_device_objects() {}
 };
 
 std::unique_ptr<Backend> create(void* window, void* display, bool prefer_warp = false);
+std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target& target);
+std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target);
+std::unique_ptr<Backend> create_external_d3d9(const ExternalD3D9Target& target);
 
 } // namespace kernetile::compute

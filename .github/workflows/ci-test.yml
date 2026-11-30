@@ -107,3 +107,70 @@ jobs:
             $(pkg-config --cflags --libs pangocairo pango cairo) \
             -lX11 -lXi -lpthread -lm -ldl -o smoke_linux
           ls -lh smoke_linux
+
+  # ============================================================================
+  # macOS 单元测试套件 & Metal/单文件 SDK 冒烟编译 (ARM64 & Intel x86_64)
+  # ============================================================================
+  test-macos:
+    name: Tests (macOS ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            osx_arch: arm64
+          - arch: x64
+            runner: macos-15-intel
+            osx_arch: x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ci-test-macos-${{ matrix.arch }}
+          max-size: 300M
+
+      - name: Install Build Tools
+        run: |
+          which ninja >/dev/null 2>&1 || brew install ninja
+          which ccache >/dev/null 2>&1 || brew install ccache
+
+      - name: Configure & Build Tests (macOS ${{ matrix.arch }} Release)
+        run: |
+          cmake -B build-ci-macos -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
+          cmake --build build-ci-macos --parallel
+
+      - name: Run CTest Suite (macOS ${{ matrix.arch }})
+        run: |
+          ctest --test-dir build-ci-macos --output-on-failure
+
+      - name: Smoke-Test Metal Shader Compilation
+        run: |
+          if xcrun -f metal >/dev/null 2>&1; then
+            xcrun -sdk macosx metal -c shaders/ui_compute.metal -o build-ci-macos/ui_compute.air
+            ls -lh build-ci-macos/ui_compute.air
+          else
+            echo "Metal CLI compiler not installed on runner; skipping offline AIR check."
+          fi
+
+      - name: Smoke-Test Single-File SDK (macOS hpp/cpp)
+        run: |
+          python3 scripts/amalgamate.py --out dist/amalgamation
+          cd dist/amalgamation
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch ${{ matrix.osx_arch }} \
+            -c example_hello.cpp -o example_hello.o
+          clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -arch ${{ matrix.osx_arch }} \
+            -x objective-c++ -fobjc-arc -c kernetile.cpp -o kernetile.o
+          clang++ -arch ${{ matrix.osx_arch }} example_hello.o kernetile.o \
+            -framework Cocoa -framework QuartzCore -framework CoreText \
+            -framework CoreGraphics -framework CoreFoundation -framework Metal \
+            -weak_framework UniformTypeIdentifiers -o smoke_macos
+          file smoke_macos
+          ls -lh smoke_macos

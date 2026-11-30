@@ -272,9 +272,11 @@ void Window::ensure_renderer() {
     cfg.enable_font_gamma = m_font_gamma_enabled;
     cfg.enable_acrylic_grain = m_acrylic_grain_enabled;
     m_renderer = kernetile::KerneTileRenderer::create(cfg);
-    m_last_native_handle = m_platform_window->get_native_handle();
-    m_renderer->set_compute_target(m_last_native_handle,
-                                   m_platform_window->get_compute_display());
+    if (!m_external_d3d12_mode) {
+        m_last_native_handle = m_platform_window->get_native_handle();
+        m_renderer->set_compute_target(m_last_native_handle,
+                                       m_platform_window->get_compute_display());
+    }
     m_renderer_w = w;
     m_renderer_h = h;
 }
@@ -320,7 +322,7 @@ void Window::advance_mica_animation() {
 }
 
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
-    if (!mica_flag) {
+    if (!mica_flag && !m_transparent_background) {
         const Theme& t = ThemeContext::current();
         const Color base_bg = t.is_dark
             ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
@@ -378,7 +380,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         }
     }
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-    if (!is_decorated()) {
+    if (!is_decorated() && !m_transparent_background) {
         m_titlebar.paint_outer_border(ctx, sz, m_window_focused, is_maximized());
     }
 #endif
@@ -390,53 +392,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
 #endif
 }
 
-void Window::render_frame(bool force_full_present) {
-    if (!m_root_render_box || !m_platform_window) return;
-    FrameClock::global().begin_frame();
-    Vec2 sz = m_platform_window->size();
-    if (sz.x <= 0 || sz.y <= 0) return;
-    const float scale = m_platform_window->render_scale();
-    const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * scale)));
-    const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * scale)));
-
-    ensure_renderer();
-    if (!m_renderer) return;
-    void* cur_native_handle = m_platform_window->get_native_handle();
-    if (cur_native_handle != m_last_native_handle) {
-        m_last_native_handle = cur_native_handle;
-        m_renderer->set_compute_target(cur_native_handle, m_platform_window->get_compute_display());
-        force_full_present = true;
-    }
-    if (m_compute_was_ready != m_renderer->compute_ready()) force_full_present = true;
-    m_compute_was_ready = m_renderer->compute_ready();
-
-    // 极速曝光恢复路径 (CPU 直接复用已有帧缓冲；GPU Flip-Model SwapChain 由 DWM 持久持有，无脏标时直接 0 开销早出)
-    if (force_full_present &&
-        m_renderer_w == w && m_renderer_h == h && m_render_scale == scale &&
-        !needs_redraw() &&
-        !m_root_render_box->needs_paint() &&
-        !m_root_render_box->needs_layout())
-    {
-        if (m_compute_was_ready) {
-            return;
-        }
-        if (m_framebuffer.size() == static_cast<size_t>(w) * h * 4) {
-            m_platform_window->present_rgba8(m_framebuffer.data(), w, h);
-            return;
-        }
-    }
-
-    if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
-        if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
-            m_overlay_manager.dismiss_non_modal();
-        }
-        m_render_scale = scale;
-        m_renderer->resize(w, h);
-        m_renderer_w = w;
-        m_renderer_h = h;
-        force_full_present = true;
-    }
-
+void Window::record_scene_primitives(Vec2 sz, float scale) {
     // 1. 布局
     const float tb_h = titlebar_height();
     const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
@@ -467,7 +423,7 @@ void Window::render_frame(bool force_full_present) {
     }
 #endif
     std::array<uint32_t, 16> mica_grid{};
-    if (m_theme_ripple.active) {
+    if (m_theme_ripple.active && !m_transparent_background) {
         auto now = std::chrono::steady_clock::now();
         float t = std::clamp(std::chrono::duration<float>(now - m_theme_ripple.start).count() / 0.52f, 0.0f, 1.0f);
         float ease = 1.0f - std::pow(1.0f - t, 3.0f);
@@ -520,7 +476,7 @@ void Window::render_frame(bool force_full_present) {
             m_theme_ripple.active = false;
             request_redraw();
         }
-    } else if (m_theme_crossfade.active) {
+    } else if (m_theme_crossfade.active && !m_transparent_background) {
         auto now = std::chrono::steady_clock::now();
         float t = std::clamp(std::chrono::duration<float>(now - m_theme_crossfade.start).count() / m_theme_crossfade.duration_sec, 0.0f, 1.0f);
         float ease = 1.0f - std::pow(1.0f - t, 3.0f);
@@ -571,12 +527,14 @@ void Window::render_frame(bool force_full_present) {
             request_redraw();
         }
     } else {
-        const bool mica_active = MicaBackdropEngine::build_mica_grid(
-            m_backdrop,
-            ThemeContext::current().is_dark,
-            m_mica_anim.focus_progress,
-            m_platform_window->monitor_uv_rect(),
-            mica_grid);
+        const bool mica_active = m_transparent_background
+            ? false
+            : MicaBackdropEngine::build_mica_grid(
+                m_backdrop,
+                ThemeContext::current().is_dark,
+                m_mica_anim.focus_progress,
+                m_platform_window->monitor_uv_rect(),
+                mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
         m_renderer->begin_frame();
@@ -590,6 +548,159 @@ void Window::render_frame(bool force_full_present) {
         request_redraw();
         if (m_platform_window) m_platform_window->invalidate();
     }
+}
+
+void Window::set_external_d3d12_target(const kernetile::ExternalD3D12Target& target) {
+    m_external_d3d12_mode = true;
+    m_external_frame_recorded = false;
+    ensure_renderer();
+    if (m_renderer) {
+        m_renderer->set_external_d3d12_target(target);
+    }
+    request_redraw();
+}
+
+void Window::set_external_d3d11_target(const kernetile::ExternalD3D11Target& target) {
+    m_external_d3d12_mode = true;
+    m_external_frame_recorded = false;
+    ensure_renderer();
+    if (m_renderer) {
+        m_renderer->set_external_d3d11_target(target);
+    }
+    request_redraw();
+}
+
+void Window::set_external_d3d9_target(const kernetile::ExternalD3D9Target& target) {
+    m_external_d3d12_mode = true;
+    m_external_frame_recorded = false;
+    ensure_renderer();
+    if (m_renderer) {
+        m_renderer->set_external_d3d9_target(target);
+    }
+    request_redraw();
+}
+
+bool Window::prepare_external_frame() {
+    if (!m_root_render_box || !m_platform_window) return false;
+    FrameClock::global().begin_frame();
+    Vec2 sz = m_platform_window->size();
+    if (sz.x <= 0 || sz.y <= 0) return false;
+    const float scale = m_platform_window->render_scale();
+    const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * scale)));
+    const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * scale)));
+
+    ensure_renderer();
+    if (!m_renderer || !external_overlay_ready()) return false;
+
+    bool need_record = !m_external_frame_recorded ||
+                       needs_redraw() ||
+                       m_root_render_box->needs_paint() ||
+                       m_root_render_box->needs_layout() ||
+                       m_root_render_box->child_needs_layout();
+    if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
+        if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
+            m_overlay_manager.dismiss_non_modal();
+        }
+        m_render_scale = scale;
+        m_renderer->resize(w, h);
+        m_renderer_w = w;
+        m_renderer_h = h;
+        need_record = true;
+    }
+
+    if (need_record) {
+        record_scene_primitives(sz, scale);
+        m_external_frame_recorded = true;
+    }
+    return true;
+}
+
+bool Window::render_external_d3d12_frame(const kernetile::ExternalD3D12DrawParams& params) {
+    return prepare_external_frame() && m_renderer->present_external_d3d12_frame(params);
+}
+
+bool Window::render_external_d3d11_frame(const kernetile::ExternalD3D11DrawParams& params) {
+    return prepare_external_frame() && m_renderer->present_external_d3d11_frame(params);
+}
+
+bool Window::render_external_d3d9_frame(const kernetile::ExternalD3D9DrawParams& params) {
+    return prepare_external_frame() && m_renderer->present_external_d3d9_frame(params);
+}
+
+bool Window::hit_test_ui(Vec2 logical_pos) const {
+    if (m_overlay_manager.has_modal_overlay()) return true;
+    if (m_overlay_manager.has_active_overlay()) {
+        for (const auto& entry : m_overlay_manager.entries()) {
+            if (entry.content) {
+                Rect r = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y,
+                                         entry.content->size().x, entry.content->size().y);
+                if (r.contains(logical_pos)) return true;
+            }
+        }
+    }
+    if (!m_root_render_box) return false;
+    const float tb_h = titlebar_height();
+    if (tb_h > 0.0f && logical_pos.y < tb_h) return true;
+    const Vec2 client_pos{logical_pos.x, logical_pos.y - tb_h};
+    HitTestResult hit_res;
+    if (!m_root_render_box->hit_test(hit_res, client_pos) || hit_res.path().empty()) {
+        return false;
+    }
+    RenderBox* leaf = hit_res.path().front().target;
+    if (leaf != m_root_render_box.get()) {
+        return true;
+    }
+    return leaf->is_focusable || static_cast<bool>(leaf->on_pointer_down) || static_cast<bool>(leaf->on_pointer_move);
+}
+
+void Window::render_frame(bool force_full_present) {
+    if (!m_root_render_box || !m_platform_window) return;
+    FrameClock::global().begin_frame();
+    Vec2 sz = m_platform_window->size();
+    if (sz.x <= 0 || sz.y <= 0) return;
+    const float scale = m_platform_window->render_scale();
+    const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * scale)));
+    const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * scale)));
+
+    ensure_renderer();
+    if (!m_renderer) return;
+    void* cur_native_handle = m_platform_window->get_native_handle();
+    if (!m_external_d3d12_mode && cur_native_handle != m_last_native_handle) {
+        m_last_native_handle = cur_native_handle;
+        m_renderer->set_compute_target(cur_native_handle, m_platform_window->get_compute_display());
+        force_full_present = true;
+    }
+    if (m_compute_was_ready != m_renderer->compute_ready()) force_full_present = true;
+    m_compute_was_ready = m_renderer->compute_ready();
+
+    // 极速曝光恢复路径 (CPU 直接复用已有帧缓冲；GPU Flip-Model SwapChain 由 DWM 持久持有，无脏标时直接 0 开销早出)
+    if (force_full_present &&
+        m_renderer_w == w && m_renderer_h == h && m_render_scale == scale &&
+        !needs_redraw() &&
+        !m_root_render_box->needs_paint() &&
+        !m_root_render_box->needs_layout())
+    {
+        if (m_compute_was_ready) {
+            return;
+        }
+        if (m_framebuffer.size() == static_cast<size_t>(w) * h * 4) {
+            m_platform_window->present_rgba8(m_framebuffer.data(), w, h);
+            return;
+        }
+    }
+
+    if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
+        if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
+            m_overlay_manager.dismiss_non_modal();
+        }
+        m_render_scale = scale;
+        m_renderer->resize(w, h);
+        m_renderer_w = w;
+        m_renderer_h = h;
+        force_full_present = true;
+    }
+
+    record_scene_primitives(sz, scale);
 
     // 5. GPU 计算呈现或 CPU 软件回退呈现
     if (m_renderer->present_computed_frame(force_full_present)) {

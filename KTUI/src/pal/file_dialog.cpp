@@ -16,6 +16,8 @@
 #include <shobjidl.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten.h>
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+#include "macos_backend.hpp"
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <unistd.h>
 #endif
@@ -378,6 +380,8 @@ FileDialogResult FileDialog::show_sync(const FileDialogOptions& options) {
     }
 #if defined(_WIN32)
     return show_win32_dialog(options);
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+    return macos_show_file_dialog(options);
 #elif defined(__linux__) && !defined(__ANDROID__)
     return show_linux_dialog(options);
 #else

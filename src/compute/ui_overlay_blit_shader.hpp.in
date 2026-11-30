@@ -1,0 +1,5 @@
+#pragma once
+
+namespace kernetile::compute {
+inline constexpr char overlay_blit_shader_source[] = R"KT_HLSL(@KT_OVERLAY_BLIT_SHADER@)KT_HLSL";
+}

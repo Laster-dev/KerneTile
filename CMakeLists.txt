@@ -5,11 +5,24 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if (APPLE)
+    if (NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS deployment target")
+    endif()
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    set(CMAKE_OBJCXX_EXTENSIONS OFF)
+endif()
+
 # CI 增量编译加速：当环境变量 CCACHE_ENABLE=1 且存在 ccache 时自动启用内容哈希缓存
 if (DEFINED ENV{CCACHE_ENABLE})
     find_program(KT_CCACHE ccache)
     if (KT_CCACHE)
         set(CMAKE_CXX_COMPILER_LAUNCHER "${KT_CCACHE}")
+        if (APPLE)
+            set(CMAKE_OBJCXX_COMPILER_LAUNCHER "${KT_CCACHE}")
+        endif()
         message(STATUS "KerneTile: ccache incremental build enabled (${KT_CCACHE})")
     endif()
 endif()
@@ -76,7 +89,18 @@ else()
         set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -flto=thin -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL -Wl,--strip-all")
     elseif (NOT EMSCRIPTEN)
         option(KERNETILE_ZIG_CXX "Build with zig c++ for portable glibc targeting" OFF)
-        if (KERNETILE_ZIG_CXX)
+        if (APPLE)
+            string(REPLACE "-O3" "-Oz" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+            string(REPLACE "-O2" "-Oz" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+            string(REPLACE "-O3" "-Oz" CMAKE_OBJCXX_FLAGS_RELEASE "${CMAKE_OBJCXX_FLAGS_RELEASE}")
+            string(REPLACE "-O2" "-Oz" CMAKE_OBJCXX_FLAGS_RELEASE "${CMAKE_OBJCXX_FLAGS_RELEASE}")
+            add_compile_options(
+                $<$<CONFIG:Release>:-Oz>
+                $<$<CONFIG:Release>:-flto=thin>
+            )
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
+        elseif (KERNETILE_ZIG_CXX)
             # zig c++ 内置 Clang 19 + LLD + 静态 libc++，可锁定 glibc 2.28 跨发行版运行
             string(REPLACE "-O3" "-Oz" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
             string(REPLACE "-O2" "-Oz" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
@@ -192,6 +216,8 @@ elseif (EMSCRIPTEN)
     # Emscripten 环境使用零依赖纯内存 NullDevice 设备与多线程/单线程 CPU 瓦片光栅器
 elseif (ANDROID)
     target_link_libraries(kernetile_hal PUBLIC android log)
+elseif (APPLE)
+    # libSystem provides pthread natively on macOS
 else()
     target_link_libraries(kernetile_hal PUBLIC pthread)
 endif()
@@ -207,6 +233,8 @@ elseif (EMSCRIPTEN)
     list(APPEND TEXT_SOURCES src/text/web_text_engine.cpp)
 elseif (ANDROID)
     list(APPEND TEXT_SOURCES src/text/android_text_engine.cpp)
+elseif (APPLE)
+    list(APPEND TEXT_SOURCES src/text/coretext_text_engine.cpp)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(KT_PANGO REQUIRED IMPORTED_TARGET pangocairo)
@@ -220,6 +248,12 @@ target_include_directories(kernetile_text PUBLIC
 target_link_libraries(kernetile_text PUBLIC kernetile_core)
 if (WIN32)
     target_link_libraries(kernetile_text PRIVATE dwrite.lib gdi32.lib user32.lib)
+elseif (APPLE)
+    target_link_libraries(kernetile_text PRIVATE
+        "-framework CoreText"
+        "-framework CoreGraphics"
+        "-framework CoreFoundation"
+    )
 elseif (TARGET PkgConfig::KT_PANGO)
     target_link_libraries(kernetile_text PRIVATE PkgConfig::KT_PANGO ${CMAKE_DL_LIBS})
 endif()
@@ -288,10 +322,20 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
     file(GLOB KT_WIN_SDK_BIN_DIRS "C:/Program Files (x86)/Windows Kits/10/bin/*/x64")
     list(SORT KT_WIN_SDK_BIN_DIRS ORDER DESCENDING)
     find_program(KT_FXC fxc HINTS ${KT_WIN_SDK_BIN_DIRS})
-    list(APPEND ENGINE_SOURCES src/compute/ui_compute_d3d12.cpp)
+    list(APPEND ENGINE_SOURCES
+        src/compute/ui_compute_d3d12.cpp
+        src/compute/ui_compute_d3d11.cpp
+        src/compute/ui_compute_d3d9.cpp
+    )
     if (KT_FXC)
         set(KT_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute.dxbc")
         set(KT_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_dxbc.hpp")
+        set(KT_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50.dxbc")
+        set(KT_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50_dxbc.hpp")
+        set(KT_OVERLAY_VS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs.dxbc")
+        set(KT_OVERLAY_PS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps.dxbc")
+        set(KT_OVERLAY_VS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs_dxbc.hpp")
+        set(KT_OVERLAY_PS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps_dxbc.hpp")
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
         add_custom_command(OUTPUT "${KT_DXBC_HEADER}"
             COMMAND "${KT_FXC}" /nologo /T cs_5_1 /E compose /O3 /Fo "${KT_DXBC}"
@@ -300,11 +344,35 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
             DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
             VERBATIM)
-        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}")
-        list(APPEND ENGINE_SOURCES "${KT_DXBC_HEADER}")
+        add_custom_command(OUTPUT "${KT_CS50_DXBC_HEADER}"
+            COMMAND "${KT_FXC}" /nologo /T cs_5_0 /E compose /O3 /Fo "${KT_CS50_DXBC}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
+            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_CS50_DXBC}" "-DOUTPUT=${KT_CS50_DXBC_HEADER}" "-DSYMBOL=ui_compute_cs50_dxbc"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
+            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
+            VERBATIM)
+        add_custom_command(OUTPUT "${KT_OVERLAY_VS_HEADER}"
+            COMMAND "${KT_FXC}" /nologo /T vs_5_0 /E vs_overlay /O3 /Fo "${KT_OVERLAY_VS_DXBC}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
+            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_OVERLAY_VS_DXBC}" "-DOUTPUT=${KT_OVERLAY_VS_HEADER}" "-DSYMBOL=ui_overlay_vs_dxbc"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
+            DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
+            VERBATIM)
+        add_custom_command(OUTPUT "${KT_OVERLAY_PS_HEADER}"
+            COMMAND "${KT_FXC}" /nologo /T ps_5_0 /E ps_overlay /O3 /Fo "${KT_OVERLAY_PS_DXBC}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
+            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_OVERLAY_PS_DXBC}" "-DOUTPUT=${KT_OVERLAY_PS_HEADER}" "-DSYMBOL=ui_overlay_ps_dxbc"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
+            DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
+            VERBATIM)
+        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
+        list(APPEND ENGINE_SOURCES "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
         set(KT_PRECOMPILED_DXBC ON)
     else()
         set(KT_SHADER shaders/ui_compute_d3d12.hlsl)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS shaders/ui_overlay_blit_d3d12.hlsl)
+        file(READ "shaders/ui_overlay_blit_d3d12.hlsl" KT_OVERLAY_BLIT_SHADER)
+        configure_file(src/compute/ui_overlay_blit_shader.hpp.in generated/ui_overlay_blit_shader.hpp @ONLY)
     endif()
 elseif (KERNETILE_GPU_COMPUTE AND EMSCRIPTEN)
     set(KT_SHADER shaders/ui_compute.wgsl)
@@ -358,6 +426,10 @@ elseif (KERNETILE_GPU_COMPUTE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT KER
         DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedSpirv.cmake
         VERBATIM)
     list(APPEND ENGINE_SOURCES "${KT_SPIRV_HEADER}")
+elseif (KERNETILE_GPU_COMPUTE AND APPLE)
+    set(KT_SHADER shaders/ui_compute.metal)
+    list(APPEND ENGINE_SOURCES src/compute/ui_compute_metal.mm)
+    set_source_files_properties(src/compute/ui_compute_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 else()
     list(APPEND ENGINE_SOURCES src/compute/ui_compute_null.cpp)
 endif()
@@ -377,6 +449,13 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
     endif()
 elseif (KT_ANDROID_VULKAN)
     target_link_libraries(kernetile_engine PRIVATE vulkan android)
+elseif (KERNETILE_GPU_COMPUTE AND APPLE)
+    target_link_libraries(kernetile_engine PRIVATE
+        "-framework Metal"
+        "-framework QuartzCore"
+        "-framework Cocoa"
+        "-framework Foundation"
+    )
 elseif (TARGET Vulkan::Vulkan)
     target_link_libraries(kernetile_engine PRIVATE Vulkan::Vulkan)
 endif()
@@ -419,7 +498,7 @@ target_include_directories(ktui_gallery PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX)
+if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_gallery PRIVATE <ktui/ktui.hpp>)
 endif()
 target_link_libraries(ktui_gallery PRIVATE
@@ -453,6 +532,21 @@ if (EMSCRIPTEN)
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/ktui_gallery/shell.html"
             "$<TARGET_FILE_DIR:ktui_gallery>/index.html"
     )
+endif()
+if (WIN32 AND KERNETILE_GPU_COMPUTE AND NOT KERNETILE_WINDOWS_PURE_GDI)
+    add_executable(d3d12_overlay_demo examples/d3d12_overlay_demo/main.cpp)
+    target_include_directories(d3d12_overlay_demo PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_link_libraries(d3d12_overlay_demo PRIVATE ktui_pal kernetile_engine d3d12.lib dxgi.lib user32.lib)
+
+    add_executable(dx_overlay_demo examples/dx_overlay_demo/main.cpp)
+    target_include_directories(dx_overlay_demo PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_link_libraries(dx_overlay_demo PRIVATE ktui_pal kernetile_engine d3d9.lib d3d11.lib d3d12.lib dxgi.lib user32.lib)
 endif()
 endif() # KERNETILE_BUILD_EXAMPLES
 endif() # KERNETILE_BUILD_KTUI
@@ -506,6 +600,10 @@ if (BUILD_TESTING)
     add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   kernetile_core)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
+    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
+        add_ktui_test(test_d3d12_external_overlay tests/test_d3d12_external_overlay.cpp ktui_pal kernetile_engine d3d12.lib dxgi.lib user32.lib)
+        add_ktui_test(test_dx_external_overlay tests/test_dx_external_overlay.cpp ktui_pal kernetile_engine d3d9.lib d3d11.lib d3d12.lib dxgi.lib user32.lib)
+    endif()
 endif()
 
 

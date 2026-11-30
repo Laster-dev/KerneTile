@@ -14,6 +14,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+#include "macos_backend.hpp"
 #endif
 
 namespace ktui {
@@ -203,6 +205,41 @@ bool Clipboard::set_files(const std::vector<std::string>& paths) {
     if (!ok) GlobalFree(hmem);
     CloseClipboard();
     return ok;
+}
+
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+
+bool Clipboard::has_image() {
+    if (!s_backend) return s_fallback_image.valid();
+    return macos_clipboard_has_image();
+}
+ClipboardImage Clipboard::get_image() {
+    if (!s_backend) return s_fallback_image;
+    return macos_clipboard_get_image();
+}
+bool Clipboard::set_image(const ClipboardImage& image) {
+    if (!image.valid()) return false;
+    if (!s_backend) {
+        s_fallback_image = image;
+        return true;
+    }
+    return macos_clipboard_set_image(image);
+}
+bool Clipboard::has_files() {
+    if (!s_backend) return !s_fallback_files.empty();
+    return macos_clipboard_has_files();
+}
+std::vector<std::string> Clipboard::get_files() {
+    if (!s_backend) return s_fallback_files;
+    return macos_clipboard_get_files();
+}
+bool Clipboard::set_files(const std::vector<std::string>& paths) {
+    if (paths.empty()) return false;
+    if (!s_backend) {
+        s_fallback_files = paths;
+        return true;
+    }
+    return macos_clipboard_set_files(paths);
 }
 
 #else

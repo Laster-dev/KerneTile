@@ -16,6 +16,11 @@
 #include <windows.h>
 #define STBI_NO_STDIO
 #include <stb_image.h>
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+#include "macos_backend.hpp"
+#include <cstdio>
+#define STBI_NO_STDIO
+#include <stb_image.h>
 #endif
 
 namespace ktui {
@@ -72,55 +77,12 @@ void generate_fallback_ambient_wallpaper(uint32_t& out_w, uint32_t& out_h, std::
     }
 }
 
-#if defined(_WIN32)
-std::wstring get_windows_wallpaper_path() {
-    WCHAR path[MAX_PATH] = {0};
-    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) && path[0] != L'\0') {
-        const DWORD attrs = GetFileAttributesW(path);
-        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-            return std::wstring(path);
-        }
-    }
-    WCHAR app_data[MAX_PATH] = {0};
-    if (GetEnvironmentVariableW(L"APPDATA", app_data, MAX_PATH) > 0) {
-        std::wstring fallback = std::wstring(app_data) + L"\\Microsoft\\Windows\\Themes\\TranscodedWallpaper";
-        const DWORD attrs = GetFileAttributesW(fallback.c_str());
-        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-            return fallback;
-        }
-    }
-    return L"";
-}
-
-bool load_windows_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
-    const std::wstring path = get_windows_wallpaper_path();
-    if (path.empty()) return false;
-
-    HANDLE hfile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hfile == INVALID_HANDLE_VALUE) return false;
-
-    LARGE_INTEGER fsize{};
-    if (!GetFileSizeEx(hfile, &fsize) || fsize.QuadPart <= 0 || fsize.QuadPart > 64LL * 1024 * 1024) {
-        CloseHandle(hfile);
-        return false;
-    }
-
-    std::vector<uint8_t> bytes(static_cast<size_t>(fsize.QuadPart));
-    DWORD total_read = 0;
-    while (total_read < bytes.size()) {
-        DWORD chunk = 0;
-        if (!ReadFile(hfile, bytes.data() + total_read,
-                      static_cast<DWORD>(bytes.size() - total_read), &chunk, nullptr) || chunk == 0) {
-            break;
-        }
-        total_read += chunk;
-    }
-    CloseHandle(hfile);
-    if (total_read == 0) return false;
-
+#if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
+bool decode_and_downsample_wallpaper(const uint8_t* file_bytes, size_t byte_len,
+                                       uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
+    if (!file_bytes || byte_len == 0) return false;
     int orig_w = 0, orig_h = 0, comp = 0;
-    unsigned char* decoded = stbi_load_from_memory(bytes.data(), static_cast<int>(total_read),
+    unsigned char* decoded = stbi_load_from_memory(file_bytes, static_cast<int>(byte_len),
                                                    &orig_w, &orig_h, &comp, 4);
     if (!decoded || orig_w <= 0 || orig_h <= 0) {
         if (decoded) stbi_image_free(decoded);
@@ -176,6 +138,75 @@ bool load_windows_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::v
 }
 #endif
 
+#if defined(_WIN32)
+std::wstring get_windows_wallpaper_path() {
+    WCHAR path[MAX_PATH] = {0};
+    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) && path[0] != L'\0') {
+        const DWORD attrs = GetFileAttributesW(path);
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            return std::wstring(path);
+        }
+    }
+    WCHAR app_data[MAX_PATH] = {0};
+    if (GetEnvironmentVariableW(L"APPDATA", app_data, MAX_PATH) > 0) {
+        std::wstring fallback = std::wstring(app_data) + L"\\Microsoft\\Windows\\Themes\\TranscodedWallpaper";
+        const DWORD attrs = GetFileAttributesW(fallback.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            return fallback;
+        }
+    }
+    return L"";
+}
+
+bool load_windows_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
+    const std::wstring path = get_windows_wallpaper_path();
+    if (path.empty()) return false;
+
+    HANDLE hfile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hfile == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER fsize{};
+    if (!GetFileSizeEx(hfile, &fsize) || fsize.QuadPart <= 0 || fsize.QuadPart > 64LL * 1024 * 1024) {
+        CloseHandle(hfile);
+        return false;
+    }
+
+    std::vector<uint8_t> bytes(static_cast<size_t>(fsize.QuadPart));
+    DWORD total_read = 0;
+    while (total_read < bytes.size()) {
+        DWORD chunk = 0;
+        if (!ReadFile(hfile, bytes.data() + total_read,
+                      static_cast<DWORD>(bytes.size() - total_read), &chunk, nullptr) || chunk == 0) {
+            break;
+        }
+        total_read += chunk;
+    }
+    CloseHandle(hfile);
+    return decode_and_downsample_wallpaper(bytes.data(), total_read, out_w, out_h, out_rgba);
+}
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+bool load_macos_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
+    const std::string path = macos_get_desktop_wallpaper_path();
+    if (path.empty()) return false;
+    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    if (std::fseek(fp, 0, SEEK_END) != 0) {
+        std::fclose(fp);
+        return false;
+    }
+    long sz = std::ftell(fp);
+    if (sz <= 0 || sz > 64L * 1024L * 1024L || std::fseek(fp, 0, SEEK_SET) != 0) {
+        std::fclose(fp);
+        return false;
+    }
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    const size_t n = std::fread(bytes.data(), 1, bytes.size(), fp);
+    std::fclose(fp);
+    return decode_and_downsample_wallpaper(bytes.data(), n, out_w, out_h, out_rgba);
+}
+#endif
+
 void ensure_wallpaper_loaded(BlurredWallpaperCache& c) {
     if (c.loaded) return;
 
@@ -183,6 +214,10 @@ void ensure_wallpaper_loaded(BlurredWallpaperCache& c) {
     std::vector<uint8_t> raw;
 #if defined(_WIN32)
     if (!load_windows_wallpaper_downsampled(w, h, raw)) {
+        generate_fallback_ambient_wallpaper(w, h, raw);
+    }
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+    if (!load_macos_wallpaper_downsampled(w, h, raw)) {
         generate_fallback_ambient_wallpaper(w, h, raw);
     }
 #else

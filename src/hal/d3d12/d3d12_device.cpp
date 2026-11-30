@@ -125,8 +125,32 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
     m_valid = true;
 }
 
+D3D12Device::D3D12Device(ID3D12Device* external_device, ID3D12CommandQueue* external_queue)
+    : m_device(external_device), m_queue(external_queue) {
+    if (!m_device) return;
+
+    m_device_name = "External D3D12 Device";
+    if (m_queue) {
+        if (!throw_if_failed(
+                m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_cmd_allocator)),
+                "CreateCommandAllocator (external) failed")) return;
+        if (!throw_if_failed(m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)),
+                "CreateFence (external) failed")) return;
+        m_fence_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+        if (!m_fence_event) {
+            KT_LOG_ERR("D3D12: CreateEvent for external D3D12 fence failed");
+            return;
+        }
+    }
+
+    m_srv_uav_descriptor_size = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    init_root_signatures();
+    init_command_signature();
+    m_valid = (m_compute_root_signature != nullptr);
+}
+
 D3D12Device::~D3D12Device() {
-    if (m_valid) wait_idle();
+    if (m_valid && m_queue) wait_idle();
     if (m_fence_event) {
         CloseHandle(m_fence_event);
         m_fence_event = nullptr;
@@ -355,7 +379,22 @@ std::unique_ptr<CommandRecorder> D3D12Device::create_command_recorder(
     );
 }
 
+std::unique_ptr<CommandRecorder> D3D12Device::wrap_external_command_list(
+    ID3D12GraphicsCommandList* external_cmd_list,
+    ID3D12DescriptorHeap* srv_uav_heap_override) {
+    return std::make_unique<D3D12CommandRecorder>(
+        m_device.Get(),
+        external_cmd_list,
+        m_graphics_root_signature.Get(),
+        m_blit_pso.Get(),
+        m_dispatch_cmd_signature.Get(),
+        srv_uav_heap_override ? srv_uav_heap_override : m_srv_uav_heap.Get(),
+        m_srv_uav_descriptor_size
+    );
+}
+
 std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_handle, uint32_t width, uint32_t height) {
+    if (!m_factory || !m_queue) return nullptr;
     std::lock_guard<std::mutex> lock(m_queue_mutex);
     return std::make_unique<D3D12Swapchain>(
         m_factory.Get(),
@@ -375,6 +414,7 @@ void D3D12Device::submit(std::unique_ptr<CommandRecorder> recorder) {
 }
 
 uint64_t D3D12Device::signal_fence() {
+    if (!m_queue || !m_fence) return 0;
     std::lock_guard<std::mutex> lock(m_queue_mutex);
     m_fence_value++;
     throw_if_failed(m_queue->Signal(m_fence.Get(), m_fence_value), "Queue Signal failed");
@@ -382,7 +422,7 @@ uint64_t D3D12Device::signal_fence() {
 }
 
 void D3D12Device::wait_fence(uint64_t value) {
-    if (value == 0) return;
+    if (value == 0 || !m_fence || !m_fence_event) return;
     if (m_fence->GetCompletedValue() < value) {
         std::lock_guard<std::mutex> lock(m_queue_mutex);
         if (m_fence->GetCompletedValue() < value) {
@@ -393,8 +433,11 @@ void D3D12Device::wait_fence(uint64_t value) {
 }
 
 void D3D12Device::wait_idle() {
+    if (!m_queue || !m_fence) return;
     wait_fence(signal_fence());
-    throw_if_failed(m_cmd_allocator->Reset(), "CommandAllocator Reset failed");
+    if (m_cmd_allocator) {
+        throw_if_failed(m_cmd_allocator->Reset(), "CommandAllocator Reset failed");
+    }
 }
 
 } // namespace kernetile::hal::d3d12

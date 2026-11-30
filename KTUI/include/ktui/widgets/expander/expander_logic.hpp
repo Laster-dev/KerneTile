@@ -63,14 +63,17 @@ public:
                         bool expanded,
                         bool disabled,
                         EdgeInsets content_padding,
-                        Fn<void(bool)> on_expanded_changed) {
-        bool relayout = (m_header != header || m_subtitle != subtitle || !(m_content_padding == content_padding));
+                        Fn<void(bool)> on_expanded_changed,
+                        bool compact = false) {
+        bool relayout = (m_header != header || m_subtitle != subtitle ||
+                         !(m_content_padding == content_padding) || m_compact != compact);
         m_header = header;
         m_subtitle = subtitle;
         m_svg_path = svg_path;
         m_disabled = disabled;
         m_content_padding = content_padding;
         m_on_expanded_changed = std::move(on_expanded_changed);
+        m_compact = compact;
 
         if (!m_initialized) {
             m_initialized = true;
@@ -118,7 +121,9 @@ public:
     void perform_layout() override {
         float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 420.0f;
         w = m_constraints.constrain_width(w);
-        m_header_h = m_subtitle.empty() ? 48.0f : 58.0f;
+        m_header_h = m_compact
+            ? (m_subtitle.empty() ? 30.0f : 42.0f)
+            : (m_subtitle.empty() ? 48.0f : 58.0f);
 
         float content_h = 0.0f;
         if (m_content_box) {
@@ -222,31 +227,35 @@ public:
         }
 
         // 2. 标题栏图标、主标题、副标题
-        float cur_x = 16.0f;
+        float cur_x = m_compact ? 10.0f : 16.0f;
         if (!m_svg_path.empty()) {
-            float isz = 18.0f;
+            float isz = m_compact ? 14.0f : 18.0f;
             Rect ir = Rect::from_xywh(cur_x, std::round((m_header_h - isz) * 0.5f), isz, isz);
             SvgEngine::draw_svg_path(ctx, m_svg_path, 24.0f, 24.0f, ir, title_col);
-            cur_x += isz + 12.0f;
+            cur_x += isz + (m_compact ? 8.0f : 12.0f);
         }
-        float text_w = std::max(20.0f, w - cur_x - 48.0f);
+        const float chev_pad = m_compact ? 30.0f : 48.0f;
+        const float hdr_fs = m_compact ? 12.0f : 13.5f;
+        float text_w = std::max(20.0f, w - cur_x - chev_pad);
         ctx.push_clip(Rect::from_xywh(cur_x, 0.0f, text_w, m_header_h), 0.0f);
         if (m_subtitle.empty()) {
-            Vec2 ts = TextMeasure::measure(m_header, 13.5f);
-            ctx.draw_text(m_header, PointF{cur_x, std::round((m_header_h - ts.y) * 0.5f)}, 13.5f, title_col);
+            Vec2 ts = TextMeasure::measure(m_header, hdr_fs);
+            ctx.draw_text(m_header, PointF{cur_x, std::round((m_header_h - ts.y) * 0.5f)}, hdr_fs, title_col);
         } else {
-            ctx.draw_text(m_header, PointF{cur_x, 11.0f}, 13.5f, title_col);
-            ctx.draw_text(m_subtitle, PointF{cur_x, 31.0f}, 12.0f, sub_col);
+            ctx.draw_text(m_header, PointF{cur_x, m_compact ? 6.0f : 11.0f}, hdr_fs, title_col);
+            ctx.draw_text(m_subtitle, PointF{cur_x, m_compact ? 22.0f : 31.0f}, m_compact ? 10.5f : 12.0f, sub_col);
         }
         ctx.pop_clip();
 
         // 3. 右侧旋转箭头按钮 (0 -> π rad 顺滑旋转)
-        Rect chev_btn = Rect::from_xywh(w - 38.0f, std::round((m_header_h - 28.0f) * 0.5f), 28.0f, 28.0f);
+        const float btn_sz = m_compact ? 20.0f : 28.0f;
+        const float btn_off = m_compact ? 26.0f : 38.0f;
+        Rect chev_btn = Rect::from_xywh(w - btn_off, std::round((m_header_h - btn_sz) * 0.5f), btn_sz, btn_sz);
         if (m_header_hovered && !m_disabled) {
             Color cbg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.04f};
             ctx.draw_rect(chev_btn, cbg, 4.0f, 0.0f);
         }
-        float csz = 13.0f;
+        float csz = m_compact ? 10.5f : 13.0f;
         Rect cr = Rect::from_xywh(std::round(chev_btn.min_x + (chev_btn.width() - csz) * 0.5f),
                                   std::round(chev_btn.min_y + (chev_btn.height() - csz) * 0.5f), csz, csz);
         SvgEngine::draw_svg_xml(ctx, fluent_icons::kChevronDown, cr, chev_col, m_expand_anim * 3.1415926f);
@@ -350,6 +359,7 @@ private:
     std::string m_svg_path;
     bool m_expanded{false};
     bool m_disabled{false};
+    bool m_compact{false};
     EdgeInsets m_content_padding{14.0f, 16.0f};
     Fn<void(bool)> m_on_expanded_changed;
 
@@ -388,6 +398,7 @@ struct Expander : BindableMixin<Expander, RenderExpander> {
     std::string svg_path{""};
     bool is_expanded{false};
     bool disabled{false};
+    bool compact{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     EdgeInsets content_padding{14.0f, 16.0f};
     WidgetPtr child{nullptr};
@@ -450,7 +461,7 @@ private:
         ex->set_properties(
             m_desc.header, m_desc.subtitle, m_desc.svg_path,
             m_desc.is_expanded, m_desc.disabled, m_desc.content_padding,
-            m_desc.on_expanded_changed);
+            m_desc.on_expanded_changed, m_desc.compact);
         ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
     }
 

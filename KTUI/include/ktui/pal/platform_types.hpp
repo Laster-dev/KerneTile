@@ -108,6 +108,14 @@ struct KeyModifiers {
     bool ctrl = false;
     bool alt = false;
     bool meta = false; // Windows 徽标键 / macOS Command 键
+
+    [[nodiscard]] constexpr bool primary_shortcut() const noexcept {
+#if defined(__APPLE__)
+        return meta || ctrl;
+#else
+        return ctrl;
+#endif
+    }
 };
 
 // 指针按键

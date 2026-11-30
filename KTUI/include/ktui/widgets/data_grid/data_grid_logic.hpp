@@ -829,7 +829,7 @@ private:
             int hr = hit_body_row(e.local_position);
             if (hr >= 0 && hr < static_cast<int>(m_order.size())) {
                 size_t orig = m_order[static_cast<size_t>(hr)];
-                if (e.modifiers.ctrl) {
+                if (e.modifiers.primary_shortcut()) {
                     if (orig < m_selected_mask.size()) m_selected_mask[orig] = !m_selected_mask[orig];
                     m_selected_orig_row = static_cast<int>(orig);
                 } else if (e.modifiers.shift && m_anchor_vis_row >= 0) {

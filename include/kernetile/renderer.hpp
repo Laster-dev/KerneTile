@@ -14,11 +14,53 @@
 #include "kernetile/fx/clip_stack.hpp"
 #include "kernetile/cpu/cpu_rasterizer.hpp"
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
 
 namespace kernetile {
+
+// 外部 D3D12 Overlay 注入配置（供游戏 Present Hook / 宿主渲染循环叠加绘制，不创建 SwapChain 且不调用 Present）
+struct ExternalD3D12Target {
+    void* device{nullptr};          // ID3D12Device* (游戏/宿主已有设备)
+    void* command_queue{nullptr};   // ID3D12CommandQueue* (当 draw_params.command_list 为 nullptr 时必填)
+    uint32_t rtv_format{28};        // DXGI_FORMAT (默认 28 = DXGI_FORMAT_R8G8B8A8_UNORM)
+    uint32_t frame_count{2};        // 并发帧槽数量 (建议与宿主 SwapChain BufferCount 一致，范围 2..4)
+};
+
+// 单帧外部 D3D12 Overlay 叠加参数
+struct ExternalD3D12DrawParams {
+    void* command_list{nullptr};       // 可选: ID3D12GraphicsCommandList* (已 Reset 处于录制状态)。为 nullptr 时内部录制并提交到 command_queue
+    void* back_buffer{nullptr};        // ID3D12Resource* (当 transition_back_buffer 为 true 时必填)
+    uintptr_t rtv_handle{0};           // D3D12_CPU_DESCRIPTOR_HANDLE::ptr，指向当前帧目标 RTV
+    uint32_t state_before{0};          // D3D12_RESOURCE_STATES (默认 0 = D3D12_RESOURCE_STATE_PRESENT)
+    uint32_t state_after{0};           // D3D12_RESOURCE_STATES (默认 0 = D3D12_RESOURCE_STATE_PRESENT)
+    bool transition_back_buffer{true}; // 是否自动在 state_before <-> RENDER_TARGET <-> state_after 之间插入屏障
+};
+
+// 外部 D3D11 Overlay 注入配置（纯 GPU cs_5_0 计算着色器 + 预乘 Alpha 叠加，不创建 SwapChain 且不调用 Present）
+struct ExternalD3D11Target {
+    void* device{nullptr};          // ID3D11Device*
+    void* device_context{nullptr};  // 可选: ID3D11DeviceContext* (若为 nullptr 则自动获取 ImmediateContext)
+};
+
+// 单帧外部 D3D11 Overlay 叠加参数
+struct ExternalD3D11DrawParams {
+    void* rtv{nullptr};                  // 可选: ID3D11RenderTargetView* (为空时从 back_buffer 创建或复用当前 OM 绑定的 RTV[0])
+    void* back_buffer{nullptr};          // 可选: ID3D11Texture2D* (当 rtv 为 nullptr 时用于创建/缓存 RTV)
+    bool save_and_restore_state{true};   // 保存并恢复宿主 OM/RS/CS/Shader/Viewport 状态
+};
+
+// 外部 D3D9 Overlay 注入配置（基于多核 CPU 脏瓦片光栅 + D3DUSAGE_DYNAMIC 预乘 Alpha 叠加，兼容 D3D9 与 D3D9Ex）
+struct ExternalD3D9Target {
+    void* device{nullptr};          // IDirect3DDevice9*
+};
+
+// 单帧外部 D3D9 Overlay 叠加参数
+struct ExternalD3D9DrawParams {
+    bool save_and_restore_state{true};   // 使用 IDirect3DStateBlock9 保存并恢复宿主 D3D9 渲染状态
+};
 
 struct RendererConfig {
     uint32_t width{1920};
@@ -244,6 +286,24 @@ public:
     virtual void set_compute_target(void* window, void* display = nullptr) { (void)window; (void)display; }
     virtual bool compute_ready() const noexcept { return false; }
     virtual bool present_computed_frame(bool force_present = false) { (void)force_present; return false; }
+
+    // 外部 D3D12 Overlay 模式 (用于游戏 Present Hook 或宿主渲染器末段透明叠加，不自建 SwapChain、不调用 Present)
+    virtual void set_external_d3d12_target(const ExternalD3D12Target& target) { (void)target; }
+    [[nodiscard]] virtual bool external_d3d12_ready() const noexcept { return false; }
+    virtual bool present_external_d3d12_frame(const ExternalD3D12DrawParams& params) { (void)params; return false; }
+
+    // 外部 D3D11 Overlay 模式 (纯 GPU cs_5_0 计算着色器 + 预乘 Alpha 叠加，不自建 SwapChain、不调用 Present)
+    virtual void set_external_d3d11_target(const ExternalD3D11Target& target) { (void)target; }
+    [[nodiscard]] virtual bool external_d3d11_ready() const noexcept { return false; }
+    virtual bool present_external_d3d11_frame(const ExternalD3D11DrawParams& params) { (void)params; return false; }
+
+    // 外部 D3D9 Overlay 模式 (不自建 SwapChain、不调用 Present/EndScene，兼容 D3D9/D3D9Ex)
+    virtual void set_external_d3d9_target(const ExternalD3D9Target& target) { (void)target; }
+    [[nodiscard]] virtual bool external_d3d9_ready() const noexcept { return false; }
+    virtual bool present_external_d3d9_frame(const ExternalD3D9DrawParams& params) { (void)params; return false; }
+
+    // 供 D3D9 Reset() 前释放 D3DPOOL_DEFAULT 外部叠加资源（等价于 ImGui_ImplDX9_InvalidateDeviceObjects）
+    virtual void invalidate_external_device_objects() {}
 
     // 自算云母背景 (4x4 屏幕空间模糊壁纸色场，D3D12 / Vulkan / WebGPU / CPU 全后端零额外纹理一致渲染)
     virtual void set_mica_backdrop(bool enabled, const std::array<uint32_t, 16>& grid) {

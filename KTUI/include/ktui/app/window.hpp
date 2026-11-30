@@ -131,6 +131,14 @@ public:
         }
     }
     [[nodiscard]] WindowBackdrop backdrop() const noexcept { return m_backdrop; }
+    void set_transparent_background(bool transparent) {
+        if (m_transparent_background != transparent) {
+            m_transparent_background = transparent;
+            request_redraw();
+            if (m_platform_window) m_platform_window->invalidate();
+        }
+    }
+    [[nodiscard]] bool transparent_background() const noexcept { return m_transparent_background; }
     void start_theme_ripple(const Theme& old_theme, const Theme& new_theme, Vec2 origin);
     void start_theme_crossfade(const Theme& old_theme, const Theme& new_theme, float duration_sec = 0.32f);
 
@@ -210,6 +218,28 @@ public:
 
     // ==================== 帧渲染与平台事件路由 ====================
     void render_frame(bool force_full_present = false);
+    void set_external_d3d12_target(const kernetile::ExternalD3D12Target& target);
+    void set_external_d3d11_target(const kernetile::ExternalD3D11Target& target);
+    void set_external_d3d9_target(const kernetile::ExternalD3D9Target& target);
+    [[nodiscard]] bool external_d3d12_ready() const noexcept {
+        return m_renderer && m_renderer->external_d3d12_ready();
+    }
+    [[nodiscard]] bool external_d3d11_ready() const noexcept {
+        return m_renderer && m_renderer->external_d3d11_ready();
+    }
+    [[nodiscard]] bool external_d3d9_ready() const noexcept {
+        return m_renderer && m_renderer->external_d3d9_ready();
+    }
+    [[nodiscard]] bool external_overlay_ready() const noexcept {
+        return external_d3d12_ready() || external_d3d11_ready() || external_d3d9_ready();
+    }
+    bool render_external_d3d12_frame(const kernetile::ExternalD3D12DrawParams& params);
+    bool render_external_d3d11_frame(const kernetile::ExternalD3D11DrawParams& params);
+    bool render_external_d3d9_frame(const kernetile::ExternalD3D9DrawParams& params);
+    void invalidate_external_device_objects() {
+        if (m_renderer) m_renderer->invalidate_external_device_objects();
+    }
+    [[nodiscard]] bool hit_test_ui(Vec2 logical_pos) const;
     void handle_platform_event(const PlatformEvent& pe);
 
     // ==================== 内置轻量 F12 UI Inspector (仅 Debug 模式生效，Release 零体积) ====================
@@ -308,6 +338,8 @@ private:
     void sync_ime_state();
     void init_internal_hooks();
     void advance_mica_animation();
+    bool prepare_external_frame();
+    void record_scene_primitives(Vec2 sz, float scale);
     void paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag);
     bool route_overlay_event(const PlatformEvent& pe);
     bool route_titlebar_event(const PlatformEvent& pe, float tb_h);
@@ -320,6 +352,9 @@ private:
     bool m_is_closed{false};
     bool m_needs_redraw{true};
     bool m_compute_was_ready{false};
+    bool m_external_d3d12_mode{false};
+    bool m_external_frame_recorded{false};
+    bool m_transparent_background{false};
     bool m_show_titlebar{true};
     bool m_window_focused{true};
     bool m_dithering_enabled{true};

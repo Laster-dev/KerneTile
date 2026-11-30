@@ -2,10 +2,14 @@
 #define NOMINMAX
 #endif
 #include "ui_compute.hpp"
+#include "kernetile/renderer.hpp"
 #if defined(KT_PRECOMPILED_DXBC)
 #include "ui_compute_dxbc.hpp"
+#include "ui_overlay_vs_dxbc.hpp"
+#include "ui_overlay_ps_dxbc.hpp"
 #else
 #include "ui_compute_shader.hpp"
+#include "ui_overlay_blit_shader.hpp"
 #include <d3dcompiler.h>
 #endif
 #include "d3d12_buffer.hpp"
@@ -61,50 +65,54 @@ std::shared_ptr<ComputePipeline> acquire_shared_compute_pipeline(D3D12Device& de
 
 class D3D12Backend final : public Backend {
 public:
-    static constexpr size_t kFramesInFlight = 2;
+    static constexpr size_t kMaxFramesInFlight = 4;
 
     explicit D3D12Backend(void* window, bool prefer_warp)
         : m_window(window),
-          m_device(D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window)) {
-        if (!m_device || !m_device->is_valid()) {
+          m_device(D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window)),
+          m_slot_count(2),
+          m_external(false) {
+        init_common(true);
+    }
+
+    explicit D3D12Backend(const ExternalD3D12Target& target)
+        : m_window(nullptr),
+          m_slot_count(std::clamp<size_t>(target.frame_count, 2u, kMaxFramesInFlight)),
+          m_external(true),
+          m_external_rtv_format(target.rtv_format ? static_cast<DXGI_FORMAT>(target.rtv_format) : DXGI_FORMAT_R8G8B8A8_UNORM) {
+        if (!target.device) {
             m_failed = true;
             return;
         }
-        // 每窗口独立一个极轻量的 256-slot 着色器可见描述符堆 (~8 KB)，避免多窗口共享 D3D12Device 时描述符槽位竞态
-        D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
-        heap_desc.NumDescriptors = 256;
-        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (FAILED(m_device->get_native_device()->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&m_srv_uav_heap)))) {
+        m_device = std::make_shared<D3D12Device>(
+            static_cast<ID3D12Device*>(target.device),
+            static_cast<ID3D12CommandQueue*>(target.command_queue));
+        if (!init_common(target.command_queue != nullptr)) {
             m_failed = true;
             return;
         }
-        for (auto& slot : m_slots) {
-            if (FAILED(m_device->get_native_device()->CreateCommandAllocator(
-                    D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&slot.allocator)))) {
-                m_failed = true;
-                return;
-            }
-        }
-        m_pipeline = acquire_shared_compute_pipeline(*m_device);
-        if (!m_pipeline) {
+        if (!init_overlay_pipeline()) {
             m_failed = true;
             return;
         }
     }
 
     ~D3D12Backend() override {
-        if (m_device && m_device->is_valid()) {
+        if (m_device && m_device->is_valid() && m_device->get_native_queue()) {
             wait_all_frames();
         }
     }
 
     bool ready() const noexcept override {
-        return !m_failed && m_device && m_device->is_valid() && m_pipeline != nullptr && m_srv_uav_heap != nullptr;
+        if (m_failed || !m_device || !m_device->is_valid() || !m_pipeline || !m_srv_uav_heap) return false;
+        if (m_external) {
+            return m_overlay_root_sig != nullptr && m_overlay_pso != nullptr;
+        }
+        return true;
     }
 
     bool submit(const Frame& frame) override {
-        if (!ready() || frame.width == 0 || frame.height == 0) return false;
+        if (m_external || !ready() || frame.width == 0 || frame.height == 0) return false;
         auto& slot = m_slots[m_frame_slot];
         if (!slot.allocator) return false;
         // 仅等待当前帧槽对应的 GPU Fence 完成，实现 2 帧并发流水线而非每帧全队列 wait_idle
@@ -161,7 +169,76 @@ public:
             return false;
         }
         slot.fence_value = m_device->signal_fence();
-        m_frame_slot = (m_frame_slot + 1) % kFramesInFlight;
+        m_frame_slot = (m_frame_slot + 1) % m_slot_count;
+        return true;
+    }
+
+    bool submit_external_d3d12(const Frame& frame, const ExternalD3D12DrawParams& params) override {
+        if (!m_external || !ready() || frame.width == 0 || frame.height == 0 || params.rtv_handle == 0) {
+            return false;
+        }
+        const bool use_external_list = (params.command_list != nullptr);
+        if (!use_external_list && !m_device->get_native_queue()) {
+            return false;
+        }
+        auto& slot = m_slots[m_frame_slot];
+        if (!use_external_list) {
+            if (!slot.allocator) return false;
+            m_device->wait_fence(slot.fence_value);
+            if (slot.atlas_upload && slot.atlas_upload->get_size_bytes() > 65536) {
+                slot.atlas_upload.reset();
+            }
+            if (slot.color_atlas_upload && slot.color_atlas_upload->get_size_bytes() > 65536) {
+                slot.color_atlas_upload.reset();
+            }
+            if (FAILED(slot.allocator->Reset())) {
+                return false;
+            }
+        }
+        resize(frame);
+        if (!m_output || !m_output->get_native_resource()) {
+            return false;
+        }
+
+        std::unique_ptr<CommandRecorder> external_recorder;
+        D3D12CommandRecorder* commands_ptr = nullptr;
+        if (use_external_list) {
+            external_recorder = m_device->wrap_external_command_list(
+                static_cast<ID3D12GraphicsCommandList*>(params.command_list), m_srv_uav_heap.Get());
+            if (!external_recorder || !static_cast<D3D12CommandRecorder&>(*external_recorder).is_valid()) {
+                return false;
+            }
+            commands_ptr = &static_cast<D3D12CommandRecorder&>(*external_recorder);
+        } else {
+            if (!slot.recorder) {
+                slot.recorder = m_device->create_command_recorder(slot.allocator.Get(), m_srv_uav_heap.Get());
+                if (!slot.recorder || !static_cast<D3D12CommandRecorder&>(*slot.recorder).is_valid()) {
+                    slot.recorder.reset();
+                    return false;
+                }
+            } else if (!static_cast<D3D12CommandRecorder&>(*slot.recorder).reset(slot.allocator.Get())) {
+                return false;
+            }
+            commands_ptr = &static_cast<D3D12CommandRecorder&>(*slot.recorder);
+        }
+
+        auto& commands = *commands_ptr;
+        const uint32_t base_desc = static_cast<uint32_t>(m_frame_slot * 128);
+        commands.set_descriptor_base(base_desc);
+        if (!frame.tiles.empty()) {
+            compose(commands, slot, frame);
+        }
+        overlay_blit_to_rtv(commands, base_desc, frame.width, frame.height, params);
+
+        if (!use_external_list) {
+            commands.close();
+            m_device->execute_command_list(commands.get_native_list());
+            if (FAILED(m_device->get_native_device()->GetDeviceRemovedReason())) {
+                return false;
+            }
+            slot.fence_value = m_device->signal_fence();
+        }
+        m_frame_slot = (m_frame_slot + 1) % m_slot_count;
         return true;
     }
 
@@ -175,18 +252,226 @@ private:
         uint64_t fence_value{0};
     };
 
+    bool init_common(bool create_allocators) {
+        if (!m_device || !m_device->is_valid()) {
+            m_failed = true;
+            return false;
+        }
+        // 每窗口/实例独立轻量化着色器可见描述符堆 (4×128 = 512 slots)，隔离多并发帧描述符槽位
+        D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
+        heap_desc.NumDescriptors = static_cast<UINT>(kMaxFramesInFlight * 128u);
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(m_device->get_native_device()->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&m_srv_uav_heap)))) {
+            m_failed = true;
+            return false;
+        }
+        if (create_allocators) {
+            for (size_t i = 0; i < m_slot_count; ++i) {
+                if (FAILED(m_device->get_native_device()->CreateCommandAllocator(
+                        D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_slots[i].allocator)))) {
+                    m_failed = true;
+                    return false;
+                }
+            }
+        }
+        m_pipeline = acquire_shared_compute_pipeline(*m_device);
+        if (!m_pipeline) {
+            m_failed = true;
+            return false;
+        }
+        return true;
+    }
+
+    bool init_overlay_pipeline() {
+        auto* dev = m_device->get_native_device();
+        if (!dev) return false;
+
+        D3D12_DESCRIPTOR_RANGE srv_range{};
+        srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        srv_range.NumDescriptors = 1;
+        srv_range.BaseShaderRegister = 0;
+        srv_range.RegisterSpace = 0;
+        srv_range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+        D3D12_ROOT_PARAMETER params[2]{};
+        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[0].DescriptorTable.NumDescriptorRanges = 1;
+        params[0].DescriptorTable.pDescriptorRanges = &srv_range;
+        params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[1].Constants.ShaderRegister = 0;
+        params[1].Constants.RegisterSpace = 0;
+        params[1].Constants.Num32BitValues = 4;
+        params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+        D3D12_ROOT_SIGNATURE_DESC sig_desc{};
+        sig_desc.NumParameters = 2;
+        sig_desc.pParameters = params;
+        sig_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+        ComPtr<ID3DBlob> sig_blob, sig_err;
+        if (!throw_if_failed(D3D12SerializeRootSignature(&sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &sig_blob, &sig_err),
+                             "Serialize overlay root signature failed") || !sig_blob) {
+            return false;
+        }
+        if (!throw_if_failed(dev->CreateRootSignature(0, sig_blob->GetBufferPointer(), sig_blob->GetBufferSize(),
+                                                    IID_PPV_ARGS(&m_overlay_root_sig)),
+                             "Create overlay root signature failed")) {
+            return false;
+        }
+
+        D3D12_SHADER_BYTECODE vs_bc{};
+        D3D12_SHADER_BYTECODE ps_bc{};
+#if defined(KT_PRECOMPILED_DXBC)
+        vs_bc = { ui_overlay_vs_dxbc, sizeof(ui_overlay_vs_dxbc) };
+        ps_bc = { ui_overlay_ps_dxbc, sizeof(ui_overlay_ps_dxbc) };
+#else
+        ComPtr<ID3DBlob> vs_blob, ps_blob, err_blob;
+        if (!throw_if_failed(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                        "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
+                                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob),
+                             "Compile overlay VS failed") || !vs_blob) {
+            return false;
+        }
+        if (!throw_if_failed(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                        "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
+                                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob),
+                             "Compile overlay PS failed") || !ps_blob) {
+            return false;
+        }
+        vs_bc = { vs_blob->GetBufferPointer(), vs_blob->GetBufferSize() };
+        ps_bc = { ps_blob->GetBufferPointer(), ps_blob->GetBufferSize() };
+#endif
+
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso_desc{};
+        pso_desc.pRootSignature = m_overlay_root_sig.Get();
+        pso_desc.VS = vs_bc;
+        pso_desc.PS = ps_bc;
+        pso_desc.BlendState.AlphaToCoverageEnable = FALSE;
+        pso_desc.BlendState.IndependentBlendEnable = FALSE;
+        auto& rt0 = pso_desc.BlendState.RenderTarget[0];
+        rt0.BlendEnable = TRUE;
+        rt0.LogicOpEnable = FALSE;
+        // 严格匹配 KerneTile 预乘 Alpha 输出 (C_pm = C * A)：Src * 1 + Dst * (1 - A)
+        rt0.SrcBlend = D3D12_BLEND_ONE;
+        rt0.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOp = D3D12_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D12_BLEND_ONE;
+        rt0.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        rt0.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso_desc.SampleMask = UINT_MAX;
+        pso_desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso_desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso_desc.DepthStencilState.DepthEnable = FALSE;
+        pso_desc.DepthStencilState.StencilEnable = FALSE;
+        pso_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso_desc.NumRenderTargets = 1;
+        pso_desc.RTVFormats[0] = m_external_rtv_format;
+        pso_desc.SampleDesc.Count = 1;
+
+        return throw_if_failed(dev->CreateGraphicsPipelineState(&pso_desc, IID_PPV_ARGS(&m_overlay_pso)),
+                               "Create overlay graphics PSO failed");
+    }
+
+    static bool needs_srgb_to_linear(DXGI_FORMAT fmt) noexcept {
+        switch (fmt) {
+            case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            case DXGI_FORMAT_R16G16B16A16_FLOAT:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void overlay_blit_to_rtv(
+        D3D12CommandRecorder& commands,
+        uint32_t base_desc,
+        uint32_t width,
+        uint32_t height,
+        const ExternalD3D12DrawParams& params)
+    {
+        auto* list = commands.get_native_list();
+        auto* dev = m_device->get_native_device();
+        auto* back_res = static_cast<ID3D12Resource*>(params.back_buffer);
+
+        commands.resource_barrier(*m_output, m_output->get_current_state(), ResourceState::PixelShaderResource);
+
+        if (params.transition_back_buffer && back_res &&
+            params.state_before != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            D3D12_RESOURCE_BARRIER b{};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = back_res;
+            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b.Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(params.state_before);
+            b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            list->ResourceBarrier(1, &b);
+        }
+
+        ID3D12DescriptorHeap* heaps[] = { m_srv_uav_heap.Get() };
+        list->SetDescriptorHeaps(1, heaps);
+        list->SetGraphicsRootSignature(m_overlay_root_sig.Get());
+        list->SetPipelineState(m_overlay_pso.Get());
+
+        // 槽位 base_desc + 0 专用于 m_output SRV，避免与 compose() 使用的槽位 1..4 / 10 冲突
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+        srv_desc.Format = to_dxgi_format(m_output->get_format());
+        srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv_desc.Texture2D.MipLevels = 1;
+
+        const uint32_t desc_size = m_device->get_srv_uav_descriptor_size();
+        D3D12_CPU_DESCRIPTOR_HANDLE cpu_h = m_srv_uav_heap->GetCPUDescriptorHandleForHeapStart();
+        cpu_h.ptr += static_cast<SIZE_T>(base_desc) * desc_size;
+        dev->CreateShaderResourceView(m_output->get_native_resource(), &srv_desc, cpu_h);
+
+        D3D12_GPU_DESCRIPTOR_HANDLE gpu_h = m_srv_uav_heap->GetGPUDescriptorHandleForHeapStart();
+        gpu_h.ptr += static_cast<SIZE_T>(base_desc) * desc_size;
+        list->SetGraphicsRootDescriptorTable(0, gpu_h);
+
+        const uint32_t consts[4] = { needs_srgb_to_linear(m_external_rtv_format) ? 1u : 0u, 0u, 0u, 0u };
+        list->SetGraphicsRoot32BitConstants(1, 4, consts, 0);
+
+        D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        D3D12_RECT sc{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        list->RSSetViewports(1, &vp);
+        list->RSSetScissorRects(1, &sc);
+
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{ static_cast<SIZE_T>(params.rtv_handle) };
+        list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->DrawInstanced(3, 1, 0, 0);
+
+        if (params.transition_back_buffer && back_res &&
+            params.state_after != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            D3D12_RESOURCE_BARRIER b{};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = back_res;
+            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            b.Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(params.state_after);
+            list->ResourceBarrier(1, &b);
+        }
+    }
+
     void wait_all_frames() {
-        for (const auto& slot : m_slots) {
-            m_device->wait_fence(slot.fence_value);
+        for (size_t i = 0; i < m_slot_count; ++i) {
+            m_device->wait_fence(m_slots[i].fence_value);
         }
     }
 
     void resize(const Frame& frame) {
-        if (!m_swapchain) {
-            m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height);
-        } else if (m_swapchain->get_width() != frame.width || m_swapchain->get_height() != frame.height) {
-            wait_all_frames();
-            m_swapchain->resize(frame.width, frame.height);
+        if (!m_external) {
+            if (!m_swapchain) {
+                m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height);
+            } else if (m_swapchain->get_width() != frame.width || m_swapchain->get_height() != frame.height) {
+                wait_all_frames();
+                m_swapchain->resize(frame.width, frame.height);
+            }
         }
         // 按 256px 步长向上对齐容量复用 m_output UAV 纹理；大幅缩小时自动收缩释放显存
         const uint32_t cap_w = ((frame.width + 255u) / 256u) * 256u;
@@ -460,19 +745,30 @@ private:
     std::shared_ptr<D3D12Device> m_device;
     std::shared_ptr<ComputePipeline> m_pipeline;
     ComPtr<ID3D12DescriptorHeap> m_srv_uav_heap;
+    ComPtr<ID3D12RootSignature> m_overlay_root_sig;
+    ComPtr<ID3D12PipelineState> m_overlay_pso;
     std::unique_ptr<Swapchain> m_swapchain;
     std::unique_ptr<D3D12Texture> m_output, m_atlas, m_color_atlas;
     std::unique_ptr<D3D12Texture> m_scene, m_blur_a, m_blur_b;
-    std::array<FrameSlot, kFramesInFlight> m_slots;
+    std::array<FrameSlot, kMaxFramesInFlight> m_slots;
+    size_t m_slot_count{2};
     size_t m_frame_slot{0};
     uint32_t m_blur_idle_frames{0};
-    bool m_failed = false;
+    bool m_external{false};
+    DXGI_FORMAT m_external_rtv_format{DXGI_FORMAT_R8G8B8A8_UNORM};
+    bool m_failed{false};
 };
 } // namespace
 
 std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
     if (!window) return nullptr;
     auto backend = std::make_unique<D3D12Backend>(window, prefer_warp);
+    return backend->ready() ? std::move(backend) : nullptr;
+}
+
+std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target& target) {
+    if (!target.device) return nullptr;
+    auto backend = std::make_unique<D3D12Backend>(target);
     return backend->ready() ? std::move(backend) : nullptr;
 }
 

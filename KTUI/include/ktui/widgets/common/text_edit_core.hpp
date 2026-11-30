@@ -98,7 +98,7 @@ public:
         KeyActionResult res;
         if (e.type != PlatformEventType::KeyDown) return res;
 
-        if (e.modifiers.ctrl) {
+        if (e.modifiers.primary_shortcut()) {
             if (e.key_code == 'A' || e.key_code == 'a') {
                 m_select_all = !text.empty();
                 m_caret = text.size();

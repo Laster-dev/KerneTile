@@ -628,4 +628,7 @@ std::unique_ptr<Backend> create(void* window, void* display, bool) {
     backend->setup(window, display);
     return backend->ready() ? std::move(backend) : nullptr;
 }
+std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target&) { return nullptr; }
+std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target&) { return nullptr; }
+std::unique_ptr<Backend> create_external_d3d9(const ExternalD3D9Target&) { return nullptr; }
 } // namespace kernetile::compute

@@ -204,6 +204,9 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
         "#    define _CRT_SECURE_NO_WARNINGS\n",
         "#  endif\n",
         "#endif\n\n",
+        "#if defined(__APPLE__) && defined(__OBJC__) && !defined(KTUI_HAS_APPLE_BACKEND)\n"
+        "#  define KTUI_HAS_APPLE_BACKEND 1\n"
+        "#endif\n\n"
         '#include "kernetile.hpp"\n\n',
         "// Auto-link required Windows system libraries on MSVC / Clang-CL\n",
         "#if defined(_MSC_VER) && defined(_WIN32)\n",
@@ -307,6 +310,15 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
     append_unit("src/text/android_text_engine.cpp")
     append_unit("src/compute/ui_compute_null.cpp")
     append_unit("KTUI/src/pal/android_backend.cpp")
+
+    lines.append("#elif defined(__APPLE__)\n")
+    append_unit("src/text/coretext_text_engine.cpp")
+    lines.append("#  if defined(__OBJC__)\n")
+    append_unit("src/compute/ui_compute_metal.mm", shader_rel="shaders/ui_compute.metal")
+    append_unit("KTUI/src/pal/macos_backend.mm")
+    lines.append("#  else\n")
+    append_unit("src/compute/ui_compute_null.cpp")
+    lines.append("#  endif\n")
 
     lines.append("#else // Linux\n")
     append_unit("src/text/pango_text_engine.cpp")
@@ -447,6 +459,11 @@ module;
 #  include <android/log.h>
 #  include <android/native_window.h>
 #  include <jni.h>
+#elif defined(__APPLE__)
+#  include <CoreFoundation/CoreFoundation.h>
+#  include <CoreGraphics/CoreGraphics.h>
+#  include <CoreText/CoreText.h>
+#  include <dispatch/dispatch.h>
 #else
 #  include <dlfcn.h>
 #  include <pango/pangocairo.h>
@@ -629,6 +646,12 @@ README_MD = """# KerneTile + KTUI Single-File Distribution
 - **Windows 纯 GDI 极致低内存版**：
   ```powershell
   cl /std:c++20 /O2 /utf-8 /EHsc /DKERNETILE_PURE_GDI=1 example_hello.cpp kernetile.cpp /Fe:hello_gdi.exe
+  ```
+- **macOS 版 (Apple Silicon arm64 / Intel x86_64，Cocoa + CoreText + Metal)**：
+  ```bash
+  clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -c example_hello.cpp -o example_hello.o
+  clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -x objective-c++ -fobjc-arc -c kernetile.cpp -o kernetile.o
+  clang++ example_hello.o kernetile.o -framework Cocoa -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreFoundation -framework Metal -weak_framework UniformTypeIdentifiers -o hello_macos
   ```
 
 ## 可选编译宏

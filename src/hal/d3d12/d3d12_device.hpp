@@ -11,6 +11,7 @@ namespace kernetile::hal::d3d12 {
 class D3D12Device final : public GraphicsDevice {
 public:
     explicit D3D12Device(bool prefer_warp, bool allow_warp = true, bool init_blit = true, void* target_window = nullptr);
+    D3D12Device(ID3D12Device* external_device, ID3D12CommandQueue* external_queue = nullptr);
     ~D3D12Device() override;
 
     // 进程级共享 D3D12Device（所有窗口共享唯一 ID3D12Device + ID3D12CommandQueue + RootSignature + Fence，
@@ -26,6 +27,9 @@ public:
     [[nodiscard]] std::unique_ptr<CommandRecorder> create_command_recorder() override;
     [[nodiscard]] std::unique_ptr<CommandRecorder> create_command_recorder(
         ID3D12CommandAllocator* allocator,
+        ID3D12DescriptorHeap* srv_uav_heap_override = nullptr);
+    [[nodiscard]] std::unique_ptr<CommandRecorder> wrap_external_command_list(
+        ID3D12GraphicsCommandList* external_cmd_list,
         ID3D12DescriptorHeap* srv_uav_heap_override = nullptr);
     [[nodiscard]] std::unique_ptr<Swapchain> create_swapchain(
         void* native_window_handle, 

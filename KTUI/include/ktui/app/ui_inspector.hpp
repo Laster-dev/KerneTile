@@ -67,7 +67,7 @@ struct UiInspectorState {
 
 class UiInspector {
 public:
-    static constexpr uint32_t kKeyF12Win32 = 123u;     // VK_F12
+    static constexpr uint32_t kKeyF12Win32 = 123u;     // VK_F12 (Win32 & macOS mapped)
     static constexpr uint32_t kKeyF12X11   = 0xFFC9u;  // XK_F12
 
     [[nodiscard]] static bool is_f12_key(uint32_t key_code) noexcept {

@@ -37,11 +37,14 @@ if (KTUI_ENABLE_RICH_CLIPBOARD)
 endif()
 
 if (WIN32)
-    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp src/pal/win32_uia.cpp)
+    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp src/pal/win32_uia.cpp src/app/dx_overlay_host.cpp src/app/d3d12_overlay_host.cpp)
 elseif (ANDROID)
     list(APPEND KTUI_PAL_SOURCES src/pal/android_backend.cpp)
 elseif (EMSCRIPTEN)
     list(APPEND KTUI_PAL_SOURCES src/pal/web_backend.cpp)
+elseif (APPLE)
+    list(APPEND KTUI_PAL_SOURCES src/pal/macos_backend.mm)
+    set_source_files_properties(src/pal/macos_backend.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 else()
     list(APPEND KTUI_PAL_SOURCES src/pal/linux_backend.cpp)
 endif()
@@ -74,6 +77,16 @@ elseif (EMSCRIPTEN)
     # Emscripten HTML5 / Canvas 2D 库由编译器内置提供
 elseif (ANDROID)
     target_link_libraries(ktui_pal PUBLIC android log)
+elseif (APPLE)
+    target_compile_definitions(ktui_pal PUBLIC KTUI_HAS_APPLE_BACKEND=1)
+    target_link_libraries(ktui_pal PUBLIC
+        "-framework Cocoa"
+        "-framework QuartzCore"
+        "-framework CoreText"
+        "-framework CoreGraphics"
+        "-framework CoreFoundation"
+        "-weak_framework UniformTypeIdentifiers"
+    )
 else()
     find_package(X11)
     if (X11_FOUND)

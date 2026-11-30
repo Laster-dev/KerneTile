@@ -44,12 +44,35 @@ public:
         }
     }
 
+    D3D12CommandRecorder(
+        ID3D12Device* device,
+        ID3D12GraphicsCommandList* external_cmd_list,
+        ID3D12RootSignature* graphics_root_sig,
+        ID3D12PipelineState* blit_pso,
+        ID3D12CommandSignature* dispatch_cmd_sig,
+        ID3D12DescriptorHeap* srv_uav_heap,
+        uint32_t srv_uav_descriptor_size)
+        : m_device(device),
+          m_graphics_root_sig(graphics_root_sig),
+          m_blit_pso(blit_pso),
+          m_dispatch_cmd_sig(dispatch_cmd_sig),
+          m_srv_uav_heap(srv_uav_heap),
+          m_srv_uav_descriptor_size(srv_uav_descriptor_size),
+          m_cmd_list(external_cmd_list),
+          m_external_list(true)
+    {
+        if (m_cmd_list && m_srv_uav_heap) {
+            ID3D12DescriptorHeap* heaps[] = { m_srv_uav_heap };
+            m_cmd_list->SetDescriptorHeaps(1, heaps);
+        }
+    }
+
     [[nodiscard]] bool is_valid() const noexcept { return m_cmd_list != nullptr; }
 
     void set_descriptor_base(uint32_t base) noexcept { m_descriptor_base = base; }
 
     bool reset(ID3D12CommandAllocator* allocator) {
-        if (!m_cmd_list || !allocator) return false;
+        if (m_external_list || !m_cmd_list || !allocator) return false;
         if (!throw_if_failed(m_cmd_list->Reset(allocator, nullptr), "CommandList Reset failed")) {
             return false;
         }
@@ -239,7 +262,9 @@ public:
     }
 
     void close() override {
-        throw_if_failed(m_cmd_list->Close(), "CommandList Close failed");
+        if (!m_external_list && m_cmd_list) {
+            throw_if_failed(m_cmd_list->Close(), "CommandList Close failed");
+        }
     }
 
     [[nodiscard]] ID3D12GraphicsCommandList* get_native_list() const noexcept {
@@ -255,6 +280,7 @@ private:
     uint32_t m_srv_uav_descriptor_size;
     uint32_t m_descriptor_base{0};
     ComPtr<ID3D12GraphicsCommandList> m_cmd_list;
+    bool m_external_list{false};
 };
 
 } // namespace kernetile::hal::d3d12

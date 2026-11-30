@@ -128,6 +128,57 @@ jobs:
           path: dist/linux-${{ matrix.arch }}/ktui_gallery-linux-${{ matrix.arch }}
 
   # ============================================================================
+  # macOS Gallery: arm64 (Apple Silicon) & x64 (Intel)
+  # ============================================================================
+  build-macos-native:
+    name: Gallery macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            osx_arch: arm64
+          - arch: x64
+            runner: macos-15-intel
+            osx_arch: x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: macos-gallery-${{ matrix.arch }}
+          max-size: 300M
+
+      - name: Install Build Tools
+        run: |
+          which ninja >/dev/null 2>&1 || brew install ninja
+          which ccache >/dev/null 2>&1 || brew install ccache
+
+      - name: Configure & Build (macOS ${{ matrix.arch }})
+        run: |
+          cmake -B build-macos-${{ matrix.arch }} -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
+          cmake --build build-macos-${{ matrix.arch }} --target ktui_gallery --parallel
+          mkdir -p dist/macos-${{ matrix.arch }}
+          cp build-macos-${{ matrix.arch }}/ktui_gallery dist/macos-${{ matrix.arch }}/ktui_gallery-macos-${{ matrix.arch }}
+          chmod +x dist/macos-${{ matrix.arch }}/ktui_gallery-macos-${{ matrix.arch }}
+          file dist/macos-${{ matrix.arch }}/ktui_gallery-macos-${{ matrix.arch }}
+          ls -lh dist/macos-${{ matrix.arch }}/
+
+      - name: Upload Artifact (macOS ${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: ktui_gallery-macos-${{ matrix.arch }}
+          path: dist/macos-${{ matrix.arch }}/ktui_gallery-macos-${{ matrix.arch }}
+
+  # ============================================================================
   # Android Gallery: arm64-v8a & armeabi-v7a APKs
   # ============================================================================
   build-android:
@@ -301,7 +352,7 @@ jobs:
   # ============================================================================
   release:
     name: Publish Release
-    needs: [build-windows, build-linux-native, build-android, build-web, build-amalgamation]
+    needs: [build-windows, build-linux-native, build-macos-native, build-android, build-web, build-amalgamation]
     runs-on: ubuntu-24.04
     steps:
       - name: Download All Artifacts
@@ -322,7 +373,7 @@ jobs:
         with:
           tag_name: latest
           name: Latest Build (main)
-          body: "自动构建于提交 `${{ github.sha }}`，包含独立 C++20 模块 (`kernetile.ixx`)、双文件压缩包 (`kernetile-hpp-cpp.zip`: `kernetile.hpp` + `kernetile.cpp`)，以及 Windows (`x64`/`x86`/`arm64` D3D12 与 Pure-GDI)、Linux (`x64`/`arm64`)、Android (`arm64-v8a`/`armeabi-v7a`) 和 Web 单文件 (`ktui_gallery-web.html`) Gallery 产物。"
+          body: "自动构建于提交 `${{ github.sha }}`，包含独立 C++20 模块 (`kernetile.ixx`)、双文件压缩包 (`kernetile-hpp-cpp.zip`: `kernetile.hpp` + `kernetile.cpp`)，以及 Windows (`x64`/`x86`/`arm64` D3D12 与 Pure-GDI)、Linux (`x64`/`arm64`)、macOS (`arm64`/`x64`)、Android (`arm64-v8a`/`armeabi-v7a`) 和 Web 单文件 (`ktui_gallery-web.html`) Gallery 产物。"
           prerelease: true
           make_latest: false
           files: release-assets/*

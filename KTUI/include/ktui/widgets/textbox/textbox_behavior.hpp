@@ -18,8 +18,8 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
         constexpr uint32_t kKeyHome = 36;
         constexpr uint32_t kKeyEnd = 35;
 
-        // Ctrl 快捷键
-        if (ev.modifiers.ctrl) {
+        // Ctrl / macOS Cmd 快捷键
+        if (ev.modifiers.primary_shortcut()) {
             uint32_t kc = ev.key_code;
             if (kc == 'A' || kc == 'a') {
                 select_all();

@@ -807,17 +807,67 @@ public:
             m_last_scene_stats = m_last_stats;
         }
 #endif
+        m_has_pending_gpu_frame = true;
     }
 
     void set_compute_target(void* window, void* display) override {
         m_compute_window = window;
         m_compute_display = display;
+        m_external_mode = ExternalOverlayMode::None;
         m_backend = m_config.force_cpu_fallback ? nullptr : compute::create(window, display, m_config.prefer_warp);
         m_gpu_full_frame = true;
         m_gpu_active = false;
     }
 
-    bool compute_ready() const noexcept override { return m_backend && m_backend->ready(); }
+    bool compute_ready() const noexcept override {
+        return m_external_mode == ExternalOverlayMode::None && m_backend && m_backend->ready();
+    }
+
+    void set_external_d3d12_target(const ExternalD3D12Target& target) override {
+        m_compute_window = nullptr;
+        m_compute_display = nullptr;
+        m_external_mode = ExternalOverlayMode::D3D12;
+        m_backend = m_config.force_cpu_fallback ? nullptr : compute::create_external_d3d12(target);
+        m_gpu_full_frame = true;
+        m_gpu_active = false;
+    }
+
+    bool external_d3d12_ready() const noexcept override {
+        return m_external_mode == ExternalOverlayMode::D3D12 && m_backend && m_backend->ready();
+    }
+
+    void set_external_d3d11_target(const ExternalD3D11Target& target) override {
+        m_compute_window = nullptr;
+        m_compute_display = nullptr;
+        m_external_mode = ExternalOverlayMode::D3D11;
+        m_backend = m_config.force_cpu_fallback ? nullptr : compute::create_external_d3d11(target);
+        m_gpu_full_frame = true;
+        m_gpu_active = false;
+    }
+
+    bool external_d3d11_ready() const noexcept override {
+        return m_external_mode == ExternalOverlayMode::D3D11 && m_backend && m_backend->ready();
+    }
+
+    void set_external_d3d9_target(const ExternalD3D9Target& target) override {
+        m_compute_window = nullptr;
+        m_compute_display = nullptr;
+        m_external_mode = ExternalOverlayMode::D3D9;
+        m_backend = compute::create_external_d3d9(target);
+        m_d3d9_rgba_buffer.clear();
+        m_gpu_full_frame = true;
+        m_gpu_active = false;
+    }
+
+    bool external_d3d9_ready() const noexcept override {
+        return m_external_mode == ExternalOverlayMode::D3D9 && m_backend && m_backend->ready();
+    }
+
+    void invalidate_external_device_objects() override {
+        if (m_backend) {
+            m_backend->invalidate_device_objects();
+        }
+    }
 
     void set_mica_backdrop(bool enabled, const std::array<uint32_t, 16>& grid) override {
         bool changed = (m_mica_enabled != enabled);
@@ -847,11 +897,10 @@ public:
         }
     }
 
-    bool present_computed_frame(bool force_present) override {
-        if (compute_ready()) {
-            const auto& dirty = m_last_dirty_result.dirty_tiles;
-            if (!m_gpu_full_frame && dirty.empty() && !force_present) return m_gpu_active;
-            m_compute_tiles.clear();
+    compute::Frame build_compute_frame(bool force_all_tiles, bool consume_dirty) {
+        m_compute_tiles.clear();
+        const uint32_t total_tiles = m_grid.get_total_tiles();
+        if (m_last_binning.headers.size() == total_tiles) {
             auto append = [this](uint32_t x, uint32_t y, uint32_t id) {
                 const auto& tile = m_last_binning.headers[id];
                 m_compute_tiles.push_back({x, y, tile.primitive_offset, tile.primitive_count});
@@ -863,39 +912,50 @@ public:
                     break;
                 }
             }
-            if (m_gpu_full_frame || has_backdrop_filter) {
-                for (uint32_t id = 0; id < m_grid.get_total_tiles(); ++id) {
+            if (force_all_tiles || m_gpu_full_frame || has_backdrop_filter) {
+                for (uint32_t id = 0; id < total_tiles; ++id) {
                     const auto coord = m_grid.get_tile_coord(id);
                     append(coord.x, coord.y, id);
                 }
-            } else {
-                for (const auto& tile : dirty) append(tile.tx, tile.ty, tile.tile_id);
+            } else if (consume_dirty) {
+                for (const auto& tile : m_last_dirty_result.dirty_tiles) {
+                    append(tile.tx, tile.ty, tile.tile_id);
+                }
             }
-            const uint32_t atlas_width = m_atlas.get_width();
-            const uint32_t atlas_height = m_atlas.get_height();
-            const uint32_t color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
-            const uint32_t color_atlas_height = m_color_atlas ? m_color_atlas->get_height() : 0u;
-            const std::span<const uint8_t> color_atlas_span = m_color_atlas
-                ? std::span<const uint8_t>{m_color_atlas->get_pixels(), size_t(color_atlas_width) * color_atlas_height * 4u}
-                : std::span<const uint8_t>{};
-            const std::span<const atlas::RectU32> color_atlas_updates = m_color_atlas
-                ? m_color_atlas->get_dirty_rects()
-                : std::span<const atlas::RectU32>{};
-            const uint32_t render_flags =
-                (m_config.enable_dithering ? compute::kRenderFlagIgnDithering : 0u) |
-                (m_config.enable_font_gamma ? compute::kRenderFlagFontGamma : 0u) |
-                (m_config.enable_acrylic_grain ? compute::kRenderFlagAcrylicGrain : 0u);
-            const compute::Frame frame{m_config.width, m_config.height, m_primitives,
-                m_last_binning.indices, m_compute_tiles, m_clip_stack.get_clips(),
-                {m_atlas.get_pixels(), size_t(atlas_width) * atlas_height}, atlas_width,
-                atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
-                color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
-                render_flags};
+        }
+        const uint32_t atlas_width = m_atlas.get_width();
+        const uint32_t atlas_height = m_atlas.get_height();
+        const uint32_t color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
+        const uint32_t color_atlas_height = m_color_atlas ? m_color_atlas->get_height() : 0u;
+        const std::span<const uint8_t> color_atlas_span = m_color_atlas
+            ? std::span<const uint8_t>{m_color_atlas->get_pixels(), size_t(color_atlas_width) * color_atlas_height * 4u}
+            : std::span<const uint8_t>{};
+        const std::span<const atlas::RectU32> color_atlas_updates = m_color_atlas
+            ? m_color_atlas->get_dirty_rects()
+            : std::span<const atlas::RectU32>{};
+        const uint32_t render_flags =
+            (m_config.enable_dithering ? compute::kRenderFlagIgnDithering : 0u) |
+            (m_config.enable_font_gamma ? compute::kRenderFlagFontGamma : 0u) |
+            (m_config.enable_acrylic_grain ? compute::kRenderFlagAcrylicGrain : 0u);
+        return compute::Frame{m_config.width, m_config.height, m_primitives,
+            m_last_binning.indices, m_compute_tiles, m_clip_stack.get_clips(),
+            {m_atlas.get_pixels(), size_t(atlas_width) * atlas_height}, atlas_width,
+            atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
+            color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
+            render_flags};
+    }
+
+    bool present_computed_frame(bool force_present) override {
+        if (compute_ready()) {
+            const auto& dirty = m_last_dirty_result.dirty_tiles;
+            if (!m_gpu_full_frame && dirty.empty() && !force_present) return m_gpu_active;
+            const compute::Frame frame = build_compute_frame(false, true);
             const auto start = std::chrono::steady_clock::now();
             if (m_backend->submit(frame)) {
                 m_atlas.clear_dirty_rects();
                 if (m_color_atlas) m_color_atlas->clear_dirty_rects();
                 m_gpu_full_frame = false;
+                m_has_pending_gpu_frame = false;
                 m_gpu_active = true;
                 m_last_stats.render_time_us =
                     std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
@@ -907,21 +967,12 @@ public:
                 m_backend = compute::create(m_compute_window, m_compute_display, m_config.prefer_warp);
                 m_gpu_full_frame = true;
                 if (m_backend && m_backend->ready()) {
-                    m_compute_tiles.clear();
-                    for (uint32_t id = 0; id < m_grid.get_total_tiles(); ++id) {
-                        const auto coord = m_grid.get_tile_coord(id);
-                        append(coord.x, coord.y, id);
-                    }
-                    const compute::Frame retry_frame{m_config.width, m_config.height, m_primitives,
-                        m_last_binning.indices, m_compute_tiles, m_clip_stack.get_clips(),
-                        {m_atlas.get_pixels(), size_t(atlas_width) * atlas_height}, atlas_width,
-                        atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
-                        color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
-                        render_flags};
+                    const compute::Frame retry_frame = build_compute_frame(true, true);
                     if (m_backend->submit(retry_frame)) {
                         m_atlas.clear_dirty_rects();
                         if (m_color_atlas) m_color_atlas->clear_dirty_rects();
                         m_gpu_full_frame = false;
+                        m_has_pending_gpu_frame = false;
                         m_gpu_active = true;
                         return true;
                     }
@@ -937,6 +988,70 @@ public:
         m_gpu_full_frame = true;
         m_gpu_active = false;
         return false;
+    }
+
+    template <typename SubmitFn>
+    bool present_external_gpu_frame(SubmitFn&& submit_fn) {
+        // 即使当前帧 UI 无脏瓦片 (m_has_pending_gpu_frame == false)，宿主每一帧重绘游戏画面后仍需将缓存的 m_output 叠加上去
+        const compute::Frame frame = build_compute_frame(false, m_has_pending_gpu_frame);
+        const auto start = std::chrono::steady_clock::now();
+        if (submit_fn(*m_backend, frame)) {
+            if (m_has_pending_gpu_frame || m_gpu_full_frame) {
+                m_atlas.clear_dirty_rects();
+                if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+                if (!m_compute_tiles.empty()) {
+                    m_gpu_full_frame = false;
+                }
+                m_has_pending_gpu_frame = false;
+            }
+            m_gpu_active = true;
+            m_last_stats.render_time_us =
+                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+            return true;
+        }
+        return false;
+    }
+
+    bool present_external_d3d12_frame(const ExternalD3D12DrawParams& params) override {
+        if (!external_d3d12_ready()) return false;
+        return present_external_gpu_frame([&](compute::Backend& b, const compute::Frame& f) {
+            return b.submit_external_d3d12(f, params);
+        });
+    }
+
+    bool present_external_d3d11_frame(const ExternalD3D11DrawParams& params) override {
+        if (!external_d3d11_ready()) return false;
+        return present_external_gpu_frame([&](compute::Backend& b, const compute::Frame& f) {
+            return b.submit_external_d3d11(f, params);
+        });
+    }
+
+    bool present_external_d3d9_frame(const ExternalD3D9DrawParams& params) override {
+        if (!external_d3d9_ready() || m_config.width == 0 || m_config.height == 0) return false;
+        const size_t needed = static_cast<size_t>(m_config.width) * m_config.height * 4u;
+        const bool resized_buf = (m_d3d9_rgba_buffer.size() != needed);
+        if (resized_buf) {
+            m_d3d9_rgba_buffer.assign(needed, 0);
+        }
+        bool updated = false;
+        if (m_has_pending_gpu_frame || m_gpu_full_frame || resized_buf) {
+            if (m_last_dirty_result.dirty_count > 0) {
+                render_to_rgba8(m_d3d9_rgba_buffer.data());
+                updated = true;
+            } else if (resized_buf) {
+                updated = true;
+            }
+            m_has_pending_gpu_frame = false;
+            m_gpu_full_frame = false;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = m_backend->submit_external_d3d9(
+            m_config.width, m_config.height, m_d3d9_rgba_buffer.data(), updated, params);
+        if (ok) {
+            m_last_stats.render_time_us =
+                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+        }
+        return ok;
     }
 
     void render_to_rgba8(uint8_t* dst_buffer) override {
@@ -1105,8 +1220,13 @@ private:
     std::unique_ptr<compute::Backend> m_backend;
     void* m_compute_window{nullptr};
     void* m_compute_display{nullptr};
+    enum class ExternalOverlayMode { None, D3D12, D3D11, D3D9 };
+
     std::vector<compute::Tile> m_compute_tiles;
+    std::vector<uint8_t> m_d3d9_rgba_buffer;
     bool m_gpu_full_frame = true;
+    bool m_has_pending_gpu_frame = false;
+    ExternalOverlayMode m_external_mode = ExternalOverlayMode::None;
     bool m_gpu_active = false;
     bool m_mica_enabled = false;
     std::array<uint32_t, 16> m_mica_grid{};

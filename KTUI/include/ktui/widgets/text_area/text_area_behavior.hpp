@@ -349,7 +349,7 @@ inline void RenderTextArea::setup_behavior() {
             m_touch_handles.hide();
         }
 
-        if (e.modifiers.ctrl) {
+        if (e.modifiers.primary_shortcut()) {
             uint32_t kc = e.key_code;
             if (kc == 'A' || kc == 'a') {
                 select_all();
