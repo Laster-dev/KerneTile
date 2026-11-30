@@ -204,18 +204,28 @@ CFRef<CTFontRef> apply_font_traits(CTFontRef base, float size, uint16_t weight, 
     CFDictionarySetValue(attrs.get(), kCTFontTraitsAttribute, traits.get());
 
     if (tabular_nums) {
-        // SFNT kNumberSpacingType (6) -> kMonospacedNumbersSelector (0)
+        // 1. Apple AAT: kNumberSpacingType (6) -> kMonospacedNumbersSelector (0)
         const int feat_type = 6;
         const int feat_sel = 0;
         CFRef<CFNumberRef> num_type(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &feat_type));
         CFRef<CFNumberRef> num_sel(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &feat_sel));
-        const void* keys[] = {kCTFontFeatureTypeIdentifierKey, kCTFontFeatureSelectorIdentifierKey};
-        const void* vals[] = {num_type.get(), num_sel.get()};
-        CFRef<CFDictionaryRef> feat_dict(CFDictionaryCreate(
-            kCFAllocatorDefault, keys, vals, 2,
+        const void* aat_keys[] = {kCTFontFeatureTypeIdentifierKey, kCTFontFeatureSelectorIdentifierKey};
+        const void* aat_vals[] = {num_type.get(), num_sel.get()};
+        CFRef<CFDictionaryRef> aat_dict(CFDictionaryCreate(
+            kCFAllocatorDefault, aat_keys, aat_vals, 2,
             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
-        const void* arr_vals[] = {feat_dict.get()};
-        CFRef<CFArrayRef> feat_arr(CFArrayCreate(kCFAllocatorDefault, arr_vals, 1, &kCFTypeArrayCallBacks));
+
+        // 2. OpenType: 'tnum' = 1
+        const int ot_val = 1;
+        CFRef<CFNumberRef> num_ot(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &ot_val));
+        const void* ot_keys[] = {kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue};
+        const void* ot_vals[] = {CFSTR("tnum"), num_ot.get()};
+        CFRef<CFDictionaryRef> ot_dict(CFDictionaryCreate(
+            kCFAllocatorDefault, ot_keys, ot_vals, 2,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+
+        const void* arr_vals[] = {aat_dict.get(), ot_dict.get()};
+        CFRef<CFArrayRef> feat_arr(CFArrayCreate(kCFAllocatorDefault, arr_vals, 2, &kCFTypeArrayCallBacks));
         CFDictionarySetValue(attrs.get(), kCTFontFeatureSettingsAttribute, feat_arr.get());
     }
 

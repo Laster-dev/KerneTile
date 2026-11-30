@@ -48,7 +48,8 @@ std::string_view pick_proportional_tnum_font(kernetile::text::ITextEngine& engin
         const auto tab_8 = engine.shape_text("88888", 16.0f, fam, 400, false, true);
         if (prop_1.glyphs.size() == 5 && prop_8.glyphs.size() == 5 &&
             prop_1.total_width + 0.5f < prop_8.total_width &&
-            std::fabs(tab_1.total_width - tab_8.total_width) <= 1e-3f) {
+            std::fabs(tab_1.total_width - tab_8.total_width) <= 1e-3f &&
+            std::fabs(tab_8.total_width - prop_8.total_width) >= 1.0f) {
             return fam;
         }
     }
