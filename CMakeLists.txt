@@ -259,19 +259,6 @@ if (EMSCRIPTEN)
             "$<TARGET_FILE_DIR:ktui_gallery>/index.html"
     )
 endif()
-if (WIN32 AND KERNETILE_GPU_COMPUTE AND NOT KERNETILE_WINDOWS_PURE_GDI)
-    add_executable(d3d12_overlay_demo examples/d3d12_overlay_demo/main.cpp)
-    target_include_directories(d3d12_overlay_demo PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-    )
-    target_link_libraries(d3d12_overlay_demo PRIVATE ktui_pal kernetile_engine d3d12.lib dxgi.lib user32.lib)
-
-    add_executable(dx_overlay_demo examples/dx_overlay_demo/main.cpp)
-    target_include_directories(dx_overlay_demo PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-    )
-    target_link_libraries(dx_overlay_demo PRIVATE ktui_pal kernetile_engine d3d9.lib d3d11.lib d3d12.lib dxgi.lib user32.lib)
-endif()
 endif() # KERNETILE_BUILD_EXAMPLES
 endif() # KERNETILE_BUILD_KTUI
 
@@ -300,10 +287,6 @@ if (BUILD_TESTING)
     add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   kernetile_core)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
-    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
-        add_ktui_test(test_d3d12_external_overlay tests/test_d3d12_external_overlay.cpp ktui_pal kernetile_engine d3d12.lib dxgi.lib user32.lib)
-        add_ktui_test(test_dx_external_overlay tests/test_dx_external_overlay.cpp ktui_pal kernetile_engine d3d9.lib d3d11.lib d3d12.lib dxgi.lib user32.lib)
-    endif()
 endif()
 
 
