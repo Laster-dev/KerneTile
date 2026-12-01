@@ -177,299 +177,26 @@ if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     set(KERNETILE_GPU_COMPUTE OFF CACHE BOOL "Disabled automatically by KERNETILE_WINDOWS_PURE_GDI" FORCE)
 endif()
 
-# 核心接口库
-add_library(kernetile_core INTERFACE)
-target_include_directories(kernetile_core INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
+# ==================== 引入外部绘制内核 (KerneTile-Core) ====================
+include(FetchContent)
+set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
+set(KERNETILE_CORE_GIT_TAG "v1.3.1" CACHE STRING "KerneTile-Core Git tag or commit")
+set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
-# 瓦片划分与脏块管理库 (Tile)
-set(TILE_SOURCES
-    src/tile/tile_binner.cpp
-    src/tile/dirty_tracker.cpp
-)
-add_library(kernetile_tile STATIC ${TILE_SOURCES})
-target_include_directories(kernetile_tile PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-target_link_libraries(kernetile_tile PUBLIC kernetile_core)
-
-# 硬件抽象层库 (HAL)
-set(HAL_SOURCES
-    src/hal/null/null_device.cpp
-)
-if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI)
-    list(APPEND HAL_SOURCES src/hal/d3d12/d3d12_device.cpp)
-endif()
-
-add_library(kernetile_hal STATIC ${HAL_SOURCES})
-target_include_directories(kernetile_hal PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/null
-)
-if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI)
-    target_include_directories(kernetile_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/d3d12)
-    target_link_libraries(kernetile_hal PUBLIC d3d12.lib dxgi.lib)
-elseif (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
-    target_compile_definitions(kernetile_hal PUBLIC KERNETILE_PURE_GDI=1)
-elseif (EMSCRIPTEN)
-    # Emscripten 环境使用零依赖纯内存 NullDevice 设备与多线程/单线程 CPU 瓦片光栅器
-elseif (ANDROID)
-    target_link_libraries(kernetile_hal PUBLIC android log)
-elseif (APPLE)
-    # libSystem provides pthread natively on macOS
-else()
-    target_link_libraries(kernetile_hal PUBLIC pthread)
-endif()
-target_link_libraries(kernetile_hal PUBLIC kernetile_core)
-
-# 文本排版与光栅化引擎库 (Text)
-set(TEXT_SOURCES
-    src/text/shared_text_engine.cpp
-)
-if (WIN32)
-    list(APPEND TEXT_SOURCES src/text/dwrite_text_engine.cpp)
-elseif (EMSCRIPTEN)
-    list(APPEND TEXT_SOURCES src/text/web_text_engine.cpp)
-elseif (ANDROID)
-    list(APPEND TEXT_SOURCES src/text/android_text_engine.cpp)
-elseif (APPLE)
-    list(APPEND TEXT_SOURCES src/text/coretext_text_engine.cpp)
-else()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(KT_PANGO REQUIRED IMPORTED_TARGET pangocairo)
-    list(APPEND TEXT_SOURCES src/text/pango_text_engine.cpp)
-endif()
-add_library(kernetile_text STATIC ${TEXT_SOURCES})
-target_include_directories(kernetile_text PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/text
-)
-target_link_libraries(kernetile_text PUBLIC kernetile_core)
-if (WIN32)
-    target_link_libraries(kernetile_text PRIVATE dwrite.lib gdi32.lib user32.lib)
-elseif (APPLE)
-    target_link_libraries(kernetile_text PRIVATE
-        "-framework CoreText"
-        "-framework CoreGraphics"
-        "-framework CoreFoundation"
+if (KERNETILE_CORE_LOCAL_DIR)
+    FetchContent_Declare(
+        kernetile_core_dep
+        SOURCE_DIR "${KERNETILE_CORE_LOCAL_DIR}"
     )
-elseif (TARGET PkgConfig::KT_PANGO)
-    target_link_libraries(kernetile_text PRIVATE PkgConfig::KT_PANGO ${CMAKE_DL_LIBS})
-endif()
-
-# 视觉特效与滤镜库 (FX)
-set(FX_SOURCES
-    src/fx/dual_kawase_blur.cpp
-    src/fx/clip_stack.cpp
-)
-add_library(kernetile_fx STATIC ${FX_SOURCES})
-target_include_directories(kernetile_fx PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
-)
-target_link_libraries(kernetile_fx PUBLIC kernetile_core)
-
-# 统一输入系统库 (Input)
-set(INPUT_SOURCES
-    src/input/pointer_pipeline.cpp
-    src/input/ime_state_machine.cpp
-)
-add_library(kernetile_input STATIC ${INPUT_SOURCES})
-target_include_directories(kernetile_input PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/input
-)
-target_link_libraries(kernetile_input PUBLIC kernetile_core)
-
-# 平台呈现与同步库 (Platform)
-set(PLATFORM_SOURCES
-    src/platform/presentation_sync.cpp
-)
-add_library(kernetile_platform STATIC ${PLATFORM_SOURCES})
-target_include_directories(kernetile_platform PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
-)
-target_link_libraries(kernetile_platform PUBLIC kernetile_core)
-
-# 纯 CPU 软件光栅回退库 (CPU)
-set(CPU_SOURCES
-    src/cpu/cpu_rasterizer.cpp
-)
-add_library(kernetile_cpu STATIC ${CPU_SOURCES})
-target_include_directories(kernetile_cpu PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/cpu
-)
-target_link_libraries(kernetile_cpu PUBLIC kernetile_core kernetile_tile kernetile_fx)
-# 保持纯 CPU 软件瓦片光栅器的最高运行性能
-if (MSVC)
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        target_compile_options(kernetile_cpu PRIVATE $<$<CONFIG:Release>:/clang:-O3>)
-    else()
-        target_compile_options(kernetile_cpu PRIVATE $<$<CONFIG:Release>:/O2> $<$<CONFIG:Release>:/Ob2>)
-    endif()
-elseif (EMSCRIPTEN)
-    target_compile_options(kernetile_cpu PRIVATE $<$<CONFIG:Release>:-O2>)
 else()
-    target_compile_options(kernetile_cpu PRIVATE $<$<CONFIG:Release>:-O3>)
-endif()
-
-# KerneTile 引擎统一门面库 (Engine)
-set(ENGINE_SOURCES src/renderer.cpp)
-if (KERNETILE_GPU_COMPUTE AND WIN32)
-    file(GLOB KT_WIN_SDK_BIN_DIRS "C:/Program Files (x86)/Windows Kits/10/bin/*/x64")
-    list(SORT KT_WIN_SDK_BIN_DIRS ORDER DESCENDING)
-    find_program(KT_FXC fxc HINTS ${KT_WIN_SDK_BIN_DIRS})
-    list(APPEND ENGINE_SOURCES
-        src/compute/ui_compute_d3d12.cpp
-        src/compute/ui_compute_d3d11.cpp
-        src/compute/ui_compute_d3d9.cpp
+    FetchContent_Declare(
+        kernetile_core_dep
+        GIT_REPOSITORY "${KERNETILE_CORE_GIT_REPOSITORY}"
+        GIT_TAG        "${KERNETILE_CORE_GIT_TAG}"
+        GIT_SHALLOW    TRUE
     )
-    if (KT_FXC)
-        set(KT_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute.dxbc")
-        set(KT_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_dxbc.hpp")
-        set(KT_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50.dxbc")
-        set(KT_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50_dxbc.hpp")
-        set(KT_OVERLAY_VS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs.dxbc")
-        set(KT_OVERLAY_PS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps.dxbc")
-        set(KT_OVERLAY_VS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs_dxbc.hpp")
-        set(KT_OVERLAY_PS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps_dxbc.hpp")
-        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-        add_custom_command(OUTPUT "${KT_DXBC_HEADER}"
-            COMMAND "${KT_FXC}" /nologo /T cs_5_1 /E compose /O3 /Fo "${KT_DXBC}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
-            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_DXBC}" "-DOUTPUT=${KT_DXBC_HEADER}"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
-            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
-            VERBATIM)
-        add_custom_command(OUTPUT "${KT_CS50_DXBC_HEADER}"
-            COMMAND "${KT_FXC}" /nologo /T cs_5_0 /E compose /O3 /Fo "${KT_CS50_DXBC}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
-            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_CS50_DXBC}" "-DOUTPUT=${KT_CS50_DXBC_HEADER}" "-DSYMBOL=ui_compute_cs50_dxbc"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
-            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
-            VERBATIM)
-        add_custom_command(OUTPUT "${KT_OVERLAY_VS_HEADER}"
-            COMMAND "${KT_FXC}" /nologo /T vs_5_0 /E vs_overlay /O3 /Fo "${KT_OVERLAY_VS_DXBC}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
-            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_OVERLAY_VS_DXBC}" "-DOUTPUT=${KT_OVERLAY_VS_HEADER}" "-DSYMBOL=ui_overlay_vs_dxbc"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
-            DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
-            VERBATIM)
-        add_custom_command(OUTPUT "${KT_OVERLAY_PS_HEADER}"
-            COMMAND "${KT_FXC}" /nologo /T ps_5_0 /E ps_overlay /O3 /Fo "${KT_OVERLAY_PS_DXBC}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
-            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_OVERLAY_PS_DXBC}" "-DOUTPUT=${KT_OVERLAY_PS_HEADER}" "-DSYMBOL=ui_overlay_ps_dxbc"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
-            DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
-            VERBATIM)
-        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
-        list(APPEND ENGINE_SOURCES "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
-        set(KT_PRECOMPILED_DXBC ON)
-    else()
-        set(KT_SHADER shaders/ui_compute_d3d12.hlsl)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS shaders/ui_overlay_blit_d3d12.hlsl)
-        file(READ "shaders/ui_overlay_blit_d3d12.hlsl" KT_OVERLAY_BLIT_SHADER)
-        configure_file(src/compute/ui_overlay_blit_shader.hpp.in generated/ui_overlay_blit_shader.hpp @ONLY)
-    endif()
-elseif (KERNETILE_GPU_COMPUTE AND EMSCRIPTEN)
-    set(KT_SHADER shaders/ui_compute.wgsl)
-    list(APPEND ENGINE_SOURCES src/compute/ui_compute_web.cpp)
-elseif (KERNETILE_GPU_COMPUTE AND ANDROID)
-    find_program(KT_GLSLC glslc
-        HINTS
-            "${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}"
-            "${ANDROID_NDK}/shader-tools/windows-x86_64"
-            "${ANDROID_NDK}/shader-tools/linux-x86_64"
-            "${ANDROID_NDK}/shader-tools/darwin-x86_64"
-    )
-    find_program(KT_GLSLANG glslangValidator)
-    if (KT_GLSLC OR KT_GLSLANG)
-        list(APPEND ENGINE_SOURCES src/compute/ui_compute_vulkan.cpp)
-        set(KT_SPIRV "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute.spv")
-        set(KT_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_spirv.hpp")
-        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-        if (KT_GLSLC)
-            set(KT_SPIRV_CMD "${KT_GLSLC}" -x hlsl -fshader-stage=comp -fentry-point=compose -DKT_VULKAN=1 -fhlsl-offsets
-                -o "${KT_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl")
-        else()
-            set(KT_SPIRV_CMD "${KT_GLSLANG}" -D -DKT_VULKAN=1 -V -S comp -e compose --hlsl-offsets
-                -o "${KT_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl")
-        endif()
-        add_custom_command(OUTPUT "${KT_SPIRV_HEADER}"
-            COMMAND ${KT_SPIRV_CMD}
-            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_SPIRV}" "-DOUTPUT=${KT_SPIRV_HEADER}"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
-            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedSpirv.cmake
-            VERBATIM)
-        list(APPEND ENGINE_SOURCES "${KT_SPIRV_HEADER}")
-        set(KT_ANDROID_VULKAN ON)
-        message(STATUS "KerneTile Android: Vulkan GPU Compute enabled (${KT_GLSLC}${KT_GLSLANG})")
-    else()
-        message(STATUS "KerneTile Android: neither glslc nor glslangValidator found, using CPU tile rasterizer")
-        list(APPEND ENGINE_SOURCES src/compute/ui_compute_null.cpp)
-    endif()
-elseif (KERNETILE_GPU_COMPUTE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT KERNETILE_STATIC)
-    find_package(Vulkan REQUIRED)
-    find_program(KT_GLSLANG glslangValidator REQUIRED)
-    list(APPEND ENGINE_SOURCES src/compute/ui_compute_vulkan.cpp)
-    set(KT_SPIRV "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute.spv")
-    set(KT_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_spirv.hpp")
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    add_custom_command(OUTPUT "${KT_SPIRV_HEADER}"
-        COMMAND "${KT_GLSLANG}" -D -DKT_VULKAN=1 -V -S comp -e compose --hlsl-offsets
-                -o "${KT_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
-        COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_SPIRV}" "-DOUTPUT=${KT_SPIRV_HEADER}"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
-        DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedSpirv.cmake
-        VERBATIM)
-    list(APPEND ENGINE_SOURCES "${KT_SPIRV_HEADER}")
-elseif (KERNETILE_GPU_COMPUTE AND APPLE)
-    set(KT_SHADER shaders/ui_compute.metal)
-    list(APPEND ENGINE_SOURCES src/compute/ui_compute_metal.mm)
-    set_source_files_properties(src/compute/ui_compute_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-else()
-    list(APPEND ENGINE_SOURCES src/compute/ui_compute_null.cpp)
 endif()
-if (KT_SHADER)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KT_SHADER}")
-    file(READ "${KT_SHADER}" KT_UI_SHADER)
-    configure_file(src/compute/ui_compute_shader.hpp.in generated/ui_compute_shader.hpp @ONLY)
-endif()
-add_library(kernetile_engine STATIC ${ENGINE_SOURCES})
-target_include_directories(kernetile_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-if (KERNETILE_GPU_COMPUTE AND WIN32)
-    if (KT_PRECOMPILED_DXBC)
-        target_compile_definitions(kernetile_engine PRIVATE KT_PRECOMPILED_DXBC=1)
-        add_dependencies(kernetile_engine kernetile_dxbc_gen)
-    else()
-        target_link_libraries(kernetile_engine PUBLIC d3dcompiler.lib)
-    endif()
-elseif (KT_ANDROID_VULKAN)
-    target_link_libraries(kernetile_engine PRIVATE vulkan android)
-elseif (KERNETILE_GPU_COMPUTE AND APPLE)
-    target_link_libraries(kernetile_engine PRIVATE
-        "-framework Metal"
-        "-framework QuartzCore"
-        "-framework Cocoa"
-        "-framework Foundation"
-    )
-elseif (TARGET Vulkan::Vulkan)
-    target_link_libraries(kernetile_engine PRIVATE Vulkan::Vulkan)
-endif()
-target_include_directories(kernetile_engine PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-target_link_libraries(kernetile_engine PUBLIC
-    kernetile_core
-    kernetile_hal
-    kernetile_tile
-    kernetile_text
-    kernetile_fx
-    kernetile_cpu
-)
+FetchContent_MakeAvailable(kernetile_core_dep)
 
 # ==================== KTUI 跨平台现代 C++20 声明式 UI 框架 ====================
 option(KERNETILE_BUILD_KTUI "Build KTUI declarative UI framework" ON)
@@ -496,7 +223,6 @@ endif()
 target_include_directories(ktui_gallery PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
     ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_gallery PRIVATE <ktui/ktui.hpp>)
@@ -537,14 +263,12 @@ if (WIN32 AND KERNETILE_GPU_COMPUTE AND NOT KERNETILE_WINDOWS_PURE_GDI)
     add_executable(d3d12_overlay_demo examples/d3d12_overlay_demo/main.cpp)
     target_include_directories(d3d12_overlay_demo PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
     target_link_libraries(d3d12_overlay_demo PRIVATE ktui_pal kernetile_engine d3d12.lib dxgi.lib user32.lib)
 
     add_executable(dx_overlay_demo examples/dx_overlay_demo/main.cpp)
     target_include_directories(dx_overlay_demo PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
     target_link_libraries(dx_overlay_demo PRIVATE ktui_pal kernetile_engine d3d9.lib d3d11.lib d3d12.lib dxgi.lib user32.lib)
 endif()
@@ -552,7 +276,7 @@ endif() # KERNETILE_BUILD_EXAMPLES
 endif() # KERNETILE_BUILD_KTUI
 
 # ==================== 自动化单元测试套件 (默认关闭，按需开启) ====================
-option(BUILD_TESTING "Enable KerneTile and KTUI unit test suite" OFF)
+option(BUILD_TESTING "Enable KTUI unit test suite" OFF)
 
 if (BUILD_TESTING)
     if (EMSCRIPTEN)
@@ -562,39 +286,15 @@ if (BUILD_TESTING)
     # 启用自动化测试
     enable_testing()
 
-    function(add_kernetile_test test_name source_file)
-        add_executable(${test_name} ${source_file})
-        target_link_libraries(${test_name} PRIVATE kernetile_engine)
-        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    endfunction()
-
     function(add_ktui_test test_name source_file)
         add_executable(${test_name} ${source_file})
         target_include_directories(${test_name} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
             ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
         )
         target_link_libraries(${test_name} PRIVATE ${ARGN})
         add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endfunction()
-
-    # 核心引擎守护测试套件 (精简高覆盖，兼顾编译与 CI 速度)
-    add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
-    add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
-    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
-        target_include_directories(test_backend_conformance PRIVATE
-            "${CMAKE_CURRENT_BINARY_DIR}/generated"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        )
-        target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D12=1)
-        if (KT_PRECOMPILED_DXBC)
-            target_compile_definitions(test_backend_conformance PRIVATE KT_PRECOMPILED_DXBC=1)
-            add_dependencies(test_backend_conformance kernetile_dxbc_gen)
-        endif()
-    endif()
-    add_kernetile_test(test_renderer_lifecycle tests/test_renderer_lifecycle.cpp)
-    add_kernetile_test(test_text_pipeline tests/test_text_pipeline.cpp)
 
     # KTUI 核心自动化守护测试套件
     add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   kernetile_core)

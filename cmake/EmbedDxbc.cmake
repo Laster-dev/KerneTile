@@ -1,6 +1,0 @@
-if(NOT DEFINED SYMBOL)
-    set(SYMBOL "ui_compute_dxbc")
-endif()
-file(READ "${INPUT}" shader HEX)
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${shader}")
-file(WRITE "${OUTPUT}" "#pragma once\n#include <cstdint>\ninline constexpr uint8_t ${SYMBOL}[] = {\n${bytes}\n};\n")
