@@ -475,11 +475,19 @@ void render_tile_range(
         uint8_t clip_mode{0};
     };
 
-    PreparedPrim prepared_prims[64];
+    PreparedPrim stack_prims[64];
+    PreparedPrim* prepared_prims = stack_prims;
+    if (prim_count > 64u) {
+        thread_local std::vector<PreparedPrim> overflow_prims;
+        if (overflow_prims.size() < prim_count) {
+            overflow_prims.resize(prim_count);
+        }
+        prepared_prims = overflow_prims.data();
+    }
     uint32_t active_prim_count = 0;
     int32_t last_opaque_cover = -1;
 
-    for (uint32_t i = 0; i < prim_count && active_prim_count < 64; ++i) {
+    for (uint32_t i = 0; i < prim_count; ++i) {
         uint32_t prim_idx = tile_indices[prim_offset + i];
         if (prim_idx < min_prim_id || prim_idx >= max_prim_id) continue;
         const auto& prim = primitives[prim_idx];
@@ -515,6 +523,7 @@ void render_tile_range(
 
         const uint32_t slot_idx = active_prim_count++;
         auto& p = prepared_prims[slot_idx];
+        p = PreparedPrim{};
         p.prim = &prim;
         p.clip_mode = clip_mode;
 

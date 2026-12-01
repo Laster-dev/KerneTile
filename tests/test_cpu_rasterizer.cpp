@@ -579,6 +579,56 @@ void test_feathered_clip_cpu() {
     std::cout << "  -> Scroll Edge Alpha Feathering CPU PASSED." << std::endl;
 }
 
+void test_many_primitives_per_tile_with_rounded_clip() {
+    std::cout << "[Test 8] Testing >64 Primitives Per Tile with Rounded Clip (Theme Ripple Regression)..." << std::endl;
+    const uint32_t width = 64, height = 64;
+    TileGrid grid(width, height);
+    TileBinner binner;
+
+    // 模拟主题波纹：圆角裁剪禁用早期遮挡剔除，单瓦片叠加 80 个图元，第 80 个图元应完整绘制不被 64 上限截断
+    ClipRect circle_clip{};
+    circle_clip.min_x = 0.0f; circle_clip.min_y = 0.0f;
+    circle_clip.max_x = 64.0f; circle_clip.max_y = 64.0f;
+    circle_clip.corner_radius = 32.0f;
+
+    std::vector<UiPrimitive> prims;
+    prims.reserve(80);
+    for (int i = 0; i < 79; ++i) {
+        UiPrimitive bg{};
+        bg.min_x = 0.0f; bg.min_y = 0.0f; bg.max_x = 64.0f; bg.max_y = 64.0f;
+        bg.color_r = 0.1f; bg.color_g = 0.1f; bg.color_b = 0.1f; bg.color_a = 1.0f;
+        bg.clip_index = 0u;
+        prims.push_back(bg);
+    }
+    UiPrimitive fg{};
+    fg.min_x = 16.0f; fg.min_y = 16.0f; fg.max_x = 48.0f; fg.max_y = 48.0f;
+    fg.color_r = 0.2f; fg.color_g = 0.8f; fg.color_b = 0.4f; fg.color_a = 1.0f;
+    fg.clip_index = 0u;
+    prims.push_back(fg);
+
+    auto bin_res = binner.bin_primitives(grid, prims, true, std::span(&circle_clip, 1));
+    std::vector<uint32_t> dirty_all(grid.get_total_tiles());
+    for (uint32_t ti = 0; ti < dirty_all.size(); ++ti) dirty_all[ti] = ti;
+    std::vector<uint8_t> fb(width * height * 4, 0);
+
+    CpuTileRasterizer::RenderParams p{};
+    p.width = width; p.height = height;
+    p.primitives = prims;
+    p.tile_indices = bin_res.indices;
+    p.tile_headers = bin_res.headers;
+    p.dirty_tiles = dirty_all;
+    p.clip_rects = std::span(&circle_clip, 1);
+    CpuTileRasterizer::render(p, fb.data());
+
+    const size_t center = (32u * width + 32u) * 4u;
+    KT_CHECK(fb[center + 0] < 65);
+    KT_CHECK(fb[center + 1] > 190);
+    KT_CHECK(fb[center + 2] > 90 && fb[center + 2] < 120);
+    KT_CHECK(fb[center + 3] == 255);
+
+    std::cout << "  -> >64 Primitives Per Tile with Rounded Clip PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 9 CPU Rasterizer Unit Tests ===" << std::endl;
@@ -590,6 +640,7 @@ int main() {
     test_directional_rim_and_oklab_gradient_cpu();
     test_acrylic_grain_inset_shadow_metaballs_cpu();
     test_feathered_clip_cpu();
+    test_many_primitives_per_tile_with_rounded_clip();
 
     std::cout << "=== All CPU Rasterizer Tests PASSED (100%) ===" << std::endl;
     return 0;

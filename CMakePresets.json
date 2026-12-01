@@ -1,0 +1,60 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "win-default",
+      "displayName": "Windows D3D12 + CPU",
+      "description": "Default Windows build with D3D12 compute and CPU fallback",
+      "binaryDir": "${sourceDir}/build",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "KERNETILE_WINDOWS_PURE_GDI": "OFF",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "win-pure-gdi",
+      "displayName": "Windows Pure-GDI (CPU)",
+      "description": "Pure CPU + GDI backend without D3D12/DXGI",
+      "binaryDir": "${sourceDir}/build-gdi",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "KERNETILE_WINDOWS_PURE_GDI": "ON",
+        "BUILD_TESTING": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win-default-release",
+      "displayName": "Windows D3D12 + CPU (Release)",
+      "configurePreset": "win-default",
+      "configuration": "Release"
+    },
+    {
+      "name": "win-pure-gdi-release",
+      "displayName": "Windows Pure-GDI (Release)",
+      "configurePreset": "win-pure-gdi",
+      "configuration": "Release"
+    },
+    {
+      "name": "win-pure-gdi-debug",
+      "displayName": "Windows Pure-GDI (Debug)",
+      "configurePreset": "win-pure-gdi",
+      "configuration": "Debug"
+    }
+  ]
+}

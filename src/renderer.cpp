@@ -73,6 +73,7 @@ public:
             m_gpu_full_frame = true;
         }
         m_primitives.clear();
+        m_dirty_tile_ids.clear();
         m_clip_stack.clear();
 #if !defined(NDEBUG)
         m_scene_prim_count = SIZE_MAX;
@@ -1061,10 +1062,60 @@ public:
         auto t0 = std::chrono::high_resolution_clock::now();
 
         // 仅收集真正发生几何、色彩或层叠变化的脏瓦片 (复用持久内存，零堆分配)
+        // 若存在 IsBackdropFilter（弹出层毛玻璃），Pass 2 会读取并覆盖其 [rx0..rx1] x [ry0..ry1] 区域，
+        // 必须将该区域内的全部瓦片纳入 Pass 1（重绘干净背景）与 Pass 3（补绘弹出层前景），防止二次模糊与丢字。
         m_dirty_tile_ids.clear();
-        m_dirty_tile_ids.reserve(m_last_dirty_result.dirty_count);
-        for (const auto& dt : m_last_dirty_result.dirty_tiles) {
-            m_dirty_tile_ids.push_back(dt.tile_id);
+        bool has_backdrop_filter = false;
+        for (const auto& p : m_primitives) {
+            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                has_backdrop_filter = true;
+                break;
+            }
+        }
+        if (!has_backdrop_filter) {
+            m_dirty_tile_ids.reserve(m_last_dirty_result.dirty_count);
+            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+                m_dirty_tile_ids.push_back(dt.tile_id);
+            }
+        } else {
+            const uint32_t total_tiles = m_grid.get_total_tiles();
+            const uint32_t tiles_x = m_grid.get_num_tiles_x();
+            const uint32_t tiles_y = m_grid.get_num_tiles_y();
+            m_backdrop_tile_marks.assign(total_tiles, 0u);
+            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+                if (dt.tile_id < total_tiles) {
+                    m_backdrop_tile_marks[dt.tile_id] = 1u;
+                }
+            }
+            for (const auto& p : m_primitives) {
+                if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) == 0) continue;
+                const int bx0 = std::clamp(static_cast<int>(std::floor(p.min_x)), 0, static_cast<int>(m_config.width));
+                const int by0 = std::clamp(static_cast<int>(std::floor(p.min_y)), 0, static_cast<int>(m_config.height));
+                const int bx1 = std::clamp(static_cast<int>(std::ceil(p.max_x)), 0, static_cast<int>(m_config.width));
+                const int by1 = std::clamp(static_cast<int>(std::ceil(p.max_y)), 0, static_cast<int>(m_config.height));
+                if (bx1 <= bx0 || by1 <= by0) continue;
+                const int pad = std::clamp(static_cast<int>(std::ceil(p.shadow_blur * 1.25f)), 24, 72);
+                const uint32_t rx0 = static_cast<uint32_t>(std::max(0, bx0 - pad));
+                const uint32_t ry0 = static_cast<uint32_t>(std::max(0, by0 - pad));
+                const uint32_t rx1 = static_cast<uint32_t>(std::min(static_cast<int>(m_config.width), bx1 + pad));
+                const uint32_t ry1 = static_cast<uint32_t>(std::min(static_cast<int>(m_config.height), by1 + pad));
+                if (rx1 <= rx0 || ry1 <= ry0 || tiles_x == 0 || tiles_y == 0) continue;
+                const uint32_t tx0 = rx0 / 16u;
+                const uint32_t ty0 = ry0 / 16u;
+                const uint32_t tx1 = std::min(tiles_x - 1u, (rx1 - 1u) / 16u);
+                const uint32_t ty1 = std::min(tiles_y - 1u, (ry1 - 1u) / 16u);
+                for (uint32_t ty = ty0; ty <= ty1; ++ty) {
+                    const uint32_t row_base = ty * tiles_x;
+                    for (uint32_t tx = tx0; tx <= tx1; ++tx) {
+                        m_backdrop_tile_marks[row_base + tx] = 1u;
+                    }
+                }
+            }
+            for (uint32_t id = 0; id < total_tiles; ++id) {
+                if (m_backdrop_tile_marks[id] != 0u) {
+                    m_dirty_tile_ids.push_back(id);
+                }
+            }
         }
 
         // 调用 CPU 软件光栅引擎 (即使在无 GPU 硬件环境下依然能以极致速度精准渲染)
@@ -1102,11 +1153,24 @@ public:
         if (m_last_dirty_result.dirty_count == 0) return false;
         uint32_t min_tx = UINT32_MAX, min_ty = UINT32_MAX;
         uint32_t max_tx = 0, max_ty = 0;
-        for (const auto& dt : m_last_dirty_result.dirty_tiles) {
-            min_tx = std::min(min_tx, dt.tx);
-            min_ty = std::min(min_ty, dt.ty);
-            max_tx = std::max(max_tx, dt.tx);
-            max_ty = std::max(max_ty, dt.ty);
+        if (!m_dirty_tile_ids.empty()) {
+            const uint32_t tiles_x = m_grid.get_num_tiles_x();
+            if (tiles_x == 0) return false;
+            for (uint32_t id : m_dirty_tile_ids) {
+                const uint32_t tx = id % tiles_x;
+                const uint32_t ty = id / tiles_x;
+                min_tx = std::min(min_tx, tx);
+                min_ty = std::min(min_ty, ty);
+                max_tx = std::max(max_tx, tx);
+                max_ty = std::max(max_ty, ty);
+            }
+        } else {
+            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+                min_tx = std::min(min_tx, dt.tx);
+                min_ty = std::min(min_ty, dt.ty);
+                max_tx = std::max(max_tx, dt.tx);
+                max_ty = std::max(max_ty, dt.ty);
+            }
         }
         out_x = min_tx * 16;
         out_y = min_ty * 16;
@@ -1233,6 +1297,7 @@ private:
 
     std::vector<core::UiPrimitive> m_primitives{};
     std::vector<uint32_t> m_dirty_tile_ids{};
+    std::vector<uint8_t> m_backdrop_tile_marks{};
     tile::BinningResult m_last_binning{};
     tile::DirtyTrackingResult m_last_dirty_result{};
 #if !defined(NDEBUG)
