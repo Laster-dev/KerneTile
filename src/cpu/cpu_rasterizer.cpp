@@ -1516,19 +1516,71 @@ void apply_backdrop_blur_prim(
     const uint32_t rh = static_cast<uint32_t>(ry1 - ry0);
     if (rw == 0 || rh == 0) return;
 
-    std::vector<uint8_t> crop(static_cast<size_t>(rw) * rh * 4u);
+    thread_local std::vector<uint8_t> tl_crop;
+    const size_t crop_bytes = static_cast<size_t>(rw) * rh * 4u;
+    tl_crop.resize(crop_bytes);
+
+    uint64_t crop_hash = 0xcbf29ce484222325ULL;
+    auto fnv_step = [](uint64_t h, uint64_t v) noexcept -> uint64_t {
+        return (h ^ v) * 0x100000001b3ULL;
+    };
+    crop_hash = fnv_step(crop_hash, (static_cast<uint64_t>(rw) << 32u) | rh);
+
+    const size_t row_bytes = static_cast<size_t>(rw) * 4u;
+    const size_t row_qwords = row_bytes / 8u;
     for (uint32_t y = 0; y < rh; ++y) {
         const uint8_t* src = dst_framebuffer + (static_cast<size_t>(ry0 + y) * width + rx0) * 4u;
-        std::memcpy(crop.data() + static_cast<size_t>(y) * rw * 4u, src, static_cast<size_t>(rw) * 4u);
+        uint8_t* dst = tl_crop.data() + static_cast<size_t>(y) * row_bytes;
+        std::memcpy(dst, src, row_bytes);
+        for (size_t q = 0; q < row_qwords; ++q) {
+            uint64_t w;
+            std::memcpy(&w, src + q * 8u, 8u);
+            crop_hash = fnv_step(crop_hash, w);
+        }
+        if ((row_bytes & 4u) != 0u) {
+            uint32_t tail = 0;
+            std::memcpy(&tail, src + row_qwords * 8u, 4u);
+            crop_hash = fnv_step(crop_hash, tail);
+        }
     }
 
-    std::vector<uint8_t> blurred(crop.size());
-    fx::BlurParams bp{};
-    bp.quality = fx::BlurQuality::High;
-    bp.radius = std::max(28.0f, prim.shadow_blur);
-    bp.offset_scale = 1.6f;
-    bp.custom_levels = 4u;
-    fx::DualKawaseBlur::blur_cpu(crop.data(), rw, rh, blurred.data(), bp);
+    struct BackdropCacheSlot {
+        uint32_t rw{0};
+        uint32_t rh{0};
+        float radius{0.0f};
+        uint64_t hash{0};
+        std::vector<uint8_t> blurred;
+    };
+    thread_local std::array<BackdropCacheSlot, 4> tl_blur_cache{};
+    thread_local uint32_t tl_cache_next{0};
+
+    const float blur_radius = std::max(28.0f, prim.shadow_blur);
+    BackdropCacheSlot* hit = nullptr;
+    for (auto& slot : tl_blur_cache) {
+        if (slot.rw == rw && slot.rh == rh && slot.radius == blur_radius &&
+            slot.hash == crop_hash && slot.blurred.size() == crop_bytes) {
+            hit = &slot;
+            break;
+        }
+    }
+
+    if (!hit) {
+        hit = &tl_blur_cache[tl_cache_next];
+        tl_cache_next = (tl_cache_next + 1u) & 3u;
+        hit->rw = rw;
+        hit->rh = rh;
+        hit->radius = blur_radius;
+        hit->hash = crop_hash;
+        hit->blurred.resize(crop_bytes);
+
+        fx::BlurParams bp{};
+        bp.quality = fx::BlurQuality::High;
+        bp.radius = blur_radius;
+        bp.offset_scale = 1.6f;
+        bp.custom_levels = 4u;
+        fx::DualKawaseBlur::blur_cpu(tl_crop.data(), rw, rh, hit->blurred.data(), bp);
+    }
+    const std::vector<uint8_t>& blurred = hit->blurred;
 
     const float cx = (prim.min_x + prim.max_x) * 0.5f;
     const float cy = (prim.min_y + prim.max_y) * 0.5f;

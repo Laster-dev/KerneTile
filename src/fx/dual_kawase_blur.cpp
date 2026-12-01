@@ -20,6 +20,55 @@ inline uint32_t get_quality_levels(const BlurParams& params) {
     }
 }
 
+struct RowSpanY {
+    int32_t cy0;
+    int32_t cy1;
+    uint32_t fy;   // 0..256
+    uint32_t inv_fy; // 256 - fy
+};
+
+inline RowSpanY make_row_span_y(float py, int32_t max_y) noexcept {
+    const int32_t y0 = static_cast<int32_t>(std::floor(py));
+    const uint32_t fy = static_cast<uint32_t>(std::clamp(static_cast<int32_t>((py - static_cast<float>(y0)) * 256.0f + 0.5f), 0, 256));
+    return RowSpanY{
+        std::clamp(y0, 0, max_y),
+        std::clamp(y0 + 1, 0, max_y),
+        fy,
+        256u - fy
+    };
+}
+
+inline void sample_bilinear_fixed(
+    const uint8_t* __restrict row0,
+    const uint8_t* __restrict row1,
+    int32_t cx0,
+    int32_t cx1,
+    uint32_t fx,
+    uint32_t inv_fx,
+    uint32_t fy,
+    uint32_t inv_fy,
+    uint32_t weight,
+    uint32_t accum[4]) noexcept
+{
+    const uint32_t w00 = inv_fx * inv_fy;
+    const uint32_t w10 = fx * inv_fy;
+    const uint32_t w01 = inv_fx * fy;
+    const uint32_t w11 = fx * fy;
+
+    const uint8_t* p00 = row0 + static_cast<size_t>(cx0) * 4u;
+    const uint8_t* p10 = row0 + static_cast<size_t>(cx1) * 4u;
+    const uint8_t* p01 = row1 + static_cast<size_t>(cx0) * 4u;
+    const uint8_t* p11 = row1 + static_cast<size_t>(cx1) * 4u;
+
+    for (int c = 0; c < 4; ++c) {
+        const uint32_t v = (static_cast<uint32_t>(p00[c]) * w00 +
+                            static_cast<uint32_t>(p10[c]) * w10 +
+                            static_cast<uint32_t>(p01[c]) * w01 +
+                            static_cast<uint32_t>(p11[c]) * w11 + 32768u) >> 16;
+        accum[c] += v * weight;
+    }
+}
+
 } // namespace
 
 std::vector<BlurPassDesc> DualKawaseBlur::build_pass_plan(
@@ -181,42 +230,60 @@ void DualKawaseBlur::downsample_cpu(
     uint32_t out_h,
     float offset)
 {
-    float texel_x = 1.0f / static_cast<float>(in_w);
-    float texel_y = 1.0f / static_cast<float>(in_h);
-    float half_x = texel_x * offset;
-    float half_y = texel_y * offset;
+    if (in_w == 0 || in_h == 0 || out_w == 0 || out_h == 0) return;
+
+    const int32_t max_x = static_cast<int32_t>(in_w) - 1;
+    const int32_t max_y = static_cast<int32_t>(in_h) - 1;
+    const size_t stride = static_cast<size_t>(in_w) * 4u;
+
+    // 预计算各偏移在 X 方向的分数权重 (px = ox * 2.0f + 0.5f + dx_off，相邻 ox 的小数部分完全恒定)
+    auto x_frac = [](float p) noexcept -> std::pair<int32_t, uint32_t> {
+        const float fl = std::floor(p);
+        const uint32_t f = static_cast<uint32_t>(std::clamp(static_cast<int32_t>((p - fl) * 256.0f + 0.5f), 0, 256));
+        return {static_cast<int32_t>(fl), f};
+    };
+    const auto [bx_c, fx_c] = x_frac(0.5f);
+    const auto [bx_m, fx_m] = x_frac(0.5f - offset);
+    const auto [bx_p, fx_p] = x_frac(0.5f + offset);
+    const uint32_t inv_fx_c = 256u - fx_c;
+    const uint32_t inv_fx_m = 256u - fx_m;
+    const uint32_t inv_fx_p = 256u - fx_p;
 
     for (uint32_t oy = 0; oy < out_h; ++oy) {
+        const float py_c = static_cast<float>(oy) * 2.0f + 0.5f;
+        const RowSpanY ry_c = make_row_span_y(py_c, max_y);
+        const RowSpanY ry_m = make_row_span_y(py_c - offset, max_y);
+        const RowSpanY ry_p = make_row_span_y(py_c + offset, max_y);
+
+        const uint8_t* rc0 = src_rgba + static_cast<size_t>(ry_c.cy0) * stride;
+        const uint8_t* rc1 = src_rgba + static_cast<size_t>(ry_c.cy1) * stride;
+        const uint8_t* rm0 = src_rgba + static_cast<size_t>(ry_m.cy0) * stride;
+        const uint8_t* rm1 = src_rgba + static_cast<size_t>(ry_m.cy1) * stride;
+        const uint8_t* rp0 = src_rgba + static_cast<size_t>(ry_p.cy0) * stride;
+        const uint8_t* rp1 = src_rgba + static_cast<size_t>(ry_p.cy1) * stride;
+
+        uint8_t* dst_row = dst_rgba + static_cast<size_t>(oy) * out_w * 4u;
         for (uint32_t ox = 0; ox < out_w; ++ox) {
-            float uv_x = (static_cast<float>(ox) + 0.5f) * (texel_x * 2.0f);
-            float uv_y = (static_cast<float>(oy) + 0.5f) * (texel_y * 2.0f);
+            const int32_t base = static_cast<int32_t>(ox) * 2;
+            const int32_t cx_c0 = std::clamp(base + bx_c, 0, max_x);
+            const int32_t cx_c1 = std::clamp(base + bx_c + 1, 0, max_x);
+            const int32_t cx_m0 = std::clamp(base + bx_m, 0, max_x);
+            const int32_t cx_m1 = std::clamp(base + bx_m + 1, 0, max_x);
+            const int32_t cx_p0 = std::clamp(base + bx_p, 0, max_x);
+            const int32_t cx_p1 = std::clamp(base + bx_p + 1, 0, max_x);
 
-            float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            float sample[4];
+            uint32_t sum[4] = {0u, 0u, 0u, 0u};
+            sample_bilinear_fixed(rc0, rc1, cx_c0, cx_c1, fx_c, inv_fx_c, ry_c.fy, ry_c.inv_fy, 4u, sum);
+            sample_bilinear_fixed(rm0, rm1, cx_m0, cx_m1, fx_m, inv_fx_m, ry_m.fy, ry_m.inv_fy, 1u, sum);
+            sample_bilinear_fixed(rp0, rp1, cx_p0, cx_p1, fx_p, inv_fx_p, ry_p.fy, ry_p.inv_fy, 1u, sum);
+            sample_bilinear_fixed(rm0, rm1, cx_p0, cx_p1, fx_p, inv_fx_p, ry_m.fy, ry_m.inv_fy, 1u, sum);
+            sample_bilinear_fixed(rp0, rp1, cx_m0, cx_m1, fx_m, inv_fx_m, ry_p.fy, ry_p.inv_fy, 1u, sum);
 
-            // 1. 中心采样点 (权重 4.0)
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x, uv_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c] * 4.0f;
-
-            // 2. 四个对角点 (各权重 1.0)
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x - half_x, uv_y - half_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x + half_x, uv_y + half_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x + half_x, uv_y - half_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x - half_x, uv_y + half_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            // 归一化 (权重总和 8.0, 乘以 0.125)
-            size_t dst_idx = (static_cast<size_t>(oy) * out_w + static_cast<size_t>(ox)) * 4;
-            for (int c = 0; c < 4; ++c) {
-                float val = std::round(sum[c] * 0.125f);
-                dst_rgba[dst_idx + c] = static_cast<uint8_t>(std::clamp(val, 0.0f, 255.0f));
-            }
+            uint8_t* d = dst_row + static_cast<size_t>(ox) * 4u;
+            d[0] = static_cast<uint8_t>(std::min((sum[0] + 4u) >> 3, 255u));
+            d[1] = static_cast<uint8_t>(std::min((sum[1] + 4u) >> 3, 255u));
+            d[2] = static_cast<uint8_t>(std::min((sum[2] + 4u) >> 3, 255u));
+            d[3] = static_cast<uint8_t>(std::min((sum[3] + 4u) >> 3, 255u));
         }
     }
 }
@@ -230,52 +297,58 @@ void DualKawaseBlur::upsample_cpu(
     uint32_t out_h,
     float offset)
 {
-    float texel_x = 1.0f / static_cast<float>(in_w);
-    float texel_y = 1.0f / static_cast<float>(in_h);
-    float dx = texel_x * offset;
-    float dy = texel_y * offset;
+    if (in_w == 0 || in_h == 0 || out_w == 0 || out_h == 0) return;
+
+    const int32_t max_x = static_cast<int32_t>(in_w) - 1;
+    const int32_t max_y = static_cast<int32_t>(in_h) - 1;
+    const size_t stride = static_cast<size_t>(in_w) * 4u;
+    const float off2 = offset * 2.0f;
 
     for (uint32_t oy = 0; oy < out_h; ++oy) {
+        const float py_c = (static_cast<float>(oy) + 0.5f) * 0.5f - 0.5f;
+        const RowSpanY ry_c  = make_row_span_y(py_c, max_y);
+        const RowSpanY ry_p1 = make_row_span_y(py_c + offset, max_y);
+        const RowSpanY ry_m1 = make_row_span_y(py_c - offset, max_y);
+        const RowSpanY ry_p2 = make_row_span_y(py_c + off2, max_y);
+        const RowSpanY ry_m2 = make_row_span_y(py_c - off2, max_y);
+
+        const uint8_t* r_c0  = src_rgba + static_cast<size_t>(ry_c.cy0) * stride;
+        const uint8_t* r_c1  = src_rgba + static_cast<size_t>(ry_c.cy1) * stride;
+        const uint8_t* r_p10 = src_rgba + static_cast<size_t>(ry_p1.cy0) * stride;
+        const uint8_t* r_p11 = src_rgba + static_cast<size_t>(ry_p1.cy1) * stride;
+        const uint8_t* r_m10 = src_rgba + static_cast<size_t>(ry_m1.cy0) * stride;
+        const uint8_t* r_m11 = src_rgba + static_cast<size_t>(ry_m1.cy1) * stride;
+        const uint8_t* r_p20 = src_rgba + static_cast<size_t>(ry_p2.cy0) * stride;
+        const uint8_t* r_p21 = src_rgba + static_cast<size_t>(ry_p2.cy1) * stride;
+        const uint8_t* r_m20 = src_rgba + static_cast<size_t>(ry_m2.cy0) * stride;
+        const uint8_t* r_m21 = src_rgba + static_cast<size_t>(ry_m2.cy1) * stride;
+
+        uint8_t* dst_row = dst_rgba + static_cast<size_t>(oy) * out_w * 4u;
         for (uint32_t ox = 0; ox < out_w; ++ox) {
-            float uv_x = (static_cast<float>(ox) + 0.5f) * (texel_x * 0.5f);
-            float uv_y = (static_cast<float>(oy) + 0.5f) * (texel_y * 0.5f);
+            const float px_c = (static_cast<float>(ox) + 0.5f) * 0.5f - 0.5f;
+            const RowSpanY rx_c  = make_row_span_y(px_c, max_x);
+            const RowSpanY rx_p1 = make_row_span_y(px_c + offset, max_x);
+            const RowSpanY rx_m1 = make_row_span_y(px_c - offset, max_x);
+            const RowSpanY rx_p2 = make_row_span_y(px_c + off2, max_x);
+            const RowSpanY rx_m2 = make_row_span_y(px_c - off2, max_x);
 
-            float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            float sample[4];
+            uint32_t sum[4] = {0u, 0u, 0u, 0u};
+            // 4 个正交轴采样点 (权重 1)
+            sample_bilinear_fixed(r_c0,  r_c1,  rx_m2.cy0, rx_m2.cy1, rx_m2.fy, rx_m2.inv_fy, ry_c.fy,  ry_c.inv_fy,  1u, sum);
+            sample_bilinear_fixed(r_p20, r_p21, rx_c.cy0,  rx_c.cy1,  rx_c.fy,  rx_c.inv_fy,  ry_p2.fy, ry_p2.inv_fy, 1u, sum);
+            sample_bilinear_fixed(r_c0,  r_c1,  rx_p2.cy0, rx_p2.cy1, rx_p2.fy, rx_p2.inv_fy, ry_c.fy,  ry_c.inv_fy,  1u, sum);
+            sample_bilinear_fixed(r_m20, r_m21, rx_c.cy0,  rx_c.cy1,  rx_c.fy,  rx_c.inv_fy,  ry_m2.fy, ry_m2.inv_fy, 1u, sum);
+            // 4 个对角采样点 (权重 2)
+            sample_bilinear_fixed(r_p10, r_p11, rx_m1.cy0, rx_m1.cy1, rx_m1.fy, rx_m1.inv_fy, ry_p1.fy, ry_p1.inv_fy, 2u, sum);
+            sample_bilinear_fixed(r_p10, r_p11, rx_p1.cy0, rx_p1.cy1, rx_p1.fy, rx_p1.inv_fy, ry_p1.fy, ry_p1.inv_fy, 2u, sum);
+            sample_bilinear_fixed(r_m10, r_m11, rx_p1.cy0, rx_p1.cy1, rx_p1.fy, rx_p1.inv_fy, ry_m1.fy, ry_m1.inv_fy, 2u, sum);
+            sample_bilinear_fixed(r_m10, r_m11, rx_m1.cy0, rx_m1.cy1, rx_m1.fy, rx_m1.inv_fy, ry_m1.fy, ry_m1.inv_fy, 2u, sum);
 
-            // 8 采样点 Tent 滤波
-            // 4 个正交轴采样点 (各权重 1.0)
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x - dx * 2.0f, uv_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x, uv_y + dy * 2.0f, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x + dx * 2.0f, uv_y, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x, uv_y - dy * 2.0f, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c];
-
-            // 4 个对角采样点 (各权重 2.0)
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x - dx, uv_y + dy, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c] * 2.0f;
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x + dx, uv_y + dy, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c] * 2.0f;
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x + dx, uv_y - dy, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c] * 2.0f;
-
-            sample_bilinear_rgba(src_rgba, in_w, in_h, uv_x - dx, uv_y - dy, sample);
-            for (int c = 0; c < 4; ++c) sum[c] += sample[c] * 2.0f;
-
-            // 归一化 (权重总和 4*1 + 4*2 = 12.0)
-            size_t dst_idx = (static_cast<size_t>(oy) * out_w + static_cast<size_t>(ox)) * 4;
-            for (int c = 0; c < 4; ++c) {
-                float val = std::round(sum[c] / 12.0f);
-                dst_rgba[dst_idx + c] = static_cast<uint8_t>(std::clamp(val, 0.0f, 255.0f));
-            }
+            uint8_t* d = dst_row + static_cast<size_t>(ox) * 4u;
+            d[0] = static_cast<uint8_t>(std::min((sum[0] + 6u) / 12u, 255u));
+            d[1] = static_cast<uint8_t>(std::min((sum[1] + 6u) / 12u, 255u));
+            d[2] = static_cast<uint8_t>(std::min((sum[2] + 6u) / 12u, 255u));
+            d[3] = static_cast<uint8_t>(std::min((sum[3] + 6u) / 12u, 255u));
         }
     }
 }
@@ -297,24 +370,23 @@ void DualKawaseBlur::blur_cpu(
 
     uint32_t levels = get_quality_levels(params);
 
-    // 金字塔纹理缓冲管理:
-    // pyramid_buffers[0]: 降至 1/2 尺寸
-    // pyramid_buffers[1]: 降至 1/4 尺寸
-    // ...
-    std::vector<std::vector<uint8_t>> pyramid_buffers(levels);
+    thread_local std::vector<std::vector<uint8_t>> tl_pyramid_buffers;
+    if (tl_pyramid_buffers.size() < levels) {
+        tl_pyramid_buffers.resize(levels);
+    }
     uint32_t cur_w = width;
     uint32_t cur_h = height;
     for (uint32_t i = 0; i < levels; ++i) {
         cur_w = std::max(1u, cur_w / 2);
         cur_h = std::max(1u, cur_h / 2);
-        pyramid_buffers[i].resize(static_cast<size_t>(cur_w) * cur_h * 4);
+        tl_pyramid_buffers[i].resize(static_cast<size_t>(cur_w) * cur_h * 4);
     }
 
     // 1. 执行 Downsample 序列
     for (uint32_t i = 0; i < levels; ++i) {
         const auto& pass = passes[i];
-        const uint8_t* in_ptr = (i == 0) ? src_rgba : pyramid_buffers[i - 1].data();
-        uint8_t* out_ptr = pyramid_buffers[i].data();
+        const uint8_t* in_ptr = (i == 0) ? src_rgba : tl_pyramid_buffers[i - 1].data();
+        uint8_t* out_ptr = tl_pyramid_buffers[i].data();
 
         downsample_cpu(
             in_ptr,
@@ -329,12 +401,9 @@ void DualKawaseBlur::blur_cpu(
     // 2. 执行 Upsample 序列
     for (uint32_t i = levels; i < passes.size(); ++i) {
         const auto& pass = passes[i];
-        // 输入是当前层
-        uint32_t in_lvl = pass.pyramid_level + 1; // 对应来源层级
-        const uint8_t* in_ptr = pyramid_buffers[in_lvl - 1].data();
-
-        // 输出如果已到达最顶层 (原图尺寸)，直接写入 dst_rgba；否则写入 pyramid_buffers[pass.pyramid_level - 1]
-        uint8_t* out_ptr = (pass.pyramid_level == 0) ? dst_rgba : pyramid_buffers[pass.pyramid_level - 1].data();
+        uint32_t in_lvl = pass.pyramid_level + 1;
+        const uint8_t* in_ptr = tl_pyramid_buffers[in_lvl - 1].data();
+        uint8_t* out_ptr = (pass.pyramid_level == 0) ? dst_rgba : tl_pyramid_buffers[pass.pyramid_level - 1].data();
 
         upsample_cpu(
             in_ptr,
