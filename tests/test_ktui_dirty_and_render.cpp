@@ -1643,6 +1643,122 @@ static void test_tab_focus_traversal_and_a11y_tree() {
     std::cout << "  -> 键盘 Tab 遍历与无障碍语义树验证通过！" << std::endl;
 }
 
+void test_dark_mica_overlay_repro() {
+    std::cout << "[Repro] Testing Dark + Mica + CustomTitlebar + Overlay..." << std::endl;
+    Application app(create_platform_backend(true));
+    app.set_theme(Theme::dark());
+
+    WindowDesc wd{};
+    wd.title = "KTUI Gallery";
+    wd.size = {1000.0f, 680.0f};
+    wd.custom_titlebar = true;
+    wd.decorated = false;
+    auto win = app.create_window(wd);
+    KTUI_CHECK(win != nullptr);
+    win->set_backdrop(WindowBackdrop::Mica);
+    auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
+    KTUI_CHECK(hw != nullptr);
+
+    win->set_content(ScrollView{
+        .child = Box{
+            .padding = EdgeInsets(24.0f),
+            .child = VStack{
+                .spacing = 12.0f,
+                .children = {
+                    Text{ .text = "KTUI Gallery", .font_size = 24.0f },
+                    Wrap{
+                        .spacing = 8.0f,
+                        .run_spacing = 8.0f,
+                        .children = {
+                            Button{ .text = "Button", .variant = ButtonVariant::Accent },
+                            Button{ .text = "CheckBox" },
+                            Button{ .text = "ToggleSwitch" },
+                            Button{ .text = "RadioButton" }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    win->render_frame(true);
+    const auto fb_before = hw->virtual_framebuffer();
+
+    // Open an overlay with backdrop blur
+    class BackdropPopup : public RenderBox {
+    public:
+        void perform_layout() override { m_size = Vec2{220.0f, 160.0f}; }
+        void paint(PaintContext& ctx) override {
+            ctx.draw_backdrop_blur(bounds(), Color{0.15f, 0.15f, 0.15f, 0.8f}, 8.0f, 44.0f);
+            ctx.draw_rect(Rect::from_xywh(10.0f, 10.0f, 200.0f, 30.0f), Color{0.9f, 0.9f, 0.9f, 1.0f}, 4.0f);
+        }
+    };
+    OverlayEntry oe{};
+    oe.content = std::make_shared<BackdropPopup>();
+    oe.global_pos = Vec2{12.0f, 100.0f};
+    oe.size = Vec2{220.0f, 160.0f};
+    win->show_overlay(std::move(oe));
+    win->render_frame(false);
+    const auto fb_after = hw->virtual_framebuffer();
+
+    uint32_t diff_title = 0;
+    uint32_t printed = 0;
+    for (uint32_t y = 0; y < 32; ++y) {
+        for (uint32_t x = 0; x < 1000; ++x) {
+            size_t idx = y * 1000u + x;
+            if (fb_before[idx] != fb_after[idx]) {
+                ++diff_title;
+                if (printed < 5) {
+                    std::cout << "    diff at (" << x << "," << y << ") before=0x" << std::hex << fb_before[idx]
+                              << " after=0x" << fb_after[idx] << std::dec << "\n";
+                    ++printed;
+                }
+            }
+        }
+    }
+    std::cout << "  titlebar diff pixels after overlay: " << diff_title << std::endl;
+    KTUI_CHECK(diff_title == 0u);
+
+    // Move pointer over titlebar / content while overlay is open to make non-overlay tiles dirty in Pass 3
+    PlatformEvent mv{};
+    mv.type = PlatformEventType::PointerMove;
+    mv.position = Vec2{60.0f, 16.0f};
+    win->handle_platform_event(mv);
+    win->request_redraw();
+    win->render_frame(false);
+    const auto fb_hover = hw->virtual_framebuffer();
+    uint32_t non_mica_after_hover = 0;
+    for (uint32_t y = 4; y < 28; ++y) {
+        for (uint32_t x = 10; x < 990; ++x) {
+            if (fb_hover[y * 1000u + x] != fb_hover[y * 1000u + 500u]) {
+                ++non_mica_after_hover;
+            }
+        }
+    }
+    std::cout << "  titlebar non-mica pixels after dirty hover with overlay: " << non_mica_after_hover << std::endl;
+    KTUI_CHECK(non_mica_after_hover > 100u);
+
+    // Also test theme ripple (Light -> Dark) on CPU rasterizer
+    win->overlay_manager().dismiss_all();
+    win->start_theme_ripple(Theme::light(), Theme::dark(), Vec2{500.0f, 300.0f});
+    for (int f = 0; f < 5; ++f) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        win->render_frame(false);
+    }
+    const auto fb_ripple_done = hw->virtual_framebuffer();
+    // Titlebar should still have non-mica pixels (e.g. text / close button)
+    uint32_t non_mica_title = 0;
+    for (uint32_t y = 4; y < 28; ++y) {
+        for (uint32_t x = 10; x < 990; ++x) {
+            if (fb_ripple_done[y * 1000u + x] != fb_ripple_done[y * 1000u + 500u]) {
+                ++non_mica_title;
+            }
+        }
+    }
+    std::cout << "  titlebar non-mica pixels after theme ripple: " << non_mica_title << std::endl;
+    KTUI_CHECK(non_mica_title > 100u);
+}
+
 int main() {
     configure_test_environment();
     std::cout << "==================================================" << std::endl;
@@ -1666,6 +1782,7 @@ int main() {
     test_m22_pointer_reveal_dirty_tile_isolation();
     test_m22_headless_window_pointer_reveal();
     test_tactile_polish_tier789_widgets();
+    test_dark_mica_overlay_repro();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 6 双级脏区与渲染闭环 100% 测试通过!  " << std::endl;

@@ -639,6 +639,7 @@ void render_tile_range(
     }
 
     if (active_prim_count == 0) {
+        if (load_from_dst) return;
         if (!use_mica) {
             for (uint32_t py = start_y; py < end_y; ++py) {
                 uint32_t* row_dst = reinterpret_cast<uint32_t*>(dst_framebuffer + (static_cast<size_t>(py) * width + start_x) * 4);
@@ -675,10 +676,6 @@ void render_tile_range(
     }
 
     // 2. L1 缓存驻留的 16x16 瓦片 SoA 累加器 (4 KB，完美适配 AVX2/SSE2/NEON 自动向量化)
-    if (load_from_dst && active_prim_count == 0) {
-        return;
-    }
-
     alignas(32) float tile_r[256];
     alignas(32) float tile_g[256];
     alignas(32) float tile_b[256];
