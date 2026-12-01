@@ -284,7 +284,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int hs = -1;
             bool hc = false;
             hit_test_slot(e.local_position, hs, hc);
@@ -295,7 +295,7 @@ private:
             if (hs != m_hovered_slot || hc != m_hovered_chev) {
                 m_hovered_slot = hs;
                 m_hovered_chev = hc;
-                cursor_shape = (hs >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = (hs >= 0) ? CursorShape::PointingHand : CursorShape::Defer;
                 mark_needs_paint();
             }
         };

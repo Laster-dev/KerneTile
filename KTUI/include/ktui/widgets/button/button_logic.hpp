@@ -408,6 +408,15 @@ public:
 
 private:
     void setup_behavior() {
+        m_tap_recognizer.on_tap_cancel = [this]() {
+            bool need_paint = m_state.is_pressed || is_active || m_tactile_press.is_active();
+            m_state.is_pressed = false;
+            is_active = false;
+            m_tactile_press.on_exit();
+            if (need_paint) mark_needs_paint();
+        };
+        add_recognizer(&m_tap_recognizer);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_state.is_disabled && !m_state.is_loading) {
                 m_state.is_hovered = true;
@@ -417,9 +426,8 @@ private:
             }
         };
 
-        on_pointer_move = [this](PointerEvent& ev) {
-            if (ev.type == PlatformEventType::PointerMove &&
-                ev.device_kind != PointerDeviceKind::Touch &&
+        on_pointer_hover = [this](PointerEvent& ev) {
+            if (ev.device_kind != PointerDeviceKind::Touch &&
                 !m_state.is_disabled && !m_state.is_loading) {
                 bool need_paint = false;
                 if (m_tactile_press.enabled()) {
@@ -503,22 +511,24 @@ private:
             mark_needs_paint();
         };
 
-        on_key = [this](KeyEvent& ev) {
-            if (!m_state.is_disabled && !m_state.is_loading && ev.type == PlatformEventType::KeyDown) {
-                constexpr uint32_t kKeySpace = 32;
-                constexpr uint32_t kKeyEnter = 13;
-                if (ev.key_code == kKeySpace || ev.key_code == kKeyEnter) {
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (!m_state.is_disabled && !m_state.is_loading && ev.is_down()) {
+                if (ev.logical_key == LogicalKey::space ||
+                    ev.logical_key == LogicalKey::enter ||
+                    ev.logical_key == LogicalKey::numpad_enter) {
                     if (m_data.enable_ripple) {
                         begin_ripple(Vec2{m_size.x * 0.5f, m_size.y * 0.5f});
                     }
-                    ev.stop_propagation();
                     trigger_activate();
                     mark_needs_paint();
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 
+    TapGestureRecognizer m_tap_recognizer{nullptr};
     ButtonData m_data;
     ButtonInteractiveState m_state;
 

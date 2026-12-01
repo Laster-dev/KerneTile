@@ -283,7 +283,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int hov = -1;
             for (int i = 0; i < static_cast<int>(m_buttons.size()); ++i) {
                 if (m_buttons[static_cast<size_t>(i)].rect.contains(e.local_position)) {
@@ -293,7 +293,7 @@ private:
             }
             if (hov != m_hovered_btn) {
                 m_hovered_btn = hov;
-                cursor_shape = (hov >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = (hov >= 0) ? CursorShape::PointingHand : CursorShape::Defer;
                 mark_needs_paint();
             }
             e.stop_propagation();
@@ -302,7 +302,7 @@ private:
             if (m_hovered_btn != -1 || m_pressed_btn != -1) {
                 m_hovered_btn = -1;
                 m_pressed_btn = -1;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -310,7 +310,7 @@ private:
             if (m_hovered_btn != -1 || m_pressed_btn != -1) {
                 m_hovered_btn = -1;
                 m_pressed_btn = -1;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };

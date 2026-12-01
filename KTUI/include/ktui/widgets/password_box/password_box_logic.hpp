@@ -194,14 +194,14 @@ private:
     }
 
     void setup_input_bridge() {
-        auto orig_move = m_input->on_pointer_move;
+        auto orig_hover = m_input->on_pointer_hover;
         auto orig_exit = m_input->on_pointer_exit;
         auto orig_down = m_input->on_pointer_down;
         auto orig_up = m_input->on_pointer_up;
         auto orig_cancel = m_input->on_pointer_cancel;
         auto orig_focus = m_input->on_focus;
 
-        m_input->on_pointer_move = [this, orig_move](PointerEvent& e) {
+        m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
             if (!m_disabled && !e.is_touch()) {
                 bool eh = has_reveal_button() && input_local_eye_rect().contains(e.local_position);
                 if (eh != m_eye_hovered) {
@@ -210,7 +210,7 @@ private:
                     mark_needs_paint();
                 }
             }
-            if (orig_move) orig_move(e);
+            if (orig_hover) orig_hover(e);
         };
 
         m_input->on_pointer_exit = [this, orig_exit](PointerEvent& e) {

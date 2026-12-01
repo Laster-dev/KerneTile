@@ -23,12 +23,16 @@ public:
     RenderExpander() noexcept {
         is_focusable = true;
         setup_behavior();
-        on_key = [this](KeyEvent& ev) {
-            if (!m_disabled && ev.type == PlatformEventType::KeyDown && (ev.key_code == 13 || ev.key_code == 32)) {
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (!m_disabled && ev.is_down() &&
+                (ev.logical_key == LogicalKey::enter ||
+                 ev.logical_key == LogicalKey::numpad_enter ||
+                 ev.logical_key == LogicalKey::space)) {
                 set_expanded_value(!m_expanded);
                 if (m_on_expanded_changed) m_on_expanded_changed(m_expanded);
-                ev.stop_propagation();
+                return KeyEventResult::Handled;
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -294,7 +298,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             if (m_disabled) return;
             bool hh = (e.local_position.y >= 0.0f && e.local_position.y <= m_header_h);
             bool need_paint = false;
@@ -309,7 +313,7 @@ private:
             }
             if (hh != m_header_hovered) {
                 m_header_hovered = hh;
-                cursor_shape = hh ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = hh ? CursorShape::PointingHand : CursorShape::Defer;
                 need_paint = true;
             }
             if (need_paint) mark_needs_paint();
@@ -319,7 +323,7 @@ private:
                 m_header_hovered = false;
                 m_pressed = false;
                 m_reveal_active = false;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -347,7 +351,7 @@ private:
                 m_header_hovered = false;
                 m_pressed = false;
                 m_reveal_active = false;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };

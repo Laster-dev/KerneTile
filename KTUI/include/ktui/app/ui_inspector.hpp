@@ -67,11 +67,8 @@ struct UiInspectorState {
 
 class UiInspector {
 public:
-    static constexpr uint32_t kKeyF12Win32 = 123u;     // VK_F12 (Win32 & macOS mapped)
-    static constexpr uint32_t kKeyF12X11   = 0xFFC9u;  // XK_F12
-
-    [[nodiscard]] static bool is_f12_key(uint32_t key_code) noexcept {
-        return key_code == kKeyF12Win32 || key_code == kKeyF12X11;
+    [[nodiscard]] static bool is_f12_key(LogicalKeyboardKey key) noexcept {
+        return key == LogicalKey::f12;
     }
 
     static void forget_node(UiInspectorState& state, const RenderBox* box) noexcept {
@@ -230,7 +227,7 @@ public:
                                     float titlebar_h) {
         if (!state.enabled || !state.pick_mode || !root) return false;
         const PointF client_pt{pe.position.x, pe.position.y - titlebar_h};
-        if (pe.type == PlatformEventType::PointerMove) {
+        if (pe.type == PlatformEventType::PointerHover || pe.type == PlatformEventType::PointerMove) {
             HitTestResult hit;
             if (client_pt.x >= 0.0f && client_pt.y >= 0.0f && root->hit_test(hit, client_pt)) {
                 state.hovered_node = hit.first_target();

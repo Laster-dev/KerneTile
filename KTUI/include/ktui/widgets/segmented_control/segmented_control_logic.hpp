@@ -23,16 +23,17 @@ public:
         is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
-        on_key = [this](KeyEvent& ev) {
-            if (ev.type == PlatformEventType::KeyDown && !m_items.empty()) {
-                if (ev.key_code == 37) { // Left
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.is_down() && !m_items.empty()) {
+                if (ev.logical_key == LogicalKey::arrow_left) {
                     select(m_selected > 0 ? m_selected - 1 : static_cast<int>(m_items.size()) - 1);
-                    ev.stop_propagation();
-                } else if (ev.key_code == 39) { // Right
+                    return KeyEventResult::Handled;
+                } else if (ev.logical_key == LogicalKey::arrow_right) {
                     select((m_selected + 1) % static_cast<int>(m_items.size()));
-                    ev.stop_propagation();
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -329,33 +330,30 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_preview = [this](PointerEvent& e) {
-            if (e.device_kind != PointerDeviceKind::Touch) return;
-            if (e.type == PlatformEventType::PointerDown) {
-                m_touch_down = true;
-                m_touch_dragging = false;
-                m_touch_start_x = e.position.x;
-                m_touch_start_y = e.position.y;
-            } else if (e.type == PlatformEventType::PointerMove && m_touch_down && !m_touch_dragging) {
-                float dx = e.position.x - m_touch_start_x;
-                float dy = e.position.y - m_touch_start_y;
-                if (touch::is_horizontal_drag(dx, dy, 8.0f)) {
-                    m_touch_dragging = true;
-                    e.gesture_capture_target = this;
-                    e.stop_propagation();
-                }
+        m_touch_drag.touch_only = true;
+        m_touch_drag.slop_override = 8.0f;
+        m_touch_drag.on_start = [this](const DragStartDetails&) {
+            m_touch_dragging = true;
+        };
+        m_touch_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (!m_touch_dragging) return;
+            int idx = hit_segment(d.local_position);
+            if (idx >= 0 && idx != m_selected) {
+                select(idx);
             }
         };
-        on_pointer_move = [this](PointerEvent& e) {
-            if (m_touch_dragging) {
-                int idx = hit_segment(e.local_position);
-                if (idx >= 0 && idx != m_selected) {
-                    select(idx);
-                }
-                e.stop_propagation();
-                return;
-            }
-            if (e.device_kind == PointerDeviceKind::Touch) return;
+        m_touch_drag.on_end = [this](const DragEndDetails&) {
+            m_touch_dragging = false;
+            if (m_pressed != -1) { m_pressed = -1; mark_needs_paint(); }
+        };
+        m_touch_drag.on_cancel = [this]() {
+            m_touch_dragging = false;
+            m_pressed = -1;
+            mark_needs_paint();
+        };
+        add_recognizer(&m_touch_drag);
+
+        on_pointer_hover = [this](PointerEvent& e) {
             int h = hit_segment(e.local_position);
             bool dirty = (h != m_hovered);
             m_hovered = h;
@@ -375,7 +373,6 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
-            m_touch_down = false;
             m_touch_dragging = false;
             m_hovered = -1;
             m_pressed = -1;
@@ -398,7 +395,6 @@ private:
         on_pointer_up = [this](PointerEvent& e) {
             const int prev_pressed = m_pressed;
             const bool was_drag = m_touch_dragging;
-            m_touch_down = false;
             m_touch_dragging = false;
             if (m_pressed != -1) { m_pressed = -1; mark_needs_paint(); }
             if (e.device_kind == PointerDeviceKind::Touch && !was_drag && prev_pressed >= 0) {
@@ -412,10 +408,8 @@ private:
     int m_selected{0};
     int m_hovered{-1};
     int m_pressed{-1};
-    bool m_touch_down{false};
     bool m_touch_dragging{false};
-    float m_touch_start_x{0.0f};
-    float m_touch_start_y{0.0f};
+    HorizontalDragGestureRecognizer m_touch_drag;
     float m_width{0.0f};
     bool m_pill_init{false};
     float m_pill_x{2.0f};

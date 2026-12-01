@@ -157,9 +157,14 @@ private:
     Rect m_ime_cursor_rect{};
     bool m_ime_enabled = false;
     bool m_close_notified = false;
+    bool m_mouse_leave_tracked = false;
     wchar_t m_pending_high_surrogate = 0;
     CursorShape m_cursor_shape = CursorShape::Arrow;
     Win32UiaHost m_uia_host;
+
+public:
+    void set_mouse_leave_tracked(bool v) noexcept { m_mouse_leave_tracked = v; }
+    [[nodiscard]] bool mouse_leave_tracked() const noexcept { return m_mouse_leave_tracked; }
 };
 
 // Windows 原生 PAL 平台后端

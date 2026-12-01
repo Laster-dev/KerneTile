@@ -159,7 +159,10 @@ public:
     void on_surface_changed(ANativeWindow* window, int phys_w, int phys_h, float density);
     void on_surface_destroyed();
     void on_touch(int action, float phys_x, float phys_y);
-    void on_key(int action, int android_key_code, bool shift, bool ctrl, bool alt);
+    void on_touch_pointer(int action, uint32_t pointer_id, float phys_x, float phys_y,
+                          float pressure = 1.0f, float touch_major = 0.0f);
+    void on_key(int action, int android_key_code, bool shift, bool ctrl, bool alt,
+                int scancode = 0, int repeat_count = 0);
     void on_ime_composition(const std::string& text, size_t cursor_byte);
     void on_ime_commit(const std::string& text);
 

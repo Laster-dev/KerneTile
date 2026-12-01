@@ -387,11 +387,12 @@ private:
     void setup_input_bridge() {
         auto orig_enter = m_input->on_pointer_enter;
         auto orig_exit = m_input->on_pointer_exit;
-        auto orig_move = m_input->on_pointer_move;
+        auto orig_hover = m_input->on_pointer_hover;
+        auto orig_scroll = m_input->on_pointer_scroll;
         auto orig_down = m_input->on_pointer_down;
         auto orig_up = m_input->on_pointer_up;
         auto orig_focus = m_input->on_focus;
-        auto orig_key = m_input->on_key;
+        auto orig_key = m_input->on_key_event;
 
         m_input->on_pointer_enter = [this, orig_enter](PointerEvent& e) {
             if (orig_enter) orig_enter(e);
@@ -407,13 +408,8 @@ private:
             mark_needs_paint();
         };
 
-        m_input->on_pointer_move = [this, orig_move](PointerEvent& e) {
+        m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
             if (m_disabled) return;
-            if (e.type == PlatformEventType::PointerScroll && m_input->state().is_focused) {
-                step(e.delta.y > 0.0f ? -m_small_change : m_small_change);
-                e.stop_propagation();
-                return;
-            }
             SpinPart hp = SpinPart::None;
             if (spin_buttons_visible()) {
                 if (input_local_up_rect().contains(e.local_position)) hp = SpinPart::Up;
@@ -424,7 +420,17 @@ private:
                 m_input->cursor_shape = (hp != SpinPart::None) ? CursorShape::PointingHand : CursorShape::IBeam;
                 mark_needs_paint();
             }
-            if (orig_move) orig_move(e);
+            if (orig_hover) orig_hover(e);
+        };
+
+        m_input->on_pointer_scroll = [this, orig_scroll](PointerEvent& e) {
+            if (m_disabled) return;
+            if (m_input->state().is_focused) {
+                step(e.delta.y > 0.0f ? -m_small_change : m_small_change);
+                e.stop_propagation();
+                return;
+            }
+            if (orig_scroll) orig_scroll(e);
         };
 
         m_input->on_pointer_down = [this, orig_down](PointerEvent& e) {
@@ -469,31 +475,27 @@ private:
             }
         };
 
-        m_input->on_key = [this, orig_key](KeyEvent& e) {
-            if (m_disabled) return;
-            if (e.type == PlatformEventType::KeyDown) {
-                switch (e.key_code) {
-                    case 38: // Up
-                        step(m_small_change);
-                        e.stop_propagation();
-                        return;
-                    case 40: // Down
-                        step(-m_small_change);
-                        e.stop_propagation();
-                        return;
-                    case 33: // PageUp
-                        step(m_large_change);
-                        e.stop_propagation();
-                        return;
-                    case 34: // PageDown
-                        step(-m_large_change);
-                        e.stop_propagation();
-                        return;
-                    default:
-                        break;
+        m_input->on_key_event = [this, orig_key](const KeyEvent& e) -> KeyEventResult {
+            if (m_disabled) return KeyEventResult::Ignored;
+            if (e.is_down_or_repeat()) {
+                if (e.logical_key == LogicalKey::arrow_up) {
+                    step(m_small_change);
+                    return KeyEventResult::Handled;
+                }
+                if (e.logical_key == LogicalKey::arrow_down) {
+                    step(-m_small_change);
+                    return KeyEventResult::Handled;
+                }
+                if (e.logical_key == LogicalKey::page_up) {
+                    step(m_large_change);
+                    return KeyEventResult::Handled;
+                }
+                if (e.logical_key == LogicalKey::page_down) {
+                    step(-m_large_change);
+                    return KeyEventResult::Handled;
                 }
             }
-            if (orig_key) orig_key(e);
+            return orig_key ? orig_key(e) : KeyEventResult::Ignored;
         };
     }
 

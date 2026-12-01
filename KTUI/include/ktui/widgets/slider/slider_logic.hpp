@@ -407,28 +407,60 @@ private:
     }
 
     void setup_behavior() {
-        // 移动端触控按下滑块时立即锁定手势捕获，防止拖拽过程中轻微纵向偏移被外层 ScrollView 抢占
-        on_pointer_preview = [this](PointerEvent& e) {
-            if (m_state.is_disabled || e.device_kind != PointerDeviceKind::Touch) return;
-            if (e.type == PlatformEventType::PointerDown) {
-                m_state.is_pressed = true;
-                m_state.is_dragging = true;
-                m_last_anim_time = std::chrono::steady_clock::now();
-                if (m_data.range_mode) {
-                    m_active_thumb = pick_closest_thumb(pos_to_norm(e.local_position));
-                }
-                update_value_from_pos(e.local_position);
-                e.gesture_capture_target = this;
-                e.stop_propagation();
-                mark_needs_paint();
+        // 滑块拖拽识别器：在竞技场中即时获胜，防止 ScrollView 抢占滑块拖拽
+        m_slider_drag.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
+        m_slider_drag.should_eager_accept_on_down = [this](const PointerEvent&) { return !m_state.is_disabled; };
+        m_slider_drag.on_start = [this](const DragStartDetails& d) {
+            if (m_state.is_disabled) return;
+            m_state.is_pressed = true;
+            m_state.is_dragging = true;
+            m_last_anim_time = std::chrono::steady_clock::now();
+            if (m_data.range_mode) {
+                m_active_thumb = pick_closest_thumb(pos_to_norm(d.local_position));
+                m_hovered_thumb = m_active_thumb;
             }
+            update_value_from_pos(d.local_position);
+            mark_needs_paint();
         };
+        m_slider_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (m_state.is_disabled || !m_state.is_dragging) return;
+            update_value_from_pos(d.local_position);
+            mark_needs_paint();
+        };
+        m_slider_drag.on_end = [this](const DragEndDetails&) {
+            if (!m_state.is_dragging && !m_state.is_pressed) return;
+            m_state.is_pressed = false;
+            m_state.is_dragging = false;
+            m_last_anim_time = std::chrono::steady_clock::now();
+            if (!m_data.range_mode && m_data.on_change_end) {
+                m_data.on_change_end(m_data.value);
+            }
+            mark_needs_paint();
+        };
+        m_slider_drag.on_cancel = [this]() {
+            m_state.is_pressed = false;
+            m_state.is_dragging = false;
+            m_last_anim_time = std::chrono::steady_clock::now();
+            mark_needs_paint();
+        };
+        add_recognizer(&m_slider_drag);
 
         on_pointer_enter = [this](PointerEvent& e) {
             m_state.is_hovered = true;
             if (m_data.range_mode) m_hovered_thumb = pick_closest_thumb(pos_to_norm(e.local_position));
             m_last_anim_time = std::chrono::steady_clock::now();
             mark_needs_paint();
+        };
+
+        on_pointer_hover = [this](PointerEvent& e) {
+            if (m_state.is_disabled) return;
+            if (m_data.range_mode) {
+                int ht = pick_closest_thumb(pos_to_norm(e.local_position));
+                if (ht != m_hovered_thumb) {
+                    m_hovered_thumb = ht;
+                    mark_needs_paint();
+                }
+            }
         };
 
         on_pointer_exit = [this](PointerEvent&) {
@@ -447,70 +479,35 @@ private:
             mark_needs_paint();
         };
 
-        on_pointer_down = [this](PointerEvent& e) {
-            if (m_state.is_disabled) return;
-            m_state.is_pressed = true;
-            m_state.is_dragging = true;
-            m_last_anim_time = std::chrono::steady_clock::now();
-            if (m_data.range_mode) {
-                m_active_thumb = pick_closest_thumb(pos_to_norm(e.local_position));
-                m_hovered_thumb = m_active_thumb;
-            }
-            update_value_from_pos(e.local_position);
-            e.stop_propagation();
-            mark_needs_paint();
-        };
-
-        on_pointer_move = [this](PointerEvent& e) {
-            if (m_state.is_disabled) return;
-            if (!m_state.is_dragging) {
-                if (m_data.range_mode) {
-                    int ht = pick_closest_thumb(pos_to_norm(e.local_position));
-                    if (ht != m_hovered_thumb) {
-                        m_hovered_thumb = ht;
-                        mark_needs_paint();
-                    }
-                }
-                return;
-            }
-            update_value_from_pos(e.local_position);
-            e.stop_propagation();
-            mark_needs_paint();
-        };
-
-        on_pointer_up = [this](PointerEvent& e) {
-            if (!m_state.is_dragging && !m_state.is_pressed) return;
-            m_state.is_pressed = false;
-            m_state.is_dragging = false;
-            m_last_anim_time = std::chrono::steady_clock::now();
-            if (!m_data.range_mode && m_data.on_change_end) {
-                m_data.on_change_end(m_data.value);
-            }
-            e.stop_propagation();
-            mark_needs_paint();
-        };
-
         on_focus = [this](FocusEvent& e) {
             m_state.is_focused = e.gained_focus;
             mark_needs_paint();
         };
 
-        on_key = [this](KeyEvent& e) {
-            if (e.type != PlatformEventType::KeyDown || m_state.is_disabled) return;
+        on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+            if (!e.is_down_or_repeat() || m_state.is_disabled) return KeyEventResult::Ignored;
             float step_amt = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.02f;
-            if (e.key_code == 37 || e.key_code == 40) { // Left / Down
+            if (e.logical_key == LogicalKey::arrow_left || e.logical_key == LogicalKey::arrow_down) {
                 set_value(m_data.value - step_amt);
                 if (m_data.on_change_end) m_data.on_change_end(m_data.value);
-            } else if (e.key_code == 39 || e.key_code == 38) { // Right / Up
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::arrow_right || e.logical_key == LogicalKey::arrow_up) {
                 set_value(m_data.value + step_amt);
                 if (m_data.on_change_end) m_data.on_change_end(m_data.value);
-            } else if (e.key_code == 36) { // Home
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::home) {
                 set_value(m_data.min_value);
                 if (m_data.on_change_end) m_data.on_change_end(m_data.value);
-            } else if (e.key_code == 35) { // End
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::end) {
                 set_value(m_data.max_value);
                 if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+                return KeyEventResult::Handled;
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -591,6 +588,7 @@ private:
     float m_hover_progress{0.0f};
     float m_press_progress{0.0f};
     std::chrono::steady_clock::time_point m_last_anim_time;
+    PanGestureRecognizer m_slider_drag{nullptr};
 };
 
 // C++20 指定初始化器声明式滑块控件 (Slider DSL Wrapper)

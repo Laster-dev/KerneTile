@@ -218,10 +218,16 @@ private:
                 select();
             }
         };
-        on_key = [this](KeyEvent& ev) {
-            if (ev.type == PlatformEventType::KeyDown && !m_state.is_disabled) {
-                if (ev.key_code == 32 || ev.key_code == 13) select();
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.is_down() && !m_state.is_disabled) {
+                if (ev.logical_key == LogicalKey::space ||
+                    ev.logical_key == LogicalKey::enter ||
+                    ev.logical_key == LogicalKey::numpad_enter) {
+                    select();
+                    return KeyEventResult::Handled;
+                }
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -644,8 +650,8 @@ private:
                 mark_needs_paint();
             }
         };
-        on_pointer_move = [this](PointerEvent& ev) {
-            if (!m_state.is_disabled && ev.type == PlatformEventType::PointerMove &&
+        on_pointer_hover = [this](PointerEvent& ev) {
+            if (!m_state.is_disabled &&
                 ev.device_kind != PointerDeviceKind::Touch &&
                 ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) {
                 m_reveal_pos = ev.local_position;
@@ -683,10 +689,16 @@ private:
                 select();
             }
         };
-        on_key = [this](KeyEvent& ev) {
-            if (ev.type == PlatformEventType::KeyDown && !m_state.is_disabled) {
-                if (ev.key_code == 32 || ev.key_code == 13) select();
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.is_down() && !m_state.is_disabled) {
+                if (ev.logical_key == LogicalKey::space ||
+                    ev.logical_key == LogicalKey::enter ||
+                    ev.logical_key == LogicalKey::numpad_enter) {
+                    select();
+                    return KeyEventResult::Handled;
+                }
             }
+            return KeyEventResult::Ignored;
         };
     }
 

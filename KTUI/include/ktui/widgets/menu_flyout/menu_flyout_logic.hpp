@@ -433,7 +433,7 @@ private:
         on_pointer_enter = [this](PointerEvent&) {
             if (m_on_pointer_activity) m_on_pointer_activity();
         };
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             if (m_on_pointer_activity) m_on_pointer_activity();
             int idx = hit_index(e.local_position.y);
             const PointF cur_pos = e.position;

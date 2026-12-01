@@ -431,12 +431,12 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int h = hit_item(e.local_position);
             if (h != m_hovered) {
                 m_hovered = h;
                 bool en = (h >= 0 && h < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(h)].disabled);
-                cursor_shape = en ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = en ? CursorShape::PointingHand : CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -444,7 +444,7 @@ private:
             if (m_hovered != -1 || m_pressed != -1) {
                 m_hovered = -1;
                 m_pressed = -1;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -490,23 +490,24 @@ private:
             if (m_hovered != -1 || m_pressed != -1) {
                 m_hovered = -1;
                 m_pressed = -1;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };
-        on_key = [this](KeyEvent& e) {
-            if (e.type != PlatformEventType::KeyDown || m_items.empty()) return;
-            int dir = (e.key_code == 0x27) ? 1 : (e.key_code == 0x25 ? -1 : 0);
-            if (dir == 0) return;
+        on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+            if (!e.is_down() || m_items.empty()) return KeyEventResult::Ignored;
+            int dir = (e.logical_key == LogicalKey::arrow_right) ? 1
+                    : (e.logical_key == LogicalKey::arrow_left ? -1 : 0);
+            if (dir == 0) return KeyEventResult::Ignored;
             int n = static_cast<int>(m_items.size());
             for (int step = 1; step <= n; ++step) {
                 int cand = (m_selected + dir * step % n + n) % n;
                 if (!m_items[static_cast<size_t>(cand)].disabled) {
                     select(cand);
-                    e.stop_propagation();
-                    break;
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 

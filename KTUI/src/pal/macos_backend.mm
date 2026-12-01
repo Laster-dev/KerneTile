@@ -8,6 +8,7 @@
 
 #include "macos_backend.hpp"
 #include "headless_backend.hpp"
+#include <ktui/event/keyboard_keys.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -48,77 +49,6 @@ class MacOSBackend;
 namespace ktui {
 
 namespace {
-
-uint32_t macos_keycode_to_vk(unsigned short key_code, NSString* chars_ignoring_mods) {
-    switch (key_code) {
-        case 0x33: return 8;   // VK_BACK (Backspace/Delete)
-        case 0x30: return 9;   // VK_TAB
-        case 0x24:             // Return
-        case 0x4C: return 13;  // Numpad Enter -> VK_RETURN
-        case 0x38:
-        case 0x3C: return 16;  // VK_SHIFT
-        case 0x3B:
-        case 0x3E: return 17;  // VK_CONTROL
-        case 0x3A:
-        case 0x3D: return 18;  // VK_MENU (Option/Alt)
-        case 0x39: return 20;  // VK_CAPITAL
-        case 0x35: return 27;  // VK_ESCAPE
-        case 0x31: return 32;  // VK_SPACE
-        case 0x74: return 33;  // VK_PRIOR (Page Up)
-        case 0x79: return 34;  // VK_NEXT (Page Down)
-        case 0x77: return 35;  // VK_END
-        case 0x73: return 36;  // VK_HOME
-        case 0x7B: return 37;  // VK_LEFT
-        case 0x7E: return 38;  // VK_UP
-        case 0x7C: return 39;  // VK_RIGHT
-        case 0x7D: return 40;  // VK_DOWN
-        case 0x75: return 46;  // VK_DELETE (Forward Delete)
-        case 0x37: return 91;  // VK_LWIN (Left Command)
-        case 0x36: return 92;  // VK_RWIN (Right Command)
-
-        // Numpad digits
-        case 0x52: return 96;  // VK_NUMPAD0
-        case 0x53: return 97;
-        case 0x54: return 98;
-        case 0x55: return 99;
-        case 0x56: return 100;
-        case 0x57: return 101;
-        case 0x58: return 102;
-        case 0x59: return 103;
-        case 0x5B: return 104;
-        case 0x5C: return 105; // VK_NUMPAD9
-        case 0x43: return 106; // VK_MULTIPLY
-        case 0x45: return 107; // VK_ADD
-        case 0x4E: return 109; // VK_SUBTRACT
-        case 0x41: return 110; // VK_DECIMAL
-        case 0x4B: return 111; // VK_DIVIDE
-
-        // Function keys
-        case 0x7A: return 112; // F1
-        case 0x78: return 113; // F2
-        case 0x63: return 114; // F3
-        case 0x76: return 115; // F4
-        case 0x60: return 116; // F5
-        case 0x61: return 117; // F6
-        case 0x62: return 118; // F7
-        case 0x64: return 119; // F8
-        case 0x65: return 120; // F9
-        case 0x6D: return 121; // F10
-        case 0x67: return 122; // F11
-        case 0x6F: return 123; // F12
-
-        default: break;
-    }
-
-    if (chars_ignoring_mods && chars_ignoring_mods.length > 0) {
-        unichar ch = [chars_ignoring_mods characterAtIndex:0];
-        if (ch >= 'a' && ch <= 'z') return static_cast<uint32_t>(ch - 'a' + 'A');
-        if (ch >= 'A' && ch <= 'Z') return static_cast<uint32_t>(ch);
-        if (ch >= '0' && ch <= '9') return static_cast<uint32_t>(ch);
-        return static_cast<uint32_t>(ch);
-    }
-    return static_cast<uint32_t>(key_code);
-}
 
 KeyModifiers macos_flags_to_modifiers(NSEventModifierFlags flags) {
     KeyModifiers mods{};
@@ -522,6 +452,7 @@ public:
             case CursorShape::Forbidden:    nsc = [NSCursor operationNotAllowedCursor]; break;
             case CursorShape::ResizeNWSE:
             case CursorShape::ResizeNESW:
+            case CursorShape::Defer:
             case CursorShape::Arrow:
             default:                        nsc = [NSCursor arrowCursor]; break;
         }
@@ -1267,16 +1198,30 @@ std::string macos_get_desktop_wallpaper_path() {
 
 - (void)emitPointer:(ktui::PlatformEventType)type
               event:(NSEvent*)event
-             button:(ktui::PointerButton)btn {
+             button:(ktui::PointerButton)btn
+            buttons:(uint32_t)mask {
     if (!self.ktuiWindow) return;
     ktui::PlatformEvent pe{};
     pe.type = type;
     pe.window_handle = self.ktuiWindow->get_native_handle();
     pe.position = [self localPointFromEvent:event];
     pe.button = btn;
+    pe.buttons = mask;
+    pe.device_kind = ktui::PointerDeviceKind::Mouse;
     pe.modifiers = ktui::macos_flags_to_modifiers(event.modifierFlags);
     pe.timestamp_ms = static_cast<uint64_t>(event.timestamp * 1000.0);
     self.ktuiWindow->dispatch_event(pe);
+}
+
+static uint32_t macos_pressed_buttons() noexcept {
+    NSUInteger pressed = [NSEvent pressedMouseButtons];
+    uint32_t mask = ktui::PointerButtons::kNone;
+    if (pressed & (1u << 0)) mask |= ktui::PointerButtons::kPrimary;
+    if (pressed & (1u << 1)) mask |= ktui::PointerButtons::kSecondary;
+    if (pressed & (1u << 2)) mask |= ktui::PointerButtons::kMiddle;
+    if (pressed & (1u << 3)) mask |= ktui::PointerButtons::kBack;
+    if (pressed & (1u << 4)) mask |= ktui::PointerButtons::kForward;
+    return mask;
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -1292,52 +1237,89 @@ std::string macos_get_desktop_wallpaper_path() {
             return;
         }
     }
-    [self emitPointer:ktui::PlatformEventType::PointerDown event:event button:ktui::PointerButton::Primary];
+    [self emitPointer:ktui::PlatformEventType::PointerDown event:event
+               button:ktui::PointerButton::Primary
+              buttons:(macos_pressed_buttons() | ktui::PointerButtons::kPrimary)];
 }
 
 - (void)mouseUp:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerUp event:event button:ktui::PointerButton::Primary];
+    [self emitPointer:ktui::PlatformEventType::PointerUp event:event
+               button:ktui::PointerButton::Primary buttons:macos_pressed_buttons()];
 }
 
 - (void)rightMouseDown:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerDown event:event button:ktui::PointerButton::Secondary];
+    [self emitPointer:ktui::PlatformEventType::PointerDown event:event
+               button:ktui::PointerButton::Secondary
+              buttons:(macos_pressed_buttons() | ktui::PointerButtons::kSecondary)];
 }
 
 - (void)rightMouseUp:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerUp event:event button:ktui::PointerButton::Secondary];
+    [self emitPointer:ktui::PlatformEventType::PointerUp event:event
+               button:ktui::PointerButton::Secondary buttons:macos_pressed_buttons()];
 }
 
 - (void)otherMouseDown:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerDown event:event button:ktui::PointerButton::Auxiliary];
+    ktui::PointerButton btn = (event.buttonNumber == 3) ? ktui::PointerButton::Back
+                            : (event.buttonNumber == 4) ? ktui::PointerButton::Forward
+                                                        : ktui::PointerButton::Auxiliary;
+    [self emitPointer:ktui::PlatformEventType::PointerDown event:event
+               button:btn buttons:(macos_pressed_buttons() | ktui::PointerButtons::from_button(btn))];
 }
 
 - (void)otherMouseUp:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerUp event:event button:ktui::PointerButton::Auxiliary];
+    ktui::PointerButton btn = (event.buttonNumber == 3) ? ktui::PointerButton::Back
+                            : (event.buttonNumber == 4) ? ktui::PointerButton::Forward
+                                                        : ktui::PointerButton::Auxiliary;
+    [self emitPointer:ktui::PlatformEventType::PointerUp event:event
+               button:btn buttons:macos_pressed_buttons()];
 }
 
 - (void)mouseMoved:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerMove event:event button:ktui::PointerButton::None];
+    [self emitPointer:ktui::PlatformEventType::PointerHover event:event
+               button:ktui::PointerButton::None buttons:ktui::PointerButtons::kNone];
 }
 
 - (void)mouseDragged:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerMove event:event button:ktui::PointerButton::Primary];
+    [self emitPointer:ktui::PlatformEventType::PointerMove event:event
+               button:ktui::PointerButton::Primary
+              buttons:(macos_pressed_buttons() | ktui::PointerButtons::kPrimary)];
 }
 
 - (void)rightMouseDragged:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerMove event:event button:ktui::PointerButton::Secondary];
+    [self emitPointer:ktui::PlatformEventType::PointerMove event:event
+               button:ktui::PointerButton::Secondary
+              buttons:(macos_pressed_buttons() | ktui::PointerButtons::kSecondary)];
 }
 
 - (void)otherMouseDragged:(NSEvent*)event {
-    [self emitPointer:ktui::PlatformEventType::PointerMove event:event button:ktui::PointerButton::Auxiliary];
+    [self emitPointer:ktui::PlatformEventType::PointerMove event:event
+               button:ktui::PointerButton::Auxiliary buttons:macos_pressed_buttons()];
 }
 
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     if (!self.ktuiWindow) return;
     ktui::PlatformEvent pe{};
-    pe.type = ktui::PlatformEventType::PointerMove;
+    pe.type = ktui::PlatformEventType::PointerRemoved;
     pe.window_handle = self.ktuiWindow->get_native_handle();
+    pe.device_kind = ktui::PointerDeviceKind::Mouse;
     pe.position = ktui::PointF{-1.0f, -1.0f};
+    self.ktuiWindow->dispatch_event(pe);
+}
+
+- (void)magnifyWithEvent:(NSEvent*)event {
+    if (!self.ktuiWindow) return;
+    ktui::PlatformEvent pe{};
+    pe.window_handle = self.ktuiWindow->get_native_handle();
+    pe.device_kind = ktui::PointerDeviceKind::Trackpad;
+    pe.pointer_id = 100u;
+    pe.position = [self localPointFromEvent:event];
+    pe.scale = 1.0f + static_cast<float>(event.magnification);
+    pe.modifiers = ktui::macos_flags_to_modifiers(event.modifierFlags);
+    pe.timestamp_ms = static_cast<uint64_t>(event.timestamp * 1000.0);
+    if (event.phase == NSEventPhaseBegan) pe.type = ktui::PlatformEventType::PointerPanZoomStart;
+    else if (event.phase == NSEventPhaseEnded || event.phase == NSEventPhaseCancelled) pe.type = ktui::PlatformEventType::PointerPanZoomEnd;
+    else pe.type = ktui::PlatformEventType::PointerPanZoomUpdate;
     self.ktuiWindow->dispatch_event(pe);
 }
 
@@ -1357,18 +1339,25 @@ std::string macos_get_desktop_wallpaper_path() {
     self.ktuiWindow->dispatch_event(pe);
 }
 
+static uint32_t first_char_cp(NSString* s) noexcept {
+    return (s && s.length > 0) ? static_cast<uint32_t>([s characterAtIndex:0]) : 0u;
+}
+
 - (void)keyDown:(NSEvent*)event {
     if (!self.ktuiWindow) return;
 
     const bool had_marked = [self hasMarkedText] != NO;
     const ktui::KeyModifiers mods = ktui::macos_flags_to_modifiers(event.modifierFlags);
-    const uint32_t vk = ktui::macos_keycode_to_vk(event.keyCode, event.charactersIgnoringModifiers);
+    const ktui::PhysicalKeyboardKey phys = ktui::key_map::macos_keycode_to_physical(event.keyCode);
+    const ktui::LogicalKeyboardKey logi = ktui::key_map::macos_keycode_to_logical(
+        event.keyCode, first_char_cp(event.charactersIgnoringModifiers));
 
     if (!had_marked) {
         ktui::PlatformEvent pe_down{};
-        pe_down.type = ktui::PlatformEventType::KeyDown;
+        pe_down.type = event.isARepeat ? ktui::PlatformEventType::KeyRepeat : ktui::PlatformEventType::KeyDown;
         pe_down.window_handle = self.ktuiWindow->get_native_handle();
-        pe_down.key_code = vk;
+        pe_down.physical_key = phys;
+        pe_down.logical_key = logi;
         pe_down.modifiers = mods;
         pe_down.timestamp_ms = static_cast<uint64_t>(event.timestamp * 1000.0);
         self.ktuiWindow->dispatch_event(pe_down);
@@ -1385,7 +1374,6 @@ std::string macos_get_desktop_wallpaper_path() {
                     ktui::PlatformEvent pe_commit{};
                     pe_commit.type = ktui::PlatformEventType::ImeCommit;
                     pe_commit.window_handle = self.ktuiWindow->get_native_handle();
-                    pe_commit.key_code = vk;
                     pe_commit.text = utf8;
                     pe_commit.modifiers = mods;
                     self.ktuiWindow->dispatch_event(pe_commit);
@@ -1400,7 +1388,9 @@ std::string macos_get_desktop_wallpaper_path() {
     ktui::PlatformEvent pe{};
     pe.type = ktui::PlatformEventType::KeyUp;
     pe.window_handle = self.ktuiWindow->get_native_handle();
-    pe.key_code = ktui::macos_keycode_to_vk(event.keyCode, event.charactersIgnoringModifiers);
+    pe.physical_key = ktui::key_map::macos_keycode_to_physical(event.keyCode);
+    pe.logical_key = ktui::key_map::macos_keycode_to_logical(
+        event.keyCode, first_char_cp(event.charactersIgnoringModifiers));
     pe.modifiers = ktui::macos_flags_to_modifiers(event.modifierFlags);
     pe.timestamp_ms = static_cast<uint64_t>(event.timestamp * 1000.0);
     self.ktuiWindow->dispatch_event(pe);
@@ -1409,17 +1399,19 @@ std::string macos_get_desktop_wallpaper_path() {
 - (void)flagsChanged:(NSEvent*)event {
     if (!self.ktuiWindow) return;
     const ktui::KeyModifiers mods = ktui::macos_flags_to_modifiers(event.modifierFlags);
-    const uint32_t vk = ktui::macos_keycode_to_vk(event.keyCode, nil);
+    const ktui::PhysicalKeyboardKey phys = ktui::key_map::macos_keycode_to_physical(event.keyCode);
+    const ktui::LogicalKeyboardKey logi = ktui::key_map::macos_keycode_to_logical(event.keyCode, 0u);
     bool pressed = false;
-    if (vk == 16) pressed = mods.shift;
-    else if (vk == 17) pressed = mods.ctrl;
-    else if (vk == 18) pressed = mods.alt;
-    else if (vk == 91 || vk == 92) pressed = mods.meta;
+    if (ktui::LogicalKey::is_shift(logi)) pressed = mods.shift;
+    else if (ktui::LogicalKey::is_control(logi)) pressed = mods.ctrl;
+    else if (ktui::LogicalKey::is_alt(logi)) pressed = mods.alt;
+    else if (ktui::LogicalKey::is_meta(logi)) pressed = mods.meta;
 
     ktui::PlatformEvent pe{};
     pe.type = pressed ? ktui::PlatformEventType::KeyDown : ktui::PlatformEventType::KeyUp;
     pe.window_handle = self.ktuiWindow->get_native_handle();
-    pe.key_code = vk;
+    pe.physical_key = phys;
+    pe.logical_key = logi;
     pe.modifiers = mods;
     pe.timestamp_ms = static_cast<uint64_t>(event.timestamp * 1000.0);
     self.ktuiWindow->dispatch_event(pe);

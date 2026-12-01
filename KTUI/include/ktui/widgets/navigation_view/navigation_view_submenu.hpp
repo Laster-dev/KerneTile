@@ -122,7 +122,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int idx = hit_index(e.local_position.y);
             if (idx != m_hovered_index) {
                 m_hovered_index = idx;

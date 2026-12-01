@@ -1,342 +1,434 @@
 #pragma once
 
 #include "event_types.hpp"
+#include "focus_tree.hpp"
+#include "gesture_recognizer.hpp"
+#include "hardware_keyboard.hpp"
 #include "hit_test_tree.hpp"
+#include "mouse_tracker.hpp"
+#include "pointer_signal_resolver.hpp"
 #include <ktui/tree/render_box.hpp>
-#include <vector>
 #include <algorithm>
+#include <chrono>
+#include <unordered_map>
+#include <vector>
 
 namespace ktui {
 
-// UI 统一事件双向分发器 (Event Dispatcher)
-// 管理 :hover 与 :active 自动流转、深层命中测试与叶到根事件冒泡/阻断
+// ==============================================================================
+// Flutter 对齐的统一输入总调度器 (GestureBinding + RendererBinding + ServicesBinding)
+// 1. PointerDown 时执行一次 HitTest 并按 pointer_id 缓存 HitTestResult，Move/Up/Cancel 零遍历复用
+// 2. 通过 PointerRouter + GestureArenaManager 支持多指并发与统一手势竞争，彻底淘汰隧道捕获 hack
+// 3. 通过 MouseTracker 统一合成 Enter / Exit / Hover 与单通道 CursorShape 裁决
+// 4. 通过 PointerSignalResolver 确保滚轮事件至多被最内层注册者消费一次
+// 5. 通过 HardwareKeyboard + FocusManager 严格管理物理键盘状态表与 KeyEventResult 冒泡
+// ==============================================================================
 class EventDispatcher {
 public:
+    using HitTestOverrideFn = Fn<bool(HitTestResult&, PointF, PointerDeviceKind)>;
+
     EventDispatcher() = default;
 
-    // 分发指针输入事件
-    void dispatch_pointer_event(RenderBox* root, PointerEvent& event) {
-        if (!root) return;
+    [[nodiscard]] MouseTracker& mouse_tracker() noexcept { return m_mouse_tracker; }
+    [[nodiscard]] const MouseTracker& mouse_tracker() const noexcept { return m_mouse_tracker; }
 
-        // ==================== 0. 独占触控手势捕获快速通道 ====================
-        if (m_gesture_captured && m_active_target &&
-            (event.type == PlatformEventType::PointerMove ||
-             event.type == PlatformEventType::PointerUp ||
-             event.type == PlatformEventType::PointerCancel)) {
-            Vec2 abs_off = m_active_target->global_offset();
-            event.local_position = event.position - abs_off;
-            if (event.type == PlatformEventType::PointerMove && m_active_target->on_pointer_move) {
-                m_active_target->on_pointer_move(event);
-            } else if (event.type == PlatformEventType::PointerCancel) {
-                dispatch_cancel_to_node(m_active_target, event);
-                m_active_target = nullptr;
-                m_gesture_captured = false;
-            } else if (event.type == PlatformEventType::PointerUp) {
-                if (m_active_target->on_pointer_up) {
-                    m_active_target->on_pointer_up(event);
-                }
-                m_active_target->is_active = false;
-                m_active_target = nullptr;
-                m_gesture_captured = false;
-            }
-            return;
+    [[nodiscard]] HardwareKeyboard& hardware_keyboard() noexcept { return m_hardware_keyboard; }
+    [[nodiscard]] const HardwareKeyboard& hardware_keyboard() const noexcept { return m_hardware_keyboard; }
+
+    [[nodiscard]] GestureBindingContext& gesture_context() noexcept { return m_binding_ctx; }
+    [[nodiscard]] GestureArenaManager& gesture_arena() noexcept { return m_binding_ctx.gesture_arena; }
+    [[nodiscard]] PointerRouter& pointer_router() noexcept { return m_binding_ctx.pointer_router; }
+    [[nodiscard]] PointerSignalResolver& signal_resolver() noexcept { return m_signal_resolver; }
+
+    void set_on_cursor_changed(Fn<void(CursorShape)> cb) {
+        m_mouse_tracker.set_on_cursor_changed(std::move(cb));
+    }
+
+    // 供外部自定义复合 HitTest（例如先测 OverlayManager 浮层再回落主场景树）
+    void set_hit_test_override(HitTestOverrideFn fn) {
+        m_hit_test_override = std::move(fn);
+    }
+
+    [[nodiscard]] HitTestResult perform_hit_test(RenderBox* root, PointF pos, PointerDeviceKind kind) const {
+        HitTestResult res;
+        if (m_hit_test_override) {
+            m_hit_test_override(res, pos, kind);
+            return res;
         }
-
-        if (event.type == PlatformEventType::PointerCancel) {
-            cancel_active_interaction();
-            return;
-        }
-
-        if (event.type == PlatformEventType::PointerDown && m_gesture_captured) {
-            cancel_active_interaction();
-        }
-
-        // 触控按下时清理任何残留的鼠标 :hover 状态，彻底杜绝触控屏「点完一直高亮悬停」
-        if (event.type == PlatformEventType::PointerDown && event.device_kind == PointerDeviceKind::Touch && !m_hovered_nodes.empty()) {
-            m_exited_scratch.assign(m_hovered_nodes.begin(), m_hovered_nodes.end());
-            m_hovered_nodes.clear();
-            m_tree_mutated = false;
-            for (RenderBox* old_node : m_exited_scratch) {
-                old_node->is_hovered = false;
-                if (old_node->on_pointer_exit) {
-                    PointerEvent exit_ev = event;
-                    exit_ev.type = PlatformEventType::PointerMove;
-                    old_node->on_pointer_exit(exit_ev);
-                    if (m_tree_mutated) return;
-                }
-            }
-        }
-
-        HitTestResult result;
-        if (event.device_kind == PointerDeviceKind::Touch) {
-            root->hit_test_touch(result, event.position);
+        if (!root) return res;
+        if (kind == PointerDeviceKind::Touch) {
+            root->hit_test_touch(res, pos);
         } else {
-            root->hit_test(result, event.position);
+            root->hit_test(res, pos);
+        }
+        return res;
+    }
+
+    // 分发指针事件（同时兼容直接构造 PointerEvent 的单测与 PAL 转换事件）
+    void dispatch_pointer_event(RenderBox* root, PointerEvent& event) {
+        if (!root && !m_hit_test_override) return;
+
+        // 0. 兼容单测中构造 PointerEvent(PointerMove) 且无按键时自动归一化 Hover（桌面鼠标非拖拽态）
+        PointerEventKind eff_kind = event.kind_tag;
+        if (eff_kind == PointerEventKind::Move && event.device_kind != PointerDeviceKind::Touch &&
+            event.buttons == PointerButtons::kNone && m_hit_tests.find(event.pointer) == m_hit_tests.end() &&
+            !m_is_dragging) {
+            eff_kind = PointerEventKind::Hover;
         }
 
-        // ==================== 0.5 隧道预览阶段 (Root -> Leaf，供触控滚动与边缘滑动手势识别) ====================
-        if (event.type == PlatformEventType::PointerDown ||
-            event.type == PlatformEventType::PointerMove ||
-            event.type == PlatformEventType::PointerUp) {
-            const auto& path = result.path();
-            m_tree_mutated = false;
-            for (auto it = path.rbegin(); it != path.rend(); ++it) {
-                RenderBox* target = it->target;
-                if (!target || !target->on_pointer_preview) continue;
-                event.local_position = it->local_position;
-                target->on_pointer_preview(event);
-                if (m_tree_mutated) {
-                    return;
+        switch (eff_kind) {
+            case PointerEventKind::Added: {
+                if (event.device_kind != PointerDeviceKind::Touch) {
+                    HitTestResult hit = perform_hit_test(root, event.position, event.device_kind);
+                    m_mouse_tracker.update_with_hit_test(event, hit);
                 }
-                if (event.gesture_capture_target != nullptr) {
-                    RenderBox* capturer = event.gesture_capture_target;
-                    // 取消先前被手指按下的底层子控件 (例如 Button/Toggle)，派发正式 PointerCancel 防止滚动后误触发点击
-                    if (m_active_target && m_active_target != capturer) {
-                        dispatch_cancel_to_node(m_active_target, event);
-                    }
-                    m_active_target = capturer;
-                    m_active_target->is_active = true;
-                    m_gesture_captured = true;
-                    return;
-                }
-                if (event.is_propagation_stopped()) {
-                    return;
-                }
+                break;
             }
-        }
-
-        // ==================== 1. Hover 状态流转管理（扁平复用缓冲，每次鼠标移动零堆分配） ====================
-        if (event.type == PlatformEventType::PointerMove && event.device_kind != PointerDeviceKind::Touch) {
-            auto contains = [](const std::vector<RenderBox*>& vec, RenderBox* ptr) noexcept {
-                return std::find(vec.begin(), vec.end(), ptr) != vec.end();
-            };
-
-            m_current_hover_scratch.clear();
-            for (const auto& entry : result.path()) {
-                if (entry.target && !contains(m_current_hover_scratch, entry.target)) {
-                    m_current_hover_scratch.push_back(entry.target);
-                }
+            case PointerEventKind::Removed: {
+                m_mouse_tracker.handle_pointer_removed(event.device, event);
+                break;
             }
-
-            // 处理 Exit: 存在于旧列表但不存在于新列表的节点
-            m_exited_scratch.clear();
-            for (RenderBox* old_node : m_hovered_nodes) {
-                if (!contains(m_current_hover_scratch, old_node)) {
-                    m_exited_scratch.push_back(old_node);
-                }
+            case PointerEventKind::Hover: {
+                if (event.device_kind == PointerDeviceKind::Touch) break;
+                PointerHoverEvent hover_ev;
+                hover_ev.pointer = event.pointer;
+                hover_ev.device = event.device;
+                hover_ev.device_kind = event.device_kind;
+                hover_ev.position = event.position;
+                hover_ev.local_position = event.position;
+                hover_ev.delta = event.delta;
+                hover_ev.buttons = PointerButtons::kNone;
+                hover_ev.modifiers = event.modifiers;
+                hover_ev.timestamp_ms = event.timestamp_ms;
+                HitTestResult hit = perform_hit_test(root, hover_ev.position, hover_ev.device_kind);
+                m_mouse_tracker.update_with_hit_test(hover_ev, hit);
+                break;
             }
-            m_hovered_nodes.swap(m_current_hover_scratch);
-
-            m_tree_mutated = false;
-            for (RenderBox* old_node : m_exited_scratch) {
-                old_node->is_hovered = false;
-                if (old_node->on_pointer_exit) {
-                    PointerEvent exit_event = event;
-                    exit_event.type = PlatformEventType::PointerMove;
-                    old_node->on_pointer_exit(exit_event);
-                    if (m_tree_mutated) {
-                        return;
-                    }
+            case PointerEventKind::Down: {
+                touch::InputModeTracker::notify(event.device_kind);
+                if (event.button == PointerButton::None) {
+                    event.button = PointerButton::Primary;
                 }
-            }
-
-            // 处理 Enter: 存在于新列表但不存在于旧列表的节点
-            m_entered_scratch.clear();
-            for (RenderBox* new_node : m_hovered_nodes) {
-                if (!new_node->is_hovered) {
-                    m_entered_scratch.push_back(new_node);
+                if (event.buttons == PointerButtons::kNone) {
+                    event.buttons = PointerButtons::from_button(event.button);
                 }
-            }
-            m_tree_mutated = false;
-            for (RenderBox* new_node : m_entered_scratch) {
-                new_node->is_hovered = true;
-                if (new_node->on_pointer_enter) {
-                    PointerEvent enter_event = event;
-                    enter_event.type = PlatformEventType::PointerMove;
-                    new_node->on_pointer_enter(enter_event);
-                    if (m_tree_mutated) {
-                        return;
+
+                if (event.device_kind == PointerDeviceKind::Touch) {
+                    m_mouse_tracker.clear_all_devices(event);
+                }
+
+                HitTestResult hit = perform_hit_test(root, event.position, event.device_kind);
+                if (event.device_kind != PointerDeviceKind::Touch) {
+                    m_mouse_tracker.update_with_hit_test(event, hit);
+                }
+
+                m_hit_tests[event.pointer] = hit;
+                if (RenderBox* first = hit.first_target()) {
+                    m_active_targets[event.pointer] = first;
+                    first->is_active = true;
+                }
+
+                // 拖拽启动候选记录（仅主指针左键/触控）
+                if (!m_is_dragging && event.button == PointerButton::Primary) {
+                    m_drag_candidate = nullptr;
+                    for (const auto& entry : hit.path()) {
+                        if (entry.target && entry.target->is_draggable) {
+                            auto* dh = entry.target->drag_handlers_if_any();
+                            if (dh && dh->on_drag_start) {
+                                m_drag_candidate = entry.target;
+                                m_drag_start_pos = event.position;
+                                m_drag_pointer_id = event.pointer;
+                                break;
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        // ==================== 2. Active 捕获与拖拽候选记录 ====================
-        if (event.type == PlatformEventType::PointerDown) {
-            m_active_target = result.first_target();
-            if (m_active_target) {
-                m_active_target->is_active = true;
+                // 沿命中路径从叶子向根调用 handle_event (触发 GestureRecognizer::add_pointer 与原始 listener)
+                m_tree_mutated = false;
+                for (const auto& entry : hit.path()) {
+                    RenderBox* target = entry.target;
+                    if (!target) continue;
+                    PointerEvent local_ev = event.transformed(entry.local_position);
+                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
+                    if (m_tree_mutated || local_ev.is_propagation_stopped()) {
+                        if (local_ev.is_propagation_stopped()) event.stop_propagation();
+                        break;
+                    }
+                }
+                m_binding_ctx.gesture_arena.close(event.pointer);
+                break;
             }
-            m_drag_candidate = nullptr;
-            if (event.button == PointerButton::Primary) {
-                for (const auto& entry : result.path()) {
-                    if (entry.target && entry.target->is_draggable) {
-                        auto* dh = entry.target->drag_handlers_if_any();
-                        if (dh && dh->on_drag_start) {
-                            m_drag_candidate = entry.target;
-                            m_drag_start_pos = event.position;
+            case PointerEventKind::Move: {
+                if (event.device_kind != PointerDeviceKind::Touch) {
+                    m_mouse_tracker.update_device_state(event);
+                }
+                // 1. 窗口内拖放会话判定
+                if (!m_is_dragging && m_drag_candidate && event.pointer == m_drag_pointer_id) {
+                    auto* cand_dh = m_drag_candidate->drag_handlers_if_any();
+                    if (cand_dh && cand_dh->on_drag_start) {
+                        const float dx = event.position.x - m_drag_start_pos.x;
+                        const float dy = event.position.y - m_drag_start_pos.y;
+                        const float slop_sq = (event.device_kind == PointerDeviceKind::Touch)
+                            ? (touch::kTouchSlopPx * touch::kTouchSlopPx)
+                            : 25.0f;
+                        if (dx * dx + dy * dy >= slop_sq) {
+                            DragPayload payload;
+                            payload.source = m_drag_candidate;
+                            DragEvent start_ev(DragEventType::DragStart, event.position, std::move(payload), event.modifiers);
+                            start_ev.local_position = event.position - m_drag_candidate->global_offset();
+                            cand_dh->on_drag_start(start_ev);
+                            if (start_ev.accepted || !start_ev.payload.empty()) {
+                                m_is_dragging = true;
+                                m_drag_source = m_drag_candidate;
+                                m_drag_payload = std::move(start_ev.payload);
+                                m_drag_payload.source = m_drag_source;
+                                m_drop_target = nullptr;
+                            } else {
+                                m_drag_candidate = nullptr;
+                            }
+                        }
+                    }
+                }
+                if (m_is_dragging && event.pointer == m_drag_pointer_id) {
+                    HitTestResult drag_hit = perform_hit_test(root, event.position, event.device_kind);
+                    RenderBox* new_drop = find_drop_target(drag_hit);
+                    if (new_drop != m_drop_target) {
+                        if (m_drop_target) {
+                            if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_leave) {
+                                DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
+                                leave_ev.local_position = event.position - m_drop_target->global_offset();
+                                dh->on_drag_leave(leave_ev);
+                            }
+                        }
+                        m_drop_target = new_drop;
+                        if (m_drop_target) {
+                            if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_enter) {
+                                DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
+                                enter_ev.local_position = event.position - m_drop_target->global_offset();
+                                dh->on_drag_enter(enter_ev);
+                            }
+                        }
+                    }
+                    if (m_drop_target) {
+                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_over) {
+                            DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
+                            over_ev.local_position = event.position - m_drop_target->global_offset();
+                            dh->on_drag_over(over_ev);
+                        }
+                    }
+                    break;
+                }
+
+                // 2. 通过 PointerRouter 直接通知竞争中的 GestureRecognizer（零 HitTest）
+                m_binding_ctx.pointer_router.route(event);
+
+                // 3. 沿 PointerDown 缓存路径派发 raw Move（实时根据每个节点全局偏移换算 local_position）
+                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                    const HitTestResult cached = hit_it->second;
+                    m_tree_mutated = false;
+                    for (const auto& entry : cached.path()) {
+                        RenderBox* target = entry.target;
+                        if (!target) continue;
+                        PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
+                        HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
+                        target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        if (m_tree_mutated || local_ev.is_propagation_stopped()) {
                             break;
                         }
                     }
                 }
-            }
-        }
-
-        // ==================== 2.5 窗口内控件拖拽会话 ====================
-        if (event.type == PlatformEventType::PointerMove) {
-            if (!m_is_dragging && m_drag_candidate) {
-                auto* cand_dh = m_drag_candidate->drag_handlers_if_any();
-                if (cand_dh && cand_dh->on_drag_start) {
-                    float dx = event.position.x - m_drag_start_pos.x;
-                    float dy = event.position.y - m_drag_start_pos.y;
-                    const float drag_slop_sq = (event.device_kind == PointerDeviceKind::Touch)
-                        ? (touch::kTouchSlopPx * touch::kTouchSlopPx)
-                        : 25.0f;
-                    if (dx * dx + dy * dy >= drag_slop_sq) { // 鼠标 5px / 触控 10px 拖拽启动阈值
-                        DragPayload payload;
-                        payload.source = m_drag_candidate;
-                        DragEvent start_ev(DragEventType::DragStart, event.position, std::move(payload), event.modifiers);
-                        start_ev.local_position = event.position - m_drag_candidate->global_offset();
-                        cand_dh->on_drag_start(start_ev);
-                        if (start_ev.accepted || !start_ev.payload.empty()) {
-                            m_is_dragging = true;
-                            m_drag_source = m_drag_candidate;
-                            m_drag_payload = std::move(start_ev.payload);
-                            m_drag_payload.source = m_drag_source;
-                            m_drop_target = nullptr;
-                        } else {
-                            m_drag_candidate = nullptr;
-                        }
-                    }
-                }
-            }
-            if (m_is_dragging) {
-                RenderBox* new_drop = find_drop_target(result);
-                if (new_drop != m_drop_target) {
-                    if (m_drop_target) {
-                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_leave) {
-                            DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
-                            leave_ev.local_position = event.position - m_drop_target->global_offset();
-                            dh->on_drag_leave(leave_ev);
-                        }
-                    }
-                    m_drop_target = new_drop;
-                    if (m_drop_target) {
-                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_enter) {
-                            DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
-                            enter_ev.local_position = event.position - m_drop_target->global_offset();
-                            dh->on_drag_enter(enter_ev);
-                        }
-                    }
-                }
-                if (m_drop_target) {
-                    if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_over) {
-                        DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
-                        over_ev.local_position = event.position - m_drop_target->global_offset();
-                        dh->on_drag_over(over_ev);
-                    }
-                }
-                return;
-            }
-        }
-
-        if (event.type == PlatformEventType::PointerUp && m_is_dragging) {
-            RenderBox* drop_node = find_drop_target(result);
-            if (!drop_node) drop_node = m_drop_target;
-            bool dropped = false;
-            if (drop_node) {
-                if (auto* dh = drop_node->drag_handlers_if_any(); dh && dh->on_drop) {
-                    DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
-                    drop_ev.local_position = event.position - drop_node->global_offset();
-                    dh->on_drop(drop_ev);
-                    dropped = drop_ev.accepted;
-                }
-            }
-            if (m_drag_source) {
-                if (auto* dh = m_drag_source->drag_handlers_if_any(); dh && dh->on_drag_end) {
-                    DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
-                    end_ev.local_position = event.position - m_drag_source->global_offset();
-                    end_ev.accepted = dropped;
-                    dh->on_drag_end(end_ev);
-                }
-            }
-            end_drag_session();
-            if (m_active_target) {
-                m_active_target->is_active = false;
-                m_active_target = nullptr;
-            }
-            m_gesture_captured = false;
-            return;
-        }
-
-        // ==================== 3. Bubble 阶段冒泡派发 ====================
-        // 若当前存在拖拽捕获目标 (m_active_target) 且鼠标移出了目标区域，仍需向捕获目标转发 Move/Up
-        bool active_hit = false;
-        m_tree_mutated = false;
-        for (const auto& entry : result.path()) {
-            RenderBox* target = entry.target;
-            if (!target) continue;
-            if (target == m_active_target) active_hit = true;
-
-            // 设置目标局部坐标
-            event.local_position = entry.local_position;
-
-            switch (event.type) {
-                case PlatformEventType::PointerDown:
-                    if (target->on_pointer_down) target->on_pointer_down(event);
-                    break;
-                case PlatformEventType::PointerUp:
-                    if (target->on_pointer_up) target->on_pointer_up(event);
-                    break;
-                case PlatformEventType::PointerMove:
-                    if (target->on_pointer_move) target->on_pointer_move(event);
-                    break;
-                case PlatformEventType::PointerScroll:
-                    if (target->on_pointer_scroll) {
-                        target->on_pointer_scroll(event);
-                    } else if (target->on_pointer_move) {
-                        target->on_pointer_move(event);
-                    }
-                    break;
-                default:
-                    break;
-            }
-
-            // 若回调中调用了 stop_propagation() 或销毁了当前渲染树节点，立即阻断冒泡避免悬空指针！
-            if (event.is_propagation_stopped() || m_tree_mutated) {
                 break;
             }
-        }
+            case PointerEventKind::Up: {
+                if (m_is_dragging && event.pointer == m_drag_pointer_id) {
+                    HitTestResult drop_hit = perform_hit_test(root, event.position, event.device_kind);
+                    RenderBox* drop_node = find_drop_target(drop_hit);
+                    if (!drop_node) drop_node = m_drop_target;
+                    bool dropped = false;
+                    if (drop_node) {
+                        if (auto* dh = drop_node->drag_handlers_if_any(); dh && dh->on_drop) {
+                            DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
+                            drop_ev.local_position = event.position - drop_node->global_offset();
+                            dh->on_drop(drop_ev);
+                            dropped = drop_ev.accepted;
+                        }
+                    }
+                    if (m_drag_source) {
+                        if (auto* dh = m_drag_source->drag_handlers_if_any(); dh && dh->on_drag_end) {
+                            DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
+                            end_ev.local_position = event.position - m_drag_source->global_offset();
+                            end_ev.accepted = dropped;
+                            dh->on_drag_end(end_ev);
+                        }
+                    }
+                    end_drag_session();
+                    clear_active_for_pointer(event.pointer);
+                    m_hit_tests.erase(event.pointer);
+                    m_binding_ctx.pointer_router.clear_pointer(event.pointer);
+                    m_binding_ctx.gesture_arena.sweep(event.pointer);
+                    if (event.device_kind != PointerDeviceKind::Touch) {
+                        PointerEvent post_ev = event;
+                        post_ev.buttons &= ~PointerButtons::from_button(event.button);
+                        HitTestResult post_hit = perform_hit_test(root, event.position, event.device_kind);
+                        m_mouse_tracker.update_with_hit_test(post_ev, post_hit);
+                    }
+                    break;
+                }
 
-        if (m_active_target && !active_hit &&
-            (event.type == PlatformEventType::PointerMove || event.type == PlatformEventType::PointerUp)) {
-            Vec2 abs_off = m_active_target->global_offset();
-            event.local_position = event.position - abs_off;
-            if (event.type == PlatformEventType::PointerMove && m_active_target->on_pointer_move) {
-                m_active_target->on_pointer_move(event);
-            } else if (event.type == PlatformEventType::PointerUp && m_active_target->on_pointer_up) {
-                m_active_target->on_pointer_up(event);
-            }
-        }
+                // 取出并移除该 pointer 的缓存 HitTest 路径
+                HitTestResult cached;
+                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                    cached = std::move(hit_it->second);
+                    m_hit_tests.erase(hit_it);
+                }
 
-        // ==================== 4. Active 释放（在 PointerUp 回调执行后） ====================
-        if (event.type == PlatformEventType::PointerUp) {
-            if (m_active_target) {
-                m_active_target->is_active = false;
-                m_active_target = nullptr;
+                // 先路由给 PointerRouter（使 Tap/Drag 在 sweep 前拿到 Up 事件）
+                m_binding_ctx.pointer_router.route(event);
+
+                // 沿缓存路径派发 raw Up
+                m_tree_mutated = false;
+                for (const auto& entry : cached.path()) {
+                    RenderBox* target = entry.target;
+                    if (!target) continue;
+                    PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
+                    HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
+                    target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    if (m_tree_mutated || local_ev.is_propagation_stopped()) {
+                        break;
+                    }
+                }
+
+                // 若没有任何更内层 recognizer hold，sweep 收尾决议获胜者
+                m_binding_ctx.gesture_arena.sweep(event.pointer);
+                clear_active_for_pointer(event.pointer);
+                if (event.pointer == m_drag_pointer_id) {
+                    m_drag_candidate = nullptr;
+                }
+
+                // 非触控指针抬起后刷新 Hover / Cursor 状态
+                if (event.device_kind != PointerDeviceKind::Touch) {
+                    PointerEvent post_ev = event;
+                    post_ev.buttons &= ~PointerButtons::from_button(event.button);
+                    HitTestResult post_hit = perform_hit_test(root, event.position, event.device_kind);
+                    m_mouse_tracker.update_with_hit_test(post_ev, post_hit);
+                }
+                break;
             }
-            m_drag_candidate = nullptr;
-            m_gesture_captured = false;
+            case PointerEventKind::Cancel: {
+                HitTestResult cached;
+                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                    cached = std::move(hit_it->second);
+                    m_hit_tests.erase(hit_it);
+                }
+                m_binding_ctx.pointer_router.route(event);
+                m_tree_mutated = false;
+                for (const auto& entry : cached.path()) {
+                    RenderBox* target = entry.target;
+                    if (!target) continue;
+                    PointerEvent local_ev = event.transformed(Vec2{-10000.0f, -10000.0f});
+                    HitTestEntry dyn_entry{target, local_ev.local_position};
+                    target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    if (m_tree_mutated) break;
+                }
+                clear_active_for_pointer(event.pointer);
+                m_binding_ctx.pointer_router.clear_pointer(event.pointer);
+                m_binding_ctx.gesture_arena.sweep(event.pointer);
+                if (event.pointer == m_drag_pointer_id) {
+                    end_drag_session();
+                }
+                if (event.device_kind != PointerDeviceKind::Touch) {
+                    PointerEvent cancel_post = event;
+                    cancel_post.buttons = PointerButtons::kNone;
+                    m_mouse_tracker.update_device_state(cancel_post);
+                }
+                break;
+            }
+            case PointerEventKind::Scroll: {
+                HitTestResult hit = perform_hit_test(root, event.position, event.device_kind);
+                m_signal_resolver.reset();
+                m_tree_mutated = false;
+                for (const auto& entry : hit.path()) {
+                    RenderBox* target = entry.target;
+                    if (!target) continue;
+                    PointerEvent local_ev = event.transformed(entry.local_position);
+                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
+                    if (m_tree_mutated) break;
+                }
+                m_signal_resolver.resolve(static_cast<const PointerSignalEvent&>(event));
+                break;
+            }
+            case PointerEventKind::PanZoomStart: {
+                HitTestResult hit = perform_hit_test(root, event.position, PointerDeviceKind::Trackpad);
+                m_hit_tests[event.pointer] = hit;
+                m_tree_mutated = false;
+                for (const auto& entry : hit.path()) {
+                    RenderBox* target = entry.target;
+                    if (!target) continue;
+                    PointerEvent local_ev = event.transformed(entry.local_position);
+                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
+                    if (m_tree_mutated || local_ev.is_propagation_stopped()) break;
+                }
+                m_binding_ctx.gesture_arena.close(event.pointer);
+                break;
+            }
+            case PointerEventKind::PanZoomUpdate: {
+                m_binding_ctx.pointer_router.route(event);
+                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                    const HitTestResult cached = hit_it->second;
+                    for (const auto& entry : cached.path()) {
+                        if (!entry.target) continue;
+                        PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
+                        HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
+                        entry.target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        if (local_ev.is_propagation_stopped()) break;
+                    }
+                }
+                break;
+            }
+            case PointerEventKind::PanZoomEnd: {
+                HitTestResult cached;
+                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                    cached = std::move(hit_it->second);
+                    m_hit_tests.erase(hit_it);
+                }
+                m_binding_ctx.pointer_router.route(event);
+                for (const auto& entry : cached.path()) {
+                    if (!entry.target) continue;
+                    PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
+                    HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
+                    entry.target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    if (local_ev.is_propagation_stopped()) break;
+                }
+                m_binding_ctx.gesture_arena.sweep(event.pointer);
+                break;
+            }
+            default:
+                break;
         }
     }
 
-    // 分发操作系统外部文件拖放事件 (Hit-Test 命中目标并沿渲染树冒泡至支持 on_drop 的节点)
+    // 帧布局 / 滚动变动后刷新所有悬停设备与光标
+    void refresh_hover_after_frame(RenderBox* root) {
+        if (!root && !m_hit_test_override) return;
+        m_mouse_tracker.update_all_devices([this, root](PointF pos) {
+            return perform_hit_test(root, pos, PointerDeviceKind::Mouse);
+        });
+    }
+
+    void tick_gestures(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        m_binding_ctx.tick(now);
+    }
+
+    [[nodiscard]] bool has_active_gestures() const noexcept {
+        return m_binding_ctx.has_active_timers();
+    }
+
     bool dispatch_file_drop(RenderBox* root, PointF position,
                             const std::vector<std::string>& files,
                             KeyModifiers mods = {}) {
-        if (!root || files.empty()) return false;
-        HitTestResult result;
-        root->hit_test(result, position);
+        if ((!root && !m_hit_test_override) || files.empty()) return false;
+        HitTestResult result = perform_hit_test(root, position, PointerDeviceKind::Mouse);
 
         DragPayload payload;
         payload.mime_type = "text/uri-list";
@@ -361,81 +453,105 @@ public:
     [[nodiscard]] bool is_dragging() const noexcept { return m_is_dragging; }
     [[nodiscard]] const DragPayload& active_drag_payload() const noexcept { return m_drag_payload; }
 
-    // 分发键盘事件
-    void dispatch_key_event(RenderBox* focused_node, RenderBox* root, KeyEvent& event) {
-        RenderBox* current = focused_node ? focused_node : root;
-
-        // 沿父节点链冒泡
-        m_tree_mutated = false;
-        while (current) {
-            if (current->on_key) {
-                current->on_key(event);
+    // 通过 HardwareKeyboard 状态机 + FocusManager 冒泡派发物理按键事件
+    KeyEventResult dispatch_platform_key_event(FocusManager& focus_mgr, RenderBox* key_root, const PlatformEvent& pe) {
+        const auto events = m_hardware_keyboard.process_platform_key(pe);
+        KeyEventResult final_result = KeyEventResult::Ignored;
+        for (const auto& ev : events) {
+            const KeyEventResult r = dispatch_key_event_direct(focus_mgr, key_root, ev);
+            if (r != KeyEventResult::Ignored) {
+                final_result = r;
             }
-
-            if (event.is_propagation_stopped() || m_tree_mutated) {
-                break;
-            }
-
-            current = (current->parent() ? current->parent()->as_render_box() : nullptr);
         }
+        return final_result;
     }
 
-    [[nodiscard]] RenderBox* active_target() const noexcept { return m_active_target; }
-    [[nodiscard]] const std::vector<RenderBox*>& hovered_nodes() const noexcept { return m_hovered_nodes; }
+    KeyEventResult dispatch_key_event_direct(FocusManager& focus_mgr, RenderBox* key_root, const KeyEvent& ev) {
+        KeyEventResult res = m_hardware_keyboard.dispatch_global_handlers(ev);
+        if (res != KeyEventResult::Ignored) {
+            return res;
+        }
+        return focus_mgr.dispatch_key_event(key_root, ev);
+    }
+
+    void on_window_focus_lost(FocusManager& focus_mgr, RenderBox* key_root, uint64_t timestamp_ms = 0) {
+        const auto releases = m_hardware_keyboard.clear_pressed_keys(timestamp_ms);
+        for (const auto& ev : releases) {
+            dispatch_key_event_direct(focus_mgr, key_root, ev);
+        }
+        cancel_active_interaction();
+    }
+
+    [[nodiscard]] RenderBox* active_target(uint32_t pointer_id = 0) const noexcept {
+        if (auto it = m_active_targets.find(pointer_id); it != m_active_targets.end()) {
+            return it->second;
+        }
+        return m_active_targets.empty() ? nullptr : m_active_targets.begin()->second;
+    }
+
+    [[nodiscard]] bool has_active_pointer(uint32_t pointer_id) const noexcept {
+        return m_active_targets.find(pointer_id) != m_active_targets.end() ||
+               m_hit_tests.find(pointer_id) != m_hit_tests.end();
+    }
 
     void forget_node(RenderBox* node) noexcept {
         if (!node) return;
         m_tree_mutated = true;
-        m_hovered_nodes.erase(std::remove(m_hovered_nodes.begin(), m_hovered_nodes.end(), node), m_hovered_nodes.end());
-        if (m_active_target == node) {
-            m_active_target = nullptr;
-            m_gesture_captured = false;
+        m_mouse_tracker.forget_node(node);
+        for (auto it = m_active_targets.begin(); it != m_active_targets.end(); ) {
+            if (it->second == node) {
+                it = m_active_targets.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto& kv : m_hit_tests) {
+            auto& path = kv.second.path();
+            path.erase(std::remove_if(path.begin(), path.end(), [node](const HitTestEntry& e) {
+                return e.target == node;
+            }), path.end());
         }
         if (m_drag_candidate == node) m_drag_candidate = nullptr;
         if (m_drag_source == node) m_drag_source = nullptr;
         if (m_drop_target == node) m_drop_target = nullptr;
     }
 
-    // 取消当前正在进行的按压/拖拽交互（例如触控长按触发右键菜单或祖先抢占滚动时，彻底取消底层控件的点击态）
     void cancel_active_interaction() {
-        if (m_active_target) {
-            RenderBox* prev = m_active_target;
-            m_active_target = nullptr;
-            PointerEvent cancel_ev(PlatformEventType::PointerCancel, Vec2{-10000.0f, -10000.0f}, PointerButton::None);
+        std::vector<uint32_t> ptrs;
+        ptrs.reserve(m_active_targets.size());
+        for (const auto& kv : m_active_targets) {
+            ptrs.push_back(kv.first);
+        }
+        for (uint32_t pid : ptrs) {
+            PointerCancelEvent cancel_ev;
+            cancel_ev.pointer = pid;
             cancel_ev.device_kind = touch::InputModeTracker::current();
-            dispatch_cancel_to_node(prev, cancel_ev);
+            cancel_ev.position = Vec2{-10000.0f, -10000.0f};
+            dispatch_pointer_event(nullptr, cancel_ev);
         }
         end_drag_session();
-        m_gesture_captured = false;
     }
-
-private:
-    static void dispatch_cancel_to_node(RenderBox* prev, const PointerEvent& src_ev) {
-        if (!prev) return;
-        prev->is_active = false;
-        prev->is_hovered = false;
-        PointerEvent cancel_ev = src_ev;
-        cancel_ev.type = PlatformEventType::PointerCancel;
-        cancel_ev.local_position = Vec2{-10000.0f, -10000.0f};
-        if (prev->on_pointer_cancel) {
-            prev->on_pointer_cancel(cancel_ev);
-        } else if (prev->on_pointer_exit) {
-            cancel_ev.type = PlatformEventType::PointerMove;
-            prev->on_pointer_exit(cancel_ev);
-        }
-        prev->mark_needs_paint();
-    }
-
-public:
 
     void clear() {
-        m_hovered_nodes.clear();
-        m_active_target = nullptr;
+        m_mouse_tracker.clear();
+        m_hardware_keyboard.reset();
+        m_binding_ctx.pointer_router.clear();
+        m_binding_ctx.gesture_arena.clear();
+        m_signal_resolver.reset();
+        m_hit_tests.clear();
+        m_active_targets.clear();
         end_drag_session();
-        m_gesture_captured = false;
     }
 
 private:
+    void clear_active_for_pointer(uint32_t pointer_id) noexcept {
+        auto it = m_active_targets.find(pointer_id);
+        if (it != m_active_targets.end()) {
+            if (it->second) it->second->is_active = false;
+            m_active_targets.erase(it);
+        }
+    }
+
     static RenderBox* find_drop_target(const HitTestResult& result) noexcept {
         for (const auto& entry : result.path()) {
             if (!entry.target) continue;
@@ -452,20 +568,23 @@ private:
         m_drag_candidate = nullptr;
         m_drag_source = nullptr;
         m_drop_target = nullptr;
+        m_drag_pointer_id = 0;
         m_drag_payload = DragPayload{};
     }
 
-    std::vector<RenderBox*> m_hovered_nodes;
-    std::vector<RenderBox*> m_current_hover_scratch;
-    std::vector<RenderBox*> m_exited_scratch;
-    std::vector<RenderBox*> m_entered_scratch;
-    RenderBox* m_active_target{nullptr};
-    bool m_gesture_captured{false};
+    GestureBindingContext m_binding_ctx;
+    PointerSignalResolver m_signal_resolver;
+    MouseTracker m_mouse_tracker;
+    HardwareKeyboard m_hardware_keyboard;
+    HitTestOverrideFn m_hit_test_override;
+
+    std::unordered_map<uint32_t, HitTestResult> m_hit_tests;
+    std::unordered_map<uint32_t, RenderBox*> m_active_targets;
     bool m_tree_mutated{false};
 
-    // 窗口内控件拖拽会话状态
     bool m_is_dragging{false};
     PointF m_drag_start_pos{0.0f, 0.0f};
+    uint32_t m_drag_pointer_id{0};
     RenderBox* m_drag_candidate{nullptr};
     RenderBox* m_drag_source{nullptr};
     RenderBox* m_drop_target{nullptr};

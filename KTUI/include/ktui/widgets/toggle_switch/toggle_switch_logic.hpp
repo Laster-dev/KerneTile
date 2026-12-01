@@ -328,43 +328,67 @@ private:
             }
         };
 
-        on_pointer_preview = [this](PointerEvent& ev) {
-            if (m_state.is_disabled || ev.device_kind != PointerDeviceKind::Touch) return;
-            if (ev.type == PlatformEventType::PointerDown) {
-                m_touch_down = true;
-                m_touch_dragging = false;
-                m_touch_start_x = ev.position.x;
-                m_touch_start_y = ev.position.y;
-            } else if (ev.type == PlatformEventType::PointerMove && m_touch_down && !m_touch_dragging) {
-                float dx = ev.position.x - m_touch_start_x;
-                float dy = ev.position.y - m_touch_start_y;
-                if (touch::is_horizontal_drag(dx, dy, 8.0f)) {
-                    m_touch_dragging = true;
-                    m_state.is_pressed = true;
-                    float base = m_data.checked ? 1.0f : 0.0f;
-                    float norm = std::clamp(base + dx / 22.0f, 0.0f, 1.0f);
-                    m_bounce_val = norm;
-                    m_effect_val = norm;
-                    ev.gesture_capture_target = this;
-                    ev.stop_propagation();
-                    mark_needs_paint();
-                }
-            }
+        m_touch_drag.touch_only = true;
+        m_touch_drag.slop_override = 8.0f;
+        m_touch_drag.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
+        m_touch_drag.on_start = [this](const DragStartDetails& d) {
+            m_touch_dragging = true;
+            m_touch_start_x = d.global_position.x;
+            m_state.is_pressed = true;
+            mark_needs_paint();
         };
-
-        on_pointer_move = [this](PointerEvent& ev) {
+        m_touch_drag.on_update = [this](const DragUpdateDetails& d) {
             if (m_state.is_disabled || !m_touch_dragging) return;
-            float dx = ev.position.x - m_touch_start_x;
+            float dx = d.global_position.x - m_touch_start_x;
             float base = m_data.checked ? 1.0f : 0.0f;
             float norm = std::clamp(base + dx / 22.0f, 0.0f, 1.0f);
             m_bounce_val = norm;
             m_effect_val = norm;
-            ev.stop_propagation();
             mark_needs_paint();
         };
+        m_touch_drag.on_end = [this](const DragEndDetails&) {
+            if (!m_touch_dragging) return;
+            m_touch_dragging = false;
+            m_state.is_pressed = false;
+            m_state.is_hovered = false;
+            is_hovered = false;
+            bool want = (m_bounce_val >= 0.5f);
+            if (want != m_data.checked) {
+                toggle();
+            } else {
+                set_checked(m_data.checked, true);
+            }
+        };
+        m_touch_drag.on_cancel = [this]() {
+            m_touch_dragging = false;
+            m_state.is_pressed = false;
+            m_bounce_val = m_data.checked ? 1.0f : 0.0f;
+            m_effect_val = m_bounce_val;
+            mark_needs_paint();
+        };
+        add_recognizer(&m_touch_drag);
+
+        m_tap.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            if (m_state.is_disabled) return;
+            m_state.is_pressed = true;
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& ev) {
+            m_state.is_pressed = false;
+            if (ev.device_kind == PointerDeviceKind::Touch) {
+                m_state.is_hovered = false;
+                is_hovered = false;
+            }
+            if (!m_state.is_disabled) toggle();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_state.is_pressed = false;
+            mark_needs_paint();
+        };
+        add_recognizer(&m_tap);
 
         on_pointer_cancel = [this](PointerEvent&) {
-            m_touch_down = false;
             m_touch_dragging = false;
             m_state.is_hovered = false;
             m_state.is_pressed = false;
@@ -374,47 +398,21 @@ private:
             mark_needs_paint();
         };
 
-        on_pointer_down = [this](PointerEvent& ev) {
-            if (!m_state.is_disabled && ev.button == PointerButton::Primary) {
-                m_state.is_pressed = true;
-                mark_needs_paint();
-            }
-        };
-
-        on_pointer_up = [this](PointerEvent& ev) {
-            if (!m_state.is_disabled && ev.button == PointerButton::Primary && (m_state.is_pressed || m_touch_dragging)) {
-                const bool was_drag = m_touch_dragging;
-                m_touch_down = false;
-                m_touch_dragging = false;
-                m_state.is_pressed = false;
-                if (ev.device_kind == PointerDeviceKind::Touch) {
-                    m_state.is_hovered = false;
-                    is_hovered = false;
-                }
-                if (was_drag) {
-                    bool want = (m_bounce_val >= 0.5f);
-                    if (want != m_data.checked) {
-                        toggle();
-                    } else {
-                        set_checked(m_data.checked, true);
-                    }
-                } else {
-                    toggle();
-                }
-            }
-        };
-
         on_focus = [this](FocusEvent& ev) {
             m_state.is_focused = ev.gained_focus;
             mark_needs_paint();
         };
 
-        on_key = [this](KeyEvent& ev) {
-            if (ev.type == PlatformEventType::KeyDown && !m_state.is_disabled) {
-                if (ev.key_code == 32 || ev.key_code == 13) { // Space or Enter
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.is_down() && !m_state.is_disabled) {
+                if (ev.logical_key == LogicalKey::space ||
+                    ev.logical_key == LogicalKey::enter ||
+                    ev.logical_key == LogicalKey::numpad_enter) {
                     toggle();
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -424,10 +422,10 @@ private:
 
     ToggleSwitchData m_data;
     ToggleSwitchInteractiveState m_state;
-    bool m_touch_down{false};
     bool m_touch_dragging{false};
     float m_touch_start_x{0.0f};
-    float m_touch_start_y{0.0f};
+    HorizontalDragGestureRecognizer m_touch_drag;
+    TapGestureRecognizer m_tap;
 
     bool m_anim_initialized{false};
     float m_from{0.0f};

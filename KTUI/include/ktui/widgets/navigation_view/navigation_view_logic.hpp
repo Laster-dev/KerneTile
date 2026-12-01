@@ -14,8 +14,7 @@
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/render_box.hpp>
-#include <ktui/widgets/scroll/scrollbar.hpp>
-#include <ktui/widgets/scroll/smooth_scroll_physics.hpp>
+#include <ktui/widgets/scroll/scrollable_controller.hpp>
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
@@ -163,7 +162,7 @@ public:
             close_submenu_flyout();
             m_has_reveal_cursor = false;
             if (!open) {
-                m_saved_expanded_scroll_y = m_menu_scroll.offset();
+                m_saved_expanded_scroll_y = m_menu_scroll_ctrl.offset();
                 m_restore_expanded_scroll = false;
             } else {
                 m_restore_expanded_scroll = true;
@@ -261,7 +260,8 @@ public:
             }
             Rect menu_vp = compute_left_menu_viewport(h, pw);
             float total_menu_h = compute_left_menu_total_height();
-            m_menu_scroll.set_max_scroll(std::max(0.0f, total_menu_h - menu_vp.height()));
+            m_menu_scroll_ctrl.physics().set_viewport_extent(menu_vp.height());
+            m_menu_scroll_ctrl.physics().set_max_scroll(std::max(0.0f, total_menu_h - menu_vp.height()));
         }
 
         Rect content_rect = compute_content_body_rect(w, h, eff);
@@ -739,7 +739,7 @@ private:
         const bool compact_hide = (m_pane_open_anim < 0.35f);
 
         if (menu_vp.contains(p)) {
-            float y = menu_vp.min_y + 2.0f - m_menu_scroll.offset();
+            float y = menu_vp.min_y + 2.0f - m_menu_scroll_ctrl.offset();
             const int main_count = static_cast<int>(m_main_rows.size());
             for (int i = 0; i < main_count; ) {
                 const auto& row = m_main_rows[static_cast<size_t>(i)];
@@ -857,7 +857,7 @@ private:
 
         // 2. 主菜单区可见项
         Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-        const float scroll_y = m_menu_scroll.offset();
+        const float scroll_y = m_menu_scroll_ctrl.offset();
         float content_y = 2.0f;
         const int main_count = static_cast<int>(m_main_rows.size());
         for (int i = 0; i < main_count; ) {
@@ -921,10 +921,11 @@ private:
         if (vp_h <= 0.0f) return;
         const float total_h = compute_left_menu_total_height();
         const float max_s = std::max(0.0f, total_h - vp_h);
-        m_menu_scroll.set_max_scroll(max_s);
+        m_menu_scroll_ctrl.physics().set_viewport_extent(vp_h);
+        m_menu_scroll_ctrl.physics().set_max_scroll(max_s);
         if (max_s <= 0.0f) return;
 
-        const float cur = m_menu_scroll.offset();
+        const float cur = m_menu_scroll_ctrl.offset();
         constexpr float kPad = 8.0f;
         float next = cur;
         if (target.content_y - kPad < cur) {
@@ -935,8 +936,7 @@ private:
             return;
         }
         next = std::clamp(next, 0.0f, max_s);
-        m_menu_scroll.jump_to(next);
-        m_menu_scrollbar.notify_activity();
+        m_menu_scroll_ctrl.jump_to(next);
     }
 
 public:
@@ -1010,14 +1010,8 @@ private:
     float m_settings_gear_angle{0.0f};
     float m_page_enter_progress{1.0f};
 
-    enum class TouchGestureMode : uint8_t { None, EdgeSwipe, MenuScroll };
-    bool m_touch_tracking{false};
-    TouchGestureMode m_touch_mode{TouchGestureMode::None};
-    PointF m_touch_start_local{0.0f, 0.0f};
-    PointF m_touch_last_local{0.0f, 0.0f};
-
-    SmoothScrollPhysics m_menu_scroll;
-    WinUIScrollBar m_menu_scrollbar;
+    HorizontalDragGestureRecognizer m_edge_swipe_drag;
+    ScrollableController m_menu_scroll_ctrl;
     std::shared_ptr<RenderAutoSuggestBox> m_search_box;
     std::vector<std::pair<std::string, std::string>> m_search_map;
     std::chrono::steady_clock::time_point m_last_anim_time;

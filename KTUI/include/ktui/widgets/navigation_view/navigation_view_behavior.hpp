@@ -82,125 +82,59 @@ inline void RenderNavigationView::activate_item(const NavigationViewItem& item, 
 }
 
 inline void RenderNavigationView::setup_behavior() {
-    // 隧道预览：识别 Android / Windows / Linux 触控边缘右滑展开、左滑收起与侧边栏列表触控滚动
-    on_pointer_preview = [this](PointerEvent& e) {
-        if (e.device_kind != PointerDeviceKind::Touch) return;
+    // 1. 边缘右滑展开 / 侧栏左滑收起 (HorizontalDragGestureRecognizer)
+    m_edge_swipe_drag.touch_only = true;
+    m_edge_swipe_drag.slop_override = 20.0f;
+    m_edge_swipe_drag.allow_pointer_predicate = [this](const PointerEvent& e) -> bool {
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        if (eff == NavigationPaneDisplayMode::Top) return false;
+        const float pane_w = current_pane_width(eff);
+        return (!m_data.is_pane_open && e.local_position.x <= 36.0f) ||
+               (m_data.is_pane_open && e.local_position.x <= pane_w + 24.0f);
+    };
+    m_edge_swipe_drag.on_update = [this](const DragUpdateDetails& d) {
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
         if (eff == NavigationPaneDisplayMode::Top) return;
+        if (!m_data.is_pane_open && d.primary_delta > 0.0f) {
+            set_pane_open(true, true);
+        } else if (m_data.is_pane_open && d.primary_delta < 0.0f) {
+            set_pane_open(false, true);
+        }
+    };
+    add_recognizer(&m_edge_swipe_drag);
 
-        if (e.type == PlatformEventType::PointerDown) {
-            m_touch_tracking = true;
-            m_touch_mode = TouchGestureMode::None;
-            m_touch_start_local = e.local_position;
-            m_touch_last_local = e.local_position;
-            const float pane_w = current_pane_width(eff);
-            Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-            if (menu_vp.contains(e.local_position) && m_menu_scroll.max_scroll() > 0.0f) {
-                const float total_menu_h = compute_left_menu_total_height();
-                auto sb_m = m_menu_scrollbar.compute_metrics(menu_vp, total_menu_h, m_menu_scroll.offset());
-                if (m_menu_scrollbar.hit_test(e.local_position, sb_m, e.device_kind) != WinUIScrollBar::HitPart::None) {
-                    m_touch_tracking = false;
-                    if (m_menu_scrollbar.handle_pointer_down(e.local_position, menu_vp, total_menu_h,
-                                                             m_menu_scroll, 36.0f, e.device_kind)) {
-                        mark_needs_paint();
-                        e.gesture_capture_target = this;
-                        e.stop_propagation();
-                    }
-                    return;
-                }
-                const bool braked = (std::abs(m_menu_scroll.velocity()) > 45.0f) ||
-                                    m_menu_scroll.is_bouncing() ||
-                                    (std::abs(m_menu_scroll.overscroll_amount()) > 0.5f);
-                m_menu_scroll.begin_touch_drag();
-                if (braked) {
-                    m_touch_mode = TouchGestureMode::MenuScroll;
-                    mark_needs_paint();
-                    e.gesture_capture_target = this;
-                    e.stop_propagation();
-                    return;
-                }
-            }
-        } else if (e.type == PlatformEventType::PointerMove && m_touch_tracking && m_touch_mode == TouchGestureMode::None) {
-            float dx = e.local_position.x - m_touch_start_local.x;
-            float dy = e.local_position.y - m_touch_start_local.y;
-            const float pane_w = current_pane_width(eff);
+    // 2. 侧边栏菜单列表垂直滚动 (ScrollableController)
+    m_menu_scroll_ctrl.attach(*this, ScrollableController::Config{
+        .get_viewport = [this]() {
+            const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+            return compute_left_menu_viewport(size().y, current_pane_width(eff));
+        },
+        .get_content_height = [this]() { return compute_left_menu_total_height(); },
+        .on_scroll_changed = nullptr,
+        .can_start_touch_drag = [this](const PointerEvent& e) {
+            const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+            if (eff == NavigationPaneDisplayMode::Top) return false;
+            const Rect menu_vp = compute_left_menu_viewport(size().y, current_pane_width(eff));
+            return menu_vp.contains(e.local_position);
+        },
+        .line_step = 36.0f,
+        .enable_touch_drag = true,
+        .allow_touch_drag_without_overflow = false
+    });
 
-            // 1. 左边缘右滑直接展开侧边栏 (任意模式关闭态从左侧 <= 36px 右滑 > 20px)
-            if (!m_data.is_pane_open && m_touch_start_local.x <= 36.0f &&
-                dx > 20.0f && std::abs(dx) > std::abs(dy) * 1.2f) {
-                m_touch_mode = TouchGestureMode::EdgeSwipe;
-                set_pane_open(true, true);
-                e.gesture_capture_target = this;
-                e.stop_propagation();
-                return;
-            }
-            // 2. 侧边栏展开态向左滑直接收起 (dx < -28px)
-            if (m_data.is_pane_open && m_touch_start_local.x <= pane_w + 24.0f &&
-                dx < -28.0f && std::abs(dx) > std::abs(dy) * 1.2f) {
-                m_touch_mode = TouchGestureMode::EdgeSwipe;
-                set_pane_open(false, true);
-                e.gesture_capture_target = this;
-                e.stop_propagation();
-                return;
-            }
-            // 3. 侧边栏菜单列表垂直触控拖拽滚动 (避开滚动条区域)
-            Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-            auto sb_m = m_menu_scrollbar.compute_metrics(menu_vp, compute_left_menu_total_height(), m_menu_scroll.offset());
-            bool on_sb = (m_menu_scrollbar.hit_test(m_touch_start_local, sb_m, e.device_kind) != WinUIScrollBar::HitPart::None);
-            if (!on_sb && !m_menu_scrollbar.is_dragging() &&
-                menu_vp.contains(m_touch_start_local) && m_menu_scroll.max_scroll() > 0.0f &&
-                std::abs(dy) > 8.0f && std::abs(dy) > std::abs(dx) * 1.15f) {
-                m_touch_mode = TouchGestureMode::MenuScroll;
-                m_menu_scroll.apply_touch_drag(e.local_position.y - m_touch_last_local.y);
-                m_touch_last_local = e.local_position;
-                m_menu_scrollbar.notify_activity();
-                mark_needs_paint();
-                e.gesture_capture_target = this;
-                e.stop_propagation();
-                return;
-            }
-        } else if (e.type == PlatformEventType::PointerUp) {
-            if (m_touch_mode == TouchGestureMode::None && m_touch_tracking) {
-                m_touch_tracking = false;
-                if (std::abs(m_menu_scroll.overscroll_amount()) > 0.05f) {
-                    m_menu_scroll.end_touch_drag();
-                    mark_needs_paint();
-                }
-            }
+    on_pointer_scroll = [this](PointerEvent& e) {
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        if (eff == NavigationPaneDisplayMode::Top) return;
+        Rect menu_vp = compute_left_menu_viewport(size().y, current_pane_width(eff));
+        m_menu_scroll_ctrl.physics().set_viewport_extent(menu_vp.height());
+        m_menu_scroll_ctrl.physics().set_max_scroll(std::max(0.0f, compute_left_menu_total_height() - menu_vp.height()));
+        if (menu_vp.contains(e.local_position) && m_menu_scroll_ctrl.max_scroll() > 0.0f) {
+            m_menu_scroll_ctrl.handle_pointer_wheel(e);
         }
     };
 
-    on_pointer_move = [this](PointerEvent& e) {
-        if (e.device_kind == PointerDeviceKind::Touch) {
-            if (m_has_reveal_cursor) {
-                m_has_reveal_cursor = false;
-                mark_needs_paint();
-            }
-        }
-        if (e.device_kind == PointerDeviceKind::Touch && m_touch_mode != TouchGestureMode::None) {
-            if (m_touch_mode == TouchGestureMode::MenuScroll) {
-                float dy = e.local_position.y - m_touch_last_local.y;
-                m_touch_last_local = e.local_position;
-                m_menu_scroll.apply_touch_drag(dy);
-                m_menu_scrollbar.notify_activity();
-                mark_needs_paint();
-            }
-            e.stop_propagation();
-            return;
-        }
+    auto update_hover_and_reveal = [this](PointerEvent& e) {
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
-
-        if (e.type == PlatformEventType::PointerScroll && eff != NavigationPaneDisplayMode::Top) {
-            Rect menu_vp = compute_left_menu_viewport(size().y, current_pane_width(eff));
-            m_menu_scroll.set_max_scroll(std::max(0.0f, compute_left_menu_total_height() - menu_vp.height()));
-            if (menu_vp.contains(e.local_position) && m_menu_scroll.max_scroll() > 0.0f) {
-                m_menu_scroll.add_wheel_delta(e.delta.y);
-                m_menu_scrollbar.notify_activity();
-                mark_needs_paint();
-                e.stop_propagation();
-            }
-            return;
-        }
 
         if (eff == NavigationPaneDisplayMode::Top) {
             ChromeButton cb = hit_test_chrome(e.local_position, eff);
@@ -223,8 +157,7 @@ inline void RenderNavigationView::setup_behavior() {
                 m_settings_hovered = hov_settings;
                 m_last_anim_time = std::chrono::steady_clock::now();
             }
-            if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) && e.device_kind != PointerDeviceKind::Touch &&
-                e.type == PlatformEventType::PointerMove) {
+            if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) && !e.is_touch()) {
                 const bool over_nav = (e.local_position.y <= 44.0f || cb != ChromeButton::None || top_idx >= 0);
                 if (over_nav) {
                     if (!m_has_reveal_cursor ||
@@ -246,18 +179,17 @@ inline void RenderNavigationView::setup_behavior() {
         }
 
         const float pane_w = current_pane_width(eff);
-        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
         bool sb_consumed = false;
-        if (m_menu_scrollbar.handle_pointer_move(e.local_position, menu_vp, compute_left_menu_total_height(),
-                                                 m_menu_scroll, sb_consumed)) {
-            mark_needs_paint();
+        if (e.is_hover()) {
+            m_menu_scroll_ctrl.handle_pointer_hover(e, &sb_consumed);
+        } else {
+            sb_consumed = m_menu_scroll_ctrl.handle_pointer_move(e);
         }
         if (sb_consumed) {
             if (m_has_reveal_cursor) {
                 m_has_reveal_cursor = false;
                 mark_needs_paint();
             }
-            e.stop_propagation();
             return;
         }
 
@@ -278,8 +210,7 @@ inline void RenderNavigationView::setup_behavior() {
             m_settings_hovered = hov_settings;
             m_last_anim_time = std::chrono::steady_clock::now();
         }
-        if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) && e.device_kind != PointerDeviceKind::Touch &&
-            e.type == PlatformEventType::PointerMove) {
+        if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) && !e.is_touch()) {
             const bool over_nav = (e.local_position.x <= pane_w || cb != ChromeButton::None || r_idx >= 0);
             if (over_nav) {
                 if (!m_has_reveal_cursor ||
@@ -299,8 +230,21 @@ inline void RenderNavigationView::setup_behavior() {
         }
     };
 
+    on_pointer_hover = update_hover_and_reveal;
+
+    on_pointer_move = [this, update_hover_and_reveal](PointerEvent& e) {
+        if (e.is_touch()) {
+            if (m_has_reveal_cursor) {
+                m_has_reveal_cursor = false;
+                mark_needs_paint();
+            }
+            return;
+        }
+        update_hover_and_reveal(e);
+    };
+
     on_pointer_exit = [this](PointerEvent&) {
-        m_menu_scrollbar.handle_pointer_exit();
+        m_menu_scroll_ctrl.handle_pointer_exit();
         const bool was_reveal = m_has_reveal_cursor;
         m_has_reveal_cursor = false;
         const bool was_hover = (m_hovered_chrome != ChromeButton::None || m_hovered_row != -1 || m_hovered_top != -1 || m_settings_hovered);
@@ -346,11 +290,7 @@ inline void RenderNavigationView::setup_behavior() {
             return;
         }
 
-        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-        if (m_menu_scrollbar.handle_pointer_down(e.local_position, menu_vp, compute_left_menu_total_height(),
-                                                 m_menu_scroll, 36.0f, e.device_kind)) {
-            mark_needs_paint();
-            e.stop_propagation();
+        if (m_menu_scroll_ctrl.handle_pointer_down(e)) {
             return;
         }
 
@@ -374,23 +314,9 @@ inline void RenderNavigationView::setup_behavior() {
     };
 
     on_pointer_up = [this](PointerEvent& e) {
-        bool sb_released = m_menu_scrollbar.handle_pointer_up();
-        if (m_touch_mode != TouchGestureMode::None) {
-            if (m_touch_mode == TouchGestureMode::MenuScroll) {
-                m_menu_scroll.end_touch_drag();
-                m_menu_scrollbar.notify_activity();
-                mark_needs_paint();
-            }
-            m_touch_mode = TouchGestureMode::None;
-            m_touch_tracking = false;
-            e.stop_propagation();
-            return;
-        }
-        m_touch_tracking = false;
-
-        if (sb_released) {
+        if (m_menu_scroll_ctrl.handle_pointer_up(e) || m_menu_scroll_ctrl.consume_touch_scroll_ended()) {
+            m_pressed_row = -1;
             mark_needs_paint();
-            e.stop_propagation();
             return;
         }
 
@@ -448,15 +374,7 @@ inline void RenderNavigationView::setup_behavior() {
     };
 
     on_pointer_cancel = [this](PointerEvent&) {
-        const bool need_end = (m_touch_mode == TouchGestureMode::MenuScroll) ||
-                              (std::abs(m_menu_scroll.overscroll_amount()) > 0.05f);
-        m_menu_scrollbar.handle_pointer_up();
-        m_menu_scrollbar.handle_pointer_exit();
-        m_touch_mode = TouchGestureMode::None;
-        m_touch_tracking = false;
-        if (need_end) {
-            m_menu_scroll.end_touch_drag();
-        }
+        m_menu_scroll_ctrl.handle_pointer_cancel();
         m_pressed_chrome = ChromeButton::None;
         m_pressed_top = -1;
         m_pressed_row = -1;
@@ -504,57 +422,58 @@ inline void RenderNavigationView::setup_behavior() {
         mark_needs_paint();
     };
 
-    on_key = [this](KeyEvent& e) {
-        if (e.type != PlatformEventType::KeyDown) return;
+    on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+        if (!e.is_down_or_repeat()) return KeyEventResult::Ignored;
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
-        if (e.key_code == 27) { // Esc 收起浮层面板
+        const LogicalKeyboardKey lk = e.logical_key;
+        if (lk == LogicalKey::escape) { // Esc 收起浮层面板
             if (is_overlay_pane(eff) && m_data.is_pane_open) {
                 set_pane_open(false, true);
-                e.stop_propagation();
+                return KeyEventResult::Handled;
             }
-            return;
+            return KeyEventResult::Ignored;
         }
 
         // 仅当焦点位于 NavigationView 自身时处理内部导航键，避免拦截右侧子控件冒泡上来的 Tab/Enter/Arrow
-        if (!m_kbd_focused) return;
+        if (!m_kbd_focused) return KeyEventResult::Ignored;
 
         auto targets = collect_kbd_targets(eff);
-        if (targets.empty()) return;
+        if (targets.empty()) return KeyEventResult::Ignored;
         const int n = static_cast<int>(targets.size());
         if (m_kbd_focus_idx < 0 || m_kbd_focus_idx >= n) {
             m_kbd_focus_idx = 0;
         }
 
-        if (e.key_code == 9) { // Tab / Shift+Tab 顺序遍历左侧全部按钮/菜单项/底部项
+        if (lk == LogicalKey::tab) { // Tab / Shift+Tab 顺序遍历左侧全部按钮/菜单项/底部项
             if (e.modifiers.shift) {
                 if (m_kbd_focus_idx > 0) {
                     --m_kbd_focus_idx;
                     scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
                     mark_needs_paint();
-                    e.stop_propagation();
+                    return KeyEventResult::Handled;
                 }
             } else {
                 if (m_kbd_focus_idx + 1 < n) {
                     ++m_kbd_focus_idx;
                     scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
                     mark_needs_paint();
-                    e.stop_propagation();
+                    return KeyEventResult::Handled;
                 }
             }
-            return;
+            return KeyEventResult::Ignored;
         }
 
-        if (e.key_code == 40 || e.key_code == 38) { // Down / Up 循环移动菜单焦点
-            m_kbd_focus_idx = (e.key_code == 40) ? ((m_kbd_focus_idx + 1) % n)
-                                                 : ((m_kbd_focus_idx <= 0) ? (n - 1) : (m_kbd_focus_idx - 1));
+        if (lk == LogicalKey::arrow_down || lk == LogicalKey::arrow_up) { // Down / Up 循环移动菜单焦点
+            m_kbd_focus_idx = (lk == LogicalKey::arrow_down)
+                ? ((m_kbd_focus_idx + 1) % n)
+                : ((m_kbd_focus_idx <= 0) ? (n - 1) : (m_kbd_focus_idx - 1));
             scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
             mark_needs_paint();
-            e.stop_propagation();
-            return;
+            return KeyEventResult::Handled;
         }
 
         const auto& cur = targets[static_cast<size_t>(m_kbd_focus_idx)];
-        if (e.key_code == 13 || e.key_code == 32) { // Enter / Space 激活当前项
+        if (lk == LogicalKey::enter || lk == LogicalKey::numpad_enter || lk == LogicalKey::space) { // Enter / Space 激活当前项
             if (cur.kind == NavKbdTargetKind::ChromeBack) {
                 go_back();
             } else if (cur.kind == NavKbdTargetKind::ChromeToggle) {
@@ -575,15 +494,15 @@ inline void RenderNavigationView::setup_behavior() {
                 }
             }
             mark_needs_paint();
-            e.stop_propagation();
-            return;
+            return KeyEventResult::Handled;
         }
 
-        if ((e.key_code == 39 || e.key_code == 37) && cur.kind == NavKbdTargetKind::MainRow &&
+        if ((lk == LogicalKey::arrow_right || lk == LogicalKey::arrow_left) &&
+            cur.kind == NavKbdTargetKind::MainRow &&
             cur.row_index >= 0 && cur.row_index < static_cast<int>(m_main_rows.size())) {
             const auto& row = m_main_rows[static_cast<size_t>(cur.row_index)];
             if (row.item && !row.item->children.empty()) {
-                bool want_expand = (e.key_code == 39);
+                bool want_expand = (lk == LogicalKey::arrow_right);
                 for (auto& mi : m_data.menu_items) {
                     if (mi.effective_id() == row.item->effective_id()) {
                         mi.expanded = want_expand;
@@ -593,9 +512,10 @@ inline void RenderNavigationView::setup_behavior() {
                         break;
                     }
                 }
-                e.stop_propagation();
+                return KeyEventResult::Handled;
             }
         }
+        return KeyEventResult::Ignored;
     };
 }
 
@@ -628,10 +548,9 @@ inline void RenderNavigationView::update_animations() {
     }
 
     // 1.5 先推进菜单列表滚动并将滚动位移直接同步至小蓝条，确保滚动时零拖尾、零延迟
-    if (m_menu_scroll.update()) animating = true;
-    if (m_menu_scrollbar.update_animations(m_hovered_row >= 0)) animating = true;
+    if (m_menu_scroll_ctrl.update_frame(m_hovered_row >= 0)) animating = true;
     {
-        float cur_scroll = m_menu_scroll.offset();
+        float cur_scroll = m_menu_scroll_ctrl.offset();
         float dscroll = cur_scroll - m_pill_last_scroll_y;
         if (m_pill_initialized && m_pill_in_menu && std::abs(dscroll) > 0.0001f) {
             m_pill_head -= dscroll;

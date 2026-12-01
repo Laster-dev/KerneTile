@@ -7,7 +7,10 @@
 #include <ktui/material/surface_material.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
+#include <ktui/event/gesture_recognizer.hpp>
+#include <ktui/event/pointer_signal_resolver.hpp>
 #include <ktui/event/touch_metrics.hpp>
+#include <algorithm>
 #include <atomic>
 
 namespace ktui {
@@ -76,38 +79,56 @@ public:
         return -1.0f;
     }
 
-    // ==================== 命中测试 (Hit Testing) ====================
-    // position 为相对于当前节点左上角的局部坐标
-    virtual bool hit_test(HitTestResult& result, PointF position) {
-        if (!bounds().contains(position)) {
-            return false;
-        }
+    // ==================== 命中测试 (Hit Testing, 对齐 Flutter HitTestBehavior) ====================
+    [[nodiscard]] virtual HitTestBehavior get_hit_test_behavior() const noexcept {
+        return hit_test_behavior;
+    }
 
-        // 后序逆向遍历子节点 (后添加的、处于视觉顶层的子节点优先测试)
+    virtual bool hit_test_children(HitTestResult& result, PointF position) {
         for (RenderNode* child = last_child(); child != nullptr; child = child->prev_sibling()) {
-            if (auto* child_box = (child ? (child)->as_render_box() : nullptr)) {
+            if (auto* child_box = (child ? child->as_render_box() : nullptr)) {
                 PointF child_pos = PointF{position.x - child_box->offset().x, position.y - child_box->offset().y};
                 if (child_box->hit_test(result, child_pos)) {
-                    result.add(this, position);
                     return true;
                 }
             }
         }
+        return false;
+    }
 
-        // 若子节点未命中，但点击点处于自身区域内，则自身命中
-        result.add(this, position);
+    [[nodiscard]] virtual bool hit_test_self(PointF position) const noexcept {
+        (void)position;
         return true;
     }
 
+    virtual bool hit_test(HitTestResult& result, PointF position) {
+        if (!bounds().contains(position)) {
+            return false;
+        }
+        if (hit_test_children(result, position)) {
+            result.add(this, position);
+            return true;
+        }
+        const HitTestBehavior beh = get_hit_test_behavior();
+        if (beh == HitTestBehavior::Translucent) {
+            result.add(this, position);
+            return false; // 自身入栈接收事件，但不阻断底层同区域兄弟节点
+        }
+        if (beh == HitTestBehavior::Opaque || hit_test_self(position)) {
+            result.add(this, position);
+            return true;
+        }
+        return false;
+    }
+
     // 触控命中测试：自动沿渲染树透传并允许小尺寸叶子控件覆写隐式扩张 44px 触控热区
-    // 容器节点在子节点略微溢出自身 bounds（因触控热区外扩）时也能正确命中子控件
     virtual bool hit_test_touch(HitTestResult& result, PointF position) {
         Rect expanded = touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize);
         if (!expanded.contains(position)) {
             return false;
         }
         for (RenderNode* child = last_child(); child != nullptr; child = child->prev_sibling()) {
-            if (auto* child_box = (child ? (child)->as_render_box() : nullptr)) {
+            if (auto* child_box = (child ? child->as_render_box() : nullptr)) {
                 PointF child_pos = PointF{position.x - child_box->offset().x, position.y - child_box->offset().y};
                 if (child_box->hit_test_touch(result, child_pos)) {
                     result.add(this, position);
@@ -116,6 +137,10 @@ public:
             }
         }
         if (bounds().contains(position)) {
+            if (get_hit_test_behavior() == HitTestBehavior::Translucent) {
+                result.add(this, position);
+                return false;
+            }
             result.add(this, position);
             return true;
         }
@@ -156,14 +181,114 @@ public:
         return pt;
     }
 
-    // ==================== 交互与事件回调 ====================
+    // ==================== 交互与事件回调 (Flutter 对齐管线) ====================
     bool is_hovered{false};
     bool is_active{false};
     bool is_focusable{false};
     bool is_draggable{false};
     bool is_drop_target{false};
     int32_t tab_index{0}; // 0 表示按默认树序参与 Tab 遍历；<0 表示不参与 Tab 遍历；>0 按升序优先遍历
-    CursorShape cursor_shape{CursorShape::Arrow};
+    CursorShape cursor_shape{CursorShape::Defer};
+    HitTestBehavior hit_test_behavior{HitTestBehavior::DeferToChild};
+
+    // 注册手势识别器（生命周期由具体控件自己持有，销毁时由自身析构安全注销）
+    void add_recognizer(GestureRecognizer* recognizer) {
+        if (!recognizer) return;
+        if (std::find(m_recognizers.begin(), m_recognizers.end(), recognizer) == m_recognizers.end()) {
+            m_recognizers.push_back(recognizer);
+        }
+    }
+
+    void remove_recognizer(GestureRecognizer* recognizer) noexcept {
+        if (!recognizer) return;
+        m_recognizers.erase(std::remove(m_recognizers.begin(), m_recognizers.end(), recognizer), m_recognizers.end());
+    }
+
+    [[nodiscard]] const std::vector<GestureRecognizer*>& recognizers() const noexcept {
+        return m_recognizers;
+    }
+
+    [[nodiscard]] bool has_pointer_handlers() const noexcept {
+        return !m_recognizers.empty() ||
+               on_pointer_down || on_pointer_move || on_pointer_up || on_pointer_cancel ||
+               on_pointer_hover || on_pointer_enter || on_pointer_exit || on_pointer_scroll ||
+               on_pointer_pan_zoom_start || on_pointer_pan_zoom_update || on_pointer_pan_zoom_end;
+    }
+
+    // 对齐 Flutter RenderObject::handleEvent(event, entry)
+    virtual void handle_event(PointerEvent& event, const HitTestEntry& entry,
+                              GestureBindingContext* binding_ctx = nullptr,
+                              PointerSignalResolver* signal_resolver = nullptr) {
+        event.local_position = entry.local_position;
+        event.local_delta = event.delta;
+
+        switch (event.kind_tag) {
+            case PointerEventKind::Down: {
+                for (GestureRecognizer* r : m_recognizers) {
+                    if (r) {
+                        if (binding_ctx) r->bind_context(binding_ctx);
+                        r->add_pointer(event);
+                    }
+                }
+                if (on_pointer_down) on_pointer_down(event);
+                break;
+            }
+            case PointerEventKind::Move:
+                if (on_pointer_move) on_pointer_move(event);
+                break;
+            case PointerEventKind::Up:
+                if (on_pointer_up) on_pointer_up(event);
+                break;
+            case PointerEventKind::Cancel:
+                if (on_pointer_cancel) on_pointer_cancel(event);
+                break;
+            case PointerEventKind::Hover:
+                if (on_pointer_hover) on_pointer_hover(event);
+                break;
+            case PointerEventKind::Enter:
+                if (on_pointer_enter) on_pointer_enter(event);
+                break;
+            case PointerEventKind::Exit:
+                if (on_pointer_exit) on_pointer_exit(event);
+                break;
+            case PointerEventKind::Scroll:
+                if (on_pointer_scroll) {
+                    if (signal_resolver) {
+                        const auto cb = on_pointer_scroll;
+                        const PointF lp = entry.local_position;
+                        signal_resolver->register_signal(static_cast<const PointerSignalEvent&>(event),
+                            [cb, lp](const PointerSignalEvent& sig) {
+                                PointerEvent copy = sig;
+                                copy.local_position = lp;
+                                copy.local_delta = sig.delta;
+                                cb(copy);
+                            });
+                    } else {
+                        on_pointer_scroll(event);
+                    }
+                }
+                break;
+            case PointerEventKind::PanZoomStart: {
+                const auto& pz = static_cast<const PointerPanZoomStartEvent&>(event);
+                for (GestureRecognizer* r : m_recognizers) {
+                    if (r) {
+                        if (binding_ctx) r->bind_context(binding_ctx);
+                        r->add_pointer_pan_zoom(pz);
+                    }
+                }
+                if (on_pointer_pan_zoom_start) on_pointer_pan_zoom_start(event);
+                break;
+            }
+            case PointerEventKind::PanZoomUpdate:
+                if (on_pointer_pan_zoom_update) on_pointer_pan_zoom_update(event);
+                break;
+            case PointerEventKind::PanZoomEnd:
+                if (on_pointer_pan_zoom_end) on_pointer_pan_zoom_end(event);
+                break;
+            default:
+                break;
+        }
+    }
 
     // ==================== 焦点与无障碍 (Accessibility) ====================
     [[nodiscard]] uint32_t a11y_id() const noexcept { return m_a11y_id; }
@@ -205,15 +330,18 @@ public:
         return m_a11y_overrides.get();
     }
 
-    Fn<void(PointerEvent&)> on_pointer_preview; // 隧道/捕获阶段预览回调 (供触控滚动与边缘滑动手势识别)
     Fn<void(PointerEvent&)> on_pointer_down;
     Fn<void(PointerEvent&)> on_pointer_up;
-    Fn<void(PointerEvent&)> on_pointer_cancel;  // 触控手势被祖先抢占或系统中断时回调 (彻底取消按压态防止误触点击)
+    Fn<void(PointerEvent&)> on_pointer_cancel;
     Fn<void(PointerEvent&)> on_pointer_move;
+    Fn<void(PointerEvent&)> on_pointer_hover;
     Fn<void(PointerEvent&)> on_pointer_scroll;
     Fn<void(PointerEvent&)> on_pointer_enter;
     Fn<void(PointerEvent&)> on_pointer_exit;
-    Fn<void(KeyEvent&)> on_key;
+    Fn<void(PointerEvent&)> on_pointer_pan_zoom_start;
+    Fn<void(PointerEvent&)> on_pointer_pan_zoom_update;
+    Fn<void(PointerEvent&)> on_pointer_pan_zoom_end;
+    Fn<KeyEventResult(const KeyEvent&)> on_key_event;
     Fn<void(FocusEvent&)> on_focus;
 
     // 拖拽与文件拖放回调 (按需惰性分配，避免非拖拽节点白占 240 字节)
@@ -285,6 +413,7 @@ protected:
     std::unique_ptr<DragHandlers> m_drag_handlers;
     std::unique_ptr<A11yOverrides> m_a11y_overrides;
     std::unique_ptr<SurfaceMaterial> m_material_override;
+    std::vector<GestureRecognizer*> m_recognizers;
 };
 
 } // namespace ktui

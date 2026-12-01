@@ -59,10 +59,17 @@
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/popup_handle.hpp>
 
-// 事件与焦点管线
+// 事件与焦点管线 (Flutter 对齐架构)
+#include <ktui/event/keyboard_keys.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/text_input_client.hpp>
 #include <ktui/event/hit_test_tree.hpp>
+#include <ktui/event/pointer_router.hpp>
+#include <ktui/event/pointer_signal_resolver.hpp>
+#include <ktui/event/gesture_arena.hpp>
+#include <ktui/event/gesture_recognizer.hpp>
+#include <ktui/event/hardware_keyboard.hpp>
+#include <ktui/event/mouse_tracker.hpp>
 #include <ktui/event/event_dispatcher.hpp>
 #include <ktui/event/focus_tree.hpp>
 

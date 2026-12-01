@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/event/keyboard_keys.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -803,6 +804,7 @@ public:
         m_cursor = cursor;
         const char* css_cursor = "default";
         switch (cursor) {
+            case CursorShape::Defer:
             case CursorShape::Arrow:        css_cursor = "default"; break;
             case CursorShape::IBeam:        css_cursor = "text"; break;
             case CursorShape::PointingHand: css_cursor = "pointer"; break;
@@ -1022,9 +1024,23 @@ public:
         if (button == 1) pe.button = PointerButton::Primary;
         else if (button == 2) pe.button = PointerButton::Secondary;
         else if (button == 3) pe.button = PointerButton::Auxiliary;
-        if (type == 0) pe.type = PlatformEventType::PointerMove;
-        else if (type == 1) pe.type = PlatformEventType::PointerDown;
-        else if (type == 2) pe.type = PlatformEventType::PointerUp;
+        if (type == 1) {
+            pe.type = PlatformEventType::PointerDown;
+            m_pointer_buttons |= PointerButtons::from_button(pe.button);
+            if (pe.device_kind == PointerDeviceKind::Touch) m_pointer_buttons |= PointerButtons::kPrimary;
+        } else if (type == 2) {
+            pe.type = PlatformEventType::PointerUp;
+            m_pointer_buttons &= ~PointerButtons::from_button(pe.button);
+            if (pe.device_kind == PointerDeviceKind::Touch) m_pointer_buttons = PointerButtons::kNone;
+        } else if (type == 3) {
+            pe.type = PlatformEventType::PointerRemoved;
+            m_pointer_buttons = PointerButtons::kNone;
+        } else {
+            pe.type = (m_pointer_buttons == PointerButtons::kNone && pe.device_kind != PointerDeviceKind::Touch)
+                    ? PlatformEventType::PointerHover
+                    : PlatformEventType::PointerMove;
+        }
+        pe.buttons = m_pointer_buttons;
         dispatch_event(pe);
     }
 
@@ -1095,9 +1111,10 @@ private:
         if (target == 2 && (mods.ctrl || mods.meta) && !mods.alt && vk == 'V') return EM_FALSE;
 
         PlatformEvent pe_down{};
-        pe_down.type = PlatformEventType::KeyDown;
+        pe_down.type = e->repeat ? PlatformEventType::KeyRepeat : PlatformEventType::KeyDown;
         pe_down.window_handle = self->m_focused_window->get_native_handle();
-        pe_down.key_code = vk;
+        pe_down.physical_key = key_map::web_code_to_physical(e->code);
+        pe_down.logical_key = key_map::web_key_to_logical(e->key, vk, e->code);
         pe_down.modifiers = mods;
         pe_down.timestamp_ms = static_cast<uint64_t>(emscripten_get_now());
         self->dispatch_event(pe_down);
@@ -1120,7 +1137,8 @@ private:
         PlatformEvent pe{};
         pe.type = PlatformEventType::KeyUp;
         pe.window_handle = self->m_focused_window->get_native_handle();
-        pe.key_code = e->keyCode;
+        pe.physical_key = key_map::web_code_to_physical(e->code);
+        pe.logical_key = key_map::web_key_to_logical(e->key, e->keyCode, e->code);
         pe.modifiers.shift = e->shiftKey != 0;
         pe.modifiers.ctrl  = e->ctrlKey != 0;
         pe.modifiers.alt   = e->altKey != 0;
@@ -1140,6 +1158,7 @@ private:
     WebFontResolver m_font_resolver;
     std::vector<WebWindow*> m_windows;
     WebWindow* m_focused_window{nullptr};
+    uint32_t m_pointer_buttons{PointerButtons::kNone};
     Fn<void(const PlatformEvent&)> m_event_callback;
 };
 

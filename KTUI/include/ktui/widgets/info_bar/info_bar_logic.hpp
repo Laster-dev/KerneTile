@@ -199,13 +199,13 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             bool ch = m_data.is_closable && m_close_rect.contains(e.local_position);
             bool ah = !m_data.action_text.empty() && m_action_rect.contains(e.local_position);
             if (ch != m_close_hovered || ah != m_action_hovered) {
                 m_close_hovered = ch;
                 m_action_hovered = ah;
-                cursor_shape = (ch || ah) ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = (ch || ah) ? CursorShape::PointingHand : CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -213,7 +213,7 @@ private:
             if (m_close_hovered || m_action_hovered) {
                 m_close_hovered = false;
                 m_action_hovered = false;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };
@@ -221,7 +221,7 @@ private:
             if (m_close_hovered || m_action_hovered) {
                 m_close_hovered = false;
                 m_action_hovered = false;
-                cursor_shape = CursorShape::Arrow;
+                cursor_shape = CursorShape::Defer;
                 mark_needs_paint();
             }
         };

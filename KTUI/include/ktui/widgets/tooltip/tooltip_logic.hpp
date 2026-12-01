@@ -182,39 +182,36 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_preview = [this](PointerEvent& e) {
-            if (e.is_touch()) {
-                if (e.type == PlatformEventType::PointerDown && !m_text.empty()) {
-                    m_touch_pressing = true;
-                    m_touch_down_pos = e.position;
-                    m_hover_start_sec = FrameClock::global().frame_time_sec();
-                    mark_needs_paint();
-                } else if (e.type == PlatformEventType::PointerMove && m_touch_pressing) {
-                    float dist = std::hypot(e.position.x - m_touch_down_pos.x, e.position.y - m_touch_down_pos.y);
-                    if (dist > touch::kTouchSlopPx) {
-                        dismiss();
-                    }
-                } else if (e.type == PlatformEventType::PointerUp) {
-                    m_touch_pressing = false;
-                    dismiss();
-                }
-                return;
-            }
-            if (e.type == PlatformEventType::PointerMove) {
-                if (!m_hovered && !m_text.empty()) {
-                    m_hovered = true;
-                    m_hover_start_sec = FrameClock::global().frame_time_sec();
-                    mark_needs_paint();
-                }
-            } else if (e.type == PlatformEventType::PointerDown) {
-                dismiss();
+        m_touch_long_press.touch_only = true;
+        m_touch_long_press.on_long_press_start = [this](const PointerEvent&) {
+            if (!m_text.empty()) {
+                m_hovered = true;
+                m_hover_start_sec = FrameClock::global().frame_time_sec();
+                mark_needs_paint();
             }
         };
+        m_touch_long_press.on_long_press_end = [this](const PointerEvent&) {
+            dismiss();
+        };
+        add_recognizer(&m_touch_long_press);
+
         on_pointer_enter = [this](PointerEvent& e) {
             if (!e.is_touch() && !m_text.empty()) {
                 m_hovered = true;
                 m_hover_start_sec = FrameClock::global().frame_time_sec();
                 mark_needs_paint();
+            }
+        };
+        on_pointer_hover = [this](PointerEvent& e) {
+            if (!e.is_touch() && !m_hovered && !m_text.empty()) {
+                m_hovered = true;
+                m_hover_start_sec = FrameClock::global().frame_time_sec();
+                mark_needs_paint();
+            }
+        };
+        on_pointer_down = [this](PointerEvent& e) {
+            if (!e.is_touch()) {
+                dismiss();
             }
         };
         on_pointer_exit = [this](PointerEvent&) {
@@ -232,6 +229,7 @@ private:
     bool m_touch_pressing{false};
     PointF m_touch_down_pos{};
     double m_hover_start_sec{0.0};
+    LongPressGestureRecognizer m_touch_long_press;
     PopupHandle m_popup_handle;
 };
 

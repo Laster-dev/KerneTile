@@ -2,8 +2,7 @@
 
 #include "scroll_view_data.hpp"
 #include "scroll_view_style.hpp"
-#include "../scroll/smooth_scroll_physics.hpp"
-#include "../scroll/scrollbar.hpp"
+#include "../scroll/scrollable_controller.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme_scope.hpp>
@@ -24,21 +23,16 @@ public:
 
     ~RenderScrollView() override = default;
 
-    [[nodiscard]] float scroll_offset() const noexcept { return m_physics.offset(); }
-    [[nodiscard]] float max_scroll() const noexcept { return m_physics.max_scroll(); }
+    [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
+    [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
     [[nodiscard]] float content_height() const noexcept { return m_content_height; }
+    [[nodiscard]] const WinUIScrollBar& scrollbar() const noexcept { return m_scroll.scrollbar(); }
 
     void set_rubber_band_enabled(bool enabled) noexcept {
-        if (m_physics.is_rubber_band_enabled() != enabled) {
-            m_physics.set_rubber_band_enabled(enabled);
-            if (m_child_box) {
-                m_child_box->set_offset(Vec2{0.0f, -m_physics.offset()});
-            }
-            mark_needs_paint();
-        }
+        m_scroll.set_rubber_band_enabled(enabled);
     }
-    [[nodiscard]] bool is_rubber_band_enabled() const noexcept { return m_physics.is_rubber_band_enabled(); }
-    [[nodiscard]] bool rubber_band_enabled() const noexcept { return m_physics.rubber_band_enabled(); }
+    [[nodiscard]] bool is_rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
+    [[nodiscard]] bool rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
 
     void set_edge_feather(bool enabled, float feather_px = 28.0f) noexcept {
         const float f = std::max(0.0f, feather_px);
@@ -79,24 +73,15 @@ public:
         if (changed) mark_needs_layout();
     }
 
-    void scroll_to(float offset) {
-        m_physics.scroll_to(offset);
-        m_scrollbar.notify_activity();
-        mark_needs_paint();
-    }
-
-    void scroll_by(float delta_px) {
-        m_physics.scroll_by(delta_px);
-        m_scrollbar.notify_activity();
-        mark_needs_paint();
-    }
+    void scroll_to(float offset) { m_scroll.scroll_to(offset); }
+    void scroll_by(float delta_px) { m_scroll.scroll_by(delta_px); }
 
     void scroll_child_into_view(RenderBox* descendant) override {
-        if (!descendant || m_size.y <= 0.0f || m_physics.max_scroll() <= 0.0f) return;
+        if (!descendant || m_size.y <= 0.0f || m_scroll.max_scroll() <= 0.0f) return;
         const float rel_top = descendant->global_offset().y - global_offset().y;
         const float rel_bot = rel_top + descendant->size().y;
         constexpr float kMargin = 16.0f;
-        float target = m_physics.offset();
+        float target = m_scroll.offset();
         if (rel_top < kMargin) {
             target += (rel_top - kMargin);
         } else if (rel_bot > m_size.y - kMargin) {
@@ -104,13 +89,7 @@ public:
         } else {
             return;
         }
-        target = std::clamp(target, 0.0f, m_physics.max_scroll());
-        m_physics.jump_to(target);
-        if (auto* content = m_child_box ? m_child_box.get() : (first_child() ? first_child()->as_render_box() : nullptr)) {
-            content->set_offset(Vec2{0.0f, -m_physics.offset()});
-        }
-        m_scrollbar.notify_activity();
-        mark_needs_paint();
+        m_scroll.jump_to(std::clamp(target, 0.0f, m_scroll.max_scroll()));
     }
 
     void perform_layout() override {
@@ -136,10 +115,10 @@ public:
         }
         float final_h = m_constraints.constrain_height(desired_h);
         set_size(Vec2{target_w, final_h});
-        m_physics.set_viewport_extent(final_h);
-        m_physics.set_max_scroll(std::max(0.0f, m_content_height - final_h));
+        m_scroll.physics().set_viewport_extent(final_h);
+        m_scroll.physics().set_max_scroll(std::max(0.0f, m_content_height - final_h));
         if (m_child_box) {
-            m_child_box->set_offset(Vec2{0.0f, -m_physics.offset()});
+            m_child_box->set_offset(Vec2{0.0f, -m_scroll.offset()});
         }
     }
 
@@ -150,16 +129,14 @@ public:
         }
 
         // 若命中滚动条区域，直接由 ScrollView 自身捕获，避免误触底层子控件
-        Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-        auto m = m_scrollbar.compute_metrics(vp, m_content_height, m_physics.offset());
-        if (m_scrollbar.hit_test(local_position, m) != WinUIScrollBar::HitPart::None) {
+        if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Mouse)) {
             result.add(this, local_position);
             return true;
         }
 
         // 否则转换到滚动后坐标命中测试子节点
         if (m_child_box) {
-            PointF child_pos{local_position.x, local_position.y + m_physics.offset()};
+            PointF child_pos{local_position.x, local_position.y + m_scroll.offset()};
             m_child_box->hit_test(result, child_pos);
         }
         result.add(this, local_position);
@@ -168,14 +145,12 @@ public:
 
     bool hit_test_touch(HitTestResult& result, PointF local_position) override {
         if (!bounds().contains(local_position)) return false;
-        Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-        auto m = m_scrollbar.compute_metrics(vp, m_content_height, m_physics.offset());
-        if (m_scrollbar.hit_test(local_position, m, PointerDeviceKind::Touch) != WinUIScrollBar::HitPart::None) {
+        if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Touch)) {
             result.add(this, local_position);
             return true;
         }
         if (m_child_box) {
-            PointF child_pos{local_position.x, local_position.y + m_physics.offset()};
+            PointF child_pos{local_position.x, local_position.y + m_scroll.offset()};
             m_child_box->hit_test_touch(result, child_pos);
         }
         result.add(this, local_position);
@@ -183,37 +158,27 @@ public:
     }
 
     void paint(PaintContext& ctx) override {
-        const float prev_offset = m_physics.offset();
-        bool anim_scroll = m_physics.update();
-        bool anim_bar = m_scrollbar.update_animations(m_viewport_hovered);
-        if (anim_scroll || anim_bar) {
+        const float prev_offset = m_scroll.offset();
+        if (m_scroll.update_frame()) {
             mark_needs_paint();
         }
-        if (m_on_scroll && std::abs(m_physics.offset() - prev_offset) > 0.01f) {
-            m_on_scroll(m_physics.offset(), m_physics.velocity());
+        if (m_on_scroll && std::abs(m_scroll.offset() - prev_offset) > 0.01f) {
+            m_on_scroll(m_scroll.offset(), m_scroll.physics().velocity());
         }
 
         Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-        float top_f = 0.0f;
-        float bot_f = 0.0f;
-        if (m_edge_feather && m_feather_size > 0.5f && vp.height() > 8.0f) {
-            const float cap = std::min(m_feather_size, vp.height() * 0.35f);
-            top_f = std::clamp(m_physics.offset(), 0.0f, cap);
-            const float rem = std::max(0.0f, m_physics.max_scroll() - m_physics.offset());
-            bot_f = std::clamp(rem, 0.0f, cap);
-        }
-        ctx.push_feathered_clip(vp, 0.0f, top_f, bot_f);
+        ScrollableController::push_feathered_clip(ctx, vp, 0.0f, m_scroll.physics(), m_edge_feather, m_feather_size);
         if (m_child_box) {
             // 像素对齐滚动平移 (std::round)，确保内容与文字随滚动整像素同步移动，杜绝子像素抖动
-            const float snapped_scroll = std::round(m_physics.offset());
+            const float snapped_scroll = std::round(m_scroll.offset());
             m_child_box->set_offset(Vec2{0.0f, -snapped_scroll});
             PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
             m_child_box->paint(ctx);
         }
         ctx.pop_clip();
 
-        if (m_scroll_hairline && m_physics.offset() > 0.25f) {
-            const float t = std::clamp(m_physics.offset() / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
+        if (m_scroll_hairline && m_scroll.offset() > 0.25f) {
+            const float t = std::clamp(m_scroll.offset() / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
             const Theme& theme = ThemeContext::current();
             const Color hl = theme.is_dark
                 ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
@@ -230,7 +195,7 @@ public:
         }
 
         ctx.push_clip(vp, 0.0f);
-        m_scrollbar.paint(ctx, vp, m_content_height, m_physics.offset(), ThemeContext::current());
+        m_scroll.paint_scrollbar(ctx, ThemeContext::current());
         ctx.pop_clip();
     }
 
@@ -254,177 +219,26 @@ public:
 
 private:
     void setup_behavior() {
-        on_pointer_enter = [this](PointerEvent&) {
-            m_viewport_hovered = true;
-            m_scrollbar.notify_activity();
-            mark_needs_paint();
-        };
-
-        on_pointer_exit = [this](PointerEvent&) {
-            m_viewport_hovered = false;
-            m_scrollbar.handle_pointer_exit();
-            mark_needs_paint();
-        };
-
-        // 隧道预览：识别 Android / Windows / Linux 触控垂直滚动手势 (8px 容差区分点击/水平滑块与垂直滚动)
-        on_pointer_preview = [this](PointerEvent& e) {
-            if (e.device_kind != PointerDeviceKind::Touch) return;
-            if (e.type == PlatformEventType::PointerDown) {
-                // 若触控点落在滚动条区域内，直接交由滚动条捕获，立即打断惯性并避免底层控件拦截
-                Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-                auto m = m_scrollbar.compute_metrics(vp, m_content_height, m_physics.offset());
-                if (m_scrollbar.hit_test(e.local_position, m, e.device_kind) != WinUIScrollBar::HitPart::None) {
-                    m_touch_tracking = false;
-                    m_touch_dragging = false;
-                    m_touch_braked = false;
-                    if (m_scrollbar.handle_pointer_down(e.local_position, vp, m_content_height, m_physics, 32.0f, e.device_kind)) {
-                        mark_needs_paint();
-                        e.gesture_capture_target = this;
-                        e.stop_propagation();
-                    }
-                    return;
+        m_scroll.attach(*this, ScrollableController::Config{
+            .get_viewport = [this]() { return Rect::from_xywh(0.0f, 0.0f, size().x, size().y); },
+            .get_content_height = [this]() { return m_content_height; },
+            .on_scroll_changed = [this]() {
+                if (auto* content = m_child_box ? m_child_box.get() : (first_child() ? first_child()->as_render_box() : nullptr)) {
+                    content->set_offset(Vec2{0.0f, -m_scroll.offset()});
                 }
-                // 防御性清理可能残留的滚动条拖拽态
-                m_scrollbar.handle_pointer_up();
-                if (m_physics.max_scroll() > 0.0f || m_physics.is_rubber_band_enabled()) {
-                    const bool was_moving = (std::abs(m_physics.velocity()) > 45.0f) ||
-                                            m_physics.is_flinging() ||
-                                            m_physics.is_bouncing() ||
-                                            (std::abs(m_physics.overscroll_amount()) > 0.5f);
-                    m_touch_braked = (std::abs(m_physics.velocity()) > 45.0f) ||
-                                     m_physics.is_bouncing() ||
-                                     (std::abs(m_physics.overscroll_amount()) > 0.5f);
-                    m_touch_tracking = true;
-                    m_touch_dragging = m_touch_braked;
-                    m_touch_start_pos = e.position;
-                    m_touch_last_pos = e.position;
-                    m_physics.begin_touch_drag();
-                    if (was_moving) {
-                        mark_needs_paint();
-                    }
-                    if (m_touch_braked) {
-                        e.gesture_capture_target = this;
-                        e.stop_propagation();
-                    }
-                }
-            } else if (e.type == PlatformEventType::PointerMove && m_touch_tracking && !m_touch_dragging && !m_scrollbar.is_dragging()) {
-                float dx = e.position.x - m_touch_start_pos.x;
-                float dy = e.position.y - m_touch_start_pos.y;
-                if (std::abs(dy) > touch::kTouchSlopPx && touch::is_vertical_drag(dx, dy)) {
-                    m_touch_dragging = true;
-                    m_touch_braked = false;
-                    m_physics.apply_touch_drag(e.position.y - m_touch_last_pos.y);
-                    m_touch_last_pos = e.position;
-                    m_scrollbar.notify_activity();
-                    mark_needs_paint();
-                    e.gesture_capture_target = this;
-                    e.stop_propagation();
-                }
-            } else if (e.type == PlatformEventType::PointerUp) {
-                if (m_touch_braked) {
-                    m_touch_braked = false;
-                    m_touch_tracking = false;
-                    m_touch_dragging = false;
-                    m_physics.end_touch_drag();
-                    mark_needs_paint();
-                    e.stop_propagation();
-                    return;
-                }
-                if (!m_touch_dragging && m_touch_tracking) {
-                    m_touch_tracking = false;
-                    // 若在回弹中途被手指轻触停住后直接抬起，确保继续弹回边界
-                    if (std::abs(m_physics.overscroll_amount()) > 0.05f) {
-                        m_physics.end_touch_drag();
-                        mark_needs_paint();
-                    }
-                }
-            }
-        };
-
-        on_pointer_move = [this](PointerEvent& e) {
-            if (m_touch_dragging && e.device_kind == PointerDeviceKind::Touch) {
-                float dy = e.position.y - m_touch_last_pos.y;
-                m_touch_last_pos = e.position;
-                m_physics.apply_touch_drag(dy);
-                m_scrollbar.notify_activity();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            }
-            Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-            if (e.type == PlatformEventType::PointerScroll) {
-                if (m_physics.max_scroll() > 0.0f || m_physics.is_rubber_band_enabled()) {
-                    m_physics.add_wheel_delta(e.delta.y);
-                    m_scrollbar.notify_activity();
-                    mark_needs_paint();
-                    e.stop_propagation();
-                }
-                return;
-            }
-            bool consumed = false;
-            if (m_scrollbar.handle_pointer_move(e.local_position, vp, m_content_height, m_physics, consumed)) {
-                mark_needs_paint();
-            }
-            if (consumed) {
-                e.stop_propagation();
-            }
-        };
-
-        on_pointer_down = [this](PointerEvent& e) {
-            Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-            if (m_scrollbar.handle_pointer_down(e.local_position, vp, m_content_height, m_physics, 32.0f, e.device_kind)) {
-                mark_needs_paint();
-                e.stop_propagation();
-            }
-        };
-
-        on_pointer_up = [this](PointerEvent& e) {
-            bool sb_released = m_scrollbar.handle_pointer_up();
-            if (m_touch_dragging || m_touch_braked) {
-                m_touch_dragging = false;
-                m_touch_tracking = false;
-                m_touch_braked = false;
-                m_physics.end_touch_drag();
-                m_scrollbar.notify_activity();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            }
-            m_touch_tracking = false;
-            if (sb_released) {
-                mark_needs_paint();
-                e.stop_propagation();
-            }
-        };
-
-        on_pointer_cancel = [this](PointerEvent&) {
-            const bool need_end = m_touch_dragging || (std::abs(m_physics.overscroll_amount()) > 0.05f);
-            m_viewport_hovered = false;
-            m_touch_dragging = false;
-            m_touch_tracking = false;
-            m_touch_braked = false;
-            if (need_end) {
-                m_physics.end_touch_drag();
-            }
-            m_scrollbar.handle_pointer_up();
-            m_scrollbar.handle_pointer_exit();
-            mark_needs_paint();
-        };
+            },
+            .line_step = 32.0f,
+            .enable_touch_drag = true
+        });
+        m_scroll.bind_standard_handlers(*this, true);
     }
 
     float m_width{0.0f};
-    bool m_touch_braked{false};
     float m_height{0.0f};
     float m_max_height{0.0f};
     float m_content_height{0.0f};
-    bool m_viewport_hovered{false};
-    bool m_touch_tracking{false};
-    bool m_touch_dragging{false};
-    PointF m_touch_start_pos{0.0f, 0.0f};
-    PointF m_touch_last_pos{0.0f, 0.0f};
     std::shared_ptr<RenderBox> m_child_box;
-    SmoothScrollPhysics m_physics;
-    WinUIScrollBar m_scrollbar;
+    ScrollableController m_scroll;
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
     bool m_scroll_hairline{false};

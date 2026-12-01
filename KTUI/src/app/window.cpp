@@ -17,6 +17,29 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
       m_show_titlebar(show_titlebar) {
     s_live_windows.push_back(this);
     RenderBox::s_destroy_hook = &Window::on_render_box_destroyed;
+    m_event_dispatcher.set_on_cursor_changed([this](CursorShape cursor) {
+        if (m_platform_window) {
+            m_platform_window->set_cursor(cursor);
+        }
+    });
+    m_event_dispatcher.set_hit_test_override([this](HitTestResult& res, PointF client_pos, PointerDeviceKind kind) {
+        const float tb_h = titlebar_height();
+        if (m_overlay_manager.has_active_overlay()) {
+            bool blocked = false;
+            const Vec2 win_pos{client_pos.x, client_pos.y + tb_h};
+            m_overlay_manager.hit_test_overlays(res, win_pos, kind, blocked);
+            for (auto& entry : res.path()) {
+                entry.viewport_offset = Vec2{0.0f, tb_h};
+            }
+            if (blocked) {
+                return !res.is_empty();
+            }
+        }
+        if (!m_root_render_box) return false;
+        return (kind == PointerDeviceKind::Touch)
+            ? m_root_render_box->hit_test_touch(res, client_pos)
+            : m_root_render_box->hit_test(res, client_pos);
+    });
     if (m_platform_window) {
         m_platform_window->set_a11y_bridge(this);
     }
@@ -95,10 +118,9 @@ bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action)
     } else {
         handled = box->perform_a11y_action(action);
         if (!handled && (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle)) {
-            if (box->on_key) {
-                KeyEvent kev(PlatformEventType::KeyDown, 13u, "", KeyModifiers{});
-                box->on_key(kev);
-                handled = kev.is_propagation_stopped();
+            if (box->on_key_event) {
+                KeyDownEvent kev(PhysicalKey::enter, LogicalKey::enter, "", KeyModifiers{});
+                handled = (box->on_key_event(kev) == KeyEventResult::Handled);
             }
         }
     }
@@ -123,27 +145,6 @@ void Window::on_render_box_destroyed(RenderBox* box) noexcept {
 #endif
         }
     }
-}
-
-uint32_t Window::time_until_touch_long_press_ms() const noexcept {
-    if (!has_pending_touch_long_press()) return 0;
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - m_touch_lp.down_time).count();
-    if (elapsed >= static_cast<long long>(kTouchLongPressMs)) return 0;
-    return static_cast<uint32_t>(kTouchLongPressMs - static_cast<uint32_t>(elapsed));
-}
-
-bool Window::tick_touch_long_press() {
-    if (!has_pending_touch_long_press() || !m_root_render_box) return false;
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - m_touch_lp.down_time).count();
-    if (elapsed < static_cast<long long>(kTouchLongPressMs)) return false;
-    return fire_touch_long_press();
-}
-
-bool Window::trigger_touch_long_press_for_test() {
-    if (!has_pending_touch_long_press() || !m_root_render_box) return false;
-    return fire_touch_long_press();
 }
 
 void Window::start_theme_ripple(const Theme& old_theme, const Theme& new_theme, Vec2 origin) {
@@ -358,6 +359,9 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const float tb_h = titlebar_height();
     const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+    if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+        m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+    }
 
     // 1b. 若平台辅助技术处于激活态，增量同步无障碍语义树 (未启用时零开销)
     m_a11y_dirty = true;
@@ -580,7 +584,7 @@ bool Window::hit_test_ui(Vec2 logical_pos) const {
     if (leaf != m_root_render_box.get()) {
         return true;
     }
-    return leaf->is_focusable || static_cast<bool>(leaf->on_pointer_down) || static_cast<bool>(leaf->on_pointer_move);
+    return leaf->is_focusable || leaf->has_pointer_handlers();
 }
 
 void Window::render_frame(bool force_full_present) {
@@ -654,59 +658,36 @@ void Window::render_frame(bool force_full_present) {
     }
 }
 
-bool Window::route_overlay_event(const PlatformEvent& pe) {
-    if (!m_overlay_manager.has_active_overlay()) return false;
-
-    if (pe.type == PlatformEventType::PointerDown) {
-        bool handled = m_overlay_manager.handle_pointer_down(pe.position, pe.button, pe.device_kind);
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-        if (handled) return true;
-    } else if (pe.type == PlatformEventType::PointerMove) {
-        bool handled = m_overlay_manager.handle_pointer_move(pe.position, pe.device_kind);
-        if (handled) {
-            request_redraw();
-            if (m_platform_window) m_platform_window->invalidate();
-            return true;
-        }
-    } else if (pe.type == PlatformEventType::PointerScroll) {
-        bool handled = m_overlay_manager.handle_pointer_scroll(pe.position, pe.delta);
-        if (handled) {
-            request_redraw();
-            if (m_platform_window) m_platform_window->invalidate();
-            return true;
-        }
-    } else if (pe.type == PlatformEventType::PointerUp) {
-        bool handled = m_overlay_manager.handle_pointer_up(pe.position, pe.button, pe.device_kind);
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-        if (handled) return true;
-    } else if (pe.type == PlatformEventType::PointerCancel) {
-        bool handled = m_overlay_manager.handle_pointer_cancel(pe.position, pe.device_kind);
-        if (handled) {
-            request_redraw();
-            if (m_platform_window) m_platform_window->invalidate();
-            return true;
-        }
-    } else if (pe.type == PlatformEventType::KeyDown && pe.key_code == 27) {
-        m_overlay_manager.dismiss_top();
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-        return true;
-    }
-    return m_overlay_manager.has_modal_overlay();
-}
-
 bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
     if (tb_h <= 0.0f) return false;
+    // 客户端已捕获该指针（如正在拖动滚动条滑块、滑块条、文本选区等），绝不允许标题栏/右调整边框截胡 Move/Up/Cancel
+    if ((pe.type == PlatformEventType::PointerMove ||
+         pe.type == PlatformEventType::PointerUp ||
+         pe.type == PlatformEventType::PointerCancel) &&
+        (m_event_dispatcher.has_active_pointer(pe.pointer_id) || m_event_dispatcher.is_dragging())) {
+        if (m_nonclient_cursor_active) {
+            m_nonclient_cursor_active = false;
+            if (m_platform_window) {
+                m_platform_window->set_cursor(m_event_dispatcher.mouse_tracker().active_cursor());
+            }
+        }
+        return false;
+    }
     const Vec2 win_sz = size();
     const bool resizable = is_resizable();
     const bool maximized = is_maximized();
 
-    if (pe.type == PlatformEventType::PointerMove) {
-        if (pe.position.x < 0.0f || pe.position.y < 0.0f) {
+    if (pe.type == PlatformEventType::PointerHover || pe.type == PlatformEventType::PointerMove ||
+        pe.type == PlatformEventType::PointerRemoved) {
+        if (pe.type == PlatformEventType::PointerRemoved || pe.position.x < 0.0f || pe.position.y < 0.0f) {
             if (m_titlebar.handle_pointer_leave()) {
                 request_redraw();
+            }
+            if (m_nonclient_cursor_active) {
+                m_nonclient_cursor_active = false;
+                if (m_platform_window) {
+                    m_platform_window->set_cursor(m_event_dispatcher.mouse_tracker().active_cursor());
+                }
             }
             return false;
         }
@@ -716,7 +697,10 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
         TitlebarHitTest ht = m_titlebar.hit_test(pe.position, win_sz, resizable, maximized);
         const bool on_tb_interactive = m_titlebar.is_interactive_button_hit(pe.position, win_sz, resizable);
         if (ht != TitlebarHitTest::Client || on_tb_interactive) {
-            PointerEvent leave_ev(PlatformEventType::PointerMove, PointF{-1.0f, -1.0f}, PointerButton::None);
+            PointerRemovedEvent leave_ev;
+            leave_ev.device = pe.device_id;
+            leave_ev.device_kind = pe.device_kind;
+            leave_ev.position = PointF{-1.0f, -1.0f};
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), leave_ev);
             if (m_platform_window) {
                 CursorShape cur = m_titlebar.is_hand_cursor_region() ? CursorShape::PointingHand : CursorShape::Arrow;
@@ -731,9 +715,16 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
                     case TitlebarHitTest::BorderBottomLeft:  cur = CursorShape::ResizeNESW; break;
                     default: break;
                 }
+                m_nonclient_cursor_active = true;
                 m_platform_window->set_cursor(cur);
             }
             return true;
+        }
+        if (m_nonclient_cursor_active) {
+            m_nonclient_cursor_active = false;
+            if (m_platform_window) {
+                m_platform_window->set_cursor(m_event_dispatcher.mouse_tracker().active_cursor());
+            }
         }
     } else if (pe.type == PlatformEventType::PointerDown) {
         bool tb_dirty = false;
@@ -763,17 +754,32 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
 void Window::handle_platform_event(const PlatformEvent& pe) {
     s_active_window = this;
     if (!m_root_render_box) return;
+
+    // 保活当前活跃浮层的 shared_ptr，避免在回调内 close/dismiss 导致渲染节点在派发途中析构
+    std::vector<std::shared_ptr<RenderBox>> overlay_guards;
+    if (m_overlay_manager.has_active_overlay()) {
+        overlay_guards.reserve(m_overlay_manager.overlay_count());
+        for (const auto& entry : m_overlay_manager.entries()) {
+            if (entry.content) overlay_guards.push_back(entry.content);
+        }
+    }
+
     if (pe.type == PlatformEventType::PointerDown ||
         pe.type == PlatformEventType::PointerMove ||
+        pe.type == PlatformEventType::PointerHover ||
         pe.type == PlatformEventType::PointerUp) {
         touch::InputModeTracker::notify(pe.device_kind);
     }
-    if (pe.type == PlatformEventType::PointerDown || pe.type == PlatformEventType::PointerUp) {
-        m_last_pointer_pos = pe.position;
-        m_has_last_pointer = true;
+    if (pe.type == PlatformEventType::PointerDown || pe.type == PlatformEventType::PointerUp ||
+        pe.type == PlatformEventType::PointerHover || pe.type == PlatformEventType::PointerMove) {
+        if (pe.position.x >= 0.0f && pe.position.y >= 0.0f) {
+            m_last_pointer_pos = pe.position;
+            m_has_last_pointer = true;
+        }
     }
+
 #if KTUI_INSPECTOR_ACTIVE
-    if (pe.type == PlatformEventType::KeyDown && UiInspector::is_f12_key(pe.key_code)) {
+    if (pe.type == PlatformEventType::KeyDown && UiInspector::is_f12_key(pe.logical_key)) {
         if (pe.modifiers.shift) {
             if (!m_inspector.enabled) {
                 UiInspector::toggle_devtools_window(this);
@@ -798,127 +804,121 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
     }
 #endif
 
-    if (route_overlay_event(pe)) return;
-
     const float tb_h = titlebar_height();
-    if (route_titlebar_event(pe, tb_h)) return;
+    if (!m_overlay_manager.has_modal_overlay()) {
+        if (route_titlebar_event(pe, tb_h)) return;
+    }
 
     const Vec2 client_pos{pe.position.x, pe.position.y - tb_h};
 
+    auto make_pointer_ev = [&](PlatformEventType t) {
+        PointerEvent ev(t, client_pos, pe.button, pe.modifiers, pe.delta);
+        ev.pointer = pe.pointer_id;
+        ev.device = pe.device_id;
+        ev.device_kind = pe.device_kind;
+        ev.buttons = pe.buttons;
+        ev.contact_size = pe.contact_size;
+        ev.pressure = pe.pressure;
+        ev.pressure_min = pe.pressure_min;
+        ev.pressure_max = pe.pressure_max;
+        ev.tilt = pe.tilt;
+        ev.orientation = pe.orientation;
+        ev.pan = pe.pan;
+        ev.pan_delta = pe.pan_delta;
+        ev.scale = pe.scale;
+        ev.rotation = pe.rotation;
+        ev.synthesized = pe.synthesized;
+        ev.timestamp_ms = pe.timestamp_ms;
+        return ev;
+    };
+
     switch (pe.type) {
+        case PlatformEventType::PointerAdded:
+        case PlatformEventType::PointerRemoved:
+        case PlatformEventType::PointerHover:
         case PlatformEventType::PointerMove: {
-            if (pe.device_kind == PointerDeviceKind::Touch) {
-                if (m_touch_lp.active) {
-                    float dist = std::hypot(client_pos.x - m_touch_lp.pos.x, client_pos.y - m_touch_lp.pos.y);
-                    if (dist > kTouchLongPressMoveSlop) {
-                        m_touch_lp.active = false;
-                    }
-                }
-                if (m_touch_lp.fired) break;
-            }
-            PointerEvent ev(PlatformEventType::PointerMove, client_pos, pe.button, pe.modifiers);
-            ev.device_kind = pe.device_kind;
-            ev.pointer_id = pe.pointer_id;
-            ev.timestamp_ms = pe.timestamp_ms;
+            PointerEvent ev = make_pointer_ev(pe.type);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
-            if (pe.device_kind == PointerDeviceKind::Touch) {
+            if (pe.device_kind == PointerDeviceKind::Touch || pe.type == PlatformEventType::PointerMove) {
                 request_redraw();
                 if (m_platform_window) m_platform_window->invalidate();
             }
-            if (m_platform_window && pe.device_kind != PointerDeviceKind::Touch) {
-                CursorShape cursor = CursorShape::Arrow;
-                HitTestResult hit_res;
-                if (m_root_render_box->hit_test(hit_res, client_pos)) {
-                    for (const auto& entry : hit_res.path()) {
-                        if (entry.target && entry.target->cursor_shape != CursorShape::Arrow) {
-                            cursor = entry.target->cursor_shape;
-                            break;
-                        }
-                    }
-                }
-                m_platform_window->set_cursor(cursor);
-            }
             break;
         }
-        case PlatformEventType::PointerScroll: {
-            PointerEvent ev(PlatformEventType::PointerScroll, client_pos, PointerButton::None, pe.modifiers, pe.delta);
-            ev.device_kind = pe.device_kind;
-            ev.pointer_id = pe.pointer_id;
-            ev.timestamp_ms = pe.timestamp_ms;
+        case PlatformEventType::PointerScroll:
+        case PlatformEventType::PointerPanZoomStart:
+        case PlatformEventType::PointerPanZoomUpdate:
+        case PlatformEventType::PointerPanZoomEnd: {
+            PointerEvent ev = make_pointer_ev(pe.type);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
             break;
         }
         case PlatformEventType::PointerDown: {
-            if (pe.device_kind == PointerDeviceKind::Touch && pe.button == PointerButton::Primary) {
-                m_touch_lp.active = true;
-                m_touch_lp.fired = false;
-                m_touch_lp.pos = client_pos;
-                m_touch_lp.pointer_id = pe.pointer_id;
-                m_touch_lp.down_time = std::chrono::steady_clock::now();
-            } else {
-                m_touch_lp.active = false;
-                m_touch_lp.fired = false;
+            // 浮层外部点击自动关闭与模态遮罩判定
+            if (m_overlay_manager.has_active_overlay()) {
+                if (m_overlay_manager.process_outside_clicks_on_down(pe.position)) {
+                    request_redraw();
+                    if (m_platform_window) m_platform_window->invalidate();
+                    return;
+                }
             }
-            HitTestResult hit_res;
+
+            // 按下节点焦点转移 (兼容 Overlay 与主树同一 HitTest 路径；命中不可聚焦浮层控件如选区水滴手柄时不清除现有焦点)
+            bool hit_in_overlay = false;
+            if (m_overlay_manager.has_active_overlay()) {
+                bool ov_blocked = false;
+                HitTestResult ov_res;
+                const Vec2 win_pos{client_pos.x, client_pos.y + tb_h};
+                m_overlay_manager.hit_test_overlays(ov_res, win_pos, pe.device_kind, ov_blocked);
+                hit_in_overlay = ov_blocked && !ov_res.is_empty();
+            }
+            HitTestResult focus_hit_res = m_event_dispatcher.perform_hit_test(
+                m_root_render_box.get(), client_pos, pe.device_kind);
             RenderBox* new_focus = nullptr;
-            const bool focus_hit = (pe.device_kind == PointerDeviceKind::Touch)
-                ? m_root_render_box->hit_test_touch(hit_res, client_pos)
-                : m_root_render_box->hit_test(hit_res, client_pos);
-            if (focus_hit) {
-                for (const auto& entry : hit_res.path()) {
-                    if (entry.target && entry.target->is_focusable) {
-                        new_focus = entry.target;
-                        break;
-                    }
+            for (const auto& entry : focus_hit_res.path()) {
+                if (entry.target && entry.target->is_focusable && !entry.target->is_focus_disabled()) {
+                    new_focus = entry.target;
+                    break;
                 }
             }
             if (new_focus) {
                 m_focus_manager.request_focus(new_focus);
-            } else {
+            } else if (!hit_in_overlay) {
                 m_focus_manager.clear_focus();
             }
 
-            PointerEvent ev(PlatformEventType::PointerDown, client_pos, pe.button, pe.modifiers);
-            ev.device_kind = pe.device_kind;
-            ev.pointer_id = pe.pointer_id;
-            ev.timestamp_ms = pe.timestamp_ms;
+            PointerEvent ev = make_pointer_ev(PlatformEventType::PointerDown);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
             sync_ime_state();
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
             break;
         }
-        case PlatformEventType::PointerUp: {
-            if (pe.device_kind == PointerDeviceKind::Touch) {
-                m_touch_lp.active = false;
-                if (m_touch_lp.fired) {
-                    m_touch_lp.fired = false;
-                    break;
-                }
-            }
-            PointerEvent ev(PlatformEventType::PointerUp, client_pos, pe.button, pe.modifiers);
-            ev.device_kind = pe.device_kind;
-            ev.pointer_id = pe.pointer_id;
-            ev.timestamp_ms = pe.timestamp_ms;
+        case PlatformEventType::PointerUp:
+        case PlatformEventType::PointerCancel: {
+            PointerEvent ev = make_pointer_ev(pe.type);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
             sync_ime_state();
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
             break;
         }
-        case PlatformEventType::KeyDown: {
-            constexpr uint32_t kKeyTab = 9;
-            constexpr uint32_t kKeyEscape = 27;
-            KeyEvent ev(PlatformEventType::KeyDown, pe.key_code, pe.text, pe.modifiers);
+        case PlatformEventType::KeyDown:
+        case PlatformEventType::KeyRepeat:
+        case PlatformEventType::KeyUp: {
             RenderBox* key_root = m_overlay_manager.top_modal_content();
             if (!key_root) key_root = m_root_render_box.get();
-            m_event_dispatcher.dispatch_key_event(m_focus_manager.focused_node(), key_root, ev);
-            if (pe.key_code == kKeyTab && !ev.is_propagation_stopped()) {
-                m_focus_manager.focus_next(key_root, pe.modifiers.shift);
-            } else if (pe.key_code == kKeyEscape && !ev.is_propagation_stopped()) {
-                m_focus_manager.clear_focus();
+            const KeyEventResult res = m_event_dispatcher.dispatch_platform_key_event(m_focus_manager, key_root, pe);
+            if (pe.type == PlatformEventType::KeyDown && res == KeyEventResult::Ignored) {
+                if (pe.logical_key == LogicalKey::escape && m_overlay_manager.has_active_overlay()) {
+                    m_overlay_manager.dismiss_top();
+                } else if (pe.logical_key == LogicalKey::tab) {
+                    m_focus_manager.focus_next(key_root, pe.modifiers.shift);
+                } else if (pe.logical_key == LogicalKey::escape) {
+                    m_focus_manager.clear_focus();
+                }
             }
             sync_ime_state();
             request_redraw();
@@ -937,6 +937,7 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             break;
         }
         case PlatformEventType::ImeCommit: {
+            // TextInput 专有轨道：仅派发给处于激活状态的 ITextInputClient，绝不回落混淆到物理按键 KeyEvent
             RenderBox* focused = m_focus_manager.focused_node();
             if (auto* client = (focused ? focused->as_text_input_client() : nullptr)) {
                 if (client->accepts_text_input()) {
@@ -944,14 +945,7 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
                     if (m_platform_window) m_platform_window->set_ime_cursor_rect(offset_ime_rect(client->get_ime_cursor_rect()));
                     request_redraw();
                     if (m_platform_window) m_platform_window->invalidate();
-                    break;
                 }
-            }
-            if (focused) {
-                KeyEvent ev(PlatformEventType::ImeCommit, pe.key_code, pe.text, pe.modifiers);
-                m_event_dispatcher.dispatch_key_event(focused, m_root_render_box.get(), ev);
-                request_redraw();
-                if (m_platform_window) m_platform_window->invalidate();
             }
             break;
         }
@@ -965,6 +959,14 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
                 request_redraw();
                 if (m_platform_window) m_platform_window->invalidate();
             }
+            break;
+        }
+        case PlatformEventType::WindowFocusLost: {
+            RenderBox* key_root = m_overlay_manager.top_modal_content();
+            if (!key_root) key_root = m_root_render_box.get();
+            m_event_dispatcher.on_window_focus_lost(m_focus_manager, key_root, pe.timestamp_ms);
+            request_redraw();
+            if (m_platform_window) m_platform_window->invalidate();
             break;
         }
         case PlatformEventType::WindowCloseRequested: {
@@ -1082,6 +1084,9 @@ void Window::init_internal_hooks() {
         m_transition_ctrl.reset_clock();
         if (!focused) {
             m_titlebar.handle_pointer_leave();
+            RenderBox* key_root = m_overlay_manager.top_modal_content();
+            if (!key_root) key_root = m_root_render_box.get();
+            m_event_dispatcher.on_window_focus_lost(m_focus_manager, key_root);
         }
         request_redraw();
         if (m_platform_window) m_platform_window->invalidate();
@@ -1089,22 +1094,6 @@ void Window::init_internal_hooks() {
             if (cb) cb(focused);
         }
     });
-}
-
-bool Window::fire_touch_long_press() {
-    m_touch_lp.active = false;
-    m_touch_lp.fired = true;
-    Window* prev_active = s_active_window;
-    s_active_window = this;
-    m_event_dispatcher.cancel_active_interaction();
-    PointerEvent sec_ev(PlatformEventType::PointerDown, m_touch_lp.pos, PointerButton::Secondary);
-    sec_ev.device_kind = PointerDeviceKind::Touch;
-    sec_ev.pointer_id = m_touch_lp.pointer_id;
-    m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), sec_ev);
-    s_active_window = prev_active ? prev_active : this;
-    request_redraw();
-    if (m_platform_window) m_platform_window->invalidate();
-    return true;
 }
 
 } // namespace ktui

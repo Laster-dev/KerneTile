@@ -100,8 +100,8 @@ void Application::step_frame() {
 
     for (auto& win : m_windows) {
         if (win && !win->is_closed()) {
-            if (win->has_pending_touch_long_press()) {
-                win->tick_touch_long_press();
+            if (win->has_pending_gesture_timers()) {
+                win->tick_gestures();
             }
             if (win->has_blinking_cursor()) {
                 win->tick_blinking_cursor();
@@ -226,11 +226,11 @@ int Application::run() {
             break;
         }
 
-        // 精确推进触控长按右键与光标闪烁定时翻转
+        // 精确推进活跃手势定时器 (如长按) 与光标闪烁定时翻转
         for (auto& win : m_windows) {
             if (win && !win->is_closed()) {
-                if (win->has_pending_touch_long_press()) {
-                    win->tick_touch_long_press();
+                if (win->has_pending_gesture_timers()) {
+                    win->tick_gestures();
                 }
                 if (win->has_blinking_cursor()) {
                     win->tick_blinking_cursor();
@@ -264,14 +264,8 @@ uint32_t Application::compute_wait_timeout() const {
                 has_dirty = true;
                 break;
             }
-            if (win->has_pending_touch_long_press()) {
-                uint32_t rem = win->time_until_touch_long_press_ms();
-                if (rem > 0) {
-                    min_blink_wait = (min_blink_wait == 0) ? rem : std::min(min_blink_wait, rem);
-                } else {
-                    has_dirty = true;
-                    break;
-                }
+            if (win->has_pending_gesture_timers()) {
+                min_blink_wait = (min_blink_wait == 0) ? 16u : std::min(min_blink_wait, 16u);
             }
             if (win->has_blinking_cursor()) {
                 uint32_t rem = win->time_until_next_blink_ms();

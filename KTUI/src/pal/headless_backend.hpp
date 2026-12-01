@@ -120,6 +120,7 @@ public:
     void set_ime_enabled(bool enabled) override { m_ime_enabled = enabled; }
     void set_ime_cursor_rect(Rect rect) override { m_ime_cursor_rect = rect; }
     void set_cursor(CursorShape shape) override { m_cursor = shape; }
+    [[nodiscard]] CursorShape cursor_shape() const noexcept { return m_cursor; }
 
     void on_close_requested(Fn<bool()> handler) override { m_on_close = std::move(handler); }
     void on_resized(Fn<void(Vec2 new_size)> handler) override { m_on_resized = std::move(handler); }

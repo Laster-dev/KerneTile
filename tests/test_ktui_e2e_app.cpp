@@ -1,4 +1,5 @@
 #include <ktui/ktui.hpp>
+#include "../KTUI/src/pal/headless_backend.hpp"
 #include <iostream>
 #include <cassert>
 #include <string>
@@ -267,15 +268,15 @@ void test_overflow_clipping_selection_and_clipboard() {
     // Ctrl+A 全选 + Ctrl+C 复制 + Ctrl+X 剪切 + Ctrl+V 粘贴
     KeyModifiers ctrl_mod{};
     ctrl_mod.ctrl = true;
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'A', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_a, LogicalKey::key_a, "", ctrl_mod));
     KTUI_CHECK(node->has_selection());
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'C', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_c, LogicalKey::key_c, "", ctrl_mod));
     KTUI_CHECK(!Clipboard::get_text().empty());
 
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'X', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_x, LogicalKey::key_x, "", ctrl_mod));
     KTUI_CHECK(node->text().empty());
 
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'V', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_v, LogicalKey::key_v, "", ctrl_mod));
     KTUI_CHECK(node->text() == Clipboard::get_text());
 
     // 验证 Text 控件的 Wrap 多行自动折行
@@ -321,13 +322,33 @@ void test_overlay_manager_and_desktop_popups() {
     KTUI_CHECK(mgr.has_active_overlay());
     KTUI_CHECK(mgr.overlay_count() == 1);
 
+    EventDispatcher disp;
+    auto dispatch_overlay_down = [&](Vec2 pos) -> bool {
+        if (mgr.process_outside_clicks_on_down(pos)) {
+            return true;
+        }
+        bool blocked = false;
+        HitTestResult res;
+        mgr.hit_test_overlays(res, pos, PointerDeviceKind::Mouse, blocked);
+        if (!res.path().empty()) {
+            PointerEvent pe(PlatformEventType::PointerDown, pos, PointerButton::Primary);
+            disp.set_hit_test_override([&](HitTestResult& out, PointF, PointerDeviceKind) -> bool {
+                out = res;
+                return true;
+            });
+            disp.dispatch_pointer_event(nullptr, pe);
+            disp.set_hit_test_override(nullptr);
+        }
+        return blocked;
+    };
+
     // 命中测试内部
-    bool handled_inside = mgr.handle_pointer_down(Vec2{120.0f, 110.0f}, PointerButton::Primary);
+    bool handled_inside = dispatch_overlay_down(Vec2{120.0f, 110.0f});
     KTUI_CHECK(handled_inside);
     KTUI_CHECK(item_clicked);
 
     // 点击外部空白自动关闭 (dismiss_on_outside_click)
-    bool handled_outside = mgr.handle_pointer_down(Vec2{10.0f, 10.0f}, PointerButton::Primary);
+    bool handled_outside = dispatch_overlay_down(Vec2{10.0f, 10.0f});
     KTUI_CHECK(!handled_outside); // 非模态外部点击允许穿透
     KTUI_CHECK(!mgr.has_active_overlay());
 
@@ -343,7 +364,7 @@ void test_overlay_manager_and_desktop_popups() {
 
     KTUI_CHECK(mgr.has_modal_overlay());
     // 点击外部，模态遮罩阻断穿透
-    bool modal_outside = mgr.handle_pointer_down(Vec2{10.0f, 10.0f}, PointerButton::Primary);
+    bool modal_outside = dispatch_overlay_down(Vec2{10.0f, 10.0f});
     KTUI_CHECK(modal_outside);
     KTUI_CHECK(mgr.has_active_overlay()); // 不被外部点击关闭
 
@@ -375,21 +396,21 @@ void test_text_input_undo_redo_and_word_selection() {
     KTUI_CHECK(node->can_undo());
 
     // Ctrl+Z 撤销
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'Z', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_z, LogicalKey::key_z, "", ctrl_mod));
     KTUI_CHECK(node->text() == "hello_world");
     KTUI_CHECK(node->can_redo());
 
     // Ctrl+Y 重做
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'Y', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_y, LogicalKey::key_y, "", ctrl_mod));
     KTUI_CHECK(node->text() == "hello_world 2026");
 
     // Ctrl+Shift+Z 亦支持重做
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'Z', "", ctrl_mod));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_z, LogicalKey::key_z, "", ctrl_mod));
     KTUI_CHECK(node->text() == "hello_world");
     KeyModifiers ctrl_shift{};
     ctrl_shift.ctrl = true;
     ctrl_shift.shift = true;
-    node->handle_text_key(KeyEvent(PlatformEventType::KeyDown, 'Z', "", ctrl_shift));
+    node->handle_text_key(KeyDownEvent(PhysicalKey::key_z, LogicalKey::key_z, "", ctrl_shift));
     KTUI_CHECK(node->text() == "hello_world 2026");
 
     // 2. 测试双击智能分词选区 (Word Boundaries)
@@ -610,29 +631,31 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
     require(!p.is_bouncing() && p.offset() == 0.0f && p.overscroll_amount() == 0.0f, "disable mid-bounce clamps immediately");
 
     // 8. ScrollView, VirtualList, DataGrid 默认禁用 vs Opt-in 行为验证
-    auto run_touch_drag_past_top = [](RenderBox& node) {
+    EventDispatcher touch_test_disp;
+    auto run_touch_drag_past_top = [&touch_test_disp](RenderBox& node) {
+        touch_test_disp.clear();
         PointerEvent down(PlatformEventType::PointerDown, PointF{100.0f, 100.0f}, PointerButton::Primary);
         down.position = PointF{100.0f, 100.0f};
         down.device_kind = PointerDeviceKind::Touch;
-        if (node.on_pointer_preview) node.on_pointer_preview(down);
+        touch_test_disp.dispatch_pointer_event(&node, down);
         FrameClock::global().advance_virtual(1.0f / 60.0f);
 
         PointerEvent move1(PlatformEventType::PointerMove, PointF{100.0f, 160.0f}, PointerButton::Primary);
         move1.position = PointF{100.0f, 160.0f};
         move1.device_kind = PointerDeviceKind::Touch;
-        if (node.on_pointer_preview) node.on_pointer_preview(move1);
+        touch_test_disp.dispatch_pointer_event(&node, move1);
         FrameClock::global().advance_virtual(1.0f / 60.0f);
 
         PointerEvent move2(PlatformEventType::PointerMove, PointF{100.0f, 200.0f}, PointerButton::Primary);
         move2.position = PointF{100.0f, 200.0f};
         move2.device_kind = PointerDeviceKind::Touch;
-        if (node.on_pointer_move) node.on_pointer_move(move2);
+        touch_test_disp.dispatch_pointer_event(&node, move2);
     };
-    auto release_touch = [](RenderBox& node) {
+    auto release_touch = [&touch_test_disp](RenderBox& node) {
         PointerEvent up(PlatformEventType::PointerUp, PointF{100.0f, 200.0f}, PointerButton::Primary);
         up.position = PointF{100.0f, 200.0f};
         up.device_kind = PointerDeviceKind::Touch;
-        if (node.on_pointer_up) node.on_pointer_up(up);
+        touch_test_disp.dispatch_pointer_event(&node, up);
     };
 
     PaintContext headless_ctx(nullptr);
@@ -772,10 +795,11 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
     //     default disabled = strict no-op; enabled = touch & wheel overscroll + rebound
     {
         auto send_wheel = [](RenderBox& node, float delta_y) {
-            PointerEvent wheel(PlatformEventType::PointerScroll, PointF{100.0f, 100.0f}, PointerButton::None);
+            EventDispatcher disp;
+            PointerScrollEvent wheel;
             wheel.position = PointF{100.0f, 100.0f};
             wheel.delta = PointF{0.0f, delta_y};
-            if (node.on_pointer_move) node.on_pointer_move(wheel);
+            disp.dispatch_pointer_event(&node, wheel);
         };
 
         // 10a. ScrollView (content height 100 < viewport 300 => max_scroll == 0)
@@ -924,7 +948,7 @@ void test_touch_long_press_synthesizes_secondary_click() {
     down1.device_kind = PointerDeviceKind::Touch;
     down1.position = Vec2{40.0f, 18.0f};
     win->handle_platform_event(down1);
-    require(win->has_pending_touch_long_press(), "long press armed on touch down");
+    require(win->has_pending_gesture_timers(), "long press armed on touch down");
 
     PlatformEvent move1;
     move1.type = PlatformEventType::PointerMove;
@@ -932,7 +956,7 @@ void test_touch_long_press_synthesizes_secondary_click() {
     move1.device_kind = PointerDeviceKind::Touch;
     move1.position = Vec2{40.0f, 35.0f}; // 移动 17px > 10px
     win->handle_platform_event(move1);
-    require(!win->has_pending_touch_long_press(), "long press cancelled on drag > 10px");
+    require(!win->has_pending_gesture_timers(), "long press cancelled on drag > 10px");
 
     PlatformEvent up1 = down1;
     up1.type = PlatformEventType::PointerUp;
@@ -944,9 +968,9 @@ void test_touch_long_press_synthesizes_secondary_click() {
     win2->set_content(TextBox{ .text = "Hello Touch" });
     win2->render_frame();
     win2->handle_platform_event(down1);
-    require(win2->has_pending_touch_long_press(), "long press re-armed");
+    require(win2->has_pending_gesture_timers(), "long press re-armed");
     require(!win2->overlay_manager().has_active_overlay(), "no overlay before long press");
-    require(win2->trigger_touch_long_press_for_test(), "long press fired");
+    require(win2->trigger_active_gesture_timers_for_test(), "long press fired");
     require(win2->overlay_manager().has_active_overlay(), "TextBox context menu opened via touch long press");
 
     // 3. 长按弹出菜单后抬手 -> 被吞掉，不误关闭菜单，且自动选中了所在词
@@ -961,7 +985,7 @@ void test_touch_long_press_synthesizes_secondary_click() {
     require(tb->selected_text() == "Hello Touch", "select_all selected full text");
     win2->handle_platform_event(down1);
     require(tb->selected_text() == "Hello Touch", "touch down on existing selection must NOT clear selection");
-    require(win2->trigger_touch_long_press_for_test(), "second long press fired");
+    require(win2->trigger_active_gesture_timers_for_test(), "second long press fired");
     require(tb->selected_text() == "Hello Touch", "selection preserved after second long press");
     require(win2->overlay_manager().has_active_overlay(), "context menu re-opened with selection intact");
     win2->handle_platform_event(up1);
@@ -1650,7 +1674,7 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
         std::this_thread::sleep_for(std::chrono::milliseconds(420));
         send_touch(PlatformEventType::PointerDown, x_word, mid_y);
         require(!win->overlay_manager().has_active_overlay(), "no overlay before touch long press fires");
-        win->trigger_touch_long_press_for_test();
+        win->trigger_active_gesture_timers_for_test();
         send_touch(PlatformEventType::PointerUp, x_word, mid_y);
         require(tb->selected_text() == "KerneTile", "Touch long press selects 'KerneTile'");
         require(win->overlay_manager().overlay_count() >= 2,
@@ -1768,7 +1792,482 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
     std::cout << "  -> TextBox / TextArea 鼠标与触控点击防乱跳、水滴形 Start/End/Caret 手柄拖拽与跨行扩选全部验证通过！" << std::endl;
 }
 
+void test_flutter_input_architecture_pipeline() {
+    std::cout << "[Test 16] Flutter 输入封装全链路 (GestureArena / Multi-Touch / SignalResolver / MouseTracker / HardwareKeyboard)..." << std::endl;
+    struct VirtualClockGuard16 {
+        VirtualClockGuard16() { FrameClock::global().enable_virtual_time(200.0); }
+        ~VirtualClockGuard16() { FrameClock::global().disable_virtual_time(); }
+    } vclock_guard_16;
+
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "FAIL [Test 16]: " << msg << std::endl;
+            std::exit(1);
+        }
+    };
+
+    // 1. GestureArena: ScrollView 内嵌 Button —— 短按触发 Button，纵拖则 ScrollView 胜出并自动取消 Button 按下态
+    {
+        int clicks = 0;
+        WidgetPtr tree = ScrollView {
+            .width = 240.0f,
+            .height = 200.0f,
+            .child = VStack {
+                .spacing = 8.0f,
+                .children = {
+                    Button { .text = "Item 1", .height = 40.0f, .on_click = [&]() { ++clicks; } },
+                    Box { .height = 600.0f }
+                }
+            }
+        };
+        auto sv = std::static_pointer_cast<RenderScrollView>(tree->create_render_node());
+        sv->layout(BoxConstraints::tight(Vec2{240.0f, 200.0f}));
+        auto* btn = static_cast<RenderButton*>(sv->first_child()->first_child());
+        require(btn != nullptr, "nested RenderButton exists inside ScrollView");
+
+        EventDispatcher disp;
+        // 1a. 短按点击触发 Button
+        PointerEvent d1(PlatformEventType::PointerDown, PointF{40.0f, 20.0f}, PointerButton::Primary);
+        d1.device_kind = PointerDeviceKind::Touch;
+        d1.pointer = 1;
+        disp.dispatch_pointer_event(sv.get(), d1);
+        require(btn->is_active, "Button pressed on touch down");
+
+        PointerEvent u1(PlatformEventType::PointerUp, PointF{40.0f, 20.0f}, PointerButton::Primary);
+        u1.device_kind = PointerDeviceKind::Touch;
+        u1.pointer = 1;
+        disp.dispatch_pointer_event(sv.get(), u1);
+        require(clicks == 1 && !btn->is_active, "Tap fires Button on_click and resets active state");
+
+        // 1b. 按住 Button 向下拖拽 > kTouchSlopPx -> VerticalDragGestureRecognizer 胜出，TapGestureRecognizer 被拒绝
+        PointerEvent d2(PlatformEventType::PointerDown, PointF{40.0f, 20.0f}, PointerButton::Primary);
+        d2.device_kind = PointerDeviceKind::Touch;
+        d2.pointer = 2;
+        disp.dispatch_pointer_event(sv.get(), d2);
+        require(btn->is_active, "Button pressed initially before drag exceeds slop");
+
+        PointerEvent m2(PlatformEventType::PointerMove, PointF{40.0f, 60.0f}, PointerButton::Primary);
+        m2.device_kind = PointerDeviceKind::Touch;
+        m2.pointer = 2;
+        disp.dispatch_pointer_event(sv.get(), m2);
+
+        PointerEvent m3(PlatformEventType::PointerMove, PointF{40.0f, 100.0f}, PointerButton::Primary);
+        m3.device_kind = PointerDeviceKind::Touch;
+        m3.pointer = 2;
+        disp.dispatch_pointer_event(sv.get(), m3);
+
+        require(!btn->is_active, "Button active/pressed cancelled by GestureArena rejection on drag");
+
+        PointerEvent u2(PlatformEventType::PointerUp, PointF{40.0f, 100.0f}, PointerButton::Primary);
+        u2.device_kind = PointerDeviceKind::Touch;
+        u2.pointer = 2;
+        disp.dispatch_pointer_event(sv.get(), u2);
+        require(clicks == 1, "Dragged touch lift must NOT trigger Button on_click");
+    }
+
+    // 2. PointerRouter 多指隔离 (pointer_id 10 与 pointer_id 11 同时按下在不同按钮上)
+    {
+        int c1 = 0, c2 = 0;
+        WidgetPtr row_w = HStack {
+            .spacing = 8.0f,
+            .children = {
+                Button { .text = "L", .height = 40.0f, .on_click = [&]() { ++c1; } },
+                Button { .text = "R", .height = 40.0f, .on_click = [&]() { ++c2; } }
+            }
+        };
+        auto root = row_w->create_render_node();
+        root->layout(BoxConstraints::tight(Vec2{200.0f, 60.0f}));
+        auto* b1 = static_cast<RenderButton*>(root->first_child());
+        auto* b2 = static_cast<RenderButton*>(b1->next_sibling());
+        require(b1 && b2, "Two child buttons laid out in HStack");
+
+        EventDispatcher disp;
+        const Vec2 p1_pos{b1->offset().x + 10.0f, b1->offset().y + 10.0f};
+        const Vec2 p2_pos{b2->offset().x + 10.0f, b2->offset().y + 10.0f};
+
+        PointerEvent d1(PlatformEventType::PointerDown, p1_pos, PointerButton::Primary);
+        d1.device_kind = PointerDeviceKind::Touch;
+        d1.pointer = 10;
+        disp.dispatch_pointer_event(root.get(), d1);
+
+        PointerEvent d2(PlatformEventType::PointerDown, p2_pos, PointerButton::Primary);
+        d2.device_kind = PointerDeviceKind::Touch;
+        d2.pointer = 11;
+        disp.dispatch_pointer_event(root.get(), d2);
+
+        require(b1->is_active && b2->is_active, "Both buttons pressed concurrently by separate pointers");
+
+        PointerEvent u1(PlatformEventType::PointerUp, p1_pos, PointerButton::Primary);
+        u1.device_kind = PointerDeviceKind::Touch;
+        u1.pointer = 10;
+        disp.dispatch_pointer_event(root.get(), u1);
+        require(c1 == 1 && c2 == 0 && !b1->is_active && b2->is_active,
+                "Lifting pointer 10 fires left button without disturbing pointer 11");
+
+        PointerEvent u2(PlatformEventType::PointerUp, p2_pos, PointerButton::Primary);
+        u2.device_kind = PointerDeviceKind::Touch;
+        u2.pointer = 11;
+        disp.dispatch_pointer_event(root.get(), u2);
+        require(c1 == 1 && c2 == 1 && !b2->is_active, "Lifting pointer 11 fires right button");
+    }
+
+    // 3. PointerSignalResolver 嵌套可滚动容器滚轮互斥（内层消费后外层不滚）
+    {
+        WidgetPtr outer_w = ScrollView {
+            .width = 240.0f,
+            .height = 240.0f,
+            .child = VStack {
+                .children = {
+                    ScrollView { .width = 200.0f, .height = 100.0f, .child = Box { .height = 400.0f } },
+                    Box { .height = 600.0f }
+                }
+            }
+        };
+        auto outer = std::static_pointer_cast<RenderScrollView>(outer_w->create_render_node());
+        outer->layout(BoxConstraints::tight(Vec2{240.0f, 240.0f}));
+        auto* inner = static_cast<RenderScrollView*>(outer->first_child()->first_child());
+        require(inner != nullptr, "inner ScrollView exists");
+
+        EventDispatcher disp;
+        PointerScrollEvent wheel;
+        wheel.position = PointF{50.0f, 50.0f};
+        wheel.delta = PointF{0.0f, 120.0f};
+        disp.dispatch_pointer_event(outer.get(), wheel);
+
+        PaintContext headless_ctx(nullptr);
+        inner->paint(headless_ctx);
+        outer->paint(headless_ctx);
+        FrameClock::global().advance_virtual(0.05f);
+        inner->paint(headless_ctx);
+        outer->paint(headless_ctx);
+        require(inner->scroll_offset() > 0.0f, "inner ScrollView consumed wheel signal");
+        require(outer->scroll_offset() == 0.0f, "outer ScrollView did not double-scroll");
+    }
+
+    // 4. MouseTracker CursorShape::Defer 委托解析 + Enter/Hover/Exit 顺序 + PointerRemoved
+    {
+        auto root = std::make_unique<RenderSizedBox>(Vec2{300.0f, 200.0f});
+        root->cursor_shape = CursorShape::Defer;
+        auto child_hand = std::make_unique<RenderSizedBox>(Vec2{100.0f, 80.0f});
+        child_hand->set_offset(Vec2{20.0f, 20.0f});
+        child_hand->cursor_shape = CursorShape::PointingHand;
+        auto child_defer = std::make_unique<RenderSizedBox>(Vec2{100.0f, 80.0f});
+        child_defer->set_offset(Vec2{150.0f, 20.0f});
+        child_defer->cursor_shape = CursorShape::Defer;
+        root->append_child(child_hand.get());
+        root->append_child(child_defer.get());
+        root->layout(BoxConstraints::tight(Vec2{300.0f, 200.0f}));
+
+        std::vector<std::string> log;
+        child_hand->on_pointer_enter = [&](PointerEvent&) { log.push_back("hand_enter"); };
+        child_hand->on_pointer_hover = [&](PointerEvent&) { log.push_back("hand_hover"); };
+        child_hand->on_pointer_exit = [&](PointerEvent&) { log.push_back("hand_exit"); };
+        child_defer->on_pointer_enter = [&](PointerEvent&) { log.push_back("defer_enter"); };
+        child_defer->on_pointer_exit = [&](PointerEvent&) { log.push_back("defer_exit"); };
+
+        CursorShape active_cursor = CursorShape::Arrow;
+        EventDispatcher disp;
+        disp.set_on_cursor_changed([&](CursorShape c) { active_cursor = c; });
+
+        PointerHoverEvent h1;
+        h1.position = PointF{40.0f, 40.0f};
+        disp.dispatch_pointer_event(root.get(), h1);
+        require(active_cursor == CursorShape::PointingHand, "Cursor resolves to PointingHand inside child");
+        require(!log.empty() && log[0] == "hand_enter", "PointerEnter dispatched before hover");
+
+        PointerHoverEvent h2;
+        h2.position = PointF{170.0f, 40.0f};
+        disp.dispatch_pointer_event(root.get(), h2);
+        require(active_cursor == CursorShape::Arrow, "Defer child falls back to Arrow");
+        require(std::find(log.begin(), log.end(), "hand_exit") != log.end(), "Old child received PointerExit");
+
+        PointerRemovedEvent rem;
+        disp.dispatch_pointer_event(root.get(), rem);
+        require(std::find(log.begin(), log.end(), "defer_exit") != log.end(), "PointerRemoved flushed Exit");
+    }
+
+    // 5. HardwareKeyboard 物理/逻辑键追踪、KeyRepeat、FocusLost 全量释放与 KeyEventResult 冒泡控制
+    {
+        auto root = std::make_unique<RenderSizedBox>(Vec2{200.0f, 200.0f});
+        auto child = std::make_unique<RenderSizedBox>(Vec2{100.0f, 100.0f});
+        child->is_focusable = true;
+        root->append_child(child.get());
+        root->layout(BoxConstraints::tight(Vec2{200.0f, 200.0f}));
+
+        int parent_hits = 0, child_repeats = 0, released_up = 0;
+        KeyEventResult child_result = KeyEventResult::Handled;
+        child->on_key_event = [&](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.kind == KeyEventKind::Repeat) ++child_repeats;
+            if (ev.kind == KeyEventKind::Up && ev.synthesized) ++released_up;
+            return child_result;
+        };
+        root->on_key_event = [&](const KeyEvent&) -> KeyEventResult {
+            ++parent_hits;
+            return KeyEventResult::Handled;
+        };
+
+        FocusManager fm;
+        fm.request_focus(child.get());
+        EventDispatcher disp;
+        PlatformEvent down_a;
+        down_a.type = PlatformEventType::KeyDown;
+        down_a.physical_key = PhysicalKey::key_a;
+        down_a.logical_key = LogicalKey::key_a;
+        down_a.text = "a";
+        disp.dispatch_platform_key_event(fm, root.get(), down_a);
+        require(disp.hardware_keyboard().is_physical_key_pressed(PhysicalKey::key_a), "Key A recorded as pressed");
+        require(parent_hits == 0, "Handled child stops key bubbling to parent");
+
+        // 重复 KeyDown 转 KeyRepeat
+        disp.dispatch_platform_key_event(fm, root.get(), down_a);
+        require(child_repeats == 1, "Duplicate physical KeyDown synthesized KeyRepeat");
+
+        // Ignored 允许冒泡至父节点
+        child_result = KeyEventResult::Ignored;
+        PlatformEvent down_b;
+        down_b.type = PlatformEventType::KeyDown;
+        down_b.physical_key = PhysicalKey::key_b;
+        down_b.logical_key = LogicalKey::key_b;
+        disp.dispatch_platform_key_event(fm, root.get(), down_b);
+        require(parent_hits == 1, "Ignored child key event bubbled to parent");
+
+        // 失焦时自动释放按住键并清空状态表
+        child_result = KeyEventResult::Handled;
+        disp.on_window_focus_lost(fm, root.get());
+        require(disp.hardware_keyboard().pressed_keys().empty() && released_up >= 1,
+                "Focus lost released all pressed physical keys synthetically");
+    }
+
+    // 6. 无边框窗口边缘 Resize 光标进入 -> 返回客户区必须正确恢复 Arrow / 控件光标
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{320.0f, 220.0f};
+        desc.decorated = false;
+        desc.resizable = true;
+        auto win = app.create_window(desc);
+        win->set_content(VStack{
+            .padding = EdgeInsets{20.0f, 20.0f, 20.0f, 20.0f},
+            .children = { Button{ .text = "Btn", .height = 32.0f } }
+        });
+        win->render_frame();
+        auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
+        require(hw != nullptr, "HeadlessWindow available");
+
+        auto send_hover = [&](Vec2 pos) {
+            PlatformEvent pe;
+            pe.type = PlatformEventType::PointerHover;
+            pe.device_kind = PointerDeviceKind::Mouse;
+            pe.position = pos;
+            win->handle_platform_event(pe);
+        };
+
+        // 悬停普通客户区 -> Arrow；悬停 Button -> PointingHand
+        send_hover(Vec2{150.0f, 150.0f});
+        require(hw->cursor_shape() == CursorShape::Arrow, "Ordinary client area uses Arrow");
+        send_hover(Vec2{40.0f, win->titlebar_height() + 30.0f});
+        require(hw->cursor_shape() == CursorShape::PointingHand, "Button uses PointingHand");
+
+        // 移至右边框边缘 -> ResizeEW；返回普通客户区 -> 恢复 Arrow（不得卡在 ResizeEW）
+        send_hover(Vec2{319.0f, 120.0f});
+        require(hw->cursor_shape() == CursorShape::ResizeEW, "Right border sets ResizeEW");
+        send_hover(Vec2{150.0f, 150.0f});
+        require(hw->cursor_shape() == CursorShape::Arrow, "Returning to client restores Arrow from ResizeEW");
+
+        // 移至底边框边缘 -> ResizeNS；通过 PointerRemoved 离开 -> 恢复 Arrow
+        send_hover(Vec2{150.0f, 219.0f});
+        require(hw->cursor_shape() == CursorShape::ResizeNS, "Bottom border sets ResizeNS");
+        PlatformEvent leave_ev;
+        leave_ev.type = PlatformEventType::PointerRemoved;
+        leave_ev.device_kind = PointerDeviceKind::Mouse;
+        leave_ev.position = Vec2{-1.0f, -1.0f};
+        win->handle_platform_event(leave_ev);
+        require(hw->cursor_shape() == CursorShape::Arrow, "PointerRemoved from border restores Arrow");
+    }
+
+    std::cout << "  -> Flutter 输入封装 5 大核心管线及无边框边缘光标恢复验证 100% 通过！" << std::endl;
+}
+
+void test_scrollbar_direct_drag_all_containers() {
+    std::cout << "[Test 17] 滚动条直接拖动回归验证 (ScrollView / NavigationView / VirtualList / DataGrid / 无边框边缘)..." << std::endl;
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "FAILED: " << msg << std::endl;
+            std::abort();
+        }
+    };
+
+    auto make_mouse = [](PlatformEventType t, Vec2 pos,
+                         PointerButton btn = PointerButton::Primary,
+                         uint32_t btns = PointerButtons::kPrimary) {
+        PlatformEvent ev;
+        ev.type = t;
+        ev.button = btn;
+        ev.buttons = btns;
+        ev.device_kind = PointerDeviceKind::Mouse;
+        ev.position = pos;
+        return ev;
+    };
+
+    // 1. 普通 ScrollView 拇指直接拖动
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{320.0f, 240.0f};
+        desc.decorated = true;
+        auto win = app.create_window(desc);
+
+        std::vector<WidgetPtr> items;
+        for (int i = 0; i < 40; ++i) {
+            items.push_back(Button{ .text = "Item " + std::to_string(i), .height = 28.0f });
+        }
+        win->set_content(ScrollView{
+            .width = 320.0f,
+            .height = 240.0f,
+            .child = VStack{ .spacing = 4.0f, .children = std::move(items) }
+        });
+        win->render_frame();
+        auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
+        require(sv && sv->max_scroll() > 100.0f, "ScrollView has scrollable overflow");
+
+        const float thumb_x = 320.0f - 5.0f;
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerHover, Vec2{thumb_x, 24.0f},
+                                              PointerButton::None, PointerButtons::kNone));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerDown, Vec2{thumb_x, 24.0f}));
+        require(sv->scrollbar().is_dragging(), "ScrollView scrollbar enters dragging state on thumb press");
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerMove, Vec2{thumb_x, 124.0f}));
+        require(sv->scroll_offset() > 50.0f, "ScrollView direct thumb drag updates scroll offset during move");
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerUp, Vec2{thumb_x, 124.0f},
+                                              PointerButton::Primary, PointerButtons::kNone));
+        require(sv->scroll_offset() > 50.0f, "ScrollView direct thumb drag preserves scroll offset on release");
+        require(!sv->scrollbar().is_dragging(), "ScrollView scrollbar exits dragging state on release");
+    }
+
+    // 2. 无边框 Window + NavigationView 内嵌全宽 ScrollView：拖动时鼠标微偏进入右调整边框或标题栏区域不能中断拖动
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{800.0f, 480.0f};
+        desc.decorated = false;
+        desc.resizable = true;
+        auto win = app.create_window(desc);
+
+        std::vector<WidgetPtr> items;
+        for (int i = 0; i < 50; ++i) {
+            items.push_back(Button{ .text = "Row " + std::to_string(i), .height = 30.0f });
+        }
+        win->set_content(NavigationView{
+            .menu_items = {
+                NavigationViewItem{ .id = "p1", .label = "Page 1", .icon = NavigationIcon::Home }
+            },
+            .selected_id = "p1",
+            .child = ScrollView{
+                .child = VStack{ .spacing = 6.0f, .children = std::move(items) }
+            }
+        });
+        win->render_frame();
+        auto* nav = static_cast<RenderNavigationView*>(win->root_render_box());
+        RenderScrollView* sv = nullptr;
+        if (nav && nav->content_box()) {
+            sv = static_cast<RenderScrollView*>(nav->content_box().get());
+        }
+        require(sv && sv->max_scroll() > 100.0f, "NavigationView content ScrollView laid out with overflow");
+
+        const float tb_h = win->titlebar_height();
+        const float thumb_x = 800.0f - 5.0f;
+        const float start_y = tb_h + 24.0f;
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerHover, Vec2{thumb_x, start_y},
+                                              PointerButton::None, PointerButtons::kNone));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerDown, Vec2{thumb_x, start_y}));
+        // 拖动期间 X 偏移到右边框 2px 热区 (799.0f) 并继续向下拖
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerMove, Vec2{799.0f, start_y + 140.0f}));
+        require(sv->scroll_offset() > 50.0f,
+                "Frameless window ScrollView scrollbar drag continues across right resize border");
+        // 再向内移回继续拖动到 200px
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerMove, Vec2{thumb_x, start_y + 200.0f}));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerUp, Vec2{thumb_x, start_y + 200.0f},
+                                              PointerButton::Primary, PointerButtons::kNone));
+        require(sv->scroll_offset() > 100.0f,
+                "Frameless window ScrollView scrollbar drag must NOT be aborted by PointerRemoved on border");
+    }
+
+    // 3. VirtualList（含可点击整行 Button 子项）：滚动条拇指拖动优先于子项命中
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{320.0f, 240.0f};
+        desc.decorated = true;
+        auto win = app.create_window(desc);
+
+        int item_clicks = 0;
+        win->set_content(VirtualList{
+            .item_count = 60,
+            .item_height = 36.0f,
+            .width = 320.0f,
+            .height = 240.0f,
+            .item_builder = [&](size_t idx) -> WidgetPtr {
+                return Button{
+                    .text = "Row " + std::to_string(idx),
+                    .height = 34.0f,
+                    .on_click = [&]() { ++item_clicks; }
+                };
+            }
+        });
+        win->render_frame();
+        auto* vl = static_cast<RenderVirtualList*>(win->root_render_box());
+        require(vl && vl->max_scroll() > 100.0f, "VirtualList has scrollable overflow");
+
+        const float thumb_x = 320.0f - 5.0f;
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerHover, Vec2{thumb_x, 20.0f},
+                                              PointerButton::None, PointerButtons::kNone));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerDown, Vec2{thumb_x, 20.0f}));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerMove, Vec2{thumb_x, 140.0f}));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerUp, Vec2{thumb_x, 140.0f},
+                                              PointerButton::Primary, PointerButtons::kNone));
+        require(vl->scroll_offset() > 50.0f, "VirtualList direct scrollbar thumb drag scrolls list");
+        require(item_clicks == 0, "Dragging VirtualList scrollbar must not click underlying row button");
+    }
+
+    // 4. DataGrid 拇指直接拖动
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{340.0f, 260.0f};
+        desc.decorated = true;
+        auto win = app.create_window(desc);
+
+        std::vector<DataGridColumn> cols = { {"Name", 160.0f}, {"Value", 160.0f} };
+        std::vector<std::vector<std::string>> rows;
+        for (int i = 0; i < 60; ++i) {
+            rows.push_back(std::vector<std::string>{ "Item " + std::to_string(i), std::to_string(i * 10) });
+        }
+        win->set_content(DataGrid{
+            .columns = cols,
+            .rows = rows,
+            .row_height = 32.0f,
+            .width = 340.0f,
+            .height = 260.0f
+        });
+        win->render_frame();
+        auto* dg = static_cast<RenderDataGrid*>(win->root_render_box());
+        require(dg && dg->max_scroll() > 100.0f, "DataGrid has scrollable overflow");
+
+        const float thumb_x = 340.0f - 5.0f;
+        const float start_y = 60.0f; // body_rect().min_y(37) + top_arrow(14) + margin(3) = 54px 以下进入滑块拇指
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerHover, Vec2{thumb_x, start_y},
+                                              PointerButton::None, PointerButtons::kNone));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerDown, Vec2{thumb_x, start_y}));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerMove, Vec2{thumb_x, start_y + 120.0f}));
+        win->handle_platform_event(make_mouse(PlatformEventType::PointerUp, Vec2{thumb_x, start_y + 120.0f},
+                                              PointerButton::Primary, PointerButtons::kNone));
+        require(dg->scroll_offset() > 50.0f, "DataGrid direct scrollbar thumb drag scrolls grid");
+    }
+
+    std::cout << "  -> 滚动条直接拖动回归验证通过！" << std::endl;
+}
+
 int main() {
+    std::cout << std::unitbuf;
     std::cout << "==================================================" << std::endl;
     std::cout << "   KTUI 阶段 7: C++20 指定初始化器与端到端实战验证   " << std::endl;
     std::cout << "==================================================" << std::endl;
@@ -1788,6 +2287,8 @@ int main() {
     test_mobile_touch_passthrough_and_responsive_layout();
     test_touch_scroll_mid_fling_interrupt_and_continue();
     test_text_selection_stability_and_touch_teardrop_handles();
+    test_flutter_input_architecture_pipeline();
+    test_scrollbar_direct_drag_all_containers();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 7 核心控件库与全栈端到端验证 100% 通过! " << std::endl;

@@ -394,13 +394,17 @@ private:
             mark_needs_paint();
         };
 
-        on_key = [this](KeyEvent& ev) {
-            if (!m_state.is_disabled && ev.type == PlatformEventType::KeyDown) {
-                // 空格键 (32) 或 回车键 (13) 切换
-                if (ev.key_code == 32 || ev.key_code == 13) {
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (!m_state.is_disabled && ev.is_down()) {
+                // 空格键或回车键切换
+                if (ev.logical_key == LogicalKey::space ||
+                    ev.logical_key == LogicalKey::enter ||
+                    ev.logical_key == LogicalKey::numpad_enter) {
                     cycle_state();
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 

@@ -613,8 +613,12 @@ void WaylandBackend::on_pointer_enter(wl_surface* surface, wl_fixed_t sx, wl_fix
     m_pointer_pos = PointF{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
     if (m_pointer_window) {
         PlatformEvent ev;
-        ev.type = PlatformEventType::PointerMove;
+        ev.type = (m_pointer_buttons == PointerButtons::kNone)
+                ? PlatformEventType::PointerHover
+                : PlatformEventType::PointerMove;
         ev.window_handle = surface;
+        ev.device_kind = PointerDeviceKind::Mouse;
+        ev.buttons = m_pointer_buttons;
         ev.position = m_pointer_pos;
         ev.modifiers = m_modifiers;
         emit_event(ev);
@@ -623,6 +627,12 @@ void WaylandBackend::on_pointer_enter(wl_surface* surface, wl_fixed_t sx, wl_fix
 
 void WaylandBackend::on_pointer_leave(wl_surface* surface) {
     if (m_pointer_window && m_pointer_window->surface() == surface) {
+        PlatformEvent ev;
+        ev.type = PlatformEventType::PointerRemoved;
+        ev.window_handle = surface;
+        ev.device_kind = PointerDeviceKind::Mouse;
+        ev.position = PointF{-1.0f, -1.0f};
+        emit_event(ev);
         m_pointer_window = nullptr;
     }
 }
@@ -631,8 +641,12 @@ void WaylandBackend::on_pointer_motion(wl_fixed_t sx, wl_fixed_t sy) {
     m_pointer_pos = PointF{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
     if (!m_pointer_window) return;
     PlatformEvent ev;
-    ev.type = PlatformEventType::PointerMove;
+    ev.type = (m_pointer_buttons == PointerButtons::kNone)
+            ? PlatformEventType::PointerHover
+            : PlatformEventType::PointerMove;
     ev.window_handle = m_pointer_window->surface();
+    ev.device_kind = PointerDeviceKind::Mouse;
+    ev.buttons = m_pointer_buttons;
     ev.position = m_pointer_pos;
     ev.modifiers = m_modifiers;
     emit_event(ev);
@@ -644,9 +658,14 @@ void WaylandBackend::on_pointer_button(uint32_t serial, uint32_t button, uint32_
     if (button == BTN_LEFT) btn = PointerButton::Primary;
     else if (button == BTN_RIGHT) btn = PointerButton::Secondary;
     else if (button == BTN_MIDDLE) btn = PointerButton::Auxiliary;
+    else if (button == BTN_SIDE) btn = PointerButton::Back;
+    else if (button == BTN_EXTRA) btn = PointerButton::Forward;
     else return;
 
     const bool pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
+    if (pressed) m_pointer_buttons |= PointerButtons::from_button(btn);
+    else         m_pointer_buttons &= ~PointerButtons::from_button(btn);
+
     if (pressed && btn == PointerButton::Primary) {
         if (m_pointer_window->try_start_interactive_move(m_pointer_pos, serial)) {
             return;
@@ -656,8 +675,10 @@ void WaylandBackend::on_pointer_button(uint32_t serial, uint32_t button, uint32_
     PlatformEvent ev;
     ev.type = pressed ? PlatformEventType::PointerDown : PlatformEventType::PointerUp;
     ev.window_handle = m_pointer_window->surface();
+    ev.device_kind = PointerDeviceKind::Mouse;
     ev.position = m_pointer_pos;
     ev.button = btn;
+    ev.buttons = m_pointer_buttons;
     ev.modifiers = m_modifiers;
     emit_event(ev);
 }
@@ -720,13 +741,17 @@ void WaylandBackend::on_keyboard_key(uint32_t key, uint32_t state) {
     if (!m_keyboard_window) return;
     const xkb_keycode_t keycode = key + 8u; // evdev -> xkb offset
     xkb_keysym_t sym = m_xkb_state ? xkb_state_key_get_one_sym(m_xkb_state, keycode) : XKB_KEY_NoSymbol;
-    const uint32_t vk = xkb_keysym_to_virtual_key(sym);
-    const bool pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
+    const PhysicalKeyboardKey phys = key_map::evdev_to_physical(key);
+    const LogicalKeyboardKey logi = key_map::xkb_keysym_to_logical(static_cast<uint32_t>(sym));
+    const bool pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED || state == 2u);
+    const bool is_repeat = (state == 2u);
 
     PlatformEvent ev;
-    ev.type = pressed ? PlatformEventType::KeyDown : PlatformEventType::KeyUp;
+    ev.type = !pressed ? PlatformEventType::KeyUp
+            : (is_repeat ? PlatformEventType::KeyRepeat : PlatformEventType::KeyDown);
     ev.window_handle = m_keyboard_window->surface();
-    ev.key_code = vk;
+    ev.physical_key = phys;
+    ev.logical_key = logi;
     ev.modifiers = m_modifiers;
     emit_event(ev);
 

@@ -132,17 +132,21 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
-            if (e.type == PlatformEventType::PointerScroll) {
-                float view_h = std::max(kItemH, size().y - 8.0f);
-                float max_scroll = std::max(0.0f, static_cast<float>(m_suggestions.size()) * kItemH - view_h);
-                if (max_scroll > 0.0f) {
-                    m_scroll_offset = std::clamp(m_scroll_offset - e.delta.y * 32.0f, 0.0f, max_scroll);
-                    mark_needs_paint();
-                    e.stop_propagation();
-                }
-                return;
+        on_pointer_scroll = [this](PointerEvent& e) {
+            float view_h = std::max(kItemH, size().y - 8.0f);
+            float max_scroll = std::max(0.0f, static_cast<float>(m_suggestions.size()) * kItemH - view_h);
+            if (max_scroll > 0.0f) {
+                m_scroll_offset = std::clamp(m_scroll_offset - e.delta.y * 32.0f, 0.0f, max_scroll);
+                mark_needs_paint();
+                e.stop_propagation();
             }
+        };
+        on_pointer_hover = [this](PointerEvent& e) {
+            int idx = hit_row(e.local_position);
+            cursor_shape = (idx >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
+            if (idx != m_hovered) { m_hovered = idx; mark_needs_paint(); }
+        };
+        on_pointer_move = [this](PointerEvent& e) {
             if (e.is_touch() && m_touch_down) {
                 float dy_total = std::abs(e.local_position.y - m_touch_start_y);
                 if (!m_touch_scrolling && dy_total > touch::kTouchSlopPx) {
@@ -159,11 +163,7 @@ private:
                     }
                     e.stop_propagation();
                 }
-                return;
             }
-            int idx = hit_row(e.local_position);
-            cursor_shape = (idx >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
-            if (idx != m_hovered) { m_hovered = idx; mark_needs_paint(); }
         };
         on_pointer_exit = [this](PointerEvent&) {
             if (m_hovered != -1) { m_hovered = -1; mark_needs_paint(); }
@@ -483,14 +483,14 @@ private:
     }
 
     void setup_input_bridge() {
-        auto orig_move = m_input->on_pointer_move;
+        auto orig_hover = m_input->on_pointer_hover;
         auto orig_exit = m_input->on_pointer_exit;
         auto orig_down = m_input->on_pointer_down;
         auto orig_cancel = m_input->on_pointer_cancel;
         auto orig_focus = m_input->on_focus;
-        auto orig_key = m_input->on_key;
+        auto orig_key = m_input->on_key_event;
 
-        m_input->on_pointer_move = [this, orig_move](PointerEvent& e) {
+        m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
             if (!m_disabled && !e.is_touch()) {
                 bool hc = !m_text.empty() && input_local_clear_rect().contains(e.local_position);
                 bool hs = input_local_search_rect().contains(e.local_position);
@@ -501,7 +501,7 @@ private:
                     mark_needs_paint();
                 }
             }
-            if (orig_move) orig_move(e);
+            if (orig_hover) orig_hover(e);
         };
 
         m_input->on_pointer_exit = [this, orig_exit](PointerEvent& e) {
@@ -564,36 +564,33 @@ private:
             mark_needs_paint();
         };
 
-        m_input->on_key = [this, orig_key](KeyEvent& e) {
-            if (m_disabled) return;
-            if (e.type == PlatformEventType::KeyDown) {
-                if (e.key_code == 9) { // Tab 切走焦点前主动收起下拉列表
+        m_input->on_key_event = [this, orig_key](const KeyEvent& e) -> KeyEventResult {
+            if (m_disabled) return KeyEventResult::Ignored;
+            if (e.is_down_or_repeat()) {
+                if (e.logical_key == LogicalKey::tab) { // Tab 切走焦点前主动收起下拉列表
                     close_popup();
-                    return;
+                    return KeyEventResult::Ignored;
                 }
-                if (e.key_code == 40) { // Down
+                if (e.logical_key == LogicalKey::arrow_down) {
                     if (!m_popup) open_or_update_popup();
                     if (m_popup && !m_filtered.empty()) {
                         m_popup->set_highlighted((m_popup->highlighted() + 1) % static_cast<int>(m_filtered.size()));
                     }
-                    e.stop_propagation();
-                    return;
+                    return KeyEventResult::Handled;
                 }
-                if (e.key_code == 38) { // Up
+                if (e.logical_key == LogicalKey::arrow_up) {
                     if (m_popup && !m_filtered.empty()) {
                         int n = static_cast<int>(m_filtered.size());
                         m_popup->set_highlighted((m_popup->highlighted() <= 0) ? (n - 1) : (m_popup->highlighted() - 1));
                     }
-                    e.stop_propagation();
-                    return;
+                    return KeyEventResult::Handled;
                 }
-                if (e.key_code == 27) { // Escape
+                if (e.logical_key == LogicalKey::escape) {
                     close_popup();
-                    e.stop_propagation();
-                    return;
+                    return KeyEventResult::Handled;
                 }
             }
-            if (orig_key) orig_key(e);
+            return orig_key ? orig_key(e) : KeyEventResult::Ignored;
         };
     }
 

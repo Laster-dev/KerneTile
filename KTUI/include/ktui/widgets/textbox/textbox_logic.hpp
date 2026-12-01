@@ -374,7 +374,7 @@ public:
     }
 
     // 外部或测试按键处理注入 (完整支持选区、快捷键、撤销、Shift导航)
-    void handle_text_key(const KeyEvent& ev);
+    KeyEventResult handle_text_key(const KeyEvent& ev);
 
     void apply_custom_overrides(std::optional<Color> bg,
                                 std::optional<Color> border,
@@ -977,7 +977,7 @@ public:
         m_status_dot_color = color;
         mark_needs_paint();
     }
-    void set_key_intercept(Fn<bool(KeyEvent&)> cb) { m_key_intercept = std::move(cb); }
+    void set_key_intercept(Fn<KeyEventResult(const KeyEvent&)> cb) { m_key_intercept = std::move(cb); }
     void set_borderless_inline(bool v) { if (m_borderless_inline != v) { m_borderless_inline = v; mark_needs_paint(); } }
     void set_smooth_caret(bool enabled) noexcept {
         if (m_smooth_caret != enabled) {
@@ -1020,7 +1020,8 @@ private:
     float m_ghost_touch_start_y{0.0f};
     bool m_show_status_dot{false};
     Color m_status_dot_color{0.10f, 0.72f, 0.45f, 1.0f};
-    Fn<bool(KeyEvent&)> m_key_intercept;
+    LongPressGestureRecognizer m_touch_long_press;
+    Fn<KeyEventResult(const KeyEvent&)> m_key_intercept;
 };
 
 } // namespace ktui

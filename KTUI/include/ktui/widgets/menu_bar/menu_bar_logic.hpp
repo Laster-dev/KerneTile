@@ -264,7 +264,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int idx = hit_item(e.local_position);
             const PointF cur_pos = e.position;
             const bool is_mouse = (e.device_kind != PointerDeviceKind::Touch);
@@ -304,7 +304,7 @@ private:
             if (idx != m_hovered_index && is_mouse) {
                 m_hovered_index = idx;
                 cursor_shape = (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled)
-                    ? CursorShape::PointingHand : CursorShape::Arrow;
+                    ? CursorShape::PointingHand : CursorShape::Defer;
                 // WinUI 3 Hot-Track: 移出预测锥后，悬停其他顶层菜单项立即无缝切换
                 if (m_open_index >= 0 && idx >= 0 && idx != m_open_index && !m_items[static_cast<size_t>(idx)].disabled) {
                     open_menu_at(idx);

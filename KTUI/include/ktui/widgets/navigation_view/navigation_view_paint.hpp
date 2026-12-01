@@ -179,16 +179,17 @@ inline void RenderNavigationView::paint_left_pane(PaintContext& ctx, const Resol
     // 2. 可滚动主菜单区域
     Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
     const float total_menu_h = compute_left_menu_total_height();
-    m_menu_scroll.set_max_scroll(std::max(0.0f, total_menu_h - menu_vp.height()));
+    m_menu_scroll_ctrl.physics().set_viewport_extent(menu_vp.height());
+    m_menu_scroll_ctrl.physics().set_max_scroll(std::max(0.0f, total_menu_h - menu_vp.height()));
     if (m_restore_expanded_scroll && m_pane_open_anim >= 0.35f) {
-        m_menu_scroll.jump_to(m_saved_expanded_scroll_y);
-        m_pill_last_scroll_y = m_menu_scroll.offset();
+        m_menu_scroll_ctrl.physics().jump_to(m_saved_expanded_scroll_y);
+        m_pill_last_scroll_y = m_menu_scroll_ctrl.offset();
         m_pill_initialized = false;
         m_restore_expanded_scroll = false;
     } else if (m_data.is_pane_open && m_pane_open_anim >= 0.99f) {
-        m_saved_expanded_scroll_y = m_menu_scroll.offset();
+        m_saved_expanded_scroll_y = m_menu_scroll_ctrl.offset();
     }
-    const float scroll_y = m_menu_scroll.offset();
+    const float scroll_y = m_menu_scroll_ctrl.offset();
     const float label_alpha = std::clamp((m_pane_open_anim - 0.35f) / 0.65f, 0.0f, 1.0f);
     const bool is_compact = (m_pane_open_anim < 0.25f);
 
@@ -283,7 +284,7 @@ inline void RenderNavigationView::paint_left_pane(PaintContext& ctx, const Resol
         y += row.height + 2.0f;
         ++i;
     }
-    m_menu_scrollbar.paint(ctx, menu_vp, total_menu_h, scroll_y, ThemeContext::current());
+    m_menu_scroll_ctrl.paint_scrollbar(ctx, menu_vp, total_menu_h, ThemeContext::current());
     ctx.pop_clip();
 
     // 3. 底部固定 Footer 区域 (分割线 + footer_items + Settings 旋转齿轮)

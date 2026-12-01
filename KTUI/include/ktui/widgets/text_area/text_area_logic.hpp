@@ -8,8 +8,7 @@
 #include "../common/text_context_menu.hpp"
 #include "../common/text_edit_core.hpp"
 #include "../common/touch_selection_handles.hpp"
-#include "../scroll/scrollbar.hpp"
-#include "../scroll/smooth_scroll_physics.hpp"
+#include "../scroll/scrollable_controller.hpp"
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
 #include <ktui/event/event_types.hpp>
@@ -346,7 +345,7 @@ private:
         m_lines.push_back(VisualLine{line_start, src.size(), cur});
 
         float content_h = static_cast<float>(m_lines.size()) * kLineH + 16.0f;
-        m_physics.set_max_scroll(std::max(0.0f, content_h - b.height()));
+        m_scroll.physics().set_max_scroll(std::max(0.0f, content_h - b.height()));
     }
 
     size_t caret_line_index() const noexcept {
@@ -371,7 +370,7 @@ private:
         const auto& line = m_lines[li];
         size_t rel = (eff_caret > line.start) ? std::min(eff_caret - line.start, line.text.size()) : 0;
         float cx = b.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel), kFontSize);
-        float cy = b.min_y + 8.0f + static_cast<float>(li) * kLineH - m_physics.offset();
+        float cy = b.min_y + 8.0f + static_cast<float>(li) * kLineH - m_scroll.offset();
         return PointF{cx, cy};
     }
 
@@ -380,15 +379,15 @@ private:
         size_t li = caret_line_index();
         float top = static_cast<float>(li) * kLineH;
         float bot = top + kLineH + 12.0f;
-        float cur = m_physics.offset();
-        if (top < cur) m_physics.scroll_to(top);
-        else if (bot > cur + b.height()) m_physics.scroll_to(bot - b.height());
+        float cur = m_scroll.offset();
+        if (top < cur) m_scroll.scroll_to(top);
+        else if (bot > cur + b.height()) m_scroll.scroll_to(bot - b.height());
     }
 
     size_t byte_index_at_point(Vec2 local) const {
         Rect b = box_rect();
         if (m_lines.empty()) return 0;
-        int li = static_cast<int>(std::floor((local.y - (b.min_y + 8.0f) + m_physics.offset()) / kLineH));
+        int li = static_cast<int>(std::floor((local.y - (b.min_y + 8.0f) + m_scroll.offset()) / kLineH));
         li = std::clamp(li, 0, static_cast<int>(m_lines.size()) - 1);
         const auto& line = m_lines[static_cast<size_t>(li)];
         float target_x = std::max(0.0f, local.x - (b.min_x + 11.0f));
@@ -489,14 +488,14 @@ private:
     [[nodiscard]] ByteLocalSpan local_span_for_byte(size_t byte_idx, bool prefer_prev_on_wrap) const {
         Rect b = box_rect();
         if (m_lines.empty()) {
-            const float ty = b.min_y + 8.0f - m_physics.offset();
+            const float ty = b.min_y + 8.0f - m_scroll.offset();
             return ByteLocalSpan{b.min_x + 11.0f, ty, ty + kLineH};
         }
         const size_t li = line_index_for_byte(byte_idx, prefer_prev_on_wrap);
         const auto& line = m_lines[li];
         const size_t rel = (byte_idx > line.start) ? std::min(byte_idx - line.start, line.text.size()) : 0;
         const float x = b.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel), kFontSize);
-        const float top_y = b.min_y + 8.0f + static_cast<float>(li) * kLineH - m_physics.offset();
+        const float top_y = b.min_y + 8.0f + static_cast<float>(li) * kLineH - m_scroll.offset();
         return ByteLocalSpan{x, top_y, top_y + kLineH};
     }
 
@@ -702,10 +701,10 @@ private:
     std::vector<VisualLine> m_lines;
     std::vector<UndoSnapshot> m_undo_stack;
     std::vector<UndoSnapshot> m_redo_stack;
-    SmoothScrollPhysics m_physics;
-    WinUIScrollBar m_scrollbar;
+    ScrollableController m_scroll;
     bool m_smooth_caret{true};
     SpringCaretSolver m_spring_caret;
+    LongPressGestureRecognizer m_touch_long_press;
     Fn<void(const std::string&)> m_on_change;
 
 public:

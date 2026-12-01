@@ -127,6 +127,30 @@ public:
         return HitPart::TrackBelow;
     }
 
+    // 仅更新悬停高亮状态（不触碰拖拽偏移，防止重绘期 Hover 刷新误覆盖滑块位置）
+    bool handle_pointer_hover(PointF local_pos,
+                              Rect viewport_rect,
+                              float content_height,
+                              float current_scroll_offset,
+                              bool& out_consumed) noexcept {
+        out_consumed = false;
+        Metrics m = compute_metrics(viewport_rect, content_height, current_scroll_offset);
+        if (!m.visible) {
+            m_bar_hovered = false;
+            m_hover_part = HitPart::None;
+            return false;
+        }
+        return update_hover_state(local_pos, m, out_consumed);
+    }
+
+    bool handle_pointer_hover(PointF local_pos,
+                              Rect viewport_rect,
+                              float content_height,
+                              float current_scroll_offset) noexcept {
+        bool consumed = false;
+        return handle_pointer_hover(local_pos, viewport_rect, content_height, current_scroll_offset, consumed);
+    }
+
     // 处理指针移动 (含拖拽滑块) -> 返回 true 表示消耗了事件或需要重绘
     bool handle_pointer_move(PointF local_pos,
                              Rect viewport_rect,
@@ -152,19 +176,7 @@ public:
             return true;
         }
 
-        HitPart part = hit_test(local_pos, m);
-        bool now_hovered = (part != HitPart::None);
-        bool changed = (now_hovered != m_bar_hovered || part != m_hover_part);
-        m_bar_hovered = now_hovered;
-        m_hover_part = part;
-        if (now_hovered) {
-            notify_activity();
-            out_consumed = true;
-        }
-        if (changed) {
-            m_last_anim_time = std::chrono::steady_clock::now();
-        }
-        return changed || now_hovered;
+        return update_hover_state(local_pos, m, out_consumed);
     }
 
     void handle_pointer_exit() noexcept {
@@ -249,17 +261,7 @@ public:
             out_consumed = true;
             return true;
         }
-        HitPart part = hit_test(local_pos, m);
-        bool now_hovered = (part != HitPart::None);
-        bool changed = (now_hovered != m_bar_hovered || part != m_hover_part);
-        m_bar_hovered = now_hovered;
-        m_hover_part = part;
-        if (now_hovered) {
-            notify_activity();
-            out_consumed = true;
-        }
-        if (changed) m_last_anim_time = std::chrono::steady_clock::now();
-        return changed || now_hovered;
+        return update_hover_state(local_pos, m, out_consumed);
     }
 
     bool handle_pointer_down_direct(PointF local_pos,
@@ -407,6 +409,22 @@ public:
     }
 
 private:
+    bool update_hover_state(PointF local_pos, const Metrics& m, bool& out_consumed) noexcept {
+        HitPart part = hit_test(local_pos, m);
+        bool now_hovered = (part != HitPart::None);
+        bool changed = (now_hovered != m_bar_hovered || part != m_hover_part);
+        m_bar_hovered = now_hovered;
+        m_hover_part = part;
+        if (now_hovered) {
+            notify_activity();
+            out_consumed = true;
+        }
+        if (changed) {
+            m_last_anim_time = std::chrono::steady_clock::now();
+        }
+        return changed || now_hovered;
+    }
+
     bool m_bar_hovered{false};
     bool m_dragging{false};
     HitPart m_hover_part{HitPart::None};

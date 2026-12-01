@@ -378,9 +378,8 @@ private:
                 mark_needs_paint();
             }
         };
-        on_pointer_move = [this](PointerEvent& e) {
-            if (e.type == PlatformEventType::PointerMove &&
-                e.device_kind != PointerDeviceKind::Touch &&
+        on_pointer_hover = [this](PointerEvent& e) {
+            if (e.device_kind != PointerDeviceKind::Touch &&
                 ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal) && !m_disabled) {
                 if (!m_reveal_active ||
                     std::abs(m_reveal_pos.x - e.local_position.x) > 0.01f ||
@@ -851,12 +850,12 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             bool over_hdr = (!m_disabled && e.local_position.y < m_header_h);
-            cursor_shape = over_hdr ? CursorShape::PointingHand : CursorShape::Arrow;
+            cursor_shape = over_hdr ? CursorShape::PointingHand : CursorShape::Defer;
             bool need_paint = (over_hdr != m_header_hovered);
             m_header_hovered = over_hdr;
-            if (ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal) && e.type == PlatformEventType::PointerMove &&
+            if (ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal) &&
                 e.device_kind != PointerDeviceKind::Touch) {
                 if (over_hdr) {
                     if (!m_reveal_active ||

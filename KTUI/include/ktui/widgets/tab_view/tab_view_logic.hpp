@@ -21,21 +21,23 @@ public:
     RenderTabView() noexcept {
         is_focusable = true;
         setup_behavior();
-        on_key = [this](KeyEvent& ev) {
-            if (ev.type == PlatformEventType::KeyDown && !m_tabs.empty()) {
-                if (ev.key_code == 37 || ev.key_code == 39) {
+        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (ev.is_down() && !m_tabs.empty()) {
+                if (ev.logical_key == LogicalKey::arrow_left || ev.logical_key == LogicalKey::arrow_right) {
                     int n = static_cast<int>(m_tabs.size());
-                    int next = (ev.key_code == 37) ? ((m_selected_index <= 0) ? (n - 1) : (m_selected_index - 1))
-                                                   : ((m_selected_index + 1) % n);
+                    int next = (ev.logical_key == LogicalKey::arrow_left)
+                                   ? ((m_selected_index <= 0) ? (n - 1) : (m_selected_index - 1))
+                                   : ((m_selected_index + 1) % n);
                     if (next != m_selected_index) {
                         m_selected_index = next;
                         rebuild_active_content();
                         mark_needs_layout();
                         if (m_on_selection_changed) m_on_selection_changed(m_selected_index);
                     }
-                    ev.stop_propagation();
+                    return KeyEventResult::Handled;
                 }
             }
+            return KeyEventResult::Ignored;
         };
     }
 
@@ -409,7 +411,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int ht = -1;
             int hc = -1;
             bool ha = m_show_add_button && m_add_btn_rect.contains(e.local_position);
@@ -425,7 +427,7 @@ private:
                 }
             }
             bool need_paint = false;
-            if ((ht >= 0 || ha) && e.type == PlatformEventType::PointerMove &&
+            if ((ht >= 0 || ha) &&
                 e.device_kind != PointerDeviceKind::Touch &&
                 ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) {
                 m_reveal_pos = e.local_position;
@@ -439,7 +441,7 @@ private:
                 m_hovered_tab = ht;
                 m_hovered_close = hc;
                 m_add_hovered = ha;
-                cursor_shape = (ht >= 0 || ha) ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = (ht >= 0 || ha) ? CursorShape::PointingHand : CursorShape::Defer;
                 need_paint = true;
             }
             if (need_paint) mark_needs_paint();

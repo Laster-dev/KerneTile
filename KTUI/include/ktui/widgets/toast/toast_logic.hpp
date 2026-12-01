@@ -255,16 +255,7 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
-            if (e.is_touch()) {
-                if (m_touch_swiping) {
-                    m_touch_dx = e.local_position.x - m_touch_start.x;
-                    m_touch_dy = e.local_position.y - m_touch_start.y;
-                    mark_needs_paint();
-                }
-                e.stop_propagation();
-                return;
-            }
+        on_pointer_hover = [this](PointerEvent& e) {
             m_hovered = true;
             bool ch = m_close_rect.contains(e.local_position);
             bool ah = m_action_rect.width() > 0.0f && m_action_rect.contains(e.local_position);
@@ -274,6 +265,16 @@ private:
                 mark_needs_paint();
             }
             e.stop_propagation();
+        };
+        on_pointer_move = [this](PointerEvent& e) {
+            if (e.is_touch()) {
+                if (m_touch_swiping) {
+                    m_touch_dx = e.local_position.x - m_touch_start.x;
+                    m_touch_dy = e.local_position.y - m_touch_start.y;
+                    mark_needs_paint();
+                }
+                e.stop_propagation();
+            }
         };
         on_pointer_exit = [this](PointerEvent&) {
             m_hovered = false;

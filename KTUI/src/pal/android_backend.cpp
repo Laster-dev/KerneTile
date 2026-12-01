@@ -1,6 +1,7 @@
 #if defined(__ANDROID__)
 
 #include "android_backend.hpp"
+#include <ktui/event/keyboard_keys.hpp>
 #include <android/keycodes.h>
 #include <android/log.h>
 #include <algorithm>
@@ -44,31 +45,6 @@ void release_pal_env(bool did_attach) {
 uint64_t now_ms() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
-
-uint32_t map_android_keycode(int keycode) {
-    switch (keycode) {
-        case AKEYCODE_DEL:         return 8;   // Backspace
-        case AKEYCODE_TAB:         return 9;   // Tab
-        case AKEYCODE_ENTER:
-        case AKEYCODE_NUMPAD_ENTER:return 13;  // Enter
-        case AKEYCODE_ESCAPE:      return 27;  // Escape
-        case AKEYCODE_MOVE_END:    return 35;  // End
-        case AKEYCODE_MOVE_HOME:   return 36;  // Home
-        case AKEYCODE_DPAD_LEFT:   return 37;  // Left
-        case AKEYCODE_DPAD_UP:     return 38;  // Up
-        case AKEYCODE_DPAD_RIGHT:  return 39;  // Right
-        case AKEYCODE_DPAD_DOWN:   return 40;  // Down
-        case AKEYCODE_FORWARD_DEL: return 46;  // Delete
-        default:
-            if (keycode >= AKEYCODE_A && keycode <= AKEYCODE_Z) {
-                return static_cast<uint32_t>('A' + (keycode - AKEYCODE_A));
-            }
-            if (keycode >= AKEYCODE_0 && keycode <= AKEYCODE_9) {
-                return static_cast<uint32_t>('0' + (keycode - AKEYCODE_0));
-            }
-            return static_cast<uint32_t>(keycode);
-    }
 }
 
 } // namespace
@@ -265,6 +241,11 @@ void AndroidBackend::on_surface_destroyed() {
 }
 
 void AndroidBackend::on_touch(int action, float phys_x, float phys_y) {
+    on_touch_pointer(action, 1u, phys_x, phys_y, 1.0f, 0.0f);
+}
+
+void AndroidBackend::on_touch_pointer(int action, uint32_t pointer_id, float phys_x, float phys_y,
+                                      float pressure, float touch_major) {
     if (m_windows.empty()) return;
     AndroidWindow* target = m_windows.back();
     const float inv_dpi = (m_density > 0.0f) ? (1.0f / m_density) : 1.0f;
@@ -272,8 +253,15 @@ void AndroidBackend::on_touch(int action, float phys_x, float phys_y) {
     pe.window_handle = target->get_native_handle();
     pe.position = Vec2{phys_x * inv_dpi, phys_y * inv_dpi};
     pe.button = PointerButton::Primary;
+    pe.buttons = PointerButtons::kPrimary;
     pe.device_kind = PointerDeviceKind::Touch;
-    pe.pointer_id = 1;
+    pe.pointer_id = pointer_id;
+    pe.device_id = static_cast<int32_t>(pointer_id);
+    pe.pressure = pressure;
+    if (touch_major > 0.0f) {
+        const float sz = touch_major * inv_dpi;
+        pe.contact_size = Vec2{sz, sz};
+    }
     pe.timestamp_ms = now_ms();
 
     // MotionEvent: ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3
@@ -282,21 +270,33 @@ void AndroidBackend::on_touch(int action, float phys_x, float phys_y) {
     } else if (action == 2) {
         pe.type = PlatformEventType::PointerMove;
         pe.button = PointerButton::None;
-    } else if (action == 1 || action == 3) {
+    } else if (action == 1) {
         pe.type = PlatformEventType::PointerUp;
+        pe.buttons = PointerButtons::kNone;
+    } else if (action == 3) {
+        pe.type = PlatformEventType::PointerCancel;
+        pe.button = PointerButton::None;
+        pe.buttons = PointerButtons::kNone;
     } else {
         return;
     }
     dispatch_event(pe);
 }
 
-void AndroidBackend::on_key(int action, int android_key_code, bool shift, bool ctrl, bool alt) {
+void AndroidBackend::on_key(int action, int android_key_code, bool shift, bool ctrl, bool alt,
+                            int scancode, int repeat_count) {
     if (m_windows.empty()) return;
     AndroidWindow* target = m_windows.back();
+    const auto pair = key_map::android_keycode_to_pair(android_key_code, scancode);
     PlatformEvent pe{};
     pe.window_handle = target->get_native_handle();
-    pe.type = (action == 0) ? PlatformEventType::KeyDown : PlatformEventType::KeyUp;
-    pe.key_code = map_android_keycode(android_key_code);
+    if (action == 0) {
+        pe.type = (repeat_count > 0) ? PlatformEventType::KeyRepeat : PlatformEventType::KeyDown;
+    } else {
+        pe.type = PlatformEventType::KeyUp;
+    }
+    pe.physical_key = pair.physical;
+    pe.logical_key = pair.logical;
     pe.modifiers.shift = shift;
     pe.modifiers.ctrl = ctrl;
     pe.modifiers.alt = alt;

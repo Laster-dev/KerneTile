@@ -112,16 +112,20 @@ public:
     void set_opacity(float opacity) { if (m_platform_window) m_platform_window->set_opacity(opacity); }
     [[nodiscard]] float opacity() const { return m_platform_window ? m_platform_window->opacity() : 1.0f; }
 
-    // ==================== 触控长按等价右键 ====================
-    static constexpr uint32_t kTouchLongPressMs = 480;
-    static constexpr float kTouchLongPressMoveSlop = 10.0f;
-
-    [[nodiscard]] bool has_pending_touch_long_press() const noexcept {
-        return m_touch_lp.active && !m_touch_lp.fired;
+    // ==================== 手势定时驱动 (替代硬编码触控长按定时器) ====================
+    [[nodiscard]] bool has_pending_gesture_timers() const noexcept {
+        return m_event_dispatcher.has_active_gestures();
     }
-    [[nodiscard]] uint32_t time_until_touch_long_press_ms() const noexcept;
-    bool tick_touch_long_press();
-    bool trigger_touch_long_press_for_test();
+    bool tick_gestures() {
+        const auto before = m_needs_redraw;
+        m_event_dispatcher.tick_gestures(std::chrono::steady_clock::now());
+        return m_needs_redraw != before;
+    }
+    bool trigger_active_gesture_timers_for_test() {
+        const bool had = has_pending_gesture_timers();
+        m_event_dispatcher.tick_gestures(std::chrono::steady_clock::now() + std::chrono::seconds(10));
+        return had;
+    }
 
     // ==================== 自算云母背景材质与主题切换动画 ====================
     void set_backdrop(WindowBackdrop backdrop) {
@@ -304,13 +308,7 @@ public:
     }
 
 private:
-    struct TouchLongPressState {
-        bool active{false};
-        bool fired{false};
-        Vec2 pos{0.0f, 0.0f};
-        uint32_t pointer_id{0};
-        std::chrono::steady_clock::time_point down_time{};
-    };
+    SceneTransitionController m_transition_ctrl;
 
     void ensure_renderer();
     [[nodiscard]] Rect offset_ime_rect(Rect r) const;
@@ -319,9 +317,7 @@ private:
     bool prepare_external_frame();
     void record_scene_primitives(Vec2 sz, float scale);
     void paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag);
-    bool route_overlay_event(const PlatformEvent& pe);
     bool route_titlebar_event(const PlatformEvent& pe, float tb_h);
-    bool fire_touch_long_press();
 
     static void on_render_box_destroyed(RenderBox* box) noexcept;
 
@@ -341,11 +337,9 @@ private:
     bool m_acrylic_grain_enabled{false};
     WindowBackdrop m_backdrop{WindowBackdrop::Mica};
 
-    SceneTransitionController m_transition_ctrl;
-    TouchLongPressState m_touch_lp;
-
     Vec2 m_last_pointer_pos{0.0f, 0.0f};
     bool m_has_last_pointer{false};
+    bool m_nonclient_cursor_active{false};
     float m_render_scale{1.0f};
     void* m_last_native_handle{nullptr};
     WindowTitlebar m_titlebar;

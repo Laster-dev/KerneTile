@@ -2,6 +2,7 @@
 
 #include <kernetile/core/log.hpp>
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/event/keyboard_keys.hpp>
 #include <mutex>
 #include <vector>
 #include <deque>
@@ -39,101 +40,6 @@
 namespace ktui {
 
 #if defined(KTUI_HAS_X11)
-// X11 KeySym 到通用虚拟键码 (Virtual Key Code) 规范映射 (对标 Windows VK_*)
-static inline uint32_t x11_keysym_to_virtual_key(KeySym sym) {
-    switch (sym) {
-        case XK_BackSpace:   return 8;   // VK_BACK
-        case XK_Tab:         return 9;   // VK_TAB
-        case XK_Clear:       return 12;  // VK_CLEAR
-        case XK_Return:      return 13;  // VK_RETURN
-        case XK_Shift_L:
-        case XK_Shift_R:     return 16;  // VK_SHIFT
-        case XK_Control_L:
-        case XK_Control_R:   return 17;  // VK_CONTROL
-        case XK_Alt_L:
-        case XK_Alt_R:       return 18;  // VK_MENU (Alt)
-        case XK_Pause:       return 19;  // VK_PAUSE
-        case XK_Caps_Lock:   return 20;  // VK_CAPITAL
-        case XK_Escape:      return 27;  // VK_ESCAPE
-        case XK_space:       return 32;  // VK_SPACE
-        case XK_Page_Up:     return 33;  // VK_PRIOR
-        case XK_Page_Down:   return 34;  // VK_NEXT
-        case XK_End:         return 35;  // VK_END
-        case XK_Home:        return 36;  // VK_HOME
-        case XK_Left:        return 37;  // VK_LEFT
-        case XK_Up:          return 38;  // VK_UP
-        case XK_Right:       return 39;  // VK_RIGHT
-        case XK_Down:        return 40;  // VK_DOWN
-        case XK_Select:      return 41;  // VK_SELECT
-        case XK_Print:       return 42;  // VK_PRINT
-        case XK_Execute:     return 43;  // VK_EXECUTE
-        case XK_Insert:      return 45;  // VK_INSERT
-        case XK_Delete:      return 46;  // VK_DELETE
-        case XK_Help:        return 47;  // VK_HELP
-
-        case XK_0: case XK_1: case XK_2: case XK_3: case XK_4:
-        case XK_5: case XK_6: case XK_7: case XK_8: case XK_9:
-            return static_cast<uint32_t>(sym);
-
-        case XK_a: case XK_b: case XK_c: case XK_d: case XK_e:
-        case XK_f: case XK_g: case XK_h: case XK_i: case XK_j:
-        case XK_k: case XK_l: case XK_m: case XK_n: case XK_o:
-        case XK_p: case XK_q: case XK_r: case XK_s: case XK_t:
-        case XK_u: case XK_v: case XK_w: case XK_x: case XK_y:
-        case XK_z:
-            return static_cast<uint32_t>(sym - XK_a + 'A');
-
-        case XK_A: case XK_B: case XK_C: case XK_D: case XK_E:
-        case XK_F: case XK_G: case XK_H: case XK_I: case XK_J:
-        case XK_K: case XK_L: case XK_M: case XK_N: case XK_O:
-        case XK_P: case XK_Q: case XK_R: case XK_S: case XK_T:
-        case XK_U: case XK_V: case XK_W: case XK_X: case XK_Y:
-        case XK_Z:
-            return static_cast<uint32_t>(sym);
-
-        case XK_Super_L:     return 91;  // VK_LWIN
-        case XK_Super_R:     return 92;  // VK_RWIN
-        case XK_Menu:        return 93;  // VK_APPS
-
-        case XK_KP_0:        return 96;  // VK_NUMPAD0
-        case XK_KP_1:        return 97;
-        case XK_KP_2:        return 98;
-        case XK_KP_3:        return 99;
-        case XK_KP_4:        return 100;
-        case XK_KP_5:        return 101;
-        case XK_KP_6:        return 102;
-        case XK_KP_7:        return 103;
-        case XK_KP_8:        return 104;
-        case XK_KP_9:        return 105;
-        case XK_KP_Multiply: return 106; // VK_MULTIPLY
-        case XK_KP_Add:      return 107; // VK_ADD
-        case XK_KP_Separator:return 108; // VK_SEPARATOR
-        case XK_KP_Subtract: return 109; // VK_SUBTRACT
-        case XK_KP_Decimal:  return 110; // VK_DECIMAL
-        case XK_KP_Divide:   return 111; // VK_DIVIDE
-        case XK_KP_Enter:    return 13;  // VK_RETURN
-
-        case XK_F1:          return 112; // VK_F1
-        case XK_F2:          return 113;
-        case XK_F3:          return 114;
-        case XK_F4:          return 115;
-        case XK_F5:          return 116;
-        case XK_F6:          return 117;
-        case XK_F7:          return 118;
-        case XK_F8:          return 119;
-        case XK_F9:          return 120;
-        case XK_F10:         return 121;
-        case XK_F11:         return 122;
-        case XK_F12:         return 123; // VK_F12
-
-        case XK_Num_Lock:    return 144; // VK_NUMLOCK
-        case XK_Scroll_Lock: return 145; // VK_SCROLL
-
-        default:
-            return static_cast<uint32_t>(sym);
-    }
-}
-
 // X11 修饰键状态解析
 static inline KeyModifiers x11_state_to_modifiers(unsigned int state) {
     KeyModifiers mods{};
@@ -265,7 +171,8 @@ public:
 
             XSetWindowAttributes swa{};
             swa.event_mask = StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask |
-                             ButtonPressMask | ButtonReleaseMask | PointerMotionMask | FocusChangeMask;
+                             ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
+                             LeaveWindowMask | FocusChangeMask;
             
             m_xwindow = XCreateWindow(m_display, root, win_x, win_y,
                                       static_cast<uint32_t>(phys_w),
@@ -721,6 +628,7 @@ public:
                 case CursorShape::ResizeNESW:   shape = XC_bottom_left_corner; break;
                 case CursorShape::Crosshair:    shape = XC_crosshair; break;
                 case CursorShape::Forbidden:    shape = XC_circle; break;
+                case CursorShape::Defer:
                 case CursorShape::Arrow:
                 default:                        shape = XC_left_ptr; break;
             }
@@ -1103,11 +1011,14 @@ public:
                                     if (cookie->evtype == XI_TouchBegin) {
                                         pe.type = PlatformEventType::PointerDown;
                                         pe.button = PointerButton::Primary;
+                                        pe.buttons = PointerButtons::kPrimary;
                                     } else if (cookie->evtype == XI_TouchUpdate) {
                                         pe.type = PlatformEventType::PointerMove;
+                                        pe.buttons = PointerButtons::kPrimary;
                                     } else {
                                         pe.type = PlatformEventType::PointerUp;
                                         pe.button = PointerButton::Primary;
+                                        pe.buttons = PointerButtons::kNone;
                                     }
                                     m_event_callback(pe);
                                 }
@@ -1169,10 +1080,30 @@ public:
                             if (auto it = m_windows_map.find(ev.xmotion.window); it != m_windows_map.end() && it->second && it->second->dpi_scale() > 0.0f) {
                                 inv_dpi = 1.0f / it->second->dpi_scale();
                             }
+                            uint32_t btn_mask = PointerButtons::kNone;
+                            if (ev.xmotion.state & Button1Mask) btn_mask |= PointerButtons::kPrimary;
+                            if (ev.xmotion.state & Button3Mask) btn_mask |= PointerButtons::kSecondary;
+                            if (ev.xmotion.state & Button2Mask) btn_mask |= PointerButtons::kMiddle;
                             PlatformEvent pe;
-                            pe.type = PlatformEventType::PointerMove;
+                            pe.type = (btn_mask == PointerButtons::kNone)
+                                    ? PlatformEventType::PointerHover
+                                    : PlatformEventType::PointerMove;
                             pe.window_handle = reinterpret_cast<void*>(ev.xmotion.window);
+                            pe.device_kind = PointerDeviceKind::Mouse;
+                            pe.buttons = btn_mask;
                             pe.position = PointF{static_cast<float>(ev.xmotion.x) * inv_dpi, static_cast<float>(ev.xmotion.y) * inv_dpi};
+                            pe.modifiers = x11_state_to_modifiers(ev.xmotion.state);
+                            m_event_callback(pe);
+                        }
+                        break;
+                    }
+                    case LeaveNotify: {
+                        if (m_event_callback && ev.xcrossing.mode == NotifyNormal) {
+                            PlatformEvent pe;
+                            pe.type = PlatformEventType::PointerRemoved;
+                            pe.window_handle = reinterpret_cast<void*>(ev.xcrossing.window);
+                            pe.device_kind = PointerDeviceKind::Mouse;
+                            pe.position = PointF{-1.0f, -1.0f};
                             m_event_callback(pe);
                         }
                         break;
@@ -1245,6 +1176,8 @@ public:
                             pe.position = local_pt;
                             pe.button = (ev.xbutton.button == 1) ? PointerButton::Primary :
                                         (ev.xbutton.button == 3) ? PointerButton::Secondary : PointerButton::Auxiliary;
+                            pe.buttons = PointerButtons::from_button(pe.button);
+                            pe.modifiers = x11_state_to_modifiers(ev.xbutton.state);
                             m_event_callback(pe);
                         }
                         break;
@@ -1270,6 +1203,8 @@ public:
                             pe.position = PointF{static_cast<float>(ev.xbutton.x) * inv_dpi, static_cast<float>(ev.xbutton.y) * inv_dpi};
                             pe.button = (ev.xbutton.button == 1) ? PointerButton::Primary :
                                         (ev.xbutton.button == 3) ? PointerButton::Secondary : PointerButton::Auxiliary;
+                            pe.buttons = PointerButtons::kNone;
+                            pe.modifiers = x11_state_to_modifiers(ev.xbutton.state);
                             m_event_callback(pe);
                         }
                         break;
@@ -1282,6 +1217,12 @@ public:
                                 XSetICFocus(it->second->get_xic());
                             }
                         }
+                        if (m_event_callback) {
+                            PlatformEvent pe;
+                            pe.type = PlatformEventType::WindowFocusGained;
+                            pe.window_handle = reinterpret_cast<void*>(ev.xfocus.window);
+                            m_event_callback(pe);
+                        }
                         break;
                     }
                     case FocusOut: {
@@ -1291,6 +1232,12 @@ public:
                             if (it->second->get_xic()) {
                                 XUnsetICFocus(it->second->get_xic());
                             }
+                        }
+                        if (m_event_callback) {
+                            PlatformEvent pe;
+                            pe.type = PlatformEventType::WindowFocusLost;
+                            pe.window_handle = reinterpret_cast<void*>(ev.xfocus.window);
+                            m_event_callback(pe);
                         }
                         break;
                     }
@@ -1319,18 +1266,21 @@ public:
                                 count = XLookupString(&ev.xkey, buf.data(), buf.size(), &sym, nullptr);
                             }
 
-                            uint32_t vk = x11_keysym_to_virtual_key(sym);
-                            KeyModifiers mods = x11_state_to_modifiers(ev.xkey.state);
+                            const uint32_t evdev_code = (ev.xkey.keycode >= 8u) ? (ev.xkey.keycode - 8u) : 0u;
+                            const PhysicalKeyboardKey phys = key_map::evdev_to_physical(evdev_code);
+                            const LogicalKeyboardKey logi = key_map::xkb_keysym_to_logical(static_cast<uint32_t>(sym));
+                            const KeyModifiers mods = x11_state_to_modifiers(ev.xkey.state);
 
-                            // 1. 发送 KeyDown 事件 (驱动退格、删除、箭头导航、回车提交及 Ctrl 快捷键)
+                            // 1. 发送 KeyDown (或由 HardwareKeyboard 自动判重的 KeyRepeat)
                             PlatformEvent pe_down;
                             pe_down.type = PlatformEventType::KeyDown;
                             pe_down.window_handle = reinterpret_cast<void*>(ev.xkey.window);
-                            pe_down.key_code = vk;
+                            pe_down.physical_key = phys;
+                            pe_down.logical_key = logi;
                             pe_down.modifiers = mods;
                             m_event_callback(pe_down);
 
-                            // 2. 发送 ImeCommit 事件 (直接输入中英文文本到聚焦文本框)
+                            // 2. 发送 ImeCommit 事件 (TextInput 专有通道)
                             if (count > 0 && !mods.ctrl && !mods.alt) {
                                 bool is_printable = false;
                                 if (count == 1) {
@@ -1344,7 +1294,6 @@ public:
                                     PlatformEvent pe_commit;
                                     pe_commit.type = PlatformEventType::ImeCommit;
                                     pe_commit.window_handle = reinterpret_cast<void*>(ev.xkey.window);
-                                    pe_commit.key_code = vk;
                                     pe_commit.text.assign(buf.data(), count);
                                     pe_commit.modifiers = mods;
                                     m_event_callback(pe_commit);
@@ -1354,7 +1303,7 @@ public:
                         break;
                     }
                     case KeyRelease: {
-                        // 过滤 X11 键盘长按产生的假 KeyRelease 事件 (Auto-repeat filter)
+                        // 过滤 X11 键盘长按产生的假 KeyRelease 事件 (Auto-repeat filter，使 HardwareKeyboard 将下次 KeyPress 转为 KeyRepeat)
                         if (XEventsQueued(m_display, QueuedAfterReading)) {
                             XEvent next_ev;
                             XPeekEvent(m_display, &next_ev);
@@ -1362,16 +1311,18 @@ public:
                                 next_ev.xkey.window == ev.xkey.window &&
                                 next_ev.xkey.keycode == ev.xkey.keycode &&
                                 next_ev.xkey.time == ev.xkey.time) {
-                                break; // 忽略长按自动重发间隔中的虚假 KeyRelease
+                                break;
                             }
                         }
 
                         if (m_event_callback) {
                             KeySym sym = XLookupKeysym(&ev.xkey, 0);
+                            const uint32_t evdev_code = (ev.xkey.keycode >= 8u) ? (ev.xkey.keycode - 8u) : 0u;
                             PlatformEvent pe;
                             pe.type = PlatformEventType::KeyUp;
                             pe.window_handle = reinterpret_cast<void*>(ev.xkey.window);
-                            pe.key_code = x11_keysym_to_virtual_key(sym);
+                            pe.physical_key = key_map::evdev_to_physical(evdev_code);
+                            pe.logical_key = key_map::xkb_keysym_to_logical(static_cast<uint32_t>(sym));
                             pe.modifiers = x11_state_to_modifiers(ev.xkey.state);
                             m_event_callback(pe);
                         }

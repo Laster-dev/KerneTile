@@ -187,7 +187,14 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
     switch (msg) {
         case WM_MOUSEMOVE: {
             m_last_pointer_logical = make_client_pos(lparam);
-            pe.type = PlatformEventType::PointerMove;
+            pe.buttons = ((wparam & MK_LBUTTON) ? PointerButtons::kPrimary : 0u)
+                       | ((wparam & MK_RBUTTON) ? PointerButtons::kSecondary : 0u)
+                       | ((wparam & MK_MBUTTON) ? PointerButtons::kMiddle : 0u)
+                       | ((wparam & MK_XBUTTON1) ? PointerButtons::kBack : 0u)
+                       | ((wparam & MK_XBUTTON2) ? PointerButtons::kForward : 0u);
+            pe.type = (pe.buttons == PointerButtons::kNone)
+                    ? PlatformEventType::PointerHover
+                    : PlatformEventType::PointerMove;
             pe.position = m_last_pointer_logical;
             m_window->handle_platform_event(pe);
             m_want_capture_mouse = m_window->hit_test_ui(m_last_pointer_logical);
@@ -203,6 +210,10 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
             pe.button = (msg == WM_RBUTTONDOWN) ? PointerButton::Secondary
                       : (msg == WM_MBUTTONDOWN) ? PointerButton::Auxiliary
                                                 : PointerButton::Primary;
+            pe.buttons = ((wparam & MK_LBUTTON) ? PointerButtons::kPrimary : 0u)
+                       | ((wparam & MK_RBUTTON) ? PointerButtons::kSecondary : 0u)
+                       | ((wparam & MK_MBUTTON) ? PointerButtons::kMiddle : 0u)
+                       | PointerButtons::from_button(pe.button);
             m_window->handle_platform_event(pe);
             m_want_capture_keyboard = (m_window->focus_manager().focused_node() != nullptr);
             return m_want_capture_mouse;
@@ -217,6 +228,9 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
             pe.button = (msg == WM_RBUTTONUP) ? PointerButton::Secondary
                       : (msg == WM_MBUTTONUP) ? PointerButton::Auxiliary
                                               : PointerButton::Primary;
+            pe.buttons = ((wparam & MK_LBUTTON) ? PointerButtons::kPrimary : 0u)
+                       | ((wparam & MK_RBUTTON) ? PointerButtons::kSecondary : 0u)
+                       | ((wparam & MK_MBUTTON) ? PointerButtons::kMiddle : 0u);
             m_window->handle_platform_event(pe);
             m_want_capture_mouse = m_window->hit_test_ui(m_last_pointer_logical);
             m_want_capture_keyboard = (m_window->focus_manager().focused_node() != nullptr);
@@ -239,8 +253,15 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
         case WM_SYSKEYDOWN: {
             m_want_capture_keyboard = (m_window->focus_manager().focused_node() != nullptr);
             if (!m_want_capture_keyboard) return false;
-            pe.type = PlatformEventType::KeyDown;
-            pe.key_code = static_cast<uint32_t>(wparam);
+            const bool is_repeat = (lparam & (1 << 30)) != 0;
+            const bool extended = (lparam & (1 << 24)) != 0;
+            const uint16_t scancode = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
+            pe.type = is_repeat ? PlatformEventType::KeyRepeat : PlatformEventType::KeyDown;
+            pe.physical_key = key_map::win32_scancode_to_physical(scancode, extended);
+            if (!pe.physical_key.valid()) {
+                pe.physical_key = key_map::win32_vk_fallback_physical(static_cast<uint32_t>(wparam), extended);
+            }
+            pe.logical_key = key_map::win32_vk_to_logical(static_cast<uint32_t>(wparam), extended);
             m_window->handle_platform_event(pe);
             return true;
         }
@@ -248,8 +269,14 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
         case WM_SYSKEYUP: {
             m_want_capture_keyboard = (m_window->focus_manager().focused_node() != nullptr);
             if (!m_want_capture_keyboard) return false;
+            const bool extended = (lparam & (1 << 24)) != 0;
+            const uint16_t scancode = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
             pe.type = PlatformEventType::KeyUp;
-            pe.key_code = static_cast<uint32_t>(wparam);
+            pe.physical_key = key_map::win32_scancode_to_physical(scancode, extended);
+            if (!pe.physical_key.valid()) {
+                pe.physical_key = key_map::win32_vk_fallback_physical(static_cast<uint32_t>(wparam), extended);
+            }
+            pe.logical_key = key_map::win32_vk_to_logical(static_cast<uint32_t>(wparam), extended);
             m_window->handle_platform_event(pe);
             return true;
         }
@@ -271,7 +298,6 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
                 }
                 buf[len++] = ch;
                 pe.type = PlatformEventType::ImeCommit;
-                pe.key_code = static_cast<uint32_t>(ch);
                 pe.text = utf16_to_utf8(buf, len);
                 if (!pe.text.empty()) {
                     m_window->handle_platform_event(pe);
@@ -303,6 +329,8 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
             m_pending_high_surrogate = 0;
             m_want_capture_mouse = false;
             m_want_capture_keyboard = false;
+            pe.type = PlatformEventType::WindowFocusLost;
+            m_window->handle_platform_event(pe);
             return false;
         }
         default:
@@ -315,8 +343,8 @@ void DxOverlayHost::tick_pre_render() {
         app->backend().get_dispatcher().process_tasks();
     }
     AnimationManager::instance().tick_all(FrameClock::global().dt());
-    if (m_window->has_pending_touch_long_press()) {
-        m_window->tick_touch_long_press();
+    if (m_window->has_pending_gesture_timers()) {
+        m_window->tick_gestures();
     }
     if (m_window->has_blinking_cursor()) {
         m_window->tick_blinking_cursor();

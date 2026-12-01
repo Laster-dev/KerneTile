@@ -233,21 +233,43 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_preview = [this](PointerEvent& ev) {
-            if (!ev.is_touch()) return;
-            Rect touch_splitter = touch::expand_hit_rect(m_splitter_rect, touch::kSplitterTargetSize);
-            if (ev.type == PlatformEventType::PointerDown && touch_splitter.contains(ev.local_position)) {
-                m_dragging = true;
-                mark_needs_paint();
-                ev.gesture_capture_target = this;
-                ev.stop_propagation();
-            }
+        m_splitter_drag.allow_pointer_predicate = [this](const PointerEvent& ev) -> bool {
+            Rect hit_r = ev.is_touch()
+                ? touch::expand_hit_rect(m_splitter_rect, touch::kSplitterTargetSize)
+                : m_splitter_rect;
+            return hit_r.contains(ev.local_position);
         };
+        m_splitter_drag.should_eager_accept_on_down = [this](const PointerEvent& ev) {
+            return ev.is_touch();
+        };
+        m_splitter_drag.on_start = [this](const DragStartDetails&) {
+            m_dragging = true;
+            mark_needs_paint();
+        };
+        m_splitter_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (m_dragging) apply_drag_pos(d.local_position);
+        };
+        m_splitter_drag.on_end = [this](const DragEndDetails&) {
+            if (m_dragging) { m_dragging = false; mark_needs_paint(); }
+        };
+        m_splitter_drag.on_cancel = [this]() {
+            if (m_dragging) { m_dragging = false; mark_needs_paint(); }
+        };
+        add_recognizer(&m_splitter_drag);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_hovered) { m_hovered = true; mark_needs_paint(); }
         };
         on_pointer_exit = [this](PointerEvent&) {
             if (m_hovered) { m_hovered = false; mark_needs_paint(); }
+        };
+        on_pointer_hover = [this](PointerEvent& ev) {
+            bool on_handle = m_splitter_rect.contains(ev.local_position);
+            cursor_shape = on_handle ? (m_vertical ? CursorShape::ResizeNS : CursorShape::ResizeEW) : CursorShape::Defer;
+            if (m_hovered != on_handle) {
+                m_hovered = on_handle;
+                mark_needs_paint();
+            }
         };
         on_pointer_down = [this](PointerEvent& ev) {
             if (ev.button != PointerButton::Primary) return;
@@ -259,34 +281,12 @@ private:
             auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_click_time).count();
             m_last_click_time = now;
             if (dt_ms > 0 && dt_ms < 320) {
-                // 双击分隔条重置为默认比例
                 set_ratio(m_default_ratio);
                 if (m_on_ratio_changed) m_on_ratio_changed(m_ratio);
                 ev.stop_propagation();
                 return;
             }
-            m_dragging = true;
-            mark_needs_paint();
             ev.stop_propagation();
-        };
-        on_pointer_move = [this](PointerEvent& ev) {
-            if (m_dragging) {
-                apply_drag_pos(ev.local_position);
-                ev.stop_propagation();
-            } else if (!ev.is_touch()) {
-                bool on_handle = m_splitter_rect.contains(ev.local_position);
-                if (m_hovered != on_handle) {
-                    m_hovered = on_handle;
-                    mark_needs_paint();
-                }
-            }
-        };
-        on_pointer_up = [this](PointerEvent& ev) {
-            if (m_dragging) {
-                m_dragging = false;
-                mark_needs_paint();
-                ev.stop_propagation();
-            }
         };
         on_pointer_cancel = [this](PointerEvent&) {
             if (m_dragging || m_hovered) {
@@ -308,6 +308,7 @@ private:
     Rect m_splitter_rect{};
     bool m_hovered{false};
     bool m_dragging{false};
+    PanGestureRecognizer m_splitter_drag;
     std::chrono::steady_clock::time_point m_last_click_time{};
     Fn<void(float)> m_on_ratio_changed{nullptr};
     std::shared_ptr<RenderBox> m_first;

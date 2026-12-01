@@ -1,6 +1,7 @@
 #if defined(_WIN32)
 
 #include "win32_backend.hpp"
+#include <ktui/event/keyboard_keys.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
 #include <imm.h>
 #include <algorithm>
@@ -575,6 +576,7 @@ static HCURSOR load_win32_cursor(CursorShape shape) {
         case CursorShape::ResizeNESW:   id = 32643; break; // IDC_SIZENESW
         case CursorShape::Crosshair:    id = 32515; break; // IDC_CROSS
         case CursorShape::Forbidden:    id = 32648; break; // IDC_NO
+        case CursorShape::Defer:
         case CursorShape::Arrow:
         default:                        id = 32512; break; // IDC_ARROW
     }
@@ -582,9 +584,10 @@ static HCURSOR load_win32_cursor(CursorShape shape) {
 }
 
 void Win32Window::set_cursor(CursorShape cursor) {
-    if (m_cursor_shape == cursor) return;
+    HCURSOR hcur = load_win32_cursor(cursor);
+    if (m_cursor_shape == cursor && GetCursor() == hcur) return;
     m_cursor_shape = cursor;
-    SetCursor(load_win32_cursor(m_cursor_shape));
+    SetCursor(hcur);
 }
 
 void Win32Window::close() {
@@ -733,7 +736,6 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                     PlatformEvent pe{};
                     pe.type = PlatformEventType::ImeCommit;
                     pe.window_handle = static_cast<void*>(m_hwnd);
-                    pe.key_code = static_cast<uint32_t>(ch);
                     pe.text = std::move(utf8);
                     pe.timestamp_ms = GetTickCount64();
                     Win32Backend::instance()->dispatch_platform_event(pe);
@@ -1007,8 +1009,9 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                 if (Win32Backend::instance()) {
                     const float inv_dpi = (m_dpi_scale > 0.0f) ? (1.0f / m_dpi_scale) : 1.0f;
                     PlatformEvent pe{};
-                    pe.type = PlatformEventType::PointerMove;
+                    pe.type = PlatformEventType::PointerHover;
                     pe.window_handle = static_cast<void*>(m_hwnd);
+                    pe.device_kind = PointerDeviceKind::Mouse;
                     pe.position = Vec2{static_cast<float>(pt.x) * inv_dpi, static_cast<float>(pt.y) * inv_dpi};
                     pe.timestamp_ms = GetTickCount64();
                     Win32Backend::instance()->dispatch_platform_event(pe);
@@ -1027,8 +1030,9 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_NCMOUSELEAVE: {
             if (!m_decorated && Win32Backend::instance()) {
                 PlatformEvent pe{};
-                pe.type = PlatformEventType::PointerMove;
+                pe.type = PlatformEventType::PointerRemoved;
                 pe.window_handle = static_cast<void*>(m_hwnd);
+                pe.device_kind = PointerDeviceKind::Mouse;
                 pe.position = Vec2{-1.0f, -1.0f};
                 pe.timestamp_ms = GetTickCount64();
                 Win32Backend::instance()->dispatch_platform_event(pe);
@@ -1268,6 +1272,15 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
             pe.modifiers.ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             pe.modifiers.alt   = (GetKeyState(VK_MENU) & 0x8000) != 0;
             const float inv_dpi = (win->dpi_scale() > 0.0f) ? (1.0f / win->dpi_scale()) : 1.0f;
+            auto make_mouse_buttons = [](WPARAM wp) noexcept -> uint32_t {
+                uint32_t mask = PointerButtons::kNone;
+                if (wp & MK_LBUTTON)  mask |= PointerButtons::kPrimary;
+                if (wp & MK_RBUTTON)  mask |= PointerButtons::kSecondary;
+                if (wp & MK_MBUTTON)  mask |= PointerButtons::kMiddle;
+                if (wp & MK_XBUTTON1) mask |= PointerButtons::kBack;
+                if (wp & MK_XBUTTON2) mask |= PointerButtons::kForward;
+                return mask;
+            };
             auto detect_pointer_kind = []() noexcept -> PointerDeviceKind {
                 constexpr LPARAM kTouchPenMask = 0xFFFFFF00L;
                 constexpr LPARAM kTouchPenSig  = 0xFF515700L;
@@ -1278,17 +1291,139 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                 return PointerDeviceKind::Mouse;
             };
 
+            // 支持 Win8/10/11 原生 WM_POINTER* (真多指触控 ID / 接触面积 / 手写笔压感与倾斜)
+            constexpr UINT kMsgPointerUpdate         = 0x0245u;
+            constexpr UINT kMsgPointerDown           = 0x0246u;
+            constexpr UINT kMsgPointerUp             = 0x0247u;
+            constexpr UINT kMsgPointerLeave          = 0x024Au;
+            constexpr UINT kMsgPointerCaptureChanged = 0x024Cu;
+            if (msg == kMsgPointerUpdate || msg == kMsgPointerDown || msg == kMsgPointerUp ||
+                msg == kMsgPointerLeave || msg == kMsgPointerCaptureChanged) {
+                using GetPtrTypeFn = BOOL(WINAPI*)(UINT32, POINTER_INPUT_TYPE*);
+                using GetPtrInfoFn = BOOL(WINAPI*)(UINT32, POINTER_INFO*);
+                using GetPtrTouchFn = BOOL(WINAPI*)(UINT32, POINTER_TOUCH_INFO*);
+                using GetPtrPenFn = BOOL(WINAPI*)(UINT32, POINTER_PEN_INFO*);
+                HMODULE u32 = GetModuleHandleW(L"user32.dll");
+                static auto fn_get_type = u32 ? reinterpret_cast<GetPtrTypeFn>(GetProcAddress(u32, "GetPointerType")) : nullptr;
+                static auto fn_get_info = u32 ? reinterpret_cast<GetPtrInfoFn>(GetProcAddress(u32, "GetPointerInfo")) : nullptr;
+                static auto fn_get_touch = u32 ? reinterpret_cast<GetPtrTouchFn>(GetProcAddress(u32, "GetPointerTouchInfo")) : nullptr;
+                static auto fn_get_pen = u32 ? reinterpret_cast<GetPtrPenFn>(GetProcAddress(u32, "GetPointerPenInfo")) : nullptr;
+
+                const UINT32 pid = GET_POINTERID_WPARAM(wparam);
+                POINTER_INPUT_TYPE ptype = PT_MOUSE;
+                POINTER_INFO pinfo{};
+                if (fn_get_type && fn_get_info && fn_get_type(pid, &ptype) && fn_get_info(pid, &pinfo) &&
+                    (ptype == PT_TOUCH || ptype == PT_PEN)) {
+                    POINT pt = pinfo.ptPixelLocation;
+                    ScreenToClient(hwnd, &pt);
+                    const Vec2 logical_pos{static_cast<float>(pt.x) * inv_dpi, static_cast<float>(pt.y) * inv_dpi};
+                    const bool in_client_body = (logical_pos.y >= 0.0f &&
+                        (!win->is_decorated() ? true : true));
+                    (void)in_client_body;
+
+                    pe.pointer_id = pid;
+                    pe.device_id = static_cast<int32_t>(pid);
+                    pe.position = logical_pos;
+                    pe.device_kind = (ptype == PT_PEN)
+                        ? ((pinfo.pointerFlags & 0x00000400u) ? PointerDeviceKind::InvertedStylus : PointerDeviceKind::Pen)
+                        : PointerDeviceKind::Touch;
+
+                    uint32_t mask = PointerButtons::kNone;
+                    if (pinfo.pointerFlags & POINTER_FLAG_FIRSTBUTTON)  mask |= PointerButtons::kPrimary;
+                    if (pinfo.pointerFlags & POINTER_FLAG_SECONDBUTTON) mask |= PointerButtons::kSecondary;
+                    if (pinfo.pointerFlags & POINTER_FLAG_THIRDBUTTON)  mask |= PointerButtons::kMiddle;
+                    pe.buttons = mask;
+
+                    if (ptype == PT_TOUCH && fn_get_touch) {
+                        POINTER_TOUCH_INFO tinfo{};
+                        if (fn_get_touch(pid, &tinfo)) {
+                            if (tinfo.touchMask & TOUCH_MASK_CONTACTAREA) {
+                                pe.contact_size = Vec2{
+                                    static_cast<float>(tinfo.rcContact.right - tinfo.rcContact.left) * inv_dpi,
+                                    static_cast<float>(tinfo.rcContact.bottom - tinfo.rcContact.top) * inv_dpi};
+                            }
+                            if (tinfo.touchMask & TOUCH_MASK_PRESSURE) {
+                                pe.pressure = static_cast<float>(tinfo.pressure) / 1024.0f;
+                            }
+                        }
+                    } else if (ptype == PT_PEN && fn_get_pen) {
+                        POINTER_PEN_INFO pen{};
+                        if (fn_get_pen(pid, &pen)) {
+                            if (pen.penMask & PEN_MASK_PRESSURE) {
+                                pe.pressure = static_cast<float>(pen.pressure) / 1024.0f;
+                            }
+                            if (pen.penMask & PEN_MASK_ROTATION) {
+                                pe.orientation = static_cast<float>(pen.rotation) * (3.14159265f / 180.0f);
+                            }
+                            if (pen.penMask & PEN_MASK_TILT_X) {
+                                pe.tilt = std::hypot(static_cast<float>(pen.tiltX), static_cast<float>(pen.tiltY)) *
+                                          (3.14159265f / 180.0f);
+                            }
+                        }
+                    }
+
+                    if (msg == kMsgPointerCaptureChanged || (pinfo.pointerFlags & POINTER_FLAG_CANCELED)) {
+                        pe.type = PlatformEventType::PointerCancel;
+                        s_instance->dispatch_platform_event(pe);
+                        return 0;
+                    } else if (msg == kMsgPointerLeave) {
+                        pe.type = PlatformEventType::PointerRemoved;
+                        s_instance->dispatch_platform_event(pe);
+                        return 0;
+                    } else if (msg == kMsgPointerDown) {
+                        pe.type = PlatformEventType::PointerDown;
+                        pe.button = PointerButtons::first_button(mask);
+                        if (pe.button == PointerButton::None) {
+                            pe.button = PointerButton::Primary;
+                            pe.buttons |= PointerButtons::kPrimary;
+                        }
+                        s_instance->dispatch_platform_event(pe);
+                        return 0;
+                    } else if (msg == kMsgPointerUp) {
+                        pe.type = PlatformEventType::PointerUp;
+                        pe.button = PointerButton::Primary;
+                        s_instance->dispatch_platform_event(pe);
+                        return 0;
+                    } else if (msg == kMsgPointerUpdate) {
+                        const bool in_contact = (pinfo.pointerFlags & POINTER_FLAG_INCONTACT) != 0;
+                        pe.type = (in_contact || pe.device_kind == PointerDeviceKind::Touch)
+                                ? PlatformEventType::PointerMove
+                                : PlatformEventType::PointerHover;
+                        s_instance->dispatch_platform_event(pe);
+                        return 0;
+                    }
+                }
+            }
+
             switch (msg) {
-                case WM_MOUSEMOVE:
-                    pe.type = PlatformEventType::PointerMove;
+                case WM_MOUSEMOVE: {
+                    if (!win->mouse_leave_tracked()) {
+                        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                        if (TrackMouseEvent(&tme)) {
+                            win->set_mouse_leave_tracked(true);
+                        }
+                    }
+                    pe.buttons = make_mouse_buttons(wparam);
                     pe.device_kind = detect_pointer_kind();
+                    pe.type = (pe.buttons == PointerButtons::kNone && pe.device_kind != PointerDeviceKind::Touch)
+                            ? PlatformEventType::PointerHover
+                            : PlatformEventType::PointerMove;
                     pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
                                        static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
+                    s_instance->dispatch_platform_event(pe);
+                    break;
+                }
+                case WM_MOUSELEAVE:
+                    win->set_mouse_leave_tracked(false);
+                    pe.type = PlatformEventType::PointerRemoved;
+                    pe.device_kind = PointerDeviceKind::Mouse;
+                    pe.position = Vec2{-1.0f, -1.0f};
                     s_instance->dispatch_platform_event(pe);
                     break;
                 case WM_LBUTTONDOWN:
                     pe.type = PlatformEventType::PointerDown;
                     pe.button = PointerButton::Primary;
+                    pe.buttons = make_mouse_buttons(wparam) | PointerButtons::kPrimary;
                     pe.device_kind = detect_pointer_kind();
                     pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
                                        static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
@@ -1297,6 +1432,7 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                 case WM_LBUTTONUP:
                     pe.type = PlatformEventType::PointerUp;
                     pe.button = PointerButton::Primary;
+                    pe.buttons = make_mouse_buttons(wparam);
                     pe.device_kind = detect_pointer_kind();
                     pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
                                        static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
@@ -1305,6 +1441,7 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                 case WM_RBUTTONDOWN:
                     pe.type = PlatformEventType::PointerDown;
                     pe.button = PointerButton::Secondary;
+                    pe.buttons = make_mouse_buttons(wparam) | PointerButtons::kSecondary;
                     pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
                                        static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
                     s_instance->dispatch_platform_event(pe);
@@ -1312,28 +1449,82 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                 case WM_RBUTTONUP:
                     pe.type = PlatformEventType::PointerUp;
                     pe.button = PointerButton::Secondary;
+                    pe.buttons = make_mouse_buttons(wparam);
                     pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
                                        static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
                     s_instance->dispatch_platform_event(pe);
                     break;
-                case WM_MOUSEWHEEL: {
+                case WM_MBUTTONDOWN:
+                    pe.type = PlatformEventType::PointerDown;
+                    pe.button = PointerButton::Auxiliary;
+                    pe.buttons = make_mouse_buttons(wparam) | PointerButtons::kMiddle;
+                    pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
+                                       static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
+                    s_instance->dispatch_platform_event(pe);
+                    break;
+                case WM_MBUTTONUP:
+                    pe.type = PlatformEventType::PointerUp;
+                    pe.button = PointerButton::Auxiliary;
+                    pe.buttons = make_mouse_buttons(wparam);
+                    pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
+                                       static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
+                    s_instance->dispatch_platform_event(pe);
+                    break;
+                case WM_XBUTTONDOWN:
+                case WM_XBUTTONUP: {
+                    const bool is_down = (msg == WM_XBUTTONDOWN);
+                    const UINT xb = GET_XBUTTON_WPARAM(wparam);
+                    pe.type = is_down ? PlatformEventType::PointerDown : PlatformEventType::PointerUp;
+                    pe.button = (xb == XBUTTON2) ? PointerButton::Forward : PointerButton::Back;
+                    pe.buttons = make_mouse_buttons(wparam);
+                    if (is_down) pe.buttons |= PointerButtons::from_button(pe.button);
+                    pe.position = Vec2{static_cast<float>(static_cast<short>(LOWORD(lparam))) * inv_dpi,
+                                       static_cast<float>(static_cast<short>(HIWORD(lparam))) * inv_dpi};
+                    s_instance->dispatch_platform_event(pe);
+                    break;
+                }
+                case WM_MOUSEWHEEL:
+                case WM_MOUSEHWHEEL: {
                     POINT pt{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
                     ScreenToClient(hwnd, &pt);
                     short wheel_delta = GET_WHEEL_DELTA_WPARAM(wparam);
                     pe.type = PlatformEventType::PointerScroll;
+                    pe.buttons = make_mouse_buttons(GET_KEYSTATE_WPARAM(wparam));
                     pe.position = Vec2{static_cast<float>(pt.x) * inv_dpi, static_cast<float>(pt.y) * inv_dpi};
-                    pe.delta = Vec2{0.0f, -static_cast<float>(wheel_delta) / 120.0f * 36.0f};
+                    const float amount = static_cast<float>(wheel_delta) / 120.0f * 36.0f;
+                    pe.delta = (msg == WM_MOUSEHWHEEL) ? Vec2{amount, 0.0f} : Vec2{0.0f, -amount};
                     s_instance->dispatch_platform_event(pe);
                     break;
                 }
                 case WM_KEYDOWN:
-                    pe.type = PlatformEventType::KeyDown;
-                    pe.key_code = static_cast<uint32_t>(wparam);
+                case WM_SYSKEYDOWN: {
+                    const bool is_repeat = (lparam & (1 << 30)) != 0;
+                    const bool extended = (lparam & (1 << 24)) != 0;
+                    const uint16_t scancode = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
+                    pe.type = is_repeat ? PlatformEventType::KeyRepeat : PlatformEventType::KeyDown;
+                    pe.physical_key = key_map::win32_scancode_to_physical(scancode, extended);
+                    if (!pe.physical_key.valid()) {
+                        pe.physical_key = key_map::win32_vk_fallback_physical(static_cast<uint32_t>(wparam), extended);
+                    }
+                    pe.logical_key = key_map::win32_vk_to_logical(static_cast<uint32_t>(wparam), extended);
                     s_instance->dispatch_platform_event(pe);
                     break;
+                }
                 case WM_KEYUP:
+                case WM_SYSKEYUP: {
+                    const bool extended = (lparam & (1 << 24)) != 0;
+                    const uint16_t scancode = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
                     pe.type = PlatformEventType::KeyUp;
-                    pe.key_code = static_cast<uint32_t>(wparam);
+                    pe.physical_key = key_map::win32_scancode_to_physical(scancode, extended);
+                    if (!pe.physical_key.valid()) {
+                        pe.physical_key = key_map::win32_vk_fallback_physical(static_cast<uint32_t>(wparam), extended);
+                    }
+                    pe.logical_key = key_map::win32_vk_to_logical(static_cast<uint32_t>(wparam), extended);
+                    s_instance->dispatch_platform_event(pe);
+                    break;
+                }
+                case WM_KILLFOCUS:
+                    pe.type = PlatformEventType::WindowFocusLost;
                     s_instance->dispatch_platform_event(pe);
                     break;
                 default:

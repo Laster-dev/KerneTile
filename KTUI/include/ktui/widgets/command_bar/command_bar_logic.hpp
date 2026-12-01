@@ -341,10 +341,10 @@ private:
     }
 
     void setup_behavior() {
-        on_pointer_move = [this](PointerEvent& e) {
+        on_pointer_hover = [this](PointerEvent& e) {
             int hs = hit_test_slot(e.local_position);
             bool need_paint = false;
-            if (hs >= 0 && e.type == PlatformEventType::PointerMove &&
+            if (hs >= 0 &&
                 e.device_kind != PointerDeviceKind::Touch &&
                 ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) {
                 m_reveal_pos = e.local_position;
@@ -356,7 +356,7 @@ private:
             }
             if (hs != m_hovered_slot) {
                 m_hovered_slot = hs;
-                cursor_shape = (hs >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
+                cursor_shape = (hs >= 0) ? CursorShape::PointingHand : CursorShape::Defer;
                 need_paint = true;
             }
             if (need_paint) mark_needs_paint();

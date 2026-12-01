@@ -294,7 +294,7 @@ private:
                 mark_needs_paint();
             }
         };
-        on_pointer_move = [this](PointerEvent& ev) {
+        on_pointer_hover = [this](PointerEvent& ev) {
             if (m_tactile_press.enabled() && ev.device_kind != PointerDeviceKind::Touch) {
                 m_tactile_press.on_move(ev.local_position, m_size);
                 mark_needs_paint();

@@ -5,9 +5,8 @@ namespace ktui {
 inline void RenderTextArea::paint(PaintContext& ctx) {
     const Theme& theme = ThemeContext::current();
     bool anim_f = FluentInputChrome::step_focus_anim(m_focus_anim, m_focused && !m_disabled);
-    bool anim_s = m_physics.update();
-    bool anim_b = m_scrollbar.update_animations(m_hovered);
-    if (anim_f || anim_s || anim_b) mark_needs_paint();
+    bool anim_sb = m_scroll.update_frame(m_hovered);
+    if (anim_f || anim_sb) mark_needs_paint();
 
     Rect box = box_rect();
     // WinUI 3 TextBox / RichEditBox 原生风格底板
@@ -54,7 +53,7 @@ inline void RenderTextArea::paint(PaintContext& ctx) {
                                 std::max(0.0f, box.height() - 4.0f));
     ctx.push_clip(clip, 3.0f);
 
-    float scroll_y = m_physics.offset();
+    float scroll_y = m_scroll.offset();
     const bool show_sel = has_selection() && m_ime_preedit.empty();
     const size_t s_start = sel_start();
     const size_t s_end = sel_end();
@@ -137,38 +136,39 @@ inline void RenderTextArea::paint(PaintContext& ctx) {
         m_spring_caret.reset();
     }
 
-    float content_h = static_cast<float>(std::max<size_t>(1, m_lines.size())) * kLineH + 16.0f;
-    m_scrollbar.paint(ctx, box, content_h, scroll_y, theme);
+    m_scroll.paint_scrollbar(ctx, theme);
     ctx.pop_clip();
 }
 
 inline void RenderTextArea::setup_behavior() {
+    m_scroll.attach(*this, ScrollableController::Config{
+        .get_viewport = [this]() { return box_rect(); },
+        .get_content_height = [this]() {
+            return static_cast<float>(std::max<size_t>(1, m_lines.size())) * kLineH + 16.0f;
+        },
+        .on_scroll_changed = nullptr,
+        .can_start_touch_drag = nullptr,
+        .line_step = 32.0f,
+        .enable_touch_drag = false
+    });
+
     on_pointer_enter = [this](PointerEvent&) {
         if (!m_disabled) { m_hovered = true; mark_needs_paint(); }
     };
     on_pointer_exit = [this](PointerEvent&) {
         m_hovered = false;
-        m_scrollbar.handle_pointer_exit();
-        mark_needs_paint();
+        m_scroll.handle_pointer_exit();
+    };
+    on_pointer_scroll = [this](PointerEvent& e) {
+        if (m_scroll.max_scroll() > 0.0f) {
+            m_scroll.handle_pointer_wheel(e);
+        }
+    };
+    on_pointer_hover = [this](PointerEvent& e) {
+        m_scroll.handle_pointer_hover(e);
     };
     on_pointer_move = [this](PointerEvent& e) {
-        if (e.type == PlatformEventType::PointerScroll) {
-            if (m_physics.max_scroll() > 0.0f) {
-                m_physics.add_wheel_delta(e.delta.y);
-                m_scrollbar.notify_activity();
-                mark_needs_paint();
-                e.stop_propagation();
-            }
-            return;
-        }
-        Rect b = box_rect();
-        float content_h = static_cast<float>(std::max<size_t>(1, m_lines.size())) * kLineH + 16.0f;
-        bool consumed = false;
-        if (m_scrollbar.handle_pointer_move(e.local_position, b, content_h, m_physics, consumed)) {
-            mark_needs_paint();
-        }
-        if (consumed) {
-            e.stop_propagation();
+        if (m_scroll.handle_pointer_move(e)) {
             return;
         }
         if (m_dragging && !m_disabled) {
@@ -208,11 +208,7 @@ inline void RenderTextArea::setup_behavior() {
         }
         if (e.button != PointerButton::Primary) return;
 
-        Rect b = box_rect();
-        float content_h = static_cast<float>(std::max<size_t>(1, m_lines.size())) * kLineH + 16.0f;
-        if (m_scrollbar.handle_pointer_down(e.local_position, b, content_h, m_physics, 32.0f, e.device_kind)) {
-            mark_needs_paint();
-            e.stop_propagation();
+        if (m_scroll.handle_pointer_down(e)) {
             return;
         }
 
@@ -304,7 +300,7 @@ inline void RenderTextArea::setup_behavior() {
                 m_touch_handles.hide();
             }
         }
-        if (m_scrollbar.handle_pointer_up()) mark_needs_paint();
+        m_scroll.handle_pointer_up(e, false);
         if (was_dragging) e.stop_propagation();
     };
     on_pointer_cancel = [this](PointerEvent&) {
@@ -312,9 +308,7 @@ inline void RenderTextArea::setup_behavior() {
         m_pending_touch_collapse = false;
         m_dragging = false;
         m_drag_threshold_passed = false;
-        m_scrollbar.handle_pointer_up();
-        m_scrollbar.handle_pointer_exit();
-        mark_needs_paint();
+        m_scroll.handle_pointer_cancel();
     };
     on_focus = [this](FocusEvent& e) {
         if (m_disabled) return;
@@ -334,183 +328,175 @@ inline void RenderTextArea::setup_behavior() {
         }
         mark_needs_paint();
     };
-    on_key = [this](KeyEvent& e) {
-        if (m_disabled) return;
-        if (e.type == PlatformEventType::ImeCommit) {
-            if (!e.text.empty()) {
-                on_ime_commit(e.text);
-                e.stop_propagation();
-            }
-            return;
-        }
-        if (e.type != PlatformEventType::KeyDown) return;
+    on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+        if (m_disabled) return KeyEventResult::Ignored;
+        if (!e.is_down_or_repeat()) return KeyEventResult::Ignored;
         if (m_show_touch_handles) {
             m_show_touch_handles = false;
             m_touch_handles.hide();
         }
 
+        const LogicalKeyboardKey lk = e.logical_key;
         if (e.modifiers.primary_shortcut()) {
-            uint32_t kc = e.key_code;
-            if (kc == 'A' || kc == 'a') {
+            if (lk == LogicalKey::key_a) {
                 select_all();
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 'C' || kc == 'c') {
+            if (lk == LogicalKey::key_c) {
                 if (has_selection()) Clipboard::set_text(selected_text());
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 'X' || kc == 'x') {
+            if (lk == LogicalKey::key_x) {
                 if (has_selection()) {
                     Clipboard::set_text(selected_text());
                     delete_selection();
                 }
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 'V' || kc == 'v') {
+            if (lk == LogicalKey::key_v) {
                 std::string clip = Clipboard::get_text();
                 if (!clip.empty()) insert_text(clip);
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 'Z' || kc == 'z') {
+            if (lk == LogicalKey::key_z) {
                 if (e.modifiers.shift) redo();
                 else undo();
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 'Y' || kc == 'y') {
+            if (lk == LogicalKey::key_y) {
                 redo();
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 36) { // Ctrl+Home -> 文档首
+            if (lk == LogicalKey::home) { // Ctrl+Home -> 文档首
                 m_caret = 0;
                 if (!e.modifiers.shift) m_sel_anchor = 0;
                 ensure_caret_visible();
                 reset_blink();
                 mark_needs_paint();
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
-            if (kc == 35) { // Ctrl+End -> 文档尾
+            if (lk == LogicalKey::end) { // Ctrl+End -> 文档尾
                 m_caret = m_text.size();
                 if (!e.modifiers.shift) m_sel_anchor = m_caret;
                 ensure_caret_visible();
                 reset_blink();
                 mark_needs_paint();
-                e.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
         }
 
-        switch (e.key_code) {
-            case 13: // Enter -> 换行
-                insert_text("\n");
-                e.stop_propagation();
-                return;
-            case 9: // Tab -> 4 空格缩进
-                insert_text("    ");
-                e.stop_propagation();
-                return;
-            case 38: // Up
-                move_vertical(-1, e.modifiers.shift);
-                e.stop_propagation();
-                return;
-            case 40: // Down
-                move_vertical(1, e.modifiers.shift);
-                e.stop_propagation();
-                return;
-            case 33: // PageUp
-                move_vertical(-5, e.modifiers.shift);
-                e.stop_propagation();
-                return;
-            case 34: // PageDown
-                move_vertical(5, e.modifiers.shift);
-                e.stop_propagation();
-                return;
-            case 8: // Backspace
-                if (has_selection()) {
-                    delete_selection();
-                } else if (m_caret > 0) {
-                    push_undo_snapshot();
-                    size_t p = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
-                    m_text.erase(p, m_caret - p);
-                    m_caret = p;
-                    m_sel_anchor = p;
-                    notify_edited();
-                }
-                e.stop_propagation();
-                return;
-            case 46: // Delete
-                if (has_selection()) {
-                    delete_selection();
-                } else if (m_caret < m_text.size()) {
-                    push_undo_snapshot();
-                    size_t n = SingleLineTextEditCore::next_utf8(m_text, m_caret);
-                    m_text.erase(m_caret, n - m_caret);
-                    notify_edited();
-                }
-                e.stop_propagation();
-                return;
-            case 37: // Left
-                if (e.modifiers.shift) {
-                    m_caret = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
-                } else if (has_selection()) {
-                    m_caret = sel_start();
-                    m_sel_anchor = m_caret;
-                } else {
-                    m_caret = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
-                    m_sel_anchor = m_caret;
-                }
-                ensure_caret_visible();
-                reset_blink();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            case 39: // Right
-                if (e.modifiers.shift) {
-                    m_caret = SingleLineTextEditCore::next_utf8(m_text, m_caret);
-                } else if (has_selection()) {
-                    m_caret = sel_end();
-                    m_sel_anchor = m_caret;
-                } else {
-                    m_caret = SingleLineTextEditCore::next_utf8(m_text, m_caret);
-                    m_sel_anchor = m_caret;
-                }
-                ensure_caret_visible();
-                reset_blink();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            case 36: { // Home -> 行首
-                size_t li = caret_line_index();
-                if (li < m_lines.size()) m_caret = std::min(m_lines[li].start, m_text.size());
-                if (!e.modifiers.shift) m_sel_anchor = m_caret;
-                reset_blink();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            }
-            case 35: { // End -> 行尾
-                size_t li = caret_line_index();
-                if (li < m_lines.size()) m_caret = std::min(m_lines[li].end, m_text.size());
-                if (!e.modifiers.shift) m_sel_anchor = m_caret;
-                reset_blink();
-                mark_needs_paint();
-                e.stop_propagation();
-                return;
-            }
-            default:
-                if (!e.text.empty()) {
-                    insert_text(e.text);
-                    e.stop_propagation();
-                }
-                break;
+        if (lk == LogicalKey::enter || lk == LogicalKey::numpad_enter) {
+            insert_text("\n");
+            return KeyEventResult::Handled;
         }
+        if (lk == LogicalKey::tab) {
+            insert_text("    ");
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::arrow_up) {
+            move_vertical(-1, e.modifiers.shift);
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::arrow_down) {
+            move_vertical(1, e.modifiers.shift);
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::page_up) {
+            move_vertical(-5, e.modifiers.shift);
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::page_down) {
+            move_vertical(5, e.modifiers.shift);
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::backspace) {
+            if (has_selection()) {
+                delete_selection();
+            } else if (m_caret > 0) {
+                push_undo_snapshot();
+                size_t p = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
+                m_text.erase(p, m_caret - p);
+                m_caret = p;
+                m_sel_anchor = p;
+                notify_edited();
+            }
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::del) {
+            if (has_selection()) {
+                delete_selection();
+            } else if (m_caret < m_text.size()) {
+                push_undo_snapshot();
+                size_t n = SingleLineTextEditCore::next_utf8(m_text, m_caret);
+                m_text.erase(m_caret, n - m_caret);
+                notify_edited();
+            }
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::arrow_left) {
+            if (e.modifiers.shift) {
+                m_caret = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
+            } else if (has_selection()) {
+                m_caret = sel_start();
+                m_sel_anchor = m_caret;
+            } else {
+                m_caret = SingleLineTextEditCore::prev_utf8(m_text, m_caret);
+                m_sel_anchor = m_caret;
+            }
+            ensure_caret_visible();
+            reset_blink();
+            mark_needs_paint();
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::arrow_right) {
+            if (e.modifiers.shift) {
+                m_caret = SingleLineTextEditCore::next_utf8(m_text, m_caret);
+            } else if (has_selection()) {
+                m_caret = sel_end();
+                m_sel_anchor = m_caret;
+            } else {
+                m_caret = SingleLineTextEditCore::next_utf8(m_text, m_caret);
+                m_sel_anchor = m_caret;
+            }
+            ensure_caret_visible();
+            reset_blink();
+            mark_needs_paint();
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::home) {
+            size_t li = caret_line_index();
+            if (li < m_lines.size()) m_caret = std::min(m_lines[li].start, m_text.size());
+            if (!e.modifiers.shift) m_sel_anchor = m_caret;
+            reset_blink();
+            mark_needs_paint();
+            return KeyEventResult::Handled;
+        }
+        if (lk == LogicalKey::end) {
+            size_t li = caret_line_index();
+            if (li < m_lines.size()) m_caret = std::min(m_lines[li].end, m_text.size());
+            if (!e.modifiers.shift) m_sel_anchor = m_caret;
+            reset_blink();
+            mark_needs_paint();
+            return KeyEventResult::Handled;
+        }
+        return KeyEventResult::Ignored;
     };
+
+    m_touch_long_press.touch_only = true;
+    m_touch_long_press.on_long_press_start = [this](const PointerEvent& ev) {
+        if (m_disabled) return;
+        m_pending_touch_collapse = false;
+        m_dragging = false;
+        m_drag_threshold_passed = false;
+        if (!has_selection() && !m_text.empty()) {
+            select_word_at(byte_index_at_point(ev.position - global_offset()));
+        }
+        m_show_touch_handles = true;
+        sync_touch_handles();
+        open_context_menu(ev.position, true);
+        mark_needs_paint();
+    };
+    add_recognizer(&m_touch_long_press);
 }
 
 } // namespace ktui

@@ -2,42 +2,35 @@
 
 namespace ktui {
 
-inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
-    if (!m_state.is_focused || m_state.is_disabled) return;
+inline KeyEventResult RenderTextBox::handle_text_key(const KeyEvent& ev) {
+    if (!m_state.is_focused || m_state.is_disabled) return KeyEventResult::Ignored;
 
-    if (ev.type == PlatformEventType::KeyDown) {
+    if (ev.is_down_or_repeat()) {
         if (m_show_touch_handles) {
             m_show_touch_handles = false;
             m_touch_handles.hide();
         }
-        constexpr uint32_t kKeyBackspace = 8;
-        constexpr uint32_t kKeyEnter = 13;
-        constexpr uint32_t kKeyDelete = 46;
-        constexpr uint32_t kKeyLeft = 37;
-        constexpr uint32_t kKeyRight = 39;
-        constexpr uint32_t kKeyHome = 36;
-        constexpr uint32_t kKeyEnd = 35;
+        const LogicalKeyboardKey lk = ev.logical_key;
 
         // Ctrl / macOS Cmd 快捷键
         if (ev.modifiers.primary_shortcut()) {
-            uint32_t kc = ev.key_code;
-            if (kc == 'A' || kc == 'a') {
+            if (lk == LogicalKey::key_a) {
                 select_all();
-                return;
-            } else if (kc == 'C' || kc == 'c') {
+                return KeyEventResult::Handled;
+            } else if (lk == LogicalKey::key_c) {
                 if (has_selection() && (!m_data.is_password || m_data.is_password_revealed)) {
                     Clipboard::set_text(selected_text());
                 }
-                return;
-            } else if (kc == 'X' || kc == 'x') {
+                return KeyEventResult::Handled;
+            } else if (lk == LogicalKey::key_x) {
                 if (has_selection() && !m_state.is_read_only && (!m_data.is_password || m_data.is_password_revealed)) {
                     push_undo_snapshot();
                     Clipboard::set_text(selected_text());
                     delete_selection_internal();
                     notify_changed();
                 }
-                return;
-            } else if (kc == 'V' || kc == 'v') {
+                return KeyEventResult::Handled;
+            } else if (lk == LogicalKey::key_v) {
                 if (!m_state.is_read_only) {
                     std::string clip = Clipboard::get_text();
                     std::string filtered;
@@ -48,19 +41,21 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
                         insert_text_internal(filtered);
                     }
                 }
-                return;
-            } else if (kc == 'Z' || kc == 'z') {
+                return KeyEventResult::Handled;
+            } else if (lk == LogicalKey::key_z) {
                 if (ev.modifiers.shift) redo();
                 else undo();
-                return;
-            } else if (kc == 'Y' || kc == 'y') {
+                return KeyEventResult::Handled;
+            } else if (lk == LogicalKey::key_y) {
                 redo();
-                return;
+                return KeyEventResult::Handled;
             }
         }
 
-        if (ev.key_code == kKeyBackspace) {
-            if (m_state.is_read_only) return;
+        bool consumed = false;
+        if (lk == LogicalKey::backspace) {
+            consumed = true;
+            if (m_state.is_read_only) return KeyEventResult::Handled;
             if (has_selection()) {
                 push_undo_snapshot();
                 delete_selection_internal();
@@ -73,8 +68,9 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
                 m_selection_anchor = m_cursor_index;
                 notify_changed();
             }
-        } else if (ev.key_code == kKeyDelete) {
-            if (m_state.is_read_only) return;
+        } else if (lk == LogicalKey::del) {
+            consumed = true;
+            if (m_state.is_read_only) return KeyEventResult::Handled;
             if (has_selection()) {
                 push_undo_snapshot();
                 delete_selection_internal();
@@ -85,7 +81,8 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
                 m_data.text.erase(m_cursor_index, next - m_cursor_index);
                 notify_changed();
             }
-        } else if (ev.key_code == kKeyLeft) {
+        } else if (lk == LogicalKey::arrow_left) {
+            consumed = true;
             if (ev.modifiers.shift) {
                 if (m_cursor_index > 0) {
                     m_cursor_index = prev_utf8_char_index(m_data.text, m_cursor_index);
@@ -99,7 +96,8 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
                     m_selection_anchor = m_cursor_index;
                 }
             }
-        } else if (ev.key_code == kKeyRight) {
+        } else if (lk == LogicalKey::arrow_right) {
+            consumed = true;
             if (ev.modifiers.shift) {
                 if (m_cursor_index < m_data.text.length()) {
                     m_cursor_index = next_utf8_char_index(m_data.text, m_cursor_index);
@@ -113,29 +111,32 @@ inline void RenderTextBox::handle_text_key(const KeyEvent& ev) {
                     m_selection_anchor = m_cursor_index;
                 }
             }
-        } else if (ev.key_code == kKeyHome) {
+        } else if (lk == LogicalKey::home) {
+            consumed = true;
             m_cursor_index = 0;
             if (!ev.modifiers.shift) m_selection_anchor = 0;
-        } else if (ev.key_code == kKeyEnd) {
+        } else if (lk == LogicalKey::end) {
+            consumed = true;
             m_cursor_index = m_data.text.length();
             if (!ev.modifiers.shift) m_selection_anchor = m_cursor_index;
-        } else if (ev.key_code == kKeyEnter) {
+        } else if (lk == LogicalKey::enter || lk == LogicalKey::numpad_enter) {
+            consumed = true;
             if (m_data.on_submit) m_data.on_submit(m_data.text);
         }
 
-        m_blink_visible = true;
-        m_last_blink_time = std::chrono::steady_clock::now();
-        if (m_show_touch_handles) {
-            m_show_touch_handles = false;
-            m_touch_handles.hide();
-        }
-        ensure_cursor_visible();
-        mark_needs_paint();
-    } else if (ev.type == PlatformEventType::ImeCommit) {
-        if (!m_state.is_read_only && !ev.text.empty()) {
-            insert_text_internal(ev.text);
+        if (consumed) {
+            m_blink_visible = true;
+            m_last_blink_time = std::chrono::steady_clock::now();
+            if (m_show_touch_handles) {
+                m_show_touch_handles = false;
+                m_touch_handles.hide();
+            }
+            ensure_cursor_visible();
+            mark_needs_paint();
+            return KeyEventResult::Handled;
         }
     }
+    return KeyEventResult::Ignored;
 }
 
 inline void RenderTextBox::setup_behavior() {
@@ -351,28 +352,47 @@ inline void RenderTextBox::setup_behavior() {
         mark_needs_paint();
     };
 
-    on_key = [this](KeyEvent& ev) {
-        if (m_key_intercept && m_key_intercept(ev)) return;
+    on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+        if (m_key_intercept) {
+            const KeyEventResult r = m_key_intercept(ev);
+            if (r != KeyEventResult::Ignored) return r;
+        }
         if ((!m_ghost_suggestions.empty() || m_ghost_predictor) &&
-            !m_ghost_suffix.empty() && ev.type == PlatformEventType::KeyDown) {
-            if (ev.key_code == 0x09) { // Tab 逐词补全
+            !m_ghost_suffix.empty() && ev.is_down_or_repeat()) {
+            if (ev.logical_key == LogicalKey::tab) { // Tab 逐词补全
                 if (accept_next_word()) {
-                    ev.stop_propagation();
-                    return;
+                    return KeyEventResult::Handled;
                 }
-            } else if (ev.key_code == 0x27 && m_cursor_index >= m_data.text.size()) { // Right 末尾逐词补全
+            } else if (ev.logical_key == LogicalKey::arrow_right && m_cursor_index >= m_data.text.size()) {
                 if (accept_next_word()) {
-                    ev.stop_propagation();
-                    return;
+                    return KeyEventResult::Handled;
                 }
-            } else if (ev.key_code == 0x1B) { // Esc 忽略本次建议
+            } else if (ev.logical_key == LogicalKey::escape) { // Esc 忽略本次建议
                 dismiss_ghost();
-                ev.stop_propagation();
-                return;
+                return KeyEventResult::Handled;
             }
         }
-        handle_text_key(ev);
+        return handle_text_key(ev);
     };
+
+    m_touch_long_press.touch_only = true;
+    m_touch_long_press.on_long_press_start = [this](const PointerEvent& ev) {
+        if (m_state.is_disabled) return;
+        m_pending_touch_collapse = false;
+        m_state.is_dragging_selection = false;
+        m_drag_threshold_passed = false;
+        if (!has_selection() && !m_data.text.empty()) {
+            auto style = resolve_current_style();
+            float start_x = style.padding.left - m_scroll_offset_x;
+            float click_x = (ev.position.x - global_offset().x) - start_x;
+            select_word_at(click_x, get_display_text(), style.font_size);
+        }
+        m_show_touch_handles = true;
+        sync_touch_handles();
+        open_context_menu(ev.position, true);
+        mark_needs_paint();
+    };
+    add_recognizer(&m_touch_long_press);
 }
 
 } // namespace ktui

@@ -4,6 +4,7 @@
 
 #include <kernetile/core/log.hpp>
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/event/keyboard_keys.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -33,46 +34,6 @@
 #endif
 
 namespace ktui {
-
-// XKB KeySym -> 通用虚拟键码 (对标 Windows VK_*)
-static inline uint32_t xkb_keysym_to_virtual_key(xkb_keysym_t sym) {
-    switch (sym) {
-        case XKB_KEY_BackSpace:   return 8;
-        case XKB_KEY_Tab:
-        case XKB_KEY_ISO_Left_Tab:return 9;
-        case XKB_KEY_Clear:       return 12;
-        case XKB_KEY_Return:
-        case XKB_KEY_KP_Enter:    return 13;
-        case XKB_KEY_Shift_L:
-        case XKB_KEY_Shift_R:     return 16;
-        case XKB_KEY_Control_L:
-        case XKB_KEY_Control_R:   return 17;
-        case XKB_KEY_Alt_L:
-        case XKB_KEY_Alt_R:       return 18;
-        case XKB_KEY_Pause:       return 19;
-        case XKB_KEY_Caps_Lock:   return 20;
-        case XKB_KEY_Escape:      return 27;
-        case XKB_KEY_space:       return 32;
-        case XKB_KEY_Page_Up:     return 33;
-        case XKB_KEY_Page_Down:   return 34;
-        case XKB_KEY_End:         return 35;
-        case XKB_KEY_Home:        return 36;
-        case XKB_KEY_Left:        return 37;
-        case XKB_KEY_Up:          return 38;
-        case XKB_KEY_Right:       return 39;
-        case XKB_KEY_Down:        return 40;
-        case XKB_KEY_Insert:      return 45;
-        case XKB_KEY_Delete:      return 46;
-        case XKB_KEY_Super_L:     return 91;
-        case XKB_KEY_Super_R:     return 92;
-        default: break;
-    }
-    if (sym >= XKB_KEY_0 && sym <= XKB_KEY_9) return static_cast<uint32_t>(sym);
-    if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) return static_cast<uint32_t>(sym - XKB_KEY_a + 'A');
-    if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) return static_cast<uint32_t>(sym);
-    if (sym >= XKB_KEY_F1 && sym <= XKB_KEY_F12) return static_cast<uint32_t>(112 + (sym - XKB_KEY_F1));
-    return 0;
-}
 
 class WaylandDispatcher final : public IPlatformDispatcher {
 public:
@@ -404,6 +365,7 @@ private:
     WaylandWindow* m_pointer_window{nullptr};
     WaylandWindow* m_keyboard_window{nullptr};
     PointF m_pointer_pos{0.0f, 0.0f};
+    uint32_t m_pointer_buttons{PointerButtons::kNone};
     KeyModifiers m_modifiers{};
 
     std::string m_clipboard_fallback;

@@ -96,22 +96,23 @@ public:
                                bool allow_copy_cut = true,
                                size_t max_length = 0) {
         KeyActionResult res;
-        if (e.type != PlatformEventType::KeyDown) return res;
+        if (!e.is_down_or_repeat()) return res;
 
+        const LogicalKeyboardKey lk = e.logical_key;
         if (e.modifiers.primary_shortcut()) {
-            if (e.key_code == 'A' || e.key_code == 'a') {
+            if (lk == LogicalKey::key_a) {
                 m_select_all = !text.empty();
                 m_caret = text.size();
                 res.handled = true;
                 res.caret_moved = true;
                 return res;
             }
-            if (allow_copy_cut && (e.key_code == 'C' || e.key_code == 'c')) {
+            if (allow_copy_cut && lk == LogicalKey::key_c) {
                 if (!text.empty()) Clipboard::set_text(text);
                 res.handled = true;
                 return res;
             }
-            if (allow_copy_cut && (e.key_code == 'X' || e.key_code == 'x')) {
+            if (allow_copy_cut && lk == LogicalKey::key_x) {
                 if (!text.empty()) {
                     Clipboard::set_text(text);
                     text.clear();
@@ -123,8 +124,8 @@ public:
                 res.handled = true;
                 return res;
             }
-            if (!allow_copy_cut && (e.key_code == 'C' || e.key_code == 'c' || e.key_code == 'X' || e.key_code == 'x')) {
-                if (e.key_code == 'X' || e.key_code == 'x') {
+            if (!allow_copy_cut && (lk == LogicalKey::key_c || lk == LogicalKey::key_x)) {
+                if (lk == LogicalKey::key_x) {
                     text.clear();
                     m_caret = 0;
                     m_select_all = false;
@@ -134,7 +135,7 @@ public:
                 res.handled = true;
                 return res;
             }
-            if (e.key_code == 'V' || e.key_code == 'v') {
+            if (lk == LogicalKey::key_v) {
                 std::string clip = Clipboard::get_text();
                 if (!clip.empty() && insert_text(text, clip, max_length)) {
                     res.text_changed = true;
@@ -144,79 +145,77 @@ public:
             }
         }
 
-        switch (e.key_code) {
-            case 8: // Backspace
-                if (m_select_all) {
-                    text.clear();
-                    m_caret = 0;
-                    m_select_all = false;
-                    reset_blink();
-                    res.text_changed = true;
-                } else if (m_caret > 0) {
-                    size_t p = prev_utf8(text, m_caret);
-                    text.erase(p, m_caret - p);
-                    m_caret = p;
-                    reset_blink();
-                    res.text_changed = true;
-                }
-                res.handled = true;
-                return res;
-            case 46: // Delete
-                if (m_select_all) {
-                    text.clear();
-                    m_caret = 0;
-                    m_select_all = false;
-                    reset_blink();
-                    res.text_changed = true;
-                } else if (m_caret < text.size()) {
-                    size_t n = next_utf8(text, m_caret);
-                    text.erase(m_caret, n - m_caret);
-                    reset_blink();
-                    res.text_changed = true;
-                }
-                res.handled = true;
-                return res;
-            case 37: // Left
-                m_select_all = false;
-                m_caret = prev_utf8(text, m_caret);
-                reset_blink();
-                res.handled = true;
-                res.caret_moved = true;
-                return res;
-            case 39: // Right
-                m_select_all = false;
-                m_caret = next_utf8(text, m_caret);
-                reset_blink();
-                res.handled = true;
-                res.caret_moved = true;
-                return res;
-            case 36: // Home
-                m_select_all = false;
+        if (lk == LogicalKey::backspace) {
+            if (m_select_all) {
+                text.clear();
                 m_caret = 0;
-                reset_blink();
-                res.handled = true;
-                res.caret_moved = true;
-                return res;
-            case 35: // End
                 m_select_all = false;
-                m_caret = text.size();
                 reset_blink();
-                res.handled = true;
-                res.caret_moved = true;
-                return res;
-            case 13: // Enter
-                res.handled = true;
-                res.submitted = true;
-                return res;
-            default:
-                if (!e.text.empty()) {
-                    if (insert_text(text, e.text, max_length)) {
-                        res.text_changed = true;
-                    }
-                    res.handled = true;
-                }
-                return res;
+                res.text_changed = true;
+            } else if (m_caret > 0) {
+                size_t p = prev_utf8(text, m_caret);
+                text.erase(p, m_caret - p);
+                m_caret = p;
+                reset_blink();
+                res.text_changed = true;
+            }
+            res.handled = true;
+            return res;
         }
+        if (lk == LogicalKey::del) {
+            if (m_select_all) {
+                text.clear();
+                m_caret = 0;
+                m_select_all = false;
+                reset_blink();
+                res.text_changed = true;
+            } else if (m_caret < text.size()) {
+                size_t n = next_utf8(text, m_caret);
+                text.erase(m_caret, n - m_caret);
+                reset_blink();
+                res.text_changed = true;
+            }
+            res.handled = true;
+            return res;
+        }
+        if (lk == LogicalKey::arrow_left) {
+            m_select_all = false;
+            m_caret = prev_utf8(text, m_caret);
+            reset_blink();
+            res.handled = true;
+            res.caret_moved = true;
+            return res;
+        }
+        if (lk == LogicalKey::arrow_right) {
+            m_select_all = false;
+            m_caret = next_utf8(text, m_caret);
+            reset_blink();
+            res.handled = true;
+            res.caret_moved = true;
+            return res;
+        }
+        if (lk == LogicalKey::home) {
+            m_select_all = false;
+            m_caret = 0;
+            reset_blink();
+            res.handled = true;
+            res.caret_moved = true;
+            return res;
+        }
+        if (lk == LogicalKey::end) {
+            m_select_all = false;
+            m_caret = text.size();
+            reset_blink();
+            res.handled = true;
+            res.caret_moved = true;
+            return res;
+        }
+        if (lk == LogicalKey::enter || lk == LogicalKey::numpad_enter) {
+            res.handled = true;
+            res.submitted = true;
+            return res;
+        }
+        return res;
     }
 
 private:
