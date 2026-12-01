@@ -1,0 +1,473 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwrite_1.h>
+#include <wrl/client.h>
+
+#include "kernetile/text/font_engine.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <iterator>
+#include <stdexcept>
+#include <unordered_map>
+#include <vector>
+
+namespace kernetile::text {
+namespace {
+using Microsoft::WRL::ComPtr;
+
+std::wstring utf16(std::string_view text) {
+    if (text.empty()) return {};
+    const int count = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring result(count, L'\0');
+    if (count) MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), count);
+    return result;
+}
+
+bool is_high_surrogate(wchar_t ch) { return ch >= 0xd800 && ch <= 0xdbff; }
+bool is_low_surrogate(wchar_t ch) { return ch >= 0xdc00 && ch <= 0xdfff; }
+
+std::vector<size_t> byte_offsets(std::wstring_view text) {
+    std::vector<size_t> result(text.size() + 1);
+    size_t byte = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        result[i] = byte;
+        const auto ch = text[i];
+        if (is_high_surrogate(ch) && i + 1 < text.size() && is_low_surrogate(text[i + 1])) {
+            result[++i] = byte;
+            byte += 4;
+        } else {
+            byte += ch < 0x80 ? 1 : ch < 0x800 ? 2 : 3;
+        }
+    }
+    result.back() = byte;
+    return result;
+}
+
+LOGFONTW system_font() {
+    NONCLIENTMETRICSW settings{};
+    settings.cbSize = sizeof(settings);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, settings.cbSize, &settings, 0))
+        return settings.lfMessageFont;
+    LOGFONTW fallback{};
+    GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(fallback), &fallback);
+    return fallback;
+}
+
+struct Glyph {
+    ComPtr<IDWriteFontFace> face;
+    UINT16 index;
+};
+
+class SystemTextEngine final : public ITextEngine {
+public:
+    SystemTextEngine() : m_font(system_font()) {
+        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(m_factory.GetAddressOf()))) && m_factory) {
+            m_factory->GetGdiInterop(&m_gdi);
+        }
+    }
+
+    FontMetrics get_metrics(float size, std::string_view family, uint16_t font_weight, bool italic) override {
+        uint32_t sb = 0;
+        std::memcpy(&sb, &size, sizeof(sb));
+        uint64_t h = 0xcbf29ce484222325ULL;
+        auto mix = [&h](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
+        mix((static_cast<uint64_t>(sb) << 32u) | (static_cast<uint64_t>(font_weight) << 1u) | (italic ? 1u : 0u));
+        for (unsigned char c : family) mix(c);
+        if (auto it = m_metrics_cache.find(h); it != m_metrics_cache.end()) {
+            return it->second;
+        }
+        FontMetrics res{size, size * 0.8f, -size * 0.2f, size};
+        auto layout = make_layout(L"M", size, family, font_weight, italic);
+        DWRITE_LINE_METRICS line{};
+        UINT32 count = 0;
+        if (layout && SUCCEEDED(layout->GetLineMetrics(&line, 1, &count)) && count) {
+            res = {size, line.baseline, line.baseline - line.height, line.height};
+        }
+        if (m_metrics_cache.size() < 512) {
+            m_metrics_cache.emplace(h, res);
+        }
+        return res;
+    }
+
+    TextLayoutResult shape_text(std::string_view text, float size, std::string_view family, uint16_t font_weight, bool italic, bool tabular_nums = false) override {
+        TextLayoutResult result;
+        result.metrics = get_metrics(size, family, font_weight, italic);
+        result.total_height = result.metrics.line_height;
+        if (text.empty()) { result.carets.push_back({0, 0}); return result; }
+        const auto wide = utf16(text);
+        const auto offsets = byte_offsets(wide);
+        auto layout = make_layout(wide, size, family, font_weight, italic, tabular_nums);
+        if (!layout) return result;
+        DWRITE_TEXT_METRICS metrics{};
+        if (SUCCEEDED(layout->GetMetrics(&metrics))) {
+            result.total_width = metrics.widthIncludingTrailingWhitespace;
+            result.total_height = metrics.height;
+        }
+        Collector collector(*this, result, offsets);
+        layout->Draw(nullptr, &collector, 0, 0);
+        for (const auto byte : grapheme_boundaries(text)) {
+            float x = 0, y = 0;
+            DWRITE_HIT_TEST_METRICS hit{};
+            const auto position = static_cast<UINT32>(std::lower_bound(offsets.begin(), offsets.end(), byte) - offsets.begin());
+            layout->HitTestTextPosition(position, FALSE, &x, &y, &hit);
+            result.carets.push_back({byte, x});
+        }
+        if (tabular_nums) {
+            enforce_tabular_digits(result, text, size, family, font_weight, italic);
+        }
+        return result;
+    }
+
+    FontRasterResult rasterize_glyph(uint32_t id, float size, bool) override {
+        Glyph glyph{};
+        if (id >= glyph_marker) {
+            if (id - glyph_marker >= m_glyphs.size()) return {};
+            glyph = m_glyphs[id - glyph_marker];
+        } else {
+            ComPtr<IDWriteFont> font;
+            if (!m_gdi || FAILED(m_gdi->CreateFontFromLOGFONT(&m_font, &font)) ||
+                FAILED(font->CreateFontFace(&glyph.face))) return {};
+            glyph.face->GetGlyphIndices(&id, 1, &glyph.index);
+        }
+
+        DWRITE_GLYPH_RUN run{};
+        run.fontFace = glyph.face.Get();
+        run.fontEmSize = size;
+        run.glyphCount = 1;
+        run.glyphIndices = &glyph.index;
+        ComPtr<IDWriteGlyphRunAnalysis> analysis;
+        if (FAILED(m_factory->CreateGlyphRunAnalysis(&run, 1.0f, nullptr,
+            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, 0, 0, &analysis))) return {};
+        RECT box{};
+        if (FAILED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &box)) ||
+            box.right <= box.left || box.bottom <= box.top) return {};
+        const auto width = static_cast<uint32_t>(box.right - box.left);
+        const auto height = static_cast<uint32_t>(box.bottom - box.top);
+        std::vector<uint8_t> coverage(size_t(width) * height * 3);
+        if (FAILED(analysis->CreateAlphaTexture(DWRITE_TEXTURE_CLEARTYPE_3x1, &box,
+            coverage.data(), static_cast<UINT32>(coverage.size())))) return {};
+        FontRasterResult result{width, height, box.left, -box.top, std::vector<uint8_t>(size_t(width) * height)};
+        for (size_t i = 0; i < result.r8_bitmap.size(); ++i) {
+            result.r8_bitmap[i] = static_cast<uint8_t>((coverage[i * 3] + coverage[i * 3 + 1] + coverage[i * 3 + 2] + 1) / 3);
+        }
+        return result;
+    }
+
+private:
+    static constexpr uint32_t glyph_marker = 1u << 31;
+
+    class Collector final : public IDWriteTextRenderer {
+    public:
+        Collector(SystemTextEngine& engine, TextLayoutResult& output, const std::vector<size_t>& offsets)
+            : m_engine(engine), m_output(output), m_offsets(offsets) {}
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** value) override {
+            if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWritePixelSnapping) || iid == __uuidof(IDWriteTextRenderer)) {
+                *value = static_cast<IDWriteTextRenderer*>(this);
+                AddRef();
+                return S_OK;
+            }
+            *value = nullptr;
+            return E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+        ULONG STDMETHODCALLTYPE Release() override { return 1; }
+        HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* disabled) override { *disabled = TRUE; return S_OK; }
+        HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* matrix) override {
+            *matrix = {1, 0, 0, 1, 0, 0};
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* scale) override { *scale = 1; return S_OK; }
+
+        HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE,
+            const DWRITE_GLYPH_RUN* run, const DWRITE_GLYPH_RUN_DESCRIPTION* description, IUnknown*) override {
+            const float direction = run->bidiLevel & 1 ? -1.0f : 1.0f;
+            std::vector<size_t> clusters(run->glyphCount);
+            if (description && description->clusterMap) {
+                for (UINT32 i = description->stringLength; i > 0; --i) {
+                    const auto glyph = description->clusterMap[i - 1];
+                    const auto position = description->textPosition + i - 1;
+                    if (glyph < clusters.size() && position < m_offsets.size()) clusters[glyph] = m_offsets[position];
+                }
+            }
+            for (UINT32 i = 0; i < run->glyphCount; ++i) {
+                const float advance = run->glyphAdvances[i];
+                const auto offset = run->glyphOffsets ? run->glyphOffsets[i] : DWRITE_GLYPH_OFFSET{};
+                GlyphPlacement glyph{};
+                glyph.glyph_id = m_engine.remember(run->fontFace, run->glyphIndices[i]);
+                glyph.x = direction < 0 ? x - advance - offset.advanceOffset : x + offset.advanceOffset;
+                glyph.y = y - offset.ascenderOffset;
+                glyph.advance_x = advance;
+                glyph.cluster = clusters[i];
+                m_output.glyphs.push_back(glyph);
+                x += advance * direction;
+            }
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT, const DWRITE_UNDERLINE*, IUnknown*) override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH*, IUnknown*) override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { return S_OK; }
+    private:
+        SystemTextEngine& m_engine;
+        TextLayoutResult& m_output;
+        const std::vector<size_t>& m_offsets;
+    };
+
+    uint32_t remember(IDWriteFontFace* face, UINT16 index) {
+        const uint64_t key = (reinterpret_cast<uintptr_t>(face) << 16u) ^ static_cast<uint64_t>(index);
+        auto it = m_glyph_lookup.find(key);
+        if (it != m_glyph_lookup.end() &&
+            it->second < m_glyphs.size() &&
+            m_glyphs[it->second].face.Get() == face &&
+            m_glyphs[it->second].index == index) {
+            return glyph_marker + it->second;
+        }
+        const uint32_t slot = static_cast<uint32_t>(m_glyphs.size());
+        m_glyphs.push_back({ComPtr<IDWriteFontFace>(face), index});
+        m_glyph_lookup[key] = slot;
+        return glyph_marker + slot;
+    }
+
+    std::wstring resolve_family(std::string_view family) {
+        if (family.empty()) return std::wstring(m_font.lfFaceName);
+        if (family == "monospace") {
+            if (m_mono_family.empty() && m_factory) {
+                ComPtr<IDWriteFontCollection> coll;
+                if (SUCCEEDED(m_factory->GetSystemFontCollection(&coll)) && coll) {
+                    static constexpr const wchar_t* kCandidates[] = {
+                        L"Cascadia Mono", L"Cascadia Code", L"Consolas", L"Courier New"
+                    };
+                    for (const wchar_t* cand : kCandidates) {
+                        UINT32 idx = 0;
+                        BOOL exists = FALSE;
+                        if (SUCCEEDED(coll->FindFamilyName(cand, &idx, &exists)) && exists) {
+                            m_mono_family = cand;
+                            break;
+                        }
+                    }
+                }
+                if (m_mono_family.empty()) m_mono_family = L"Consolas";
+            }
+            return m_mono_family;
+        }
+        return utf16(family);
+    }
+
+    ComPtr<IDWriteTextLayout> make_layout(std::wstring_view text, float size, std::string_view family, uint16_t font_weight, bool italic, bool tabular_nums = false) {
+        if (!m_factory) return {};
+        const auto name = resolve_family(family);
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+        GetUserDefaultLocaleName(locale, static_cast<int>(std::size(locale)));
+        ComPtr<IDWriteTextFormat> format;
+        const auto weight = static_cast<DWRITE_FONT_WEIGHT>(
+            font_weight > 0 ? std::clamp<uint16_t>(font_weight, 100, 950)
+                            : (m_font.lfWeight ? m_font.lfWeight : FW_NORMAL));
+        if (FAILED(m_factory->CreateTextFormat(name.c_str(), nullptr,
+            weight,
+            (italic || m_font.lfItalic) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, size, locale, &format))) return {};
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(m_factory->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format.Get(), 65536, 65536, &layout)) || !layout)
+            return {};
+        if (tabular_nums && !text.empty()) {
+            const auto is_ascii_digit = [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; };
+            const auto is_tabular_span_char = [&](size_t idx) {
+                const wchar_t ch = text[idx];
+                if (is_ascii_digit(ch)) return true;
+                if (ch == L',' || ch == L'.') {
+                    const bool prev_d = (idx > 0 && is_ascii_digit(text[idx - 1]));
+                    const bool next_d = (idx + 1 < text.size() && is_ascii_digit(text[idx + 1]));
+                    return prev_d || next_d;
+                }
+                return false;
+            };
+            bool has_digit = false;
+            bool has_non_digit = false;
+            for (size_t i = 0; i < text.size(); ++i) {
+                if (is_ascii_digit(text[i])) has_digit = true;
+                if (!is_tabular_span_char(i)) has_non_digit = true;
+                if (has_digit && has_non_digit) break;
+            }
+            if (has_digit) {
+                static constexpr DWRITE_FONT_FEATURE kDefaultFeatures[] = {
+                    {DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 1},
+                    {DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, 1},
+                    {DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, 1},
+                    {DWRITE_FONT_FEATURE_TAG_LOCALIZED_FORMS, 1},
+                    {DWRITE_FONT_FEATURE_TAG_GLYPH_COMPOSITION_DECOMPOSITION, 1},
+                    {DWRITE_FONT_FEATURE_TAG_REQUIRED_LIGATURES, 1},
+                    {DWRITE_FONT_FEATURE_TAG_MARK_POSITIONING, 1},
+                    {DWRITE_FONT_FEATURE_TAG_MARK_TO_MARK_POSITIONING, 1},
+                };
+                auto make_typography = [&](bool with_tnum) -> ComPtr<IDWriteTypography> {
+                    ComPtr<IDWriteTypography> t;
+                    if (FAILED(m_factory->CreateTypography(&t)) || !t) return {};
+                    if (with_tnum) {
+                        if (FAILED(t->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1})) ||
+                            FAILED(t->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_PROPORTIONAL_FIGURES, 0})) ||
+                            FAILED(t->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, 0})) ||
+                            FAILED(t->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_KERNING, 0}))) {
+                            return {};
+                        }
+                    } else {
+                        if (FAILED(t->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_KERNING, 1}))) {
+                            return {};
+                        }
+                    }
+                    for (const auto& feature : kDefaultFeatures) {
+                        if (with_tnum && feature.nameTag == DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES) {
+                            continue;
+                        }
+                        if (FAILED(t->AddFontFeature(feature))) return {};
+                    }
+                    return t;
+                };
+
+                if (const auto tab_typography = make_typography(true)) {
+                    const UINT32 total_len = static_cast<UINT32>(text.size());
+                    bool ready = true;
+                    if (has_non_digit) {
+                        if (const auto def_typography = make_typography(false)) {
+                            (void)layout->SetTypography(def_typography.Get(), DWRITE_TEXT_RANGE{0, total_len});
+                        } else {
+                            ready = false;
+                        }
+                    }
+                    if (ready) {
+                        size_t i = 0;
+                        while (i < text.size()) {
+                            while (i < text.size() && !is_tabular_span_char(i)) ++i;
+                            if (i >= text.size()) break;
+                            const size_t start = i;
+                            while (i < text.size() && is_tabular_span_char(i)) ++i;
+                            const DWRITE_TEXT_RANGE range{
+                                static_cast<UINT32>(start),
+                                static_cast<UINT32>(i - start)
+                            };
+                            (void)layout->SetTypography(tab_typography.Get(), range);
+                        }
+                    }
+                }
+            }
+        }
+        return layout;
+    }
+
+    struct TabularDigitCacheEntry {
+        std::string family;
+        float size = 0.0f;
+        uint16_t weight = 0;
+        bool italic = false;
+        float advance = 0.0f;
+    };
+
+    float get_tabular_digit_advance(float size, std::string_view family, uint16_t font_weight, bool italic) {
+        for (const auto& entry : m_tabular_advances) {
+            if (entry.size == size && entry.weight == font_weight &&
+                entry.italic == italic && entry.family == family) {
+                return entry.advance;
+            }
+        }
+        float max_adv = 0.0f;
+        if (auto ref = make_layout(L"0123456789", size, family, font_weight, italic, true)) {
+            DWRITE_CLUSTER_METRICS cm[10]{};
+            UINT32 count = 0;
+            if (SUCCEEDED(ref->GetClusterMetrics(cm, 10, &count))) {
+                for (UINT32 i = 0; i < count; ++i) {
+                    max_adv = std::max(max_adv, cm[i].width);
+                }
+            }
+        }
+        if (m_tabular_advances.size() >= 64) {
+            m_tabular_advances.erase(m_tabular_advances.begin());
+        }
+        m_tabular_advances.push_back(TabularDigitCacheEntry{
+            std::string(family), size, font_weight, italic, max_adv
+        });
+        return max_adv;
+    }
+
+    void enforce_tabular_digits(TextLayoutResult& result, std::string_view text,
+                                float size, std::string_view family,
+                                uint16_t font_weight, bool italic) {
+        if (result.glyphs.empty() || text.empty()) return;
+        bool any_ascii_digit = false;
+        for (char ch : text) {
+            if (ch >= '0' && ch <= '9') {
+                any_ascii_digit = true;
+                break;
+            }
+        }
+        if (!any_ascii_digit) return;
+
+        const float tab_adv = get_tabular_digit_advance(size, family, font_weight, italic);
+        if (tab_adv <= 0.0f) return;
+
+        float dx = 0.0f;
+        std::vector<std::pair<size_t, float>> cluster_deltas;
+        for (size_t i = 0; i < result.glyphs.size(); ++i) {
+            auto& g = result.glyphs[i];
+            g.x += dx;
+            if (g.cluster >= text.size()) continue;
+            const char ch = text[g.cluster];
+            if (ch < '0' || ch > '9') continue;
+            const bool prev_same = (i > 0 && result.glyphs[i - 1].cluster == g.cluster);
+            const bool next_same = (i + 1 < result.glyphs.size() && result.glyphs[i + 1].cluster == g.cluster);
+            if (prev_same || next_same) continue;
+
+            const float delta = tab_adv - g.advance_x;
+            if (std::abs(delta) > 1e-4f) {
+                g.x += delta * 0.5f;
+                g.advance_x = tab_adv;
+                dx += delta;
+                cluster_deltas.emplace_back(g.cluster, delta);
+            }
+        }
+
+        if (std::abs(dx) > 1e-4f) {
+            result.total_width += dx;
+            for (auto& caret : result.carets) {
+                float c_shift = 0.0f;
+                for (const auto& [cluster, delta] : cluster_deltas) {
+                    if (caret.byte > cluster) c_shift += delta;
+                }
+                caret.x += c_shift;
+            }
+        }
+    }
+
+    LOGFONTW m_font;
+    std::wstring m_mono_family;
+    std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
+    ComPtr<IDWriteFactory> m_factory;
+    ComPtr<IDWriteGdiInterop> m_gdi;
+    std::vector<Glyph> m_glyphs;
+    std::unordered_map<uint64_t, uint32_t> m_glyph_lookup;
+    std::vector<TabularDigitCacheEntry> m_tabular_advances;
+};
+} // namespace
+
+std::unique_ptr<ITextEngine> create_directwrite_engine() { return std::make_unique<SystemTextEngine>(); }
+std::unique_ptr<ITextEngine> create_text_engine() { return create_directwrite_engine(); }
+
+std::vector<size_t> grapheme_boundaries(std::string_view text) {
+    const auto wide = utf16(text);
+    const auto offsets = byte_offsets(wide);
+    std::vector<WORD> categories(wide.size());
+    if (!wide.empty()) GetStringTypeW(CT_CTYPE3, wide.data(), static_cast<int>(wide.size()), categories.data());
+    std::vector<size_t> boundaries{0};
+    for (size_t i = 1; i < wide.size(); ++i) {
+        const auto ch = wide[i];
+        const bool joins = is_low_surrogate(ch) || (categories[i] & (C3_NONSPACING | C3_DIACRITIC | C3_VOWELMARK)) ||
+            ch == 0x200d || wide[i - 1] == 0x200d || (ch >= 0xfe00 && ch <= 0xfe0f) ||
+            (ch == L'\n' && wide[i - 1] == L'\r');
+        if (!joins && offsets[i] < text.size()) boundaries.push_back(offsets[i]);
+    }
+    if (!text.empty()) boundaries.push_back(text.size());
+    return boundaries;
+}
+} // namespace kernetile::text

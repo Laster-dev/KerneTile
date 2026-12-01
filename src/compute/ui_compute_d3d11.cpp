@@ -1,0 +1,650 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "ui_compute.hpp"
+#include "kernetile/renderer.hpp"
+#include "kernetile/core/log.hpp"
+
+#if defined(KT_PRECOMPILED_DXBC)
+#include "ui_compute_cs50_dxbc.hpp"
+#include "ui_overlay_vs_dxbc.hpp"
+#include "ui_overlay_ps_dxbc.hpp"
+#else
+#include "ui_compute_shader.hpp"
+#include "ui_overlay_blit_shader.hpp"
+#include <d3dcompiler.h>
+#endif
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+namespace kernetile::compute {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+bool check_hr(HRESULT hr, const char* msg) noexcept {
+    if (FAILED(hr)) {
+        KT_LOG_ERR("D3D11: %s (HRESULT 0x%08lX)", msg ? msg : "", static_cast<unsigned long>(hr));
+        return false;
+    }
+    return true;
+}
+
+class ExternalD3D11Backend final : public Backend {
+public:
+    explicit ExternalD3D11Backend(const ExternalD3D11Target& target) {
+        if (!target.device) return;
+        m_device = static_cast<ID3D11Device*>(target.device);
+        if (target.device_context) {
+            m_ctx = static_cast<ID3D11DeviceContext*>(target.device_context);
+        } else {
+            m_device->GetImmediateContext(&m_ctx);
+        }
+        if (!m_ctx) return;
+        m_ready = init_pipelines();
+    }
+
+    ~ExternalD3D11Backend() override {
+        invalidate_device_objects();
+    }
+
+    bool ready() const noexcept override { return m_ready; }
+    bool submit(const Frame&) override { return false; }
+
+    void invalidate_device_objects() override {
+        m_rtv_cache.clear();
+        m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
+        m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
+        m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
+        m_output.Reset(); m_output_uav.Reset(); m_output_srv.Reset();
+        m_atlas.Reset(); m_atlas_srv.Reset(); m_atlas_w = m_atlas_h = 0;
+        m_color_atlas.Reset(); m_color_atlas_srv.Reset(); m_color_atlas_w = m_color_atlas_h = 0;
+    }
+
+    bool submit_external_d3d11(const Frame& frame, const ExternalD3D11DrawParams& params) override {
+        if (!m_ready || !m_device || !m_ctx || frame.width == 0 || frame.height == 0) return false;
+
+        StateBackup backup;
+        if (params.save_and_restore_state) {
+            capture_state(backup);
+        }
+
+        ID3D11RenderTargetView* target_rtv = resolve_target_rtv(params, backup);
+        if (!target_rtv) {
+            if (params.save_and_restore_state) restore_state(backup);
+            return false;
+        }
+
+        if (!ensure_output_textures(frame)) {
+            if (params.save_and_restore_state) restore_state(backup);
+            return false;
+        }
+
+        if (!frame.tiles.empty()) {
+            if (!compose(frame)) {
+                if (params.save_and_restore_state) restore_state(backup);
+                return false;
+            }
+        }
+
+        overlay_blit(frame.width, frame.height, target_rtv);
+
+        if (params.save_and_restore_state) {
+            restore_state(backup);
+        }
+        return true;
+    }
+
+private:
+    struct StructuredBuf {
+        ComPtr<ID3D11Buffer> buffer;
+        ComPtr<ID3D11ShaderResourceView> srv;
+        size_t capacity_bytes{0};
+    };
+
+    struct CachedRtv {
+        ID3D11Texture2D* tex{nullptr};
+        ComPtr<ID3D11RenderTargetView> rtv;
+    };
+
+    struct StateBackup {
+        UINT scissor_count{D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE};
+        UINT viewport_count{D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE};
+        D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+        D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+        ComPtr<ID3D11RasterizerState> rs;
+        ComPtr<ID3D11BlendState> blend;
+        FLOAT blend_factor[4]{};
+        UINT sample_mask{0xFFFFFFFFu};
+        ComPtr<ID3D11DepthStencilState> depth;
+        UINT stencil_ref{0};
+        ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+        ComPtr<ID3D11DepthStencilView> dsv;
+        ComPtr<ID3D11InputLayout> input_layout;
+        D3D11_PRIMITIVE_TOPOLOGY topology{D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED};
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        ComPtr<ID3D11ComputeShader> cs;
+        ComPtr<ID3D11ClassInstance> vs_inst[256];
+        ComPtr<ID3D11ClassInstance> ps_inst[256];
+        ComPtr<ID3D11ClassInstance> cs_inst[256];
+        UINT vs_inst_cnt{256}, ps_inst_cnt{256}, cs_inst_cnt{256};
+        ComPtr<ID3D11ShaderResourceView> ps_srv0;
+        ComPtr<ID3D11Buffer> ps_cb0;
+        ComPtr<ID3D11ShaderResourceView> cs_srvs[8];
+        ComPtr<ID3D11UnorderedAccessView> cs_uav0;
+        ComPtr<ID3D11Buffer> cs_cb0;
+        ComPtr<ID3D11SamplerState> cs_smp0;
+    };
+
+    void capture_state(StateBackup& s) {
+        m_ctx->RSGetScissorRects(&s.scissor_count, s.scissors);
+        m_ctx->RSGetViewports(&s.viewport_count, s.viewports);
+        m_ctx->RSGetState(&s.rs);
+        m_ctx->OMGetBlendState(&s.blend, s.blend_factor, &s.sample_mask);
+        m_ctx->OMGetDepthStencilState(&s.depth, &s.stencil_ref);
+        ID3D11RenderTargetView* raw_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+        m_ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, raw_rtvs, &s.dsv);
+        for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+            s.rtvs[i].Attach(raw_rtvs[i]);
+        }
+        m_ctx->IAGetInputLayout(&s.input_layout);
+        m_ctx->IAGetPrimitiveTopology(&s.topology);
+        ID3D11ClassInstance* vs_i[256]{};
+        ID3D11ClassInstance* ps_i[256]{};
+        ID3D11ClassInstance* cs_i[256]{};
+        m_ctx->VSGetShader(&s.vs, vs_i, &s.vs_inst_cnt);
+        m_ctx->PSGetShader(&s.ps, ps_i, &s.ps_inst_cnt);
+        m_ctx->CSGetShader(&s.cs, cs_i, &s.cs_inst_cnt);
+        for (UINT i = 0; i < s.vs_inst_cnt && i < 256; ++i) s.vs_inst[i].Attach(vs_i[i]);
+        for (UINT i = 0; i < s.ps_inst_cnt && i < 256; ++i) s.ps_inst[i].Attach(ps_i[i]);
+        for (UINT i = 0; i < s.cs_inst_cnt && i < 256; ++i) s.cs_inst[i].Attach(cs_i[i]);
+        m_ctx->PSGetShaderResources(0, 1, &s.ps_srv0);
+        m_ctx->PSGetConstantBuffers(0, 1, &s.ps_cb0);
+        ID3D11ShaderResourceView* cs_s[8]{};
+        m_ctx->CSGetShaderResources(0, 8, cs_s);
+        for (UINT i = 0; i < 8; ++i) s.cs_srvs[i].Attach(cs_s[i]);
+        m_ctx->CSGetUnorderedAccessViews(0, 1, &s.cs_uav0);
+        m_ctx->CSGetConstantBuffers(0, 1, &s.cs_cb0);
+        m_ctx->CSGetSamplers(0, 1, &s.cs_smp0);
+    }
+
+    void restore_state(StateBackup& s) {
+        ID3D11UnorderedAccessView* null_uav = nullptr;
+        m_ctx->CSSetUnorderedAccessViews(0, 1, &null_uav, nullptr);
+        ID3D11ShaderResourceView* null_srv = nullptr;
+        m_ctx->PSSetShaderResources(0, 1, &null_srv);
+
+        m_ctx->RSSetScissorRects(s.scissor_count, s.scissors);
+        m_ctx->RSSetViewports(s.viewport_count, s.viewports);
+        m_ctx->RSSetState(s.rs.Get());
+        m_ctx->OMSetBlendState(s.blend.Get(), s.blend_factor, s.sample_mask);
+        m_ctx->OMSetDepthStencilState(s.depth.Get(), s.stencil_ref);
+        ID3D11RenderTargetView* raw_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+        for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+            raw_rtvs[i] = s.rtvs[i].Get();
+        }
+        m_ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, raw_rtvs, s.dsv.Get());
+        m_ctx->IASetInputLayout(s.input_layout.Get());
+        m_ctx->IASetPrimitiveTopology(s.topology);
+        ID3D11ClassInstance* vs_i[256]{};
+        ID3D11ClassInstance* ps_i[256]{};
+        ID3D11ClassInstance* cs_i[256]{};
+        for (UINT i = 0; i < s.vs_inst_cnt && i < 256; ++i) vs_i[i] = s.vs_inst[i].Get();
+        for (UINT i = 0; i < s.ps_inst_cnt && i < 256; ++i) ps_i[i] = s.ps_inst[i].Get();
+        for (UINT i = 0; i < s.cs_inst_cnt && i < 256; ++i) cs_i[i] = s.cs_inst[i].Get();
+        m_ctx->VSSetShader(s.vs.Get(), vs_i, s.vs_inst_cnt);
+        m_ctx->PSSetShader(s.ps.Get(), ps_i, s.ps_inst_cnt);
+        m_ctx->CSSetShader(s.cs.Get(), cs_i, s.cs_inst_cnt);
+        ID3D11ShaderResourceView* ps0 = s.ps_srv0.Get();
+        m_ctx->PSSetShaderResources(0, 1, &ps0);
+        ID3D11Buffer* pcb0 = s.ps_cb0.Get();
+        m_ctx->PSSetConstantBuffers(0, 1, &pcb0);
+        ID3D11ShaderResourceView* cs_s[8]{};
+        for (UINT i = 0; i < 8; ++i) cs_s[i] = s.cs_srvs[i].Get();
+        m_ctx->CSSetShaderResources(0, 8, cs_s);
+        ID3D11UnorderedAccessView* cu0 = s.cs_uav0.Get();
+        m_ctx->CSSetUnorderedAccessViews(0, 1, &cu0, nullptr);
+        ID3D11Buffer* ccb0 = s.cs_cb0.Get();
+        m_ctx->CSSetConstantBuffers(0, 1, &ccb0);
+        ID3D11SamplerState* csmp0 = s.cs_smp0.Get();
+        m_ctx->CSSetSamplers(0, 1, &csmp0);
+    }
+
+    ID3D11RenderTargetView* resolve_target_rtv(const ExternalD3D11DrawParams& params, const StateBackup& backup) {
+        if (params.rtv) {
+            return static_cast<ID3D11RenderTargetView*>(params.rtv);
+        }
+        if (params.back_buffer) {
+            auto* tex = static_cast<ID3D11Texture2D*>(params.back_buffer);
+            for (const auto& entry : m_rtv_cache) {
+                if (entry.tex == tex) return entry.rtv.Get();
+            }
+            if (m_rtv_cache.size() >= 8) {
+                m_rtv_cache.clear();
+            }
+            ComPtr<ID3D11RenderTargetView> created;
+            if (!check_hr(m_device->CreateRenderTargetView(tex, nullptr, &created), "CreateRenderTargetView (D3D11 overlay) failed")) {
+                return nullptr;
+            }
+            m_rtv_cache.push_back(CachedRtv{tex, created});
+            return created.Get();
+        }
+        if (params.save_and_restore_state) {
+            return backup.rtvs[0].Get();
+        }
+        ComPtr<ID3D11RenderTargetView> cur;
+        m_ctx->OMGetRenderTargets(1, &cur, nullptr);
+        return cur.Get();
+    }
+
+    bool init_pipelines() {
+        const void* cs_ptr = nullptr;
+        size_t cs_len = 0;
+        const void* vs_ptr = nullptr;
+        size_t vs_len = 0;
+        const void* ps_ptr = nullptr;
+        size_t ps_len = 0;
+
+#if defined(KT_PRECOMPILED_DXBC)
+        cs_ptr = ui_compute_cs50_dxbc; cs_len = sizeof(ui_compute_cs50_dxbc);
+        vs_ptr = ui_overlay_vs_dxbc;   vs_len = sizeof(ui_overlay_vs_dxbc);
+        ps_ptr = ui_overlay_ps_dxbc;   ps_len = sizeof(ui_overlay_ps_dxbc);
+#else
+        ComPtr<ID3DBlob> cs_blob, vs_blob, ps_blob, err_blob;
+        if (!check_hr(D3DCompile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                                 nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                                 &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
+        if (!check_hr(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
+                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob), "Compile D3D11 VS failed")) return false;
+        if (!check_hr(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
+                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob), "Compile D3D11 PS failed")) return false;
+        cs_ptr = cs_blob->GetBufferPointer(); cs_len = cs_blob->GetBufferSize();
+        vs_ptr = vs_blob->GetBufferPointer(); vs_len = vs_blob->GetBufferSize();
+        ps_ptr = ps_blob->GetBufferPointer(); ps_len = ps_blob->GetBufferSize();
+#endif
+
+        if (!check_hr(m_device->CreateComputeShader(cs_ptr, cs_len, nullptr, &m_cs), "CreateComputeShader failed")) return false;
+        if (!check_hr(m_device->CreateVertexShader(vs_ptr, vs_len, nullptr, &m_vs), "CreateVertexShader failed")) return false;
+        if (!check_hr(m_device->CreatePixelShader(ps_ptr, ps_len, nullptr, &m_ps), "CreatePixelShader failed")) return false;
+
+        auto make_cb = [&](UINT bytes, ComPtr<ID3D11Buffer>& out) {
+            D3D11_BUFFER_DESC bd{};
+            bd.ByteWidth = bytes;
+            bd.Usage = D3D11_USAGE_DYNAMIC;
+            bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            return check_hr(m_device->CreateBuffer(&bd, nullptr, &out), "CreateBuffer CB failed");
+        };
+        if (!make_cb(96, m_frame_cb) || !make_cb(16, m_overlay_cb)) return false;
+
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+        sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (!check_hr(m_device->CreateSamplerState(&sd, &m_sampler), "CreateSamplerState failed")) return false;
+
+        D3D11_BLEND_DESC blend{};
+        auto& rt0 = blend.RenderTarget[0];
+        rt0.BlendEnable = TRUE;
+        rt0.SrcBlend = D3D11_BLEND_ONE;
+        rt0.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOp = D3D11_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D11_BLEND_ONE;
+        rt0.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        rt0.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (!check_hr(m_device->CreateBlendState(&blend, &m_blend_state), "CreateBlendState failed")) return false;
+
+        D3D11_RASTERIZER_DESC rs{};
+        rs.FillMode = D3D11_FILL_SOLID;
+        rs.CullMode = D3D11_CULL_NONE;
+        rs.DepthClipEnable = TRUE;
+        if (!check_hr(m_device->CreateRasterizerState(&rs, &m_raster_state), "CreateRasterizerState failed")) return false;
+
+        D3D11_DEPTH_STENCIL_DESC ds{};
+        ds.DepthEnable = FALSE;
+        ds.StencilEnable = FALSE;
+        return check_hr(m_device->CreateDepthStencilState(&ds, &m_depth_state), "CreateDepthStencilState failed");
+    }
+
+    bool create_rw_tex(uint32_t w, uint32_t h, ComPtr<ID3D11Texture2D>& tex,
+                       ComPtr<ID3D11UnorderedAccessView>& uav, ComPtr<ID3D11ShaderResourceView>& srv) {
+        tex.Reset(); uav.Reset(); srv.Reset();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+        if (!check_hr(m_device->CreateTexture2D(&td, nullptr, &tex), "CreateTexture2D RW failed")) return false;
+        if (!check_hr(m_device->CreateUnorderedAccessView(tex.Get(), nullptr, &uav), "CreateUAV failed")) return false;
+        return check_hr(m_device->CreateShaderResourceView(tex.Get(), nullptr, &srv), "CreateSRV failed");
+    }
+
+    bool ensure_output_textures(const Frame& frame) {
+        const uint32_t cap_w = ((frame.width + 255u) / 256u) * 256u;
+        const uint32_t cap_h = ((frame.height + 255u) / 256u) * 256u;
+        const bool need_grow = !m_output || m_output_w < frame.width || m_output_h < frame.height;
+        const bool need_shrink = m_output && (uint64_t(m_output_w) * m_output_h > uint64_t(cap_w) * cap_h * 2ull);
+        if (need_grow || need_shrink) {
+            if (!create_rw_tex(cap_w, cap_h, m_output, m_output_uav, m_output_srv)) return false;
+            m_output_w = cap_w;
+            m_output_h = cap_h;
+            m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
+        }
+        const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
+        const uint32_t bh = std::max(1u, (frame.height + 3u) / 4u);
+        if (m_blur_a && (m_blur_w != bw || m_blur_h != bh)) {
+            m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
+            m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
+            m_blur_w = m_blur_h = 0;
+        }
+        return true;
+    }
+
+    bool upload_structured(StructuredBuf& sb, size_t stride, std::span<const std::byte> data) {
+        const size_t needed = std::max(stride, data.size());
+        if (!sb.buffer || sb.capacity_bytes < needed) {
+            // D3D11 强制要求 StructuredBuffer 的 ByteWidth 必须严格是 StructureByteStride 的整数倍
+            const size_t elem_count = std::max<size_t>(64u, (needed + stride - 1u) / stride);
+            const size_t alloc = elem_count * stride;
+            sb.buffer.Reset();
+            sb.srv.Reset();
+            D3D11_BUFFER_DESC bd{};
+            bd.ByteWidth = static_cast<UINT>(alloc);
+            bd.Usage = D3D11_USAGE_DYNAMIC;
+            bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+            bd.StructureByteStride = static_cast<UINT>(stride);
+            if (!check_hr(m_device->CreateBuffer(&bd, nullptr, &sb.buffer), "Create StructuredBuffer failed")) return false;
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = DXGI_FORMAT_UNKNOWN;
+            sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+            sd.BufferEx.NumElements = static_cast<UINT>(alloc / stride);
+            if (!check_hr(m_device->CreateShaderResourceView(sb.buffer.Get(), &sd, &sb.srv), "Create Structured SRV failed")) return false;
+            sb.capacity_bytes = alloc;
+        }
+        if (!data.empty()) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (!check_hr(m_ctx->Map(sb.buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "Map StructuredBuffer failed")) return false;
+            std::memcpy(mapped.pData, data.data(), data.size());
+            m_ctx->Unmap(sb.buffer.Get(), 0);
+        }
+        return true;
+    }
+
+    void update_frame_cb(const std::array<uint32_t, 24>& params) {
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(m_ctx->Map(m_frame_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, params.data(), sizeof(params));
+            m_ctx->Unmap(m_frame_cb.Get(), 0);
+        }
+    }
+
+    bool compose(const Frame& frame) {
+        const bool recreate_atlas = !m_atlas || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
+        if (recreate_atlas) {
+            m_atlas.Reset(); m_atlas_srv.Reset();
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = frame.atlas_width;
+            td.Height = frame.atlas_height;
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_R8_UNORM;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (!check_hr(m_device->CreateTexture2D(&td, nullptr, &m_atlas), "Create atlas failed")) return false;
+            if (!check_hr(m_device->CreateShaderResourceView(m_atlas.Get(), nullptr, &m_atlas_srv), "Create atlas SRV failed")) return false;
+            m_atlas_w = frame.atlas_width;
+            m_atlas_h = frame.atlas_height;
+        }
+
+        using DirtyRect = std::remove_cvref_t<decltype(frame.atlas_updates)>::value_type;
+        std::vector<DirtyRect> full_rect;
+        std::span<const DirtyRect> rects = frame.atlas_updates;
+        if (recreate_atlas && frame.atlas_width > 0 && frame.atlas_height > 0 && !frame.atlas.empty()) {
+            full_rect.push_back(DirtyRect{0, 0, frame.atlas_width, frame.atlas_height});
+            rects = full_rect;
+        }
+        for (const auto& r : rects) {
+            if (r.w == 0 || r.h == 0) continue;
+            D3D11_BOX box{r.x, r.y, 0u, r.x + r.w, r.y + r.h, 1u};
+            m_ctx->UpdateSubresource(m_atlas.Get(), 0, &box,
+                                     frame.atlas.data() + size_t(r.y) * frame.atlas_width + r.x,
+                                     frame.atlas_width, 0);
+        }
+
+        const bool has_color = (frame.color_atlas_width > 0 && frame.color_atlas_height > 0 && !frame.color_atlas.empty());
+        if (has_color) {
+            const uint32_t cw = frame.color_atlas_width;
+            const uint32_t ch = frame.color_atlas_height;
+            const bool recreate_color = !m_color_atlas || m_color_atlas_w != cw || m_color_atlas_h != ch;
+            if (recreate_color) {
+                m_color_atlas.Reset(); m_color_atlas_srv.Reset();
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width = cw;
+                td.Height = ch;
+                td.MipLevels = 1;
+                td.ArraySize = 1;
+                td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                td.SampleDesc.Count = 1;
+                td.Usage = D3D11_USAGE_DEFAULT;
+                td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                if (!check_hr(m_device->CreateTexture2D(&td, nullptr, &m_color_atlas), "Create color atlas failed")) return false;
+                if (!check_hr(m_device->CreateShaderResourceView(m_color_atlas.Get(), nullptr, &m_color_atlas_srv), "Create color atlas SRV failed")) return false;
+                m_color_atlas_w = cw;
+                m_color_atlas_h = ch;
+            }
+            std::vector<DirtyRect> full_c;
+            std::span<const DirtyRect> crects = frame.color_atlas_updates;
+            if (recreate_color) {
+                full_c.push_back(DirtyRect{0, 0, cw, ch});
+                crects = full_c;
+            }
+            for (const auto& r : crects) {
+                if (r.w == 0 || r.h == 0) continue;
+                D3D11_BOX box{r.x, r.y, 0u, r.x + r.w, r.y + r.h, 1u};
+                m_ctx->UpdateSubresource(m_color_atlas.Get(), 0, &box,
+                                         frame.color_atlas.data() + (size_t(r.y) * cw + r.x) * 4u,
+                                         cw * 4u, 0);
+            }
+        }
+
+        if (!upload_structured(m_prim_buf, sizeof(core::UiPrimitive), std::as_bytes(frame.primitives)) ||
+            !upload_structured(m_idx_buf, sizeof(uint32_t), std::as_bytes(frame.indices)) ||
+            !upload_structured(m_tile_buf, sizeof(Tile), std::as_bytes(frame.tiles)) ||
+            !upload_structured(m_clip_buf, sizeof(core::ClipRect), std::as_bytes(frame.clips))) {
+            return false;
+        }
+
+        const auto count = static_cast<uint32_t>(frame.tiles.size());
+        const auto groups_x = std::min(count, 1024u);
+        const auto groups_y = (count + groups_x - 1u) / groups_x;
+
+        std::array<uint32_t, 24> parameters{};
+        parameters[0] = frame.width;
+        parameters[1] = frame.height;
+        parameters[2] = count;
+        parameters[3] = groups_x;
+        parameters[4] = static_cast<uint32_t>(frame.clips.size());
+        parameters[5] = frame.mica_enabled ? 1u : 0u;
+        parameters[6] = frame.render_flags;
+        for (size_t i = 0; i < 16; ++i) parameters[8 + i] = frame.mica_grid[i];
+
+        uint32_t backdrop_split = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
+            if ((frame.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                backdrop_split = i;
+                break;
+            }
+        }
+
+        m_ctx->CSSetShader(m_cs.Get(), nullptr, 0);
+        ID3D11SamplerState* smp = m_sampler.Get();
+        m_ctx->CSSetSamplers(0, 1, &smp);
+        ID3D11Buffer* cb = m_frame_cb.Get();
+        m_ctx->CSSetConstantBuffers(0, 1, &cb);
+
+        ID3D11ShaderResourceView* ca_srv = m_color_atlas_srv ? m_color_atlas_srv.Get() : m_atlas_srv.Get();
+
+        auto bind_cs_resources = [&](ID3D11UnorderedAccessView* uav,
+                                     ID3D11ShaderResourceView* t6,
+                                     ID3D11ShaderResourceView* t7) {
+            ID3D11UnorderedAccessView* null_uav = nullptr;
+            m_ctx->CSSetUnorderedAccessViews(0, 1, &null_uav, nullptr);
+            ID3D11ShaderResourceView* srvs[8] = {
+                m_prim_buf.srv.Get(), m_idx_buf.srv.Get(), m_tile_buf.srv.Get(), m_clip_buf.srv.Get(),
+                m_atlas_srv.Get(), ca_srv, t6 ? t6 : m_atlas_srv.Get(), t7 ? t7 : m_atlas_srv.Get()
+            };
+            m_ctx->CSSetShaderResources(0, 8, srvs);
+            m_ctx->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        };
+
+        if (backdrop_split == 0xFFFFFFFFu) {
+            if (m_scene || m_blur_a || m_blur_b) {
+                if (++m_blur_idle_frames >= 120u) {
+                    m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
+                    m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
+                    m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
+                    m_blur_idle_frames = 0u;
+                }
+            }
+            parameters[7] = 0u;
+            update_frame_cb(parameters);
+            bind_cs_resources(m_output_uav.Get(), nullptr, nullptr);
+            m_ctx->Dispatch(groups_x, groups_y, 1);
+        } else {
+            m_blur_idle_frames = 0u;
+            if (!m_scene && !create_rw_tex(m_output_w, m_output_h, m_scene, m_scene_uav, m_scene_srv)) return false;
+            const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
+            const uint32_t bh = std::max(1u, (frame.height + 3u) / 4u);
+            if (!m_blur_a) {
+                if (!create_rw_tex(bw, bh, m_blur_a, m_blur_a_uav, m_blur_a_srv)) return false;
+                if (!create_rw_tex(bw, bh, m_blur_b, m_blur_b_uav, m_blur_b_srv)) return false;
+                m_blur_w = bw;
+                m_blur_h = bh;
+            }
+
+            parameters[7] = (1u << 28) | (backdrop_split & 0x0FFFFFFFu);
+            update_frame_cb(parameters);
+            bind_cs_resources(m_scene_uav.Get(), nullptr, nullptr);
+            m_ctx->Dispatch(groups_x, groups_y, 1);
+
+            const uint32_t bgx = (bw + 15u) / 16u;
+            const uint32_t bgy = (bh + 15u) / 16u;
+            auto run_blur = [&](uint32_t mode, uint32_t is_scene_src, ID3D11ShaderResourceView* src, ID3D11UnorderedAccessView* dst) {
+                parameters[7] = (mode << 28) | is_scene_src;
+                update_frame_cb(parameters);
+                bind_cs_resources(dst, src, src);
+                m_ctx->Dispatch(bgx, bgy, 1);
+            };
+            run_blur(3u, 1u, m_scene_srv.Get(), m_blur_a_uav.Get());
+            run_blur(4u, 0u, m_blur_a_srv.Get(), m_blur_b_uav.Get());
+            run_blur(3u, 0u, m_blur_b_srv.Get(), m_blur_a_uav.Get());
+            run_blur(4u, 0u, m_blur_a_srv.Get(), m_blur_b_uav.Get());
+
+            parameters[7] = (2u << 28) | (backdrop_split & 0x0FFFFFFFu);
+            update_frame_cb(parameters);
+            bind_cs_resources(m_output_uav.Get(), m_scene_srv.Get(), m_blur_b_srv.Get());
+            m_ctx->Dispatch(groups_x, groups_y, 1);
+        }
+
+        // 解绑 CS UAV，防止后续 PS 绑定 m_output_srv 触发资源读写冲突被 D3D11 自动置空
+        ID3D11UnorderedAccessView* null_uav = nullptr;
+        m_ctx->CSSetUnorderedAccessViews(0, 1, &null_uav, nullptr);
+        ID3D11ShaderResourceView* null_srvs[8]{};
+        m_ctx->CSSetShaderResources(0, 8, null_srvs);
+        return true;
+    }
+
+    static bool rtv_needs_srgb_to_linear(ID3D11RenderTargetView* rtv) noexcept {
+        D3D11_RENDER_TARGET_VIEW_DESC desc{};
+        rtv->GetDesc(&desc);
+        switch (desc.Format) {
+            case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            case DXGI_FORMAT_R16G16B16A16_FLOAT:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void overlay_blit(uint32_t width, uint32_t height, ID3D11RenderTargetView* target_rtv) {
+        const uint32_t consts[4] = { rtv_needs_srgb_to_linear(target_rtv) ? 1u : 0u, 0u, 0u, 0u };
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(m_ctx->Map(m_overlay_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, consts, sizeof(consts));
+            m_ctx->Unmap(m_overlay_cb.Get(), 0);
+        }
+
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        m_ctx->RSSetViewports(1, &vp);
+        m_ctx->RSSetState(m_raster_state.Get());
+        const FLOAT bf[4] = {0, 0, 0, 0};
+        m_ctx->OMSetBlendState(m_blend_state.Get(), bf, 0xFFFFFFFFu);
+        m_ctx->OMSetDepthStencilState(m_depth_state.Get(), 0);
+        m_ctx->OMSetRenderTargets(1, &target_rtv, nullptr);
+
+        m_ctx->IASetInputLayout(nullptr);
+        m_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        m_ctx->VSSetShader(m_vs.Get(), nullptr, 0);
+        m_ctx->PSSetShader(m_ps.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* srv = m_output_srv.Get();
+        m_ctx->PSSetShaderResources(0, 1, &srv);
+        ID3D11Buffer* cb = m_overlay_cb.Get();
+        m_ctx->PSSetConstantBuffers(0, 1, &cb);
+
+        m_ctx->Draw(3, 0);
+    }
+
+    ComPtr<ID3D11Device> m_device;
+    ComPtr<ID3D11DeviceContext> m_ctx;
+    ComPtr<ID3D11ComputeShader> m_cs;
+    ComPtr<ID3D11VertexShader> m_vs;
+    ComPtr<ID3D11PixelShader> m_ps;
+    ComPtr<ID3D11Buffer> m_frame_cb, m_overlay_cb;
+    ComPtr<ID3D11SamplerState> m_sampler;
+    ComPtr<ID3D11BlendState> m_blend_state;
+    ComPtr<ID3D11RasterizerState> m_raster_state;
+    ComPtr<ID3D11DepthStencilState> m_depth_state;
+
+    StructuredBuf m_prim_buf, m_idx_buf, m_tile_buf, m_clip_buf;
+    ComPtr<ID3D11Texture2D> m_atlas, m_color_atlas, m_output, m_scene, m_blur_a, m_blur_b;
+    ComPtr<ID3D11ShaderResourceView> m_atlas_srv, m_color_atlas_srv, m_output_srv, m_scene_srv, m_blur_a_srv, m_blur_b_srv;
+    ComPtr<ID3D11UnorderedAccessView> m_output_uav, m_scene_uav, m_blur_a_uav, m_blur_b_uav;
+    uint32_t m_atlas_w{0}, m_atlas_h{0};
+    uint32_t m_color_atlas_w{0}, m_color_atlas_h{0};
+    uint32_t m_output_w{0}, m_output_h{0};
+    uint32_t m_blur_w{0}, m_blur_h{0};
+    uint32_t m_blur_idle_frames{0};
+    std::vector<CachedRtv> m_rtv_cache;
+    bool m_ready{false};
+};
+
+} // namespace
+
+std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target) {
+    if (!target.device) return nullptr;
+    auto backend = std::make_unique<ExternalD3D11Backend>(target);
+    return backend->ready() ? std::move(backend) : nullptr;
+}
+
+} // namespace kernetile::compute
