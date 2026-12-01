@@ -180,7 +180,7 @@ endif()
 # ==================== 引入外部绘制内核 (KerneTile-Core) ====================
 include(FetchContent)
 set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
-set(KERNETILE_CORE_GIT_TAG "v1.3.1" CACHE STRING "KerneTile-Core Git tag or commit")
+set(KERNETILE_CORE_GIT_TAG "v1.3.2" CACHE STRING "KerneTile-Core Git tag or commit")
 set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
 if (KERNETILE_CORE_LOCAL_DIR)
@@ -224,7 +224,8 @@ target_include_directories(ktui_gallery PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
     ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
 )
-if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
+option(KTUI_GALLERY_PCH "Enable precompiled header for ktui_gallery" OFF)
+if (KTUI_GALLERY_PCH AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_gallery PRIVATE <ktui/ktui.hpp>)
 endif()
 target_link_libraries(ktui_gallery PRIVATE

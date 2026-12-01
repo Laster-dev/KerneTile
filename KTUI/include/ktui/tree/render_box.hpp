@@ -4,6 +4,7 @@
 #include <ktui/a11y/semantics.hpp>
 #include <ktui/layout/box_constraints.hpp>
 #include <ktui/layout/flex_types.hpp>
+#include <ktui/material/surface_material.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
 #include <ktui/event/touch_metrics.hpp>
@@ -245,6 +246,31 @@ public:
     FlexItemData& flex_data() noexcept { return m_flex_data; }
     void set_flex_data(const FlexItemData& data) noexcept { m_flex_data = data; }
 
+    // ==================== 材质注入接口 (Material Injection) ====================
+    void set_material(const SurfaceMaterial& mat) {
+        if (!m_material_override) {
+            m_material_override = std::make_unique<SurfaceMaterial>(mat);
+        } else {
+            *m_material_override = mat;
+        }
+        mark_needs_paint();
+    }
+
+    void clear_material() {
+        if (m_material_override) {
+            m_material_override.reset();
+            mark_needs_paint();
+        }
+    }
+
+    [[nodiscard]] const SurfaceMaterial* material_override() const noexcept {
+        return m_material_override.get();
+    }
+
+    [[nodiscard]] SurfaceMaterial resolve_surface_material(const SurfaceMaterial& fallback) const noexcept {
+        return m_material_override ? *m_material_override : fallback;
+    }
+
 protected:
     static uint32_t next_a11y_id() noexcept {
         static std::atomic<uint32_t> s_next_id{100u};
@@ -258,6 +284,7 @@ protected:
     uint32_t m_a11y_id{next_a11y_id()};
     std::unique_ptr<DragHandlers> m_drag_handlers;
     std::unique_ptr<A11yOverrides> m_a11y_overrides;
+    std::unique_ptr<SurfaceMaterial> m_material_override;
 };
 
 } // namespace ktui

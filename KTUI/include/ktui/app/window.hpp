@@ -9,6 +9,7 @@
 #include <ktui/event/event_dispatcher.hpp>
 #include <ktui/event/focus_tree.hpp>
 #include <ktui/event/text_input_client.hpp>
+#include <ktui/animation/scene_transition.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
 #include <ktui/theme/theme.hpp>
 #include <kernetile/renderer.hpp>
@@ -311,33 +312,10 @@ private:
         std::chrono::steady_clock::time_point down_time{};
     };
 
-    struct ThemeRippleState {
-        bool active{false};
-        Theme old_theme{Theme::dark()};
-        Theme new_theme{Theme::dark()};
-        Vec2 origin{0.0f, 0.0f};
-        float max_radius{0.0f};
-        std::chrono::steady_clock::time_point start{};
-    };
-
-    struct ThemeCrossfadeState {
-        bool active{false};
-        Theme old_theme{Theme::dark()};
-        Theme new_theme{Theme::dark()};
-        float duration_sec{0.32f};
-        std::chrono::steady_clock::time_point start{};
-    };
-
-    struct MicaAnimationState {
-        float focus_progress{1.0f};
-        std::chrono::steady_clock::time_point last_time{};
-    };
-
     void ensure_renderer();
     [[nodiscard]] Rect offset_ime_rect(Rect r) const;
     void sync_ime_state();
     void init_internal_hooks();
-    void advance_mica_animation();
     bool prepare_external_frame();
     void record_scene_primitives(Vec2 sz, float scale);
     void paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag);
@@ -363,10 +341,8 @@ private:
     bool m_acrylic_grain_enabled{false};
     WindowBackdrop m_backdrop{WindowBackdrop::Mica};
 
-    MicaAnimationState m_mica_anim;
+    SceneTransitionController m_transition_ctrl;
     TouchLongPressState m_touch_lp;
-    ThemeRippleState m_theme_ripple;
-    ThemeCrossfadeState m_theme_crossfade;
 
     Vec2 m_last_pointer_pos{0.0f, 0.0f};
     bool m_has_last_pointer{false};

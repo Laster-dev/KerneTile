@@ -8,6 +8,7 @@
 #include <ktui/animation/animation.hpp>
 #include <ktui/animation/cubic_bezier.hpp>
 #include <ktui/animation/spring_caret.hpp>
+#include <ktui/material/material_painter.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>

@@ -1,7 +1,10 @@
 #include <ktui/animation/animation.hpp>
 #include <ktui/animation/hero_transition.hpp>
+#include <ktui/animation/scene_transition.hpp>
 #include <ktui/animation/spring_caret.hpp>
 #include <ktui/animation/tactile_press.hpp>
+#include <ktui/material/surface_material.hpp>
+#include <ktui/tree/render_box.hpp>
 #include <ktui/layout/flex_types.hpp>
 #include <ktui/widgets/scroll/smooth_scroll_physics.hpp>
 #include <iostream>
@@ -611,6 +614,40 @@ void test_spring_caret_rolling_and_concentric_radius() {
     std::cout << "  -> SpringCaret 与 ConcentricRadius 数学求解全部通过！" << std::endl;
 }
 
+void test_material_override_and_scene_transition() {
+    std::cout << "[Test 11] SurfaceMaterial 注入与 SceneTransitionController 测试..." << std::endl;
+
+    struct DummyBox : RenderBox {
+        void perform_layout() override { m_size = Vec2{100.0f, 40.0f}; }
+    };
+    DummyBox box;
+    SurfaceMaterial fallback = SurfaceMaterial::solid(Color{1.0f, 0.0f, 0.0f, 1.0f}, 4.0f);
+    KTUI_CHECK(box.material_override() == nullptr);
+    KTUI_CHECK(box.resolve_surface_material(fallback).fill.r == 1.0f);
+
+    SurfaceMaterial injected = SurfaceMaterial::from_flyout(Theme::dark(), 0.9f, 12.0f);
+    box.set_material(injected);
+    KTUI_CHECK(box.material_override() != nullptr);
+    SurfaceMaterial resolved = box.resolve_surface_material(fallback);
+    KTUI_CHECK(resolved.kind == SurfaceKind::AcrylicFlyout);
+    KTUI_CHECK(resolved.max_radius() == 12.0f);
+    box.clear_material();
+    KTUI_CHECK(box.material_override() == nullptr);
+
+    SceneTransitionController ctrl;
+    ctrl.start_theme_crossfade(Theme::dark(), Theme::light(), 0.25f);
+    KTUI_CHECK(ctrl.is_crossfade_active());
+    ctrl.tick(true);
+    ctrl.settle_completed_transitions();
+
+    ctrl.start_theme_ripple(Theme::light(), Theme::dark(), Vec2{10.0f, 10.0f}, Vec2{800.0f, 600.0f});
+    KTUI_CHECK(ctrl.is_ripple_active());
+    KTUI_CHECK(!ctrl.is_crossfade_active());
+    KTUI_CHECK(ctrl.ripple_radius() >= 1.0f);
+
+    std::cout << "  -> SurfaceMaterial 注入与 SceneTransitionController 测试全部通过！" << std::endl;
+}
+
 int main() {
     std::cout << "==================================================" << std::endl;
     std::cout << "   KTUI 阶段 3: SOTA 物理弹簧解析动画系统测试    " << std::endl;
@@ -626,6 +663,7 @@ int main() {
     test_smooth_scroll_rubber_band_and_spring_handoff();
     test_tactile_press_and_hero_transition();
     test_spring_caret_rolling_and_concentric_radius();
+    test_material_override_and_scene_transition();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 3 物理弹簧动画全测试用例 100% 通过!   " << std::endl;

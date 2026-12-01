@@ -1,31 +1,33 @@
 #pragma once
 
+#include <ktui/animation/animation_controller.hpp>
 #include <ktui/animation/frame_clock.hpp>
+#include <ktui/animation/motion.hpp>
 #include <ktui/app/window.hpp>
+#include <ktui/material/material_painter.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <string>
 
 namespace ktui {
 
-// WinUI 3 / Fluent 2 输入框外框复用绘制器 (基于语义主题令牌 + 统一 FrameClock 步进)
+// WinUI 3 / Fluent 2 输入框外框复用绘制器 (基于 SurfaceMaterial + MaterialPainter + Motion)
 struct FluentInputChrome {
     static bool step_focus_anim(float& focus_anim, bool focused) noexcept {
-        float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
-        float speed = 11.0f * dt; // ~90ms 完成中心展开
-        if (focused && focus_anim < 1.0f) {
-            focus_anim = std::min(1.0f, focus_anim + speed);
-            return focus_anim < 1.0f;
+        const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
+        const float target = focused ? 1.0f : 0.0f;
+        const float step = std::min(1.0f, 11.0f * dt); // ~90ms 完成中心展开
+        if (std::abs(focus_anim - target) <= 0.001f) {
+            focus_anim = target;
+            return false;
         }
-        if (!focused && focus_anim > 0.0f) {
-            focus_anim = std::max(0.0f, focus_anim - speed);
-            return focus_anim > 0.0f;
-        }
-        return false;
+        focus_anim = (focused)
+            ? std::min(1.0f, focus_anim + step)
+            : std::max(0.0f, focus_anim - step);
+        return std::abs(focus_anim - target) > 0.001f;
     }
 
     // WinUI 3 / Fluent 2 文本选中背景色 (TextControlSelectionHighlightColor) 与选中前景文字色 (TextOnAccentFillColorSelectedText)
@@ -59,17 +61,8 @@ struct FluentInputChrome {
             ctx.draw_text(header, PointF{0.0f, 2.0f}, 13.0f, text_col);
         }
 
-        Color bg = disabled ? theme.colors.control_fill_disabled
-                 : (focused ? theme.colors.control_fill_input_active
-                            : (hovered ? theme.colors.control_fill_secondary
-                                       : theme.colors.control_fill_default));
-
-        ctx.draw_rect(box, bg, 4.0f, 0.0f);
-        ctx.draw_rect(box, theme.colors.control_stroke_default, 4.0f, 1.0f);
-
-        ctx.draw_rect(Rect::from_xywh(box.min_x + 2.0f, box.max_y - 1.0f,
-                                      std::max(0.0f, box.width() - 4.0f), 1.0f),
-                      theme.colors.control_stroke_bottom, 0.0f, 0.0f);
+        const SurfaceMaterial mat = SurfaceMaterial::from_input(theme, disabled, hovered, focused, 4.0f);
+        MaterialPainter::paint_surface(ctx, box, mat);
 
         if (focus_anim > 0.01f && !disabled) {
             float half_w = (box.width() - 2.0f) * 0.5f * focus_anim;
@@ -80,7 +73,7 @@ struct FluentInputChrome {
     }
 };
 
-// WinUI 3 / Fluent 2 弹出浮层公共底板与锚点定位器 (steady_clock 驱动平滑滑入+淡入)
+// WinUI 3 / Fluent 2 弹出浮层公共底板与锚点定位器 (AnimationController + Motion 驱动 + Acrylic 材质)
 class FluentPopupSurface {
 public:
     struct FrameState {
@@ -93,35 +86,28 @@ public:
     FluentPopupSurface() noexcept = default;
 
     void reset_open_animation() noexcept {
-        m_open_progress = 0.0f;
+        m_ctrl.reset();
         m_anim_started = false;
     }
 
     FrameState tick(float duration_sec = 0.16f) noexcept {
-        auto now = std::chrono::steady_clock::now();
+        m_ctrl.set_duration(std::max(0.01f, duration_sec));
         if (!m_anim_started) {
-            m_open_start = now;
+            m_ctrl.reset();
+            m_ctrl.forward(0.0f);
             m_anim_started = true;
-            m_open_progress = 0.0f;
-        } else if (m_open_progress < 1.0f) {
-            float elapsed = std::chrono::duration<float>(now - m_open_start).count();
-            m_open_progress = std::clamp(elapsed / std::max(0.01f, duration_sec), 0.0f, 1.0f);
+        } else if (m_ctrl.is_animating()) {
+            const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
+            m_ctrl.update(dt);
         }
-        float inv = 1.0f - m_open_progress;
-        float ease = 1.0f - inv * inv * inv; // Fluent 2 decelerate cubic ease-out
-        float alpha = std::clamp(ease * 1.18f, 0.0f, 1.0f);
-        float slide_y = (1.0f - ease) * -8.0f;
-        return FrameState{ease, alpha, slide_y, m_open_progress < 1.0f};
+        const float ease = Motion::evaluate(Easing::EaseOutCubic, m_ctrl.value());
+        const float alpha = std::clamp(ease * 1.18f, 0.0f, 1.0f);
+        const float slide_y = Motion::lerp(-8.0f, 0.0f, ease);
+        return FrameState{ease, alpha, slide_y, m_ctrl.is_animating()};
     }
 
     static void paint_panel(PaintContext& ctx, const Theme& theme, Rect panel, float alpha, float radius = 8.0f) {
-        Color bg = theme.colors.flyout_surface;
-        bg.a *= alpha;
-        Color border = theme.colors.flyout_stroke;
-        border.a *= alpha;
-        ctx.draw_elevation_shadow(panel, radius, theme.is_dark, 32.0f, alpha);
-        ctx.draw_backdrop_blur(panel, bg, radius, 44.0f);
-        ctx.draw_rect(panel, border, radius, 1.0f);
+        MaterialPainter::paint_surface(ctx, panel, SurfaceMaterial::from_flyout(theme, alpha, radius));
     }
 
     [[nodiscard]] static Vec2 compute_anchored_pos(const Window& win,
@@ -140,9 +126,8 @@ public:
     }
 
 private:
-    float m_open_progress{0.0f};
+    AnimationController m_ctrl{0.16f};
     bool m_anim_started{false};
-    std::chrono::steady_clock::time_point m_open_start{};
 };
 
 } // namespace ktui

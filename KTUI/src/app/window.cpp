@@ -1,7 +1,7 @@
 #include <ktui/app/window.hpp>
 #include <ktui/animation/frame_clock.hpp>
+#include <ktui/material/material_painter.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/mica_backdrop.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
 #include <cmath>
@@ -147,32 +147,13 @@ bool Window::trigger_touch_long_press_for_test() {
 }
 
 void Window::start_theme_ripple(const Theme& old_theme, const Theme& new_theme, Vec2 origin) {
-    Vec2 sz = size();
-    if (sz.x <= 1.0f || sz.y <= 1.0f) return;
-    float ox = std::clamp(origin.x, 0.0f, sz.x);
-    float oy = std::clamp(origin.y, 0.0f, sz.y);
-    float d1 = std::hypot(ox, oy);
-    float d2 = std::hypot(sz.x - ox, oy);
-    float d3 = std::hypot(ox, sz.y - oy);
-    float d4 = std::hypot(sz.x - ox, sz.y - oy);
-    m_theme_ripple.max_radius = std::max({d1, d2, d3, d4}) + 24.0f;
-    m_theme_ripple.origin = Vec2{ox, oy};
-    m_theme_ripple.old_theme = old_theme;
-    m_theme_ripple.new_theme = new_theme;
-    m_theme_ripple.start = std::chrono::steady_clock::now();
-    m_theme_ripple.active = true;
-    m_theme_crossfade.active = false;
+    m_transition_ctrl.start_theme_ripple(old_theme, new_theme, origin, size());
     request_redraw();
     if (m_platform_window) m_platform_window->invalidate();
 }
 
 void Window::start_theme_crossfade(const Theme& old_theme, const Theme& new_theme, float duration_sec) {
-    m_theme_crossfade.old_theme = old_theme;
-    m_theme_crossfade.new_theme = new_theme;
-    m_theme_crossfade.duration_sec = std::max(0.05f, duration_sec);
-    m_theme_crossfade.start = std::chrono::steady_clock::now();
-    m_theme_crossfade.active = true;
-    m_theme_ripple.active = false;
+    m_transition_ctrl.start_theme_crossfade(old_theme, new_theme, duration_sec);
     request_redraw();
     if (m_platform_window) m_platform_window->invalidate();
 }
@@ -301,26 +282,6 @@ void Window::sync_ime_state() {
     m_platform_window->set_ime_enabled(false);
 }
 
-void Window::advance_mica_animation() {
-    auto now = std::chrono::steady_clock::now();
-    float dt = (m_mica_anim.last_time.time_since_epoch().count() == 0)
-        ? 0.016f
-        : std::clamp(std::chrono::duration<float>(now - m_mica_anim.last_time).count(), 0.0f, 0.05f);
-    m_mica_anim.last_time = now;
-    float target_focus = m_window_focused ? 1.0f : 0.0f;
-    if (std::abs(m_mica_anim.focus_progress - target_focus) > 0.002f) {
-        float k = 1.0f - std::exp(-dt * 9.5f);
-        m_mica_anim.focus_progress += (target_focus - m_mica_anim.focus_progress) * k;
-        if (std::abs(m_mica_anim.focus_progress - target_focus) <= 0.003f) {
-            m_mica_anim.focus_progress = target_focus;
-        } else {
-            request_redraw();
-        }
-    } else {
-        m_mica_anim.focus_progress = target_focus;
-    }
-}
-
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
     if (!mica_flag && !m_transparent_background) {
         const Theme& t = ThemeContext::current();
@@ -409,8 +370,10 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     m_root_render_box->clear_dirty_recursive();
     clear_redraw_flag();
 
-    // 3. 推进自算云母焦点平滑过渡
-    advance_mica_animation();
+    // 3. 推进场景转场与自算云母焦点平滑过渡
+    if (m_transition_ctrl.tick(m_window_focused)) {
+        request_redraw();
+    }
 
     // 4. 录制图元 (支持圆形涟漪双 Pass 主题切换或常规单 Pass)
 #if KTUI_INSPECTOR_ACTIVE
@@ -423,36 +386,35 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     }
 #endif
     std::array<uint32_t, 16> mica_grid{};
-    if (m_theme_ripple.active && !m_transparent_background) {
-        auto now = std::chrono::steady_clock::now();
-        float t = std::clamp(std::chrono::duration<float>(now - m_theme_ripple.start).count() / 0.52f, 0.0f, 1.0f);
-        float ease = 1.0f - std::pow(1.0f - t, 3.0f);
-        float radius = std::max(1.0f, m_theme_ripple.max_radius * ease);
+    const float focus_progress = m_transition_ctrl.mica_focus_progress();
+    const Rect monitor_uv = m_platform_window->monitor_uv_rect();
 
-        const bool old_mica = MicaBackdropEngine::build_mica_grid(
-            m_backdrop, m_theme_ripple.old_theme.is_dark, m_mica_anim.focus_progress,
-            m_platform_window->monitor_uv_rect(), mica_grid);
+    if (m_transition_ctrl.is_ripple_active() && !m_transparent_background) {
+        const float radius = m_transition_ctrl.ripple_radius();
+        const Vec2 origin = m_transition_ctrl.ripple_origin();
+        const Theme& old_theme = m_transition_ctrl.ripple_old_theme();
+        const Theme& new_theme = m_transition_ctrl.ripple_new_theme();
+
+        const bool old_mica = MaterialPainter::sample_window_backdrop(
+            m_backdrop, old_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, mica_grid);
         m_renderer->set_mica_backdrop(old_mica, mica_grid);
 
         m_renderer->begin_frame();
         PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
         {
-            ThemeScopeGuard old_scope(m_theme_ripple.old_theme);
+            ThemeScopeGuard old_scope(old_theme);
             paint_scene(ctx, sz, client_sz, tb_h, old_mica);
         }
         {
-            ThemeScopeGuard new_scope(m_theme_ripple.new_theme);
+            ThemeScopeGuard new_scope(new_theme);
             Rect circle_bounds = Rect::from_xywh(
-                m_theme_ripple.origin.x - radius,
-                m_theme_ripple.origin.y - radius,
-                radius * 2.0f, radius * 2.0f);
+                origin.x - radius, origin.y - radius, radius * 2.0f, radius * 2.0f);
             ctx.push_clip(circle_bounds, radius);
 
             std::array<uint32_t, 16> new_mica_grid{};
-            const bool new_mica = MicaBackdropEngine::build_mica_grid(
-                m_backdrop, m_theme_ripple.new_theme.is_dark, m_mica_anim.focus_progress,
-                m_platform_window->monitor_uv_rect(), new_mica_grid);
-            Color ripple_bg = m_theme_ripple.new_theme.is_dark
+            const bool new_mica = MaterialPainter::sample_window_backdrop(
+                m_backdrop, new_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, new_mica_grid);
+            Color ripple_bg = new_theme.is_dark
                 ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
                 : Color{0xEA / 255.0f, 0xED / 255.0f, 0xF1 / 255.0f, 1.0f};
             if (new_mica) {
@@ -469,49 +431,27 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
             ctx.pop_clip();
         }
         m_renderer->end_frame();
+        m_transition_ctrl.settle_completed_transitions();
+        request_redraw();
+    } else if (m_transition_ctrl.is_crossfade_active() && !m_transparent_background) {
+        const float ease = m_transition_ctrl.crossfade_ease();
+        const Theme& old_theme = m_transition_ctrl.crossfade_old_theme();
+        const Theme& new_theme = m_transition_ctrl.crossfade_new_theme();
 
-        if (t < 1.0f) {
-            request_redraw();
-        } else {
-            m_theme_ripple.active = false;
-            request_redraw();
-        }
-    } else if (m_theme_crossfade.active && !m_transparent_background) {
-        auto now = std::chrono::steady_clock::now();
-        float t = std::clamp(std::chrono::duration<float>(now - m_theme_crossfade.start).count() / m_theme_crossfade.duration_sec, 0.0f, 1.0f);
-        float ease = 1.0f - std::pow(1.0f - t, 3.0f);
-
-        std::array<uint32_t, 16> old_grid{}, new_grid{};
-        const bool old_mica = MicaBackdropEngine::build_mica_grid(
-            m_backdrop, m_theme_crossfade.old_theme.is_dark, m_mica_anim.focus_progress,
-            m_platform_window->monitor_uv_rect(), old_grid);
-        const bool new_mica = MicaBackdropEngine::build_mica_grid(
-            m_backdrop, m_theme_crossfade.new_theme.is_dark, m_mica_anim.focus_progress,
-            m_platform_window->monitor_uv_rect(), new_grid);
-        const bool mica_active = old_mica || new_mica;
-        if (mica_active) {
-            for (size_t i = 0; i < 16; ++i) {
-                auto unpack_c = [](uint32_t pk) {
-                    return Color{
-                        static_cast<float>(pk & 255u) / 255.0f,
-                        static_cast<float>((pk >> 8u) & 255u) / 255.0f,
-                        static_cast<float>((pk >> 16u) & 255u) / 255.0f,
-                        static_cast<float>((pk >> 24u) & 255u) / 255.0f
-                    };
-                };
-                Color c0 = old_mica ? unpack_c(old_grid[i]) : m_theme_crossfade.old_theme.colors.background;
-                Color c1 = new_mica ? unpack_c(new_grid[i]) : m_theme_crossfade.new_theme.colors.background;
-                Color cm = kernetile::math::lerp_oklab(c0, c1, ease);
-                uint32_t r = static_cast<uint32_t>(std::clamp(cm.r * 255.0f + 0.5f, 0.0f, 255.0f));
-                uint32_t g = static_cast<uint32_t>(std::clamp(cm.g * 255.0f + 0.5f, 0.0f, 255.0f));
-                uint32_t b = static_cast<uint32_t>(std::clamp(cm.b * 255.0f + 0.5f, 0.0f, 255.0f));
-                uint32_t a = static_cast<uint32_t>(std::clamp(cm.a * 255.0f + 0.5f, 0.0f, 255.0f));
-                mica_grid[i] = r | (g << 8u) | (b << 16u) | (a << 24u);
-            }
-        }
+        const bool mica_active = MaterialPainter::blend_window_backdrop(
+            m_backdrop,
+            old_theme.is_dark,
+            new_theme.is_dark,
+            old_theme.colors.background,
+            new_theme.colors.background,
+            focus_progress,
+            monitor_uv,
+            ease,
+            m_transparent_background,
+            mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
-        Theme blended = Theme::lerp(m_theme_crossfade.old_theme, m_theme_crossfade.new_theme, ease);
+        Theme blended = Theme::lerp(old_theme, new_theme, ease);
         m_renderer->begin_frame();
         PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
         {
@@ -519,22 +459,12 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
             paint_scene(ctx, sz, client_sz, tb_h, mica_active);
         }
         m_renderer->end_frame();
-
-        if (t < 1.0f) {
-            request_redraw();
-        } else {
-            m_theme_crossfade.active = false;
-            request_redraw();
-        }
+        m_transition_ctrl.settle_completed_transitions();
+        request_redraw();
     } else {
-        const bool mica_active = m_transparent_background
-            ? false
-            : MicaBackdropEngine::build_mica_grid(
-                m_backdrop,
-                ThemeContext::current().is_dark,
-                m_mica_anim.focus_progress,
-                m_platform_window->monitor_uv_rect(),
-                mica_grid);
+        const bool mica_active = MaterialPainter::sample_window_backdrop(
+            m_backdrop, ThemeContext::current().is_dark, focus_progress, monitor_uv,
+            m_transparent_background, mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
         m_renderer->begin_frame();
@@ -1149,7 +1079,7 @@ void Window::init_internal_hooks() {
 
     m_platform_window->on_focus_changed([this](bool focused) {
         m_window_focused = focused;
-        m_mica_anim.last_time = std::chrono::steady_clock::now();
+        m_transition_ctrl.reset_clock();
         if (!focused) {
             m_titlebar.handle_pointer_leave();
         }

@@ -13,7 +13,7 @@ inline void RenderTextBox::paint(PaintContext& context) {
     auto now = std::chrono::steady_clock::now();
     float dt = 0.0f;
     if (m_last_tick_time.time_since_epoch().count() != 0) {
-        dt = std::clamp(std::chrono::duration<float>(now - m_last_tick_time).count(), 0.0f, 0.1f);
+        dt = std::clamp(std::chrono::duration<float>(now - m_last_tick_time).count(), 0.0f, 0.033f);
     }
     m_last_tick_time = now;
 
@@ -80,16 +80,15 @@ inline void RenderTextBox::paint(PaintContext& context) {
     // 2. 检查光标闪烁状态 (530ms 闪烁驱动)
     update_blink_state(style.caret_blink_ms);
 
-    // 3. 绘制半透明顶部圆角底色 (5px 5px 0px 0px，无阴影无边框)
-    if (m_bg_current.a > 0.001f) {
-        context.draw_rounded_rect(bounds(), m_bg_current,
-                                  style.corner_radius, style.corner_radius, 0.0f, 0.0f);
-    }
-
-    // 4. 绘制四周描边 (仅当外部显式指定 custom_border 且 border_width > 0 时才绘制)
-    if (style.border_width > 0.0f && style.border.a > 0.001f) {
-        context.draw_rect(bounds(), style.border, style.corner_radius, style.border_width);
-    }
+    // 3. 构建输入框表面材质（支持 RenderBox::set_material 外部注入覆写）并委托 MaterialPainter 绘制
+    SurfaceMaterial default_mat;
+    default_mat.kind = SurfaceKind::Solid;
+    default_mat.fill = m_bg_current;
+    default_mat.border = style.border;
+    default_mat.border_width = style.border_width;
+    default_mat.corner_radii = {style.corner_radius, style.corner_radius, 0.0f, 0.0f};
+    default_mat.is_dark = ThemeContext::current().is_dark;
+    MaterialPainter::paint_surface(context, bounds(), resolve_surface_material(default_mat));
 
     // 4.1 底部全宽 1px 底线 (:before)，聚焦时 200ms 平滑过渡为主题强调色
     float resting_line_y = bounds().max_y - style.underline_height;
