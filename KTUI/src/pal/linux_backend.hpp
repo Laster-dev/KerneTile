@@ -32,9 +32,103 @@
 #include <X11/extensions/XInput2.h>
 #endif
 
-#ifdef CursorShape
-#undef CursorShape
+namespace ktui_x11_proto {
+inline constexpr unsigned long kNone               = 0L;
+inline constexpr int           kSuccess            = 0;
+inline constexpr int           kFalse              = 0;
+inline constexpr int           kTrue               = 1;
+inline constexpr unsigned long kNoSymbol           = 0L;
+inline constexpr unsigned long kAnyPropertyType    = 0L;
+inline constexpr unsigned long kCurrentTime        = 0L;
+inline constexpr int           kPropModeReplace    = 0;
+inline constexpr int           kQueuedAfterReading = 1;
+inline constexpr int           kGrabModeAsync      = 1;
+inline constexpr unsigned int  kInputOutput        = 1;
+inline constexpr int           kRevertToParent     = 2;
+inline constexpr int           kNotifyNormal       = 0;
+inline constexpr int           kKeyPress           = 2;
+inline constexpr int           kKeyRelease         = 3;
+inline constexpr int           kButtonPress        = 4;
+inline constexpr int           kButtonRelease      = 5;
+inline constexpr int           kMotionNotify       = 6;
+inline constexpr int           kLeaveNotify        = 8;
+inline constexpr int           kFocusIn            = 9;
+inline constexpr int           kFocusOut           = 10;
+inline constexpr int           kExpose             = 12;
+inline constexpr int           kDestroyNotify      = 17;
+inline constexpr int           kConfigureNotify    = 22;
+inline constexpr int           kSelectionRequest   = 30;
+inline constexpr int           kSelectionNotify    = 31;
+inline constexpr int           kClientMessage      = 33;
+inline constexpr int           kGenericEvent       = 35;
+} // namespace ktui_x11_proto
+
+#if defined(KeyPress)
+static_assert(ktui_x11_proto::kNone == None);
+static_assert(ktui_x11_proto::kSuccess == Success);
+static_assert(ktui_x11_proto::kKeyPress == KeyPress);
+static_assert(ktui_x11_proto::kGenericEvent == GenericEvent);
 #endif
+
+#undef CursorShape
+#undef None
+#undef Success
+#undef Status
+#undef Bool
+#undef True
+#undef False
+#undef Always
+#undef Above
+#undef Below
+#undef TopIf
+#undef BottomIf
+#undef Opposite
+#undef Complex
+#undef Convex
+#undef Unsorted
+#undef FontChange
+#undef AnyPropertyType
+#undef CurrentTime
+#undef NoSymbol
+#undef RevertToNone
+#undef RevertToPointerRoot
+#undef RevertToParent
+#undef InputOnly
+#undef InputOutput
+#undef NormalState
+#undef IconicState
+#undef DontCareState
+#undef ZoomState
+#undef InactiveState
+#undef AllocNone
+#undef AllocAll
+#undef GrabSuccess
+#undef GrabModeSync
+#undef GrabModeAsync
+#undef PropModeReplace
+#undef QueuedAfterReading
+#undef NotifyNormal
+#undef KeyPress
+#undef KeyRelease
+#undef ButtonPress
+#undef ButtonRelease
+#undef MotionNotify
+#undef EnterNotify
+#undef LeaveNotify
+#undef FocusIn
+#undef FocusOut
+#undef KeymapNotify
+#undef Expose
+#undef CreateNotify
+#undef DestroyNotify
+#undef UnmapNotify
+#undef MapNotify
+#undef ConfigureNotify
+#undef PropertyNotify
+#undef SelectionNotify
+#undef SelectionRequest
+#undef ClientMessage
+#undef GenericEvent
 #endif
 
 namespace ktui {
@@ -153,7 +247,7 @@ public:
         if (m_display != nullptr) {
             m_dpi_scale = detect_dpi_scale();
             int screen = DefaultScreen(m_display);
-            Window root = RootWindow(m_display, screen);
+            ::Window root = RootWindow(m_display, screen);
             int depth = DefaultDepth(m_display, screen);
             Visual* visual = DefaultVisual(m_display, screen);
 
@@ -177,7 +271,7 @@ public:
             m_xwindow = XCreateWindow(m_display, root, win_x, win_y,
                                       static_cast<uint32_t>(phys_w),
                                       static_cast<uint32_t>(phys_h),
-                                      0, depth, InputOutput, visual, CWEventMask, &swa);
+                                      0, depth, ktui_x11_proto::kInputOutput, visual, CWEventMask, &swa);
 
 #if defined(KTUI_HAS_XI2)
             // 启用 XInput2 触控事件 (XI_TouchBegin / XI_TouchUpdate / XI_TouchEnd)
@@ -185,7 +279,7 @@ public:
                 int xi_opcode = 0, xi_event = 0, xi_error = 0;
                 if (XQueryExtension(m_display, "XInputExtension", &xi_opcode, &xi_event, &xi_error)) {
                     int major = 2, minor = 2;
-                    if (XIQueryVersion(m_display, &major, &minor) == Success && (major > 2 || (major == 2 && minor >= 2))) {
+                    if (XIQueryVersion(m_display, &major, &minor) == ktui_x11_proto::kSuccess && (major > 2 || (major == 2 && minor >= 2))) {
                         unsigned char mask_bytes[XIMaskLen(XI_LASTEVENT)] = {0};
                         XISetMask(mask_bytes, XI_TouchBegin);
                         XISetMask(mask_bytes, XI_TouchUpdate);
@@ -202,9 +296,9 @@ public:
 
             // 1. 设置窗口标题 (兼容 Latin-1 与 UTF-8 EWMH)
             XStoreName(m_display, m_xwindow, m_title.c_str());
-            Atom net_wm_name = XInternAtom(m_display, "_NET_WM_NAME", False);
-            Atom utf8_string = XInternAtom(m_display, "UTF8_STRING", False);
-            XChangeProperty(m_display, m_xwindow, net_wm_name, utf8_string, 8, PropModeReplace,
+            Atom net_wm_name = XInternAtom(m_display, "_NET_WM_NAME", ktui_x11_proto::kFalse);
+            Atom utf8_string = XInternAtom(m_display, "UTF8_STRING", ktui_x11_proto::kFalse);
+            XChangeProperty(m_display, m_xwindow, net_wm_name, utf8_string, 8, ktui_x11_proto::kPropModeReplace,
                             reinterpret_cast<const unsigned char*>(m_title.c_str()), static_cast<int>(m_title.size()));
 
             // 2. 窗口边框装饰 (_MOTIF_WM_HINTS)
@@ -216,9 +310,9 @@ public:
                     long input_mode{0};
                     unsigned long status{0};
                 } hints;
-                Atom motif_hints = XInternAtom(m_display, "_MOTIF_WM_HINTS", False);
+                Atom motif_hints = XInternAtom(m_display, "_MOTIF_WM_HINTS", ktui_x11_proto::kFalse);
                 XChangeProperty(m_display, m_xwindow, motif_hints, motif_hints, 32,
-                                PropModeReplace, reinterpret_cast<unsigned char*>(&hints), 5);
+                                ktui_x11_proto::kPropModeReplace, reinterpret_cast<unsigned char*>(&hints), 5);
             }
 
             // 3. 尺寸约束与 Resizable 控制 (XSizeHints)
@@ -226,30 +320,30 @@ public:
 
             // 4. 置顶 (_NET_WM_STATE_ABOVE)
             if (m_always_on_top) {
-                Atom wm_state = XInternAtom(m_display, "_NET_WM_STATE", False);
-                Atom wm_above = XInternAtom(m_display, "_NET_WM_STATE_ABOVE", False);
-                XChangeProperty(m_display, m_xwindow, wm_state, XA_ATOM, 32, PropModeReplace,
+                Atom wm_state = XInternAtom(m_display, "_NET_WM_STATE", ktui_x11_proto::kFalse);
+                Atom wm_above = XInternAtom(m_display, "_NET_WM_STATE_ABOVE", ktui_x11_proto::kFalse);
+                XChangeProperty(m_display, m_xwindow, wm_state, XA_ATOM, 32, ktui_x11_proto::kPropModeReplace,
                                 reinterpret_cast<unsigned char*>(&wm_above), 1);
             }
 
             // 5. 窗口类型 (Popup / ToolWindow)
             if (desc.type == WindowType::Popup) {
-                Atom wm_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE", False);
-                Atom popup_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
-                XChangeProperty(m_display, m_xwindow, wm_type, XA_ATOM, 32, PropModeReplace,
+                Atom wm_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE", ktui_x11_proto::kFalse);
+                Atom popup_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", ktui_x11_proto::kFalse);
+                XChangeProperty(m_display, m_xwindow, wm_type, XA_ATOM, 32, ktui_x11_proto::kPropModeReplace,
                                 reinterpret_cast<unsigned char*>(&popup_type), 1);
             } else if (desc.type == WindowType::ToolWindow) {
-                Atom wm_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE", False);
-                Atom tool_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE_UTILITY", False);
-                XChangeProperty(m_display, m_xwindow, wm_type, XA_ATOM, 32, PropModeReplace,
+                Atom wm_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE", ktui_x11_proto::kFalse);
+                Atom tool_type = XInternAtom(m_display, "_NET_WM_WINDOW_TYPE_UTILITY", ktui_x11_proto::kFalse);
+                XChangeProperty(m_display, m_xwindow, wm_type, XA_ATOM, 32, ktui_x11_proto::kPropModeReplace,
                                 reinterpret_cast<unsigned char*>(&tool_type), 1);
             }
             if (desc.parent_handle) {
-                XSetTransientForHint(m_display, m_xwindow, reinterpret_cast<Window>(desc.parent_handle));
+                XSetTransientForHint(m_display, m_xwindow, reinterpret_cast<::Window>(desc.parent_handle));
             }
 
             // 6. 协议绑定与 GC 初始化
-            Atom wm_delete = XInternAtom(m_display, "WM_DELETE_WINDOW", False);
+            Atom wm_delete = XInternAtom(m_display, "WM_DELETE_WINDOW", ktui_x11_proto::kFalse);
             XSetWMProtocols(m_display, m_xwindow, &wm_delete, 1);
             m_gc = XCreateGC(m_display, m_xwindow, 0, nullptr);
 
@@ -421,10 +515,10 @@ public:
     void begin_wm_move_resize(int root_x, int root_y, long direction) {
         if (!m_display || m_xwindow == 0) return;
         // 必须先释放 XGrabPointer，否则窗口管理器无法接管拖拽！
-        XUngrabPointer(m_display, CurrentTime);
-        Atom net_wm_moveresize = XInternAtom(m_display, "_NET_WM_MOVERESIZE", False);
+        XUngrabPointer(m_display, ktui_x11_proto::kCurrentTime);
+        Atom net_wm_moveresize = XInternAtom(m_display, "_NET_WM_MOVERESIZE", ktui_x11_proto::kFalse);
         XEvent xev{};
-        xev.xclient.type = ClientMessage;
+        xev.xclient.type = ktui_x11_proto::kClientMessage;
         xev.xclient.window = m_xwindow;
         xev.xclient.message_type = net_wm_moveresize;
         xev.xclient.format = 32;
@@ -433,7 +527,7 @@ public:
         xev.xclient.data.l[2] = direction; // 8=_NET_WM_MOVERESIZE_MOVE, 0..7=边缘拉伸
         xev.xclient.data.l[3] = 1;         // Button1
         xev.xclient.data.l[4] = 1;         // Normal application source
-        XSendEvent(m_display, DefaultRootWindow(m_display), False,
+        XSendEvent(m_display, DefaultRootWindow(m_display), ktui_x11_proto::kFalse,
                    SubstructureRedirectMask | SubstructureNotifyMask, &xev);
         XFlush(m_display);
     }
@@ -452,7 +546,7 @@ public:
         XMoveResizeWindow(m_display, m_xwindow, nx, ny,
                           static_cast<unsigned int>(std::max(1.0f, phys_w)),
                           static_cast<unsigned int>(std::max(1.0f, phys_h)));
-        XSync(m_display, False);
+        XSync(m_display, ktui_x11_proto::kFalse);
         begin_wm_move_resize(root_x, root_y, 8);
     }
 #endif
@@ -476,7 +570,7 @@ public:
 #if defined(KTUI_HAS_X11)
         if (m_display && m_xwindow != 0) {
             XRaiseWindow(m_display, m_xwindow);
-            XSetInputFocus(m_display, m_xwindow, RevertToParent, CurrentTime);
+            XSetInputFocus(m_display, m_xwindow, ktui_x11_proto::kRevertToParent, ktui_x11_proto::kCurrentTime);
             if (m_xic) XSetICFocus(m_xic);
             XFlush(m_display);
         }
@@ -512,9 +606,9 @@ public:
 #if defined(KTUI_HAS_X11)
         if (m_display && m_xwindow != 0) {
             XStoreName(m_display, m_xwindow, m_title.c_str());
-            Atom net_wm_name = XInternAtom(m_display, "_NET_WM_NAME", False);
-            Atom utf8_string = XInternAtom(m_display, "UTF8_STRING", False);
-            XChangeProperty(m_display, m_xwindow, net_wm_name, utf8_string, 8, PropModeReplace,
+            Atom net_wm_name = XInternAtom(m_display, "_NET_WM_NAME", ktui_x11_proto::kFalse);
+            Atom utf8_string = XInternAtom(m_display, "UTF8_STRING", ktui_x11_proto::kFalse);
+            XChangeProperty(m_display, m_xwindow, net_wm_name, utf8_string, 8, ktui_x11_proto::kPropModeReplace,
                             reinterpret_cast<const unsigned char*>(m_title.c_str()), static_cast<int>(m_title.size()));
             XFlush(m_display);
         }
@@ -533,8 +627,8 @@ public:
 #if defined(KTUI_HAS_X11)
         if (m_display && m_xwindow != 0) {
             uint32_t opacity_val = static_cast<uint32_t>(m_opacity * 4294967295.0f);
-            Atom net_opacity = XInternAtom(m_display, "_NET_WM_WINDOW_OPACITY", False);
-            XChangeProperty(m_display, m_xwindow, net_opacity, XA_CARDINAL, 32, PropModeReplace,
+            Atom net_opacity = XInternAtom(m_display, "_NET_WM_WINDOW_OPACITY", ktui_x11_proto::kFalse);
+            XChangeProperty(m_display, m_xwindow, net_opacity, XA_CARDINAL, 32, ktui_x11_proto::kPropModeReplace,
                             reinterpret_cast<unsigned char*>(&opacity_val), 1);
             XFlush(m_display);
         }
@@ -554,9 +648,9 @@ public:
                 unsigned long status{0};
             } hints;
             hints.decorations = decorated ? 1 : 0;
-            Atom motif_hints = XInternAtom(m_display, "_MOTIF_WM_HINTS", False);
+            Atom motif_hints = XInternAtom(m_display, "_MOTIF_WM_HINTS", ktui_x11_proto::kFalse);
             XChangeProperty(m_display, m_xwindow, motif_hints, motif_hints, 32,
-                            PropModeReplace, reinterpret_cast<unsigned char*>(&hints), 5);
+                            ktui_x11_proto::kPropModeReplace, reinterpret_cast<unsigned char*>(&hints), 5);
             XFlush(m_display);
         }
 #endif
@@ -589,7 +683,7 @@ public:
     }
 
 #if defined(KTUI_HAS_X11)
-    Window get_xwindow() const noexcept { return m_xwindow; }
+    ::Window get_xwindow() const noexcept { return m_xwindow; }
     XIC get_xic() const noexcept { return m_xic; }
 #endif
 
@@ -599,13 +693,13 @@ public:
 
 #if defined(KTUI_HAS_X11)
     Cursor get_or_create_cursor(unsigned int shape) {
-        if (!m_display) return None;
+        if (!m_display) return ktui_x11_proto::kNone;
         auto it = m_cached_cursors.find(shape);
         if (it != m_cached_cursors.end()) {
             return it->second;
         }
         Cursor c = XCreateFontCursor(m_display, shape);
-        if (c != None) {
+        if (c != ktui_x11_proto::kNone) {
             m_cached_cursors[shape] = c;
         }
         return c;
@@ -633,7 +727,7 @@ public:
                 default:                        shape = XC_left_ptr; break;
             }
             Cursor xcursor = get_or_create_cursor(shape);
-            if (xcursor != None) {
+            if (xcursor != ktui_x11_proto::kNone) {
                 XDefineCursor(m_display, m_xwindow, xcursor);
                 XFlush(m_display);
             }
@@ -782,13 +876,13 @@ public:
                 m_gc = nullptr;
             }
             for (auto& pair : m_cached_cursors) {
-                if (pair.second != None && m_display) {
+                if (pair.second != ktui_x11_proto::kNone && m_display) {
                     XFreeCursor(m_display, pair.second);
                 }
             }
             m_cached_cursors.clear();
             if (m_display && m_xwindow != 0) {
-                Window win = m_xwindow;
+                ::Window win = m_xwindow;
                 m_xwindow = 0;
                 XDestroyWindow(m_display, win);
                 XFlush(m_display);
@@ -862,12 +956,12 @@ private:
 #if defined(KTUI_HAS_X11)
     void send_net_wm_state(bool add, const char* first, const char* second) {
         if (!m_display || m_xwindow == 0) return;
-        Atom wm_state = XInternAtom(m_display, "_NET_WM_STATE", False);
-        Atom a1 = first ? XInternAtom(m_display, first, False) : None;
-        Atom a2 = second ? XInternAtom(m_display, second, False) : None;
+        Atom wm_state = XInternAtom(m_display, "_NET_WM_STATE", ktui_x11_proto::kFalse);
+        Atom a1 = first ? XInternAtom(m_display, first, ktui_x11_proto::kFalse) : ktui_x11_proto::kNone;
+        Atom a2 = second ? XInternAtom(m_display, second, ktui_x11_proto::kFalse) : ktui_x11_proto::kNone;
 
         XEvent ev{};
-        ev.xclient.type = ClientMessage;
+        ev.xclient.type = ktui_x11_proto::kClientMessage;
         ev.xclient.window = m_xwindow;
         ev.xclient.message_type = wm_state;
         ev.xclient.format = 32;
@@ -876,7 +970,7 @@ private:
         ev.xclient.data.l[2] = static_cast<long>(a2);
         ev.xclient.data.l[3] = 1;
         XSendEvent(m_display, RootWindow(m_display, DefaultScreen(m_display)),
-                   False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+                   ktui_x11_proto::kFalse, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
         XFlush(m_display);
     }
 #endif
@@ -905,7 +999,7 @@ private:
 
 #if defined(KTUI_HAS_X11)
     Display* m_display{nullptr};
-    Window m_xwindow{0};
+    ::Window m_xwindow{0};
     GC m_gc{nullptr};
     XIC m_xic{nullptr};
     std::vector<uint32_t> m_scratch_pixels;
@@ -985,13 +1079,13 @@ public:
                 XNextEvent(m_display, &ev);
 
                 // 优先交由系统输入法过滤器处理 (fcitx / ibus / deepin-ime)
-                if (XFilterEvent(&ev, None)) {
+                if (XFilterEvent(&ev, ktui_x11_proto::kNone)) {
                     continue;
                 }
 
                 switch (ev.type) {
 #if defined(KTUI_HAS_XI2)
-                    case GenericEvent: {
+                    case ktui_x11_proto::kGenericEvent: {
                         XGenericEventCookie* cookie = &ev.xcookie;
                         if (XGetEventData(m_display, cookie)) {
                             if (cookie->evtype == XI_TouchBegin ||
@@ -1028,7 +1122,7 @@ public:
                         break;
                     }
 #endif
-                    case ConfigureNotify: {
+                    case ktui_x11_proto::kConfigureNotify: {
                         auto it = m_windows_map.find(ev.xconfigure.window);
                         if (it != m_windows_map.end() && it->second) {
                             Vec2 new_sz{static_cast<float>(ev.xconfigure.width), static_cast<float>(ev.xconfigure.height)};
@@ -1044,7 +1138,7 @@ public:
                         }
                         break;
                     }
-                    case Expose: {
+                    case ktui_x11_proto::kExpose: {
                         // 仅在最后一个 Expose 碎片到达时执行重绘，避免重复渲染
                         if (ev.xexpose.count == 0) {
                             auto it = m_windows_map.find(ev.xexpose.window);
@@ -1054,7 +1148,7 @@ public:
                         }
                         break;
                     }
-                    case MotionNotify: {
+                    case ktui_x11_proto::kMotionNotify: {
                         // 标题栏按住拖动 > 4px 触发原生 X11 窗口拖动 (最大化态自动还原并锚定光标继续拖动)
                         if (m_caption_drag_pending && ev.xmotion.window == m_caption_drag_win) {
                             float ddx = static_cast<float>(ev.xmotion.x_root - m_caption_press_root_x);
@@ -1097,8 +1191,8 @@ public:
                         }
                         break;
                     }
-                    case LeaveNotify: {
-                        if (m_event_callback && ev.xcrossing.mode == NotifyNormal) {
+                    case ktui_x11_proto::kLeaveNotify: {
+                        if (m_event_callback && ev.xcrossing.mode == ktui_x11_proto::kNotifyNormal) {
                             PlatformEvent pe;
                             pe.type = PlatformEventType::PointerRemoved;
                             pe.window_handle = reinterpret_cast<void*>(ev.xcrossing.window);
@@ -1108,7 +1202,7 @@ public:
                         }
                         break;
                     }
-                    case ButtonPress: {
+                    case ktui_x11_proto::kButtonPress: {
                         if (m_event_callback) {
                             float inv_dpi = 1.0f;
                             LinuxWindow* target_win = nullptr;
@@ -1165,9 +1259,10 @@ public:
 
                             // 鼠标捕获 (对标 Windows SetCapture；标题栏待拖动时不抢占 Grab 以便双击与拖动都丝滑)
                             if (ev.xbutton.button == 1 && !m_caption_drag_pending) {
-                                XGrabPointer(m_display, ev.xbutton.window, True,
+                                XGrabPointer(m_display, ev.xbutton.window, ktui_x11_proto::kTrue,
                                              ButtonReleaseMask | PointerMotionMask,
-                                             GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+                                             ktui_x11_proto::kGrabModeAsync, ktui_x11_proto::kGrabModeAsync,
+                                             ktui_x11_proto::kNone, ktui_x11_proto::kNone, ktui_x11_proto::kCurrentTime);
                             }
 
                             PlatformEvent pe;
@@ -1182,14 +1277,14 @@ public:
                         }
                         break;
                     }
-                    case ButtonRelease: {
+                    case ktui_x11_proto::kButtonRelease: {
                         // 忽略鼠标滚轮的 Release 事件
                         if (ev.xbutton.button >= 4 && ev.xbutton.button <= 7) {
                             break;
                         }
                         if (ev.xbutton.button == 1) {
                             m_caption_drag_pending = false;
-                            XUngrabPointer(m_display, CurrentTime);
+                            XUngrabPointer(m_display, ktui_x11_proto::kCurrentTime);
                         }
 
                         if (m_event_callback) {
@@ -1209,7 +1304,7 @@ public:
                         }
                         break;
                     }
-                    case FocusIn: {
+                    case ktui_x11_proto::kFocusIn: {
                         auto it = m_windows_map.find(ev.xfocus.window);
                         if (it != m_windows_map.end() && it->second) {
                             it->second->notify_focus(true);
@@ -1225,7 +1320,7 @@ public:
                         }
                         break;
                     }
-                    case FocusOut: {
+                    case ktui_x11_proto::kFocusOut: {
                         auto it = m_windows_map.find(ev.xfocus.window);
                         if (it != m_windows_map.end() && it->second) {
                             it->second->notify_focus(false);
@@ -1241,11 +1336,11 @@ public:
                         }
                         break;
                     }
-                    case KeyPress: {
+                    case ktui_x11_proto::kKeyPress: {
                         if (m_event_callback) {
                             std::vector<char> buf(128);
-                            KeySym sym = NoSymbol;
-                            Status status = 0;
+                            KeySym sym = ktui_x11_proto::kNoSymbol;
+                            int status = 0;
                             int count = 0;
 
                             XIC xic = nullptr;
@@ -1261,7 +1356,7 @@ public:
                                     count = Xutf8LookupString(xic, &ev.xkey, buf.data(), buf.size(), &sym, &status);
                                 }
                                 if (status != XLookupChars && status != XLookupBoth) count = 0;
-                                if (status == XLookupChars) sym = NoSymbol;
+                                if (status == XLookupChars) sym = ktui_x11_proto::kNoSymbol;
                             } else {
                                 count = XLookupString(&ev.xkey, buf.data(), buf.size(), &sym, nullptr);
                             }
@@ -1302,12 +1397,12 @@ public:
                         }
                         break;
                     }
-                    case KeyRelease: {
+                    case ktui_x11_proto::kKeyRelease: {
                         // 过滤 X11 键盘长按产生的假 KeyRelease 事件 (Auto-repeat filter，使 HardwareKeyboard 将下次 KeyPress 转为 KeyRepeat)
-                        if (XEventsQueued(m_display, QueuedAfterReading)) {
+                        if (XEventsQueued(m_display, ktui_x11_proto::kQueuedAfterReading)) {
                             XEvent next_ev;
                             XPeekEvent(m_display, &next_ev);
-                            if (next_ev.type == KeyPress &&
+                            if (next_ev.type == ktui_x11_proto::kKeyPress &&
                                 next_ev.xkey.window == ev.xkey.window &&
                                 next_ev.xkey.keycode == ev.xkey.keycode &&
                                 next_ev.xkey.time == ev.xkey.time) {
@@ -1328,9 +1423,9 @@ public:
                         }
                         break;
                     }
-                    case ClientMessage: {
-                        Atom wm_protocols = XInternAtom(m_display, "WM_PROTOCOLS", False);
-                        Atom wm_delete = XInternAtom(m_display, "WM_DELETE_WINDOW", False);
+                    case ktui_x11_proto::kClientMessage: {
+                        Atom wm_protocols = XInternAtom(m_display, "WM_PROTOCOLS", ktui_x11_proto::kFalse);
+                        Atom wm_delete = XInternAtom(m_display, "WM_DELETE_WINDOW", ktui_x11_proto::kFalse);
                         if (ev.xclient.message_type == wm_protocols &&
                             static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete) {
                             if (m_event_callback) {
@@ -1342,38 +1437,38 @@ public:
                         }
                         break;
                     }
-                    case SelectionRequest: {
+                    case ktui_x11_proto::kSelectionRequest: {
                         // X11 系统剪贴板服务响应 (提供跨进程复制)
                         XSelectionRequestEvent* req = &ev.xselectionrequest;
                         XEvent reply{};
-                        reply.xselection.type = SelectionNotify;
+                        reply.xselection.type = ktui_x11_proto::kSelectionNotify;
                         reply.xselection.display = req->display;
                         reply.xselection.requestor = req->requestor;
                         reply.xselection.selection = req->selection;
                         reply.xselection.target = req->target;
                         reply.xselection.time = req->time;
-                        reply.xselection.property = None;
+                        reply.xselection.property = ktui_x11_proto::kNone;
 
-                        Atom utf8_atom = XInternAtom(m_display, "UTF8_STRING", False);
-                        Atom targets_atom = XInternAtom(m_display, "TARGETS", False);
+                        Atom utf8_atom = XInternAtom(m_display, "UTF8_STRING", ktui_x11_proto::kFalse);
+                        Atom targets_atom = XInternAtom(m_display, "TARGETS", ktui_x11_proto::kFalse);
 
                         if (req->target == targets_atom) {
                             Atom supported[] = { targets_atom, utf8_atom, XA_STRING };
                             XChangeProperty(m_display, req->requestor, req->property, XA_ATOM, 32,
-                                            PropModeReplace, reinterpret_cast<const unsigned char*>(supported), 3);
+                                            ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(supported), 3);
                             reply.xselection.property = req->property;
                         } else if (req->target == utf8_atom || req->target == XA_STRING) {
                             std::lock_guard<std::mutex> lock(m_clip_mutex);
                             XChangeProperty(m_display, req->requestor, req->property, req->target, 8,
-                                            PropModeReplace, reinterpret_cast<const unsigned char*>(m_clipboard.data()),
+                                            ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(m_clipboard.data()),
                                             static_cast<int>(m_clipboard.size()));
                             reply.xselection.property = req->property;
                         }
-                        XSendEvent(m_display, req->requestor, False, 0, &reply);
+                        XSendEvent(m_display, req->requestor, ktui_x11_proto::kFalse, 0, &reply);
                         XFlush(m_display);
                         break;
                     }
-                    case DestroyNotify: {
+                    case ktui_x11_proto::kDestroyNotify: {
                         m_windows_map.erase(ev.xdestroywindow.window);
                         break;
                     }
@@ -1439,7 +1534,7 @@ public:
 #if defined(KTUI_HAS_X11)
         auto win = std::make_unique<LinuxWindow>(desc, m_display, m_xim);
         if (win->get_xwindow() != 0) {
-            Window xw = win->get_xwindow();
+            ::Window xw = win->get_xwindow();
             m_windows_map[xw] = win.get();
             win->set_destroy_handler([this, xw]() {
                 m_windows_map.erase(xw);
@@ -1459,13 +1554,13 @@ public:
     std::string get_clipboard_text() const override {
 #if defined(KTUI_HAS_X11)
         if (m_display && (!m_windows_map.empty() || m_clip_window != 0)) {
-            Atom clip_atom = XInternAtom(m_display, "CLIPBOARD", False);
-            Window owner = XGetSelectionOwner(m_display, clip_atom);
-            if (owner == None) {
+            Atom clip_atom = XInternAtom(m_display, "CLIPBOARD", ktui_x11_proto::kFalse);
+            ::Window owner = XGetSelectionOwner(m_display, clip_atom);
+            if (owner == ktui_x11_proto::kNone) {
                 clip_atom = XA_PRIMARY;
                 owner = XGetSelectionOwner(m_display, clip_atom);
             }
-            if (owner != None) {
+            if (owner != ktui_x11_proto::kNone) {
                 // 如果是自身进程持有的剪贴板，直接快速返回
                 if (owner == m_clip_window || m_windows_map.find(owner) != m_windows_map.end()) {
                     std::lock_guard<std::mutex> lock(m_clip_mutex);
@@ -1473,25 +1568,25 @@ public:
                 }
 
                 // 跨进程请求转换 UTF8_STRING
-                Window req_win = (m_clip_window != 0) ? m_clip_window : m_windows_map.begin()->first;
-                Atom utf8_atom = XInternAtom(m_display, "UTF8_STRING", False);
-                Atom prop_atom = XInternAtom(m_display, "KTUI_CLIP_RECV", False);
-                XConvertSelection(m_display, clip_atom, utf8_atom, prop_atom, req_win, CurrentTime);
+                ::Window req_win = (m_clip_window != 0) ? m_clip_window : m_windows_map.begin()->first;
+                Atom utf8_atom = XInternAtom(m_display, "UTF8_STRING", ktui_x11_proto::kFalse);
+                Atom prop_atom = XInternAtom(m_display, "KTUI_CLIP_RECV", ktui_x11_proto::kFalse);
+                XConvertSelection(m_display, clip_atom, utf8_atom, prop_atom, req_win, ktui_x11_proto::kCurrentTime);
                 XFlush(m_display);
 
                 // 等待 SelectionNotify 回复 (超时 150ms 保护)
                 auto t0 = std::chrono::steady_clock::now();
                 while (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() < 150) {
                     XEvent ev;
-                    if (XCheckTypedWindowEvent(m_display, req_win, SelectionNotify, &ev)) {
-                        if (ev.xselection.property != None) {
+                    if (XCheckTypedWindowEvent(m_display, req_win, ktui_x11_proto::kSelectionNotify, &ev)) {
+                        if (ev.xselection.property != ktui_x11_proto::kNone) {
                             Atom actual_type;
                             int actual_format;
                             unsigned long nitems = 0, bytes_after = 0;
                             unsigned char* prop_data = nullptr;
                             if (XGetWindowProperty(m_display, req_win, prop_atom, 0, 1024 * 1024 / 4,
-                                                   True, AnyPropertyType, &actual_type, &actual_format,
-                                                   &nitems, &bytes_after, &prop_data) == Success) {
+                                                   ktui_x11_proto::kTrue, ktui_x11_proto::kAnyPropertyType, &actual_type, &actual_format,
+                                                   &nitems, &bytes_after, &prop_data) == ktui_x11_proto::kSuccess) {
                                 if (prop_data) {
                                     std::string res(reinterpret_cast<char*>(prop_data), nitems);
                                     XFree(prop_data);
@@ -1518,12 +1613,12 @@ public:
         }
 #if defined(KTUI_HAS_X11)
         if (m_display) {
-            Atom clip_atom = XInternAtom(m_display, "CLIPBOARD", False);
-            Window owner = (m_clip_window != 0) ? m_clip_window : 
-                           (!m_windows_map.empty() ? m_windows_map.begin()->first : None);
-            if (owner != None) {
-                XSetSelectionOwner(m_display, clip_atom, owner, CurrentTime);
-                XSetSelectionOwner(m_display, XA_PRIMARY, owner, CurrentTime);
+            Atom clip_atom = XInternAtom(m_display, "CLIPBOARD", ktui_x11_proto::kFalse);
+            ::Window owner = (m_clip_window != 0) ? m_clip_window : 
+                           (!m_windows_map.empty() ? m_windows_map.begin()->first : ktui_x11_proto::kNone);
+            if (owner != ktui_x11_proto::kNone) {
+                XSetSelectionOwner(m_display, clip_atom, owner, ktui_x11_proto::kCurrentTime);
+                XSetSelectionOwner(m_display, XA_PRIMARY, owner, ktui_x11_proto::kCurrentTime);
                 XFlush(m_display);
             }
         }
@@ -1572,10 +1667,10 @@ private:
 #if defined(KTUI_HAS_X11)
     Display* m_display{nullptr};
     XIM m_xim{nullptr};
-    Window m_clip_window{0};
-    std::unordered_map<Window, LinuxWindow*> m_windows_map;
+    ::Window m_clip_window{0};
+    std::unordered_map<::Window, LinuxWindow*> m_windows_map;
     bool m_caption_drag_pending{false};
-    Window m_caption_drag_win{0};
+    ::Window m_caption_drag_win{0};
     int m_caption_press_root_x{0};
     int m_caption_press_root_y{0};
     float m_caption_press_local_x{0.0f};

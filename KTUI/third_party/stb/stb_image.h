@@ -429,7 +429,7 @@ enum
 typedef unsigned char stbi_uc;
 typedef unsigned short stbi_us;
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(STBI_NO_EXTERN_C)
 extern "C" {
 #endif
 
@@ -599,7 +599,7 @@ STBIDEF char *stbi_zlib_decode_noheader_malloc(const char *buffer, int len, int 
 STBIDEF int   stbi_zlib_decode_noheader_buffer(char *obuffer, int olen, const char *ibuffer, int ilen);
 
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(STBI_NO_EXTERN_C)
 }
 #endif
 

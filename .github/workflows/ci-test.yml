@@ -118,6 +118,7 @@ jobs:
           python3 scripts/amalgamate.py --out dist/amalgamation
           cd dist/amalgamation
           clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti \
+            -DKTUI_HAS_X11=1 -DKTUI_HAS_XI2=1 \
             example_hello.cpp kernetile.cpp \
             $(pkg-config --cflags --libs pangocairo pango cairo) \
             -lX11 -lXi -lpthread -lm -ldl -o smoke_linux

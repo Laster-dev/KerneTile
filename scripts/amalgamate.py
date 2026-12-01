@@ -15,31 +15,127 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-PUBLIC_INCLUDE_DIRS = [
-    ROOT / "include",
-    ROOT / "KTUI" / "include",
-]
 
-PRIVATE_INCLUDE_DIRS = [
-    ROOT / "include",
-    ROOT / "KTUI" / "include",
-    ROOT / "KTUI" / "src",
-    ROOT / "KTUI" / "third_party" / "nanosvg",
-    ROOT / "KTUI" / "third_party" / "stb",
-    ROOT / "src" / "hal" / "null",
-    ROOT / "src" / "hal" / "d3d12",
-    ROOT / "src" / "text",
-    ROOT / "src" / "fx",
-    ROOT / "src" / "input",
-    ROOT / "src" / "platform",
-    ROOT / "src" / "cpu",
-    ROOT / "src" / "compute",
-]
+def resolve_core_root(cli_core_dir: str | None = None) -> Path:
+    candidates: list[Path] = []
+    if cli_core_dir:
+        candidates.append(Path(cli_core_dir).expanduser())
+    if env_dir := os.environ.get("KERNETILE_CORE_LOCAL_DIR"):
+        candidates.append(Path(env_dir).expanduser())
+    candidates.append(ROOT)
+    candidates.append(ROOT.parent / "KerneTile-Core")
+    preferred_dep = ROOT / "build" / "_deps" / "kernetile_core_dep-src"
+    if preferred_dep.is_dir():
+        candidates.append(preferred_dep)
+    for dep in sorted(ROOT.glob("build*/_deps/kernetile_core_dep-src")):
+        if dep != preferred_dep:
+            candidates.append(dep)
+
+    for cand in candidates:
+        resolved = cand.resolve()
+        if (resolved / "include" / "kernetile" / "renderer.hpp").is_file():
+            return resolved
+
+    raise FileNotFoundError(
+        "Unable to locate KerneTile-Core (expected include/kernetile/renderer.hpp). "
+        "Pass --core-dir <path> or run CMake once so build/_deps/kernetile_core_dep-src exists."
+    )
+
+
+def make_public_include_dirs(core_root: Path) -> list[Path]:
+    return [
+        core_root / "include",
+        ROOT / "KTUI" / "include",
+    ]
+
+
+def make_private_include_dirs(core_root: Path) -> list[Path]:
+    return [
+        core_root / "include",
+        ROOT / "KTUI" / "include",
+        ROOT / "KTUI" / "src",
+        ROOT / "KTUI" / "third_party" / "nanosvg",
+        ROOT / "KTUI" / "third_party" / "stb",
+        core_root / "src" / "hal" / "null",
+        core_root / "src" / "hal" / "d3d12",
+        core_root / "src" / "text",
+        core_root / "src" / "fx",
+        core_root / "src" / "input",
+        core_root / "src" / "platform",
+        core_root / "src" / "cpu",
+        core_root / "src" / "compute",
+    ]
+
+
+X11_MACRO_UNDEFS = """\
+#  undef CursorShape
+#  undef None
+#  undef Success
+#  undef Status
+#  undef Bool
+#  undef True
+#  undef False
+#  undef TRUE
+#  undef FALSE
+#  undef Always
+#  undef Above
+#  undef Below
+#  undef TopIf
+#  undef BottomIf
+#  undef Opposite
+#  undef Complex
+#  undef Convex
+#  undef Unsorted
+#  undef FontChange
+#  undef AnyPropertyType
+#  undef CurrentTime
+#  undef NoSymbol
+#  undef RevertToNone
+#  undef RevertToPointerRoot
+#  undef RevertToParent
+#  undef InputOnly
+#  undef InputOutput
+#  undef NormalState
+#  undef IconicState
+#  undef DontCareState
+#  undef ZoomState
+#  undef InactiveState
+#  undef AllocNone
+#  undef AllocAll
+#  undef GrabSuccess
+#  undef GrabModeSync
+#  undef GrabModeAsync
+#  undef PropModeReplace
+#  undef QueuedAfterReading
+#  undef NotifyNormal
+#  undef KeyPress
+#  undef KeyRelease
+#  undef ButtonPress
+#  undef ButtonRelease
+#  undef MotionNotify
+#  undef EnterNotify
+#  undef LeaveNotify
+#  undef FocusIn
+#  undef FocusOut
+#  undef KeymapNotify
+#  undef Expose
+#  undef CreateNotify
+#  undef DestroyNotify
+#  undef UnmapNotify
+#  undef MapNotify
+#  undef ConfigureNotify
+#  undef PropertyNotify
+#  undef SelectionNotify
+#  undef SelectionRequest
+#  undef ClientMessage
+#  undef GenericEvent
+"""
 
 INCLUDE_RE = re.compile(r'^(\s*)#\s*include\s*([<"])([^>"]+)[>"]')
 PRAGMA_ONCE_RE = re.compile(r'^\s*#\s*pragma\s+once\b')
@@ -62,8 +158,8 @@ def resolve_include(inc_name: str, current_file: Path, search_dirs: list[Path]) 
     return None
 
 
-def make_shader_header_inline(shader_rel: str, var_name: str = "shader_source") -> str:
-    shader_text = read_text(ROOT / shader_rel)
+def make_shader_header_inline(core_root: Path, shader_rel: str, var_name: str = "shader_source") -> str:
+    shader_text = read_text(core_root / shader_rel)
     return (
         "namespace kernetile::compute {\n"
         f'inline constexpr char {var_name}[] = R"KT_AMALG_SHADER(\n'
@@ -73,12 +169,23 @@ def make_shader_header_inline(shader_rel: str, var_name: str = "shader_source") 
     )
 
 
+def format_rel_display(resolved: Path, core_root: Path) -> str:
+    try:
+        return resolved.relative_to(ROOT).as_posix()
+    except ValueError:
+        try:
+            return f"KerneTile-Core/{resolved.relative_to(core_root).as_posix()}"
+        except ValueError:
+            return resolved.as_posix()
+
+
 def expand_file(
     path: Path,
     search_dirs: list[Path],
     visited: set[Path],
     out_lines: list[str],
     *,
+    core_root: Path,
     is_source: bool = False,
     shader_rel: str | None = None,
     overlay_shader_rel: str | None = None,
@@ -91,7 +198,7 @@ def expand_file(
             return
         visited.add(resolved)
 
-    rel_display = resolved.relative_to(ROOT).as_posix()
+    rel_display = format_rel_display(resolved, core_root)
     out_lines.append(f"// ===== BEGIN {rel_display} =====\n")
 
     text = read_text(resolved)
@@ -120,7 +227,7 @@ def expand_file(
                     if inlined_shaders is not None:
                         inlined_shaders.add(key)
                     out_lines.append(f"// Inlined shader from {shader_rel}\n")
-                    out_lines.append(make_shader_header_inline(shader_rel, "shader_source"))
+                    out_lines.append(make_shader_header_inline(core_root, shader_rel, "shader_source"))
                 else:
                     out_lines.append(f"// ({inc_name} from {shader_rel} already inlined)\n")
                 continue
@@ -130,7 +237,7 @@ def expand_file(
                     if inlined_shaders is not None:
                         inlined_shaders.add(key)
                     out_lines.append(f"// Inlined overlay shader from {overlay_shader_rel}\n")
-                    out_lines.append(make_shader_header_inline(overlay_shader_rel, "overlay_blit_shader_source"))
+                    out_lines.append(make_shader_header_inline(core_root, overlay_shader_rel, "overlay_blit_shader_source"))
                 else:
                     out_lines.append(f"// ({inc_name} from {overlay_shader_rel} already inlined)\n")
                 continue
@@ -146,6 +253,7 @@ def expand_file(
                         search_dirs,
                         visited,
                         out_lines,
+                        core_root=core_root,
                         is_source=True,
                         shader_rel=shader_rel,
                         overlay_shader_rel=overlay_shader_rel,
@@ -157,6 +265,7 @@ def expand_file(
                         search_dirs,
                         visited,
                         out_lines,
+                        core_root=core_root,
                         is_source=False,
                         shader_rel=shader_rel,
                         overlay_shader_rel=overlay_shader_rel,
@@ -171,7 +280,8 @@ def expand_file(
     out_lines.append(f"// ===== END {rel_display} =====\n\n")
 
 
-def generate_public_header() -> tuple[str, set[Path]]:
+def generate_public_header(core_root: Path) -> tuple[str, set[Path]]:
+    public_include_dirs = make_public_include_dirs(core_root)
     visited: set[Path] = set()
     lines: list[str] = [
         "// ============================================================================\n",
@@ -183,6 +293,8 @@ def generate_public_header() -> tuple[str, set[Path]]:
         "//   2. Add kernetile.cpp to your project / compiler command line.\n",
         "//   3. Optional compile-time macros (define before compiling kernetile.cpp):\n",
         "//        -DKERNETILE_PURE_GDI=1        (Windows pure-GDI CPU mode, zero D3D12)\n",
+        "//        -DKTUI_HAS_X11=1              (Linux X11/XWayland windowing backend)\n",
+        "//        -DKTUI_HAS_XI2=1              (Linux XInput2 multi-touch support)\n",
         "//        -DKTUI_ENABLE_SYSTEM_TRAY=1   (Enable optional native OS system tray)\n",
         "//        -DKTUI_ENABLE_RICH_CLIPBOARD=1 (Enable optional clipboard image/file API)\n",
         "// ============================================================================\n",
@@ -198,17 +310,25 @@ def generate_public_header() -> tuple[str, set[Path]]:
     ]
 
     public_entries = [
-        ROOT / "include" / "kernetile" / "renderer.hpp",
+        core_root / "include" / "kernetile" / "renderer.hpp",
         ROOT / "KTUI" / "include" / "ktui" / "ktui.hpp",
         ROOT / "KTUI" / "include" / "ktui" / "pal" / "system_tray.hpp",
     ]
     for entry in public_entries:
-        expand_file(entry, PUBLIC_INCLUDE_DIRS, visited, lines, is_source=False)
+        expand_file(entry, public_include_dirs, visited, lines, core_root=core_root, is_source=False)
 
     return "".join(lines), visited
 
 
-def generate_implementation_cpp(public_visited: set[Path]) -> str:
+def resolve_source_path(rel_path: str, core_root: Path) -> Path:
+    ktui_candidate = ROOT / rel_path
+    if ktui_candidate.is_file():
+        return ktui_candidate
+    return core_root / rel_path
+
+
+def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> str:
+    private_include_dirs = make_private_include_dirs(core_root)
     visited: set[Path] = set(public_visited)
     lines: list[str] = [
         "// ============================================================================\n",
@@ -260,17 +380,18 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
         reinclude_tp: bool = False,
     ) -> None:
         expand_file(
-            ROOT / rel_path,
-            PRIVATE_INCLUDE_DIRS,
+            resolve_source_path(rel_path, core_root),
+            private_include_dirs,
             visited,
             lines,
+            core_root=core_root,
             is_source=True,
             shader_rel=shader_rel,
             overlay_shader_rel=overlay_shader_rel,
             inlined_shaders=inlined_shaders,
             allow_reinclude_third_party=reinclude_tp,
         )
-        # Guard against Windows header macro pollution between units
+        # Guard against platform header macro pollution between units
         lines.append(
             "#if defined(_WIN32)\n"
             "#  undef min\n"
@@ -278,15 +399,18 @@ def generate_implementation_cpp(public_visited: set[Path]) -> str:
             "#  undef DrawText\n"
             "#  undef CreateWindow\n"
             "#  undef LoadImage\n"
+            "#elif !defined(__APPLE__) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)\n"
+            f"{X11_MACRO_UNDEFS}"
             "#endif\n\n"
         )
 
     # 0. Internal shared diagnostic macros (ensure visible across all platform units)
     expand_file(
-        ROOT / "include" / "kernetile" / "core" / "log.hpp",
-        PRIVATE_INCLUDE_DIRS,
+        core_root / "include" / "kernetile" / "core" / "log.hpp",
+        private_include_dirs,
         visited,
         lines,
+        core_root=core_root,
         is_source=False,
     )
 
@@ -435,7 +559,9 @@ module;
 #include <atomic>
 #include <cassert>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <clocale>
 #include <cmath>
 #include <concepts>
@@ -453,6 +579,7 @@ module;
 #include <iterator>
 #include <limits>
 #include <list>
+#include <math.h>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -519,16 +646,22 @@ module;
 #  include <dispatch/dispatch.h>
 #else
 #  include <dlfcn.h>
+#  include <fcntl.h>
 #  include <pango/pangocairo.h>
 #  include <poll.h>
 #  include <unistd.h>
-#  include <X11/Xatom.h>
-#  include <X11/Xlib.h>
-#  include <X11/Xutil.h>
-#  include <X11/cursorfont.h>
-#  include <X11/extensions/XInput2.h>
-#  include <X11/keysym.h>
-#endif
+#  if defined(KTUI_HAS_X11)
+#    include <X11/Xatom.h>
+#    include <X11/Xlib.h>
+#    include <X11/Xutil.h>
+#    include <X11/cursorfont.h>
+#    if defined(KTUI_HAS_XI2)
+#      include <X11/extensions/XInput2.h>
+#    endif
+#    include <X11/keysym.h>
+#  endif
+// Clean up X11/GLib macro pollution (even if pulled transitively via Cairo/window headers under Wayland)
+{X11_MACRO_UNDEFS}#endif
 
 export module kernetile;
 
@@ -544,6 +677,15 @@ export {{
         "// module implementation (~38% of file) and NEVER needs to be read to use KTUI!\n"
         "// ============================================================================\n"
         "module :private;\n\n"
+        "#ifndef NANOSVG_CPLUSPLUS\n"
+        "#  define NANOSVG_CPLUSPLUS 1\n"
+        "#endif\n"
+        "#ifndef NANOSVGRAST_CPLUSPLUS\n"
+        "#  define NANOSVGRAST_CPLUSPLUS 1\n"
+        "#endif\n"
+        "#ifndef STBI_NO_EXTERN_C\n"
+        "#  define STBI_NO_EXTERN_C 1\n"
+        "#endif\n\n"
     )
     private_body = strip_includes_for_module(cpp_text)
     raw_text = global_fragment + interface_body + private_banner + private_body
@@ -706,9 +848,23 @@ README_MD = """# KerneTile + KTUI Single-File Distribution
   clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -x objective-c++ -fobjc-arc -c kernetile.cpp -o kernetile.o
   clang++ example_hello.o kernetile.o -framework Cocoa -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreFoundation -framework Metal -weak_framework UniformTypeIdentifiers -o hello_macos
   ```
+- **Linux 版（X11 / XWayland + PangoCairo，需安装 `libpango1.0-dev libcairo2-dev libx11-dev libxi-dev`）**：
+  ```bash
+  clang++ -std=c++20 -O2 -DNDEBUG -fno-exceptions -fno-rtti -DKTUI_HAS_X11=1 -DKTUI_HAS_XI2=1 \
+    example_hello.cpp kernetile.cpp \
+    $(pkg-config --cflags --libs pangocairo pango cairo) \
+    -lX11 -lXi -lpthread -lm -ldl -o hello_linux
+  ```
+  如使用 C++20 模块 `kernetile.ixx`：
+  ```bash
+  clang++ -std=c++20 -O2 -DNDEBUG -DKTUI_HAS_X11=1 $(pkg-config --cflags pangocairo) -x c++-module --precompile kernetile.ixx -o kernetile.pcm
+  clang++ -std=c++20 -O2 -DNDEBUG -c kernetile.pcm -o kernetile.o
+  clang++ -std=c++20 -O2 -DNDEBUG -fmodule-file=kernetile=kernetile.pcm example_module.cpp kernetile.o $(pkg-config --libs pangocairo) -lX11 -lpthread -lm -ldl -o hello_mod_linux
+  ```
 
 ## 可选编译宏
 - `-DKERNETILE_PURE_GDI=1`：Windows 纯 GDI + CPU 瓦片光栅模式（不依赖 D3D12/DXGI）
+- `-DKTUI_HAS_X11=1` / `-DKTUI_HAS_XI2=1`：Linux 启用 X11/XWayland 窗口后端与 XInput2 触控支持
 - `-DKTUI_ENABLE_SYSTEM_TRAY=1`：启用可选原生系统托盘模块
 - `-DKTUI_ENABLE_RICH_CLIPBOARD=1`：启用可选剪贴板图像/文件模块
 - `-DKTUI_ENABLE_INSPECTOR=1`：**仅 Debug 模式生效**（Release/`NDEBUG` 下自动彻底剥离，零体积开销），启用内置 `F12` DevTools 控件树与脏瓦片热力淡出图
@@ -718,15 +874,18 @@ README_MD = """# KerneTile + KTUI Single-File Distribution
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate KerneTile + KTUI single-file amalgamation")
     parser.add_argument("--out", default="dist/amalgamation", help="Output directory")
+    parser.add_argument("--core-dir", default=None, help="Path to KerneTile-Core root directory")
     args = parser.parse_args()
+
+    core_root = resolve_core_root(args.core_dir)
 
     out_dir = Path(args.out)
     if not out_dir.is_absolute():
         out_dir = ROOT / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    hpp_text, pub_visited = generate_public_header()
-    cpp_text = generate_implementation_cpp(pub_visited)
+    hpp_text, pub_visited = generate_public_header(core_root)
+    cpp_text = generate_implementation_cpp(pub_visited, core_root)
     ixx_text = generate_cpp20_module(hpp_text, cpp_text)
 
     hpp_path = out_dir / "kernetile.hpp"
