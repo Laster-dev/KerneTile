@@ -83,6 +83,10 @@ public:
     void on_paint_requested(Fn<void()> handler) override { m_on_paint = std::move(handler); }
 
     void set_ime_enabled(bool enabled) override;
+    void set_ime_configuration(const TextInputConfiguration& config) override;
+    void update_ime_editing_value(std::string_view text,
+                                  size_t selection_base,
+                                  size_t selection_extent) override;
     void set_ime_cursor_rect(Rect cursor_rect) override { m_ime_cursor_rect = cursor_rect; }
     void set_cursor(CursorShape) override {}
 
@@ -165,8 +169,15 @@ public:
                 int scancode = 0, int repeat_count = 0);
     void on_ime_composition(const std::string& text, size_t cursor_byte);
     void on_ime_commit(const std::string& text);
+    void on_ime_action(uint8_t action);
+    void on_ime_editing_value(const std::string& text, size_t sel_base, size_t sel_extent);
+    void on_view_insets_changed(float left, float top, float right, float bottom);
+    void on_system_back(int phase, float progress = 0.0f, int edge = 0);
+    void trigger_haptic(HapticFeedbackKind kind) override;
 
     void set_ime_enabled_jni(bool enabled);
+    void set_ime_configuration_jni(int input_type, int ime_action);
+    void update_ime_editing_value_jni(const std::string& text, int sel_base, int sel_extent);
     void unregister_window(AndroidWindow* win);
 
     ANativeWindow* current_surface() const noexcept { return m_surface; }

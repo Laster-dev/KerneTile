@@ -22,6 +22,19 @@ public:
 
     ~RenderInfoBar() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] bool is_open() const noexcept { return m_data.is_open; }
     [[nodiscard]] InfoBarSeverity severity() const noexcept { return m_data.severity; }
 
@@ -199,6 +212,36 @@ private:
     }
 
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, touch::kMinTargetSize) : m_close_rect;
+            Rect act_hit = e.is_touch() ? touch::expand_hit_rect(m_action_rect, touch::kMinTargetSize) : m_action_rect;
+            return (m_data.is_closable && close_hit.contains(e.local_position)) ||
+                   (!m_data.action_text.empty() && act_hit.contains(e.local_position));
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            if (e.is_touch()) {
+                m_close_hovered = false;
+                m_action_hovered = false;
+            }
+            Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, touch::kMinTargetSize) : m_close_rect;
+            Rect act_hit = e.is_touch() ? touch::expand_hit_rect(m_action_rect, touch::kMinTargetSize) : m_action_rect;
+            if (m_data.is_closable && close_hit.contains(e.local_position)) {
+                set_open(false);
+                if (m_data.on_close) m_data.on_close();
+            } else if (!m_data.action_text.empty() && act_hit.contains(e.local_position)) {
+                if (m_data.on_action) m_data.on_action();
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             bool ch = m_data.is_closable && m_close_rect.contains(e.local_position);
             bool ah = !m_data.action_text.empty() && m_action_rect.contains(e.local_position);
@@ -218,6 +261,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_close_hovered || m_action_hovered) {
                 m_close_hovered = false;
                 m_action_hovered = false;
@@ -226,19 +270,21 @@ private:
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
-            Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, 40.0f) : m_close_rect;
-            Rect act_hit = e.is_touch() ? touch::expand_hit_rect(m_action_rect, 40.0f) : m_action_rect;
+            Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, touch::kMinTargetSize) : m_close_rect;
+            Rect act_hit = e.is_touch() ? touch::expand_hit_rect(m_action_rect, touch::kMinTargetSize) : m_action_rect;
             if (m_data.is_closable && close_hit.contains(e.local_position)) {
                 set_open(false);
                 if (m_data.on_close) m_data.on_close();
-                e.stop_propagation();
             } else if (!m_data.action_text.empty() && act_hit.contains(e.local_position)) {
                 if (m_data.on_action) m_data.on_action();
-                e.stop_propagation();
             }
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     InfoBarData m_data;
     Rect m_close_rect;

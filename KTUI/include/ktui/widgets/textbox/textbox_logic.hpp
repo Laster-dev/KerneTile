@@ -55,6 +55,75 @@ public:
         return true;
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput: {
+                if (msg.text_input_kind == TextInputMessageKind::ViewInsetsChanged) {
+                    if (m_state.is_focused) {
+                        ensure_cursor_visible();
+                        for (RenderNode* p = parent(); p != nullptr; p = p->parent()) {
+                            if (auto* pbox = p->as_render_box()) pbox->scroll_child_into_view(this);
+                        }
+                        return InputMessageResult::Handled;
+                    }
+                    return InputMessageResult::Ignored;
+                }
+                return route_text_input(msg);
+            }
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: {
+                if (on_system_back) {
+                    const InputMessageResult custom = on_system_back(msg);
+                    if (custom != InputMessageResult::Ignored) return custom;
+                }
+                if (msg.back_phase == SystemBackPhase::Commit) {
+                    if (has_selection() || m_show_touch_handles) {
+                        m_selection_anchor = m_cursor_index;
+                        m_show_touch_handles = false;
+                        m_touch_handles.hide();
+                        mark_needs_paint();
+                        return InputMessageResult::Handled;
+                    }
+                    if (m_state.is_focused) {
+                        if (Window* win = Window::active_window()) {
+                            win->focus_manager().clear_focus();
+                        }
+                        return InputMessageResult::Handled;
+                    }
+                }
+                return InputMessageResult::Ignored;
+            }
+            case InputMessageKind::DragDrop: {
+                const InputMessageResult base = route_drag_drop_input(msg);
+                if (base != InputMessageResult::Ignored) return base;
+                if (msg.drag_event && msg.drag_event->type == DragEventType::Drop &&
+                    !m_state.is_read_only && !m_state.is_disabled) {
+                    std::string to_insert = msg.drag_event->payload.data;
+                    if (to_insert.empty() && !msg.drag_event->payload.files.empty()) {
+                        for (size_t i = 0; i < msg.drag_event->payload.files.size(); ++i) {
+                            if (i > 0) to_insert += ' ';
+                            to_insert += msg.drag_event->payload.files[i];
+                        }
+                    }
+                    std::string filtered;
+                    for (char c : to_insert) {
+                        if (c != '\r' && c != '\n') filtered += c;
+                    }
+                    if (!filtered.empty()) {
+                        insert_text_internal(filtered);
+                        msg.drag_event->accepted = true;
+                        return InputMessageResult::Handled;
+                    }
+                }
+                return InputMessageResult::Ignored;
+            }
+        }
+        return InputMessageResult::Ignored;
+    }
+
     // 向后兼容历史接口 (Legacy Setter)
     void set_properties(std::string text, std::string placeholder,
                         float h, float radius, EdgeInsets pad,
@@ -342,6 +411,81 @@ public:
 
     // ==================== ITextInputClient 接口实现 (IME 支持) ====================
 
+    [[nodiscard]] TextInputConfiguration get_text_input_configuration() const noexcept override {
+        TextInputConfiguration cfg = m_input_config;
+        if (m_data.is_password) {
+            cfg.input_type = TextInputType::VisiblePassword;
+            cfg.obscure_text = !m_data.is_password_revealed;
+            cfg.autocorrect = false;
+            cfg.enable_suggestions = false;
+        }
+        return cfg;
+    }
+
+    void set_text_input_configuration(TextInputConfiguration cfg) noexcept {
+        m_input_config = cfg;
+    }
+
+    [[nodiscard]] TextEditingValue current_editing_value() const override {
+        TextEditingValue v;
+        v.text = m_data.text;
+        v.selection = TextSelection{static_cast<int32_t>(m_selection_anchor),
+                                    static_cast<int32_t>(m_cursor_index)};
+        if (!m_ime_preedit.empty()) {
+            v.composing = TextRange{static_cast<int32_t>(m_cursor_index),
+                                    static_cast<int32_t>(m_cursor_index + m_ime_preedit.size())};
+        }
+        return v;
+    }
+
+    void update_editing_value(const TextEditingValue& value) override {
+        if (m_state.is_read_only || m_state.is_disabled) return;
+        const bool text_changed = (m_data.text != value.text);
+        if (text_changed) push_undo_snapshot();
+        m_data.text = value.text;
+        const size_t n = m_data.text.size();
+        m_selection_anchor = value.selection.is_valid()
+            ? std::min(static_cast<size_t>(value.selection.base_offset), n) : n;
+        m_cursor_index = value.selection.is_valid()
+            ? std::min(static_cast<size_t>(value.selection.extent_offset), n) : n;
+        m_blink_visible = true;
+        m_last_blink_time = std::chrono::steady_clock::now();
+        m_spring_caret.notify_activity();
+        if (text_changed) notify_changed();
+        if (m_show_touch_handles) sync_touch_handles();
+        ensure_cursor_visible();
+        mark_needs_paint();
+    }
+
+    void on_text_input_action(TextInputAction action) override {
+        if (m_state.is_disabled) return;
+        if (action == TextInputAction::Next || action == TextInputAction::Previous) {
+            if (Window* win = Window::active_window()) {
+                win->focus_manager().focus_next(win->root_render_box(), action == TextInputAction::Previous);
+            }
+            return;
+        }
+        if (action == TextInputAction::Done || action == TextInputAction::Search ||
+            action == TextInputAction::Send || action == TextInputAction::Go) {
+            if (m_show_touch_handles) {
+                m_show_touch_handles = false;
+                m_touch_handles.hide();
+            }
+            if (m_data.on_submit) m_data.on_submit(m_data.text);
+        }
+    }
+
+    [[nodiscard]] float scroll_offset_x() const noexcept { return m_scroll_offset_x; }
+
+    [[nodiscard]] float compute_max_scroll_x() const {
+        if (m_size.x <= 1.0f) return 0.0f;
+        auto style = resolve_current_style();
+        const float reveal_btn_w = (m_data.is_password && m_data.show_reveal_button) ? 22.0f : 0.0f;
+        const float avail_w = std::max(10.0f, m_size.x - style.padding.horizontal() - reveal_btn_w);
+        const std::string display_text = composed_display_text();
+        return std::max(0.0f, TextMeasure::measure_width(display_text, style.font_size) - avail_w + 12.0f);
+    }
+
     [[nodiscard]] Rect get_ime_cursor_rect() const override {
         auto style = resolve_current_style();
         const std::string display_text = composed_display_text();
@@ -417,11 +561,16 @@ private:
             mark_needs_paint();
             return true;
         }
+        if (m_smooth_caret && !m_state.is_disabled) {
+            mark_needs_paint();
+            return true;
+        }
         return false;
     }
 
     [[nodiscard]] uint32_t time_until_next_blink_ms() const noexcept override {
         if (!m_state.is_focused) return 0;
+        if (m_smooth_caret && !m_state.is_disabled) return 16u;
         auto style = resolve_current_style();
         auto now = std::chrono::steady_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_blink_time).count();
@@ -978,6 +1127,9 @@ public:
         mark_needs_paint();
     }
     void set_key_intercept(Fn<KeyEventResult(const KeyEvent&)> cb) { m_key_intercept = std::move(cb); }
+    void set_touch_tap_exclude_predicate(Fn<bool(const PointerEvent&)> fn) {
+        m_touch_tap_exclude_predicate = std::move(fn);
+    }
     void set_borderless_inline(bool v) { if (m_borderless_inline != v) { m_borderless_inline = v; mark_needs_paint(); } }
     void set_smooth_caret(bool enabled) noexcept {
         if (m_smooth_caret != enabled) {
@@ -1021,6 +1173,15 @@ private:
     bool m_show_status_dot{false};
     Color m_status_dot_color{0.10f, 0.72f, 0.45f, 1.0f};
     LongPressGestureRecognizer m_touch_long_press;
+    TapGestureRecognizer m_touch_tap{nullptr};
+    HorizontalDragGestureRecognizer m_text_scroll_drag{nullptr};
+    bool m_arena_tap_active{false};
+    size_t m_lp_anchor_start{0};
+    size_t m_lp_anchor_end{0};
+    bool m_lp_dragging{false};
+    bool m_lp_moved{false};
+    TextInputConfiguration m_input_config{};
+    Fn<bool(const PointerEvent&)> m_touch_tap_exclude_predicate;
     Fn<KeyEventResult(const KeyEvent&)> m_key_intercept;
 };
 

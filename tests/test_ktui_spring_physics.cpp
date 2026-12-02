@@ -618,6 +618,18 @@ void test_material_override_and_scene_transition() {
     std::cout << "[Test 11] SurfaceMaterial 注入与 SceneTransitionController 测试..." << std::endl;
 
     struct DummyBox : RenderBox {
+        InputMessageResult handle_input_message(const InputMessage& msg) override {
+            switch (msg.kind) {
+                case InputMessageKind::Pointer:    return route_pointer_input(msg);
+                case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+                case InputMessageKind::TextInput:  return route_text_input(msg);
+                case InputMessageKind::Focus:      return route_focus_input(msg);
+                case InputMessageKind::Semantics:  return route_semantics_input(msg);
+                case InputMessageKind::SystemBack: return route_system_back_input(msg);
+                case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+            }
+            return InputMessageResult::Ignored;
+        }
         void perform_layout() override { m_size = Vec2{100.0f, 40.0f}; }
     };
     DummyBox box;

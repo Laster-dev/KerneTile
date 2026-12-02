@@ -66,6 +66,24 @@ public:
         }
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit) {
+                    if (m_on_close) m_on_close();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] Vec2 compute_ideal_size() {
         float max_w = 172.0f;
         float total_h = 8.0f; // 上下各 4px 内边距
@@ -430,6 +448,66 @@ private:
     }
 
     void setup_behavior() {
+        auto activate_row = [this](int idx) {
+            if (idx < 0 || idx >= static_cast<int>(m_items.size()) || m_items[static_cast<size_t>(idx)].disabled) {
+                mark_needs_paint();
+                return;
+            }
+            auto& item = m_items[static_cast<size_t>(idx)];
+            if (!item.sub_items.empty()) {
+                open_submenu_for(idx);
+                return;
+            }
+            if (item.keep_open_on_click) {
+                if (item.is_checkable) item.checked = !item.checked;
+                auto tcb = item.on_toggle;
+                auto ccb = item.on_click;
+                mark_needs_paint();
+                if (tcb) tcb(item.checked);
+                if (ccb) ccb();
+                return;
+            }
+            auto cb = item.on_click;
+            auto tcb = item.on_toggle;
+            bool next_chk = item.is_checkable ? !item.checked : item.checked;
+            auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
+            if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
+            if (tcb) tcb(next_chk);
+            if (cb) cb();
+        };
+
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int idx = hit_index(e.local_position.y);
+            return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            if (m_on_pointer_activity) m_on_pointer_activity();
+            m_pressed_index = hit_index(e.local_position.y);
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this, activate_row](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int pressed = m_pressed_index;
+            m_pressed_index = -1;
+            if (e.is_touch()) m_hovered_index = -1;
+            int idx = hit_index(e.local_position.y);
+            if (idx >= 0 && idx == pressed) {
+                activate_row(idx);
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_index != -1) {
+                m_pressed_index = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (m_on_pointer_activity) m_on_pointer_activity();
         };
@@ -489,6 +567,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             clear_aim_cone();
             m_has_prev_mouse = false;
             if (m_hovered_index != -1 || m_pressed_index != -1) {
@@ -498,6 +577,7 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (m_on_pointer_activity) m_on_pointer_activity();
             if (e.button != PointerButton::Primary) return;
             int idx = hit_index(e.local_position.y);
@@ -505,9 +585,9 @@ private:
                 m_pressed_index = idx;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int idx = hit_index(e.local_position.y);
             int pressed = m_pressed_index;
             m_pressed_index = -1;
@@ -515,7 +595,6 @@ private:
                 auto& item = m_items[static_cast<size_t>(idx)];
                 if (!item.sub_items.empty()) {
                     open_submenu_for(idx);
-                    e.stop_propagation();
                     return;
                 }
                 if (item.keep_open_on_click) {
@@ -523,7 +602,6 @@ private:
                     auto tcb = item.on_toggle;
                     auto ccb = item.on_click;
                     mark_needs_paint();
-                    e.stop_propagation();
                     if (tcb) tcb(item.checked);
                     if (ccb) ccb();
                     return;
@@ -532,16 +610,17 @@ private:
                 auto tcb = item.on_toggle;
                 bool next_chk = item.is_checkable ? !item.checked : item.checked;
                 auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
-                e.stop_propagation();
                 if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
                 if (tcb) tcb(next_chk);
                 if (cb) cb();
                 return;
             }
             mark_needs_paint();
-            e.stop_propagation();
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     std::vector<MenuFlyoutItem> m_items;
     std::vector<std::shared_ptr<RenderBox>> m_custom_boxes;
@@ -628,6 +707,19 @@ public:
     }
 
     ~RenderContextMenuArea() override = default;
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     void set_items(std::vector<MenuFlyoutItem> items, Fn<std::vector<MenuFlyoutItem>()> builder = nullptr) {
         m_items = std::move(items);

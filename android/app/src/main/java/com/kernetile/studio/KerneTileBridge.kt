@@ -103,6 +103,30 @@ object KerneTileBridge {
     }
 
     @JvmStatic
+    fun setImeConfiguration(inputType: Int, imeAction: Int) {
+        val activity = activityRef?.get() ?: return
+        activity.runOnUiThread {
+            activity.setImeConfiguration(inputType, imeAction)
+        }
+    }
+
+    @JvmStatic
+    fun updateImeEditingValue(text: String, selBaseUtf8: Int, selExtentUtf8: Int) {
+        val activity = activityRef?.get() ?: return
+        activity.runOnUiThread {
+            activity.updateImeEditingValue(text, selBaseUtf8, selExtentUtf8)
+        }
+    }
+
+    @JvmStatic
+    fun triggerHaptic(kind: Int) {
+        val activity = activityRef?.get() ?: return
+        activity.runOnUiThread {
+            activity.performHaptic(kind)
+        }
+    }
+
+    @JvmStatic
     fun getClipboardText(): String {
         val activity = activityRef?.get() ?: return ""
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
@@ -125,8 +149,15 @@ object KerneTileBridge {
     @JvmStatic external fun nativeSurfaceDestroyed()
     @JvmStatic external fun nativeStepFrame()
     @JvmStatic external fun nativeOnTouch(action: Int, x: Float, y: Float)
+    @JvmStatic external fun nativeOnTouchPointer(
+        action: Int, pointerId: Int, x: Float, y: Float, pressure: Float, touchMajor: Float
+    )
     @JvmStatic external fun nativeOnKey(action: Int, keyCode: Int, shift: Boolean, ctrl: Boolean, alt: Boolean)
     @JvmStatic external fun nativeOnImeComposition(text: String, cursorByte: Int)
     @JvmStatic external fun nativeOnImeCommit(text: String)
+    @JvmStatic external fun nativeOnImeAction(action: Int)
+    @JvmStatic external fun nativeOnImeEditingValue(text: String, selBaseUtf8: Int, selExtentUtf8: Int)
+    @JvmStatic external fun nativeOnViewInsetsChanged(left: Float, top: Float, right: Float, bottom: Float)
+    @JvmStatic external fun nativeOnSystemBack(phase: Int, progress: Float, edge: Int)
     @JvmStatic external fun nativeShutdown()
 }

@@ -18,6 +18,19 @@ public:
     RenderSvg() noexcept = default;
     ~RenderSvg() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_source(std::string src_file, std::string xml_data, std::string path_data,
                     float viewbox_size, float stroke_width, bool fill) {
         m_src = std::move(src_file);

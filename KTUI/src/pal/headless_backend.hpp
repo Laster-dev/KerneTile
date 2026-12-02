@@ -117,8 +117,24 @@ public:
                               uint32_t x, uint32_t y, uint32_t w, uint32_t h) override;
     void invalidate() override { if (m_on_paint) m_on_paint(); }
     void on_paint_requested(Fn<void()> handler) override { m_on_paint = std::move(handler); }
-    void set_ime_enabled(bool enabled) override { m_ime_enabled = enabled; }
+    void set_ime_enabled(bool enabled) override {
+        m_ime_enabled = enabled;
+        if (enabled) ++m_ime_enable_calls;
+    }
     void set_ime_cursor_rect(Rect rect) override { m_ime_cursor_rect = rect; }
+    void set_ime_configuration(const TextInputConfiguration& config) override { m_ime_config = config; }
+    void update_ime_editing_value(std::string_view text, size_t sel_base, size_t sel_extent) override {
+        m_ime_text = std::string(text);
+        m_ime_sel_base = sel_base;
+        m_ime_sel_extent = sel_extent;
+    }
+    [[nodiscard]] bool ime_enabled() const noexcept { return m_ime_enabled; }
+    [[nodiscard]] int ime_enable_calls() const noexcept { return m_ime_enable_calls; }
+    void reset_ime_counters() noexcept { m_ime_enable_calls = 0; }
+    [[nodiscard]] const TextInputConfiguration& ime_configuration() const noexcept { return m_ime_config; }
+    [[nodiscard]] const std::string& ime_text() const noexcept { return m_ime_text; }
+    [[nodiscard]] size_t ime_sel_base() const noexcept { return m_ime_sel_base; }
+    [[nodiscard]] size_t ime_sel_extent() const noexcept { return m_ime_sel_extent; }
     void set_cursor(CursorShape shape) override { m_cursor = shape; }
     [[nodiscard]] CursorShape cursor_shape() const noexcept { return m_cursor; }
 
@@ -155,7 +171,12 @@ private:
     std::vector<uint32_t> m_pixels;
     Fn<void()> m_on_paint;
     bool m_ime_enabled = false;
+    int m_ime_enable_calls{0};
     Rect m_ime_cursor_rect{};
+    TextInputConfiguration m_ime_config{};
+    std::string m_ime_text;
+    size_t m_ime_sel_base{0};
+    size_t m_ime_sel_extent{0};
     CursorShape m_cursor = CursorShape::Arrow;
 
     Fn<TitlebarHitTest(PointF)> m_titlebar_hit_test;
@@ -189,6 +210,10 @@ public:
         m_event_callback = std::move(callback);
     }
 
+    void trigger_haptic(HapticFeedbackKind kind) override { m_haptic_log.push_back(kind); }
+    [[nodiscard]] const std::vector<HapticFeedbackKind>& haptic_log() const noexcept { return m_haptic_log; }
+    void clear_haptic_log() noexcept { m_haptic_log.clear(); }
+
     void shutdown() override {}
 
     // ==================== 单元测试模拟注入接口 ====================
@@ -203,6 +228,7 @@ private:
     Fn<void(const PlatformEvent&)> m_event_callback;
     std::deque<PlatformEvent> m_event_queue;
     std::string m_clipboard_text;
+    std::vector<HapticFeedbackKind> m_haptic_log;
 };
 
 } // namespace ktui

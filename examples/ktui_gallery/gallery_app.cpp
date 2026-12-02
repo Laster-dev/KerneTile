@@ -19,6 +19,19 @@ public:
     RenderResponsivePadding(EdgeInsets wide_pad, EdgeInsets narrow_pad, float breakpoint) noexcept
         : m_wide(wide_pad), m_narrow(narrow_pad), m_breakpoint(breakpoint) {}
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_child_box(std::shared_ptr<RenderBox> child) {
         if (m_child == child) return;
         if (m_child) remove_child(m_child.get());
@@ -106,6 +119,18 @@ namespace {
 // Fluent 2 极简图标复制按钮（双叠纸矢量图标，点击复制到剪贴板并切换为绿色 ✓ 反馈 1.5s）
 class RenderCopyIconButton : public RenderBox {
 public:
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
     explicit RenderCopyIconButton(std::string copy_text) : m_copy_text(std::move(copy_text)) {
         cursor_shape = CursorShape::PointingHand;
         on_pointer_enter = [this](PointerEvent&) { m_hovered = true; mark_needs_paint(); };

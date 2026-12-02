@@ -8,6 +8,7 @@
 #include <ktui/tree/overlay.hpp>
 #include <ktui/event/event_dispatcher.hpp>
 #include <ktui/event/focus_tree.hpp>
+#include <ktui/event/drag_drop.hpp>
 #include <ktui/event/text_input_client.hpp>
 #include <ktui/animation/scene_transition.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
@@ -246,6 +247,13 @@ public:
     }
     [[nodiscard]] bool hit_test_ui(Vec2 logical_pos) const;
     void handle_platform_event(const PlatformEvent& pe);
+    void sync_ime_state(bool force_show = false);
+    void request_show_ime() { sync_ime_state(true); }
+    [[nodiscard]] EdgeInsets view_insets() const noexcept { return m_view_insets; }
+    [[nodiscard]] DragDropManager& drag_drop_manager() noexcept { return m_drag_drop; }
+    void trigger_haptic(HapticFeedbackKind kind) noexcept;
+    static void trigger_haptic_global(HapticFeedbackKind kind) noexcept;
+    void set_on_system_back(Fn<bool(SystemBackPhase, float)> cb) { m_on_system_back = std::move(cb); }
 
     // ==================== 内置轻量 F12 UI Inspector (仅 Debug 模式生效，Release 零体积) ====================
     void set_inspector_enabled(bool enabled) {
@@ -312,7 +320,6 @@ private:
 
     void ensure_renderer();
     [[nodiscard]] Rect offset_ime_rect(Rect r) const;
-    void sync_ime_state();
     void init_internal_hooks();
     bool prepare_external_frame();
     void record_scene_primitives(Vec2 sz, float scale);
@@ -352,8 +359,16 @@ private:
     std::vector<uint8_t> m_framebuffer;
     EventDispatcher m_event_dispatcher;
     FocusManager m_focus_manager;
+    DragDropManager m_drag_drop;
     OverlayManager m_overlay_manager;
     A11yTree m_a11y_tree;
+    EdgeInsets m_view_insets{};
+    bool m_ime_active{false};
+    RenderBox* m_ime_active_client{nullptr};
+    std::string m_last_ime_text;
+    size_t m_last_ime_sel_base{0};
+    size_t m_last_ime_sel_extent{0};
+    Fn<bool(SystemBackPhase, float)> m_on_system_back;
     bool m_a11y_dirty{true};
 #if KTUI_INSPECTOR_ACTIVE
     UiInspectorState m_inspector;

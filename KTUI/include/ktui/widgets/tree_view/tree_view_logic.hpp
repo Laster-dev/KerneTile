@@ -28,6 +28,19 @@ public:
 
     ~RenderTreeView() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(std::vector<TreeViewNode> nodes,
                         TreeViewSelectionMode selection_mode,
                         std::string selected_id,
@@ -594,6 +607,105 @@ private:
             .enable_touch_drag = true
         });
 
+        auto activate_row_at = [this](PointF local_pos, bool is_touch) {
+            int idx = hit_row(local_pos);
+            if (idx < 0 || idx >= static_cast<int>(m_rows.size())) return;
+
+            FlatRow& row = m_rows[static_cast<size_t>(idx)];
+            float chev_x0 = 4.0f + 10.0f + static_cast<float>(row.depth) * kIndent;
+            float chev_x1 = chev_x0 + 22.0f;
+            float chev_pad_l = is_touch ? 12.0f : 4.0f;
+            float chev_pad_r = is_touch ? 14.0f : 0.0f;
+
+            if (!row.node->children.empty() &&
+                local_pos.x >= chev_x0 - chev_pad_l && local_pos.x <= chev_x1 + chev_pad_r) {
+                row.node->is_expanded = !row.node->is_expanded;
+                m_expand_anim_active = true;
+                m_last_expand_time = std::chrono::steady_clock::now();
+                rebuild_flat_rows();
+                mark_needs_layout();
+                return;
+            }
+
+            if (m_selection_mode == TreeViewSelectionMode::Multiple) {
+                CheckState st = compute_check_state(*row.node);
+                set_subtree_checked(*row.node, st != CheckState::Checked);
+                rebuild_flat_rows(true);
+                mark_needs_paint();
+                if (m_on_checked_changed) m_on_checked_changed(checked_ids());
+                return;
+            }
+
+            if (m_selection_mode == TreeViewSelectionMode::Single) {
+                if (m_selected_id != row.node->id) {
+                    m_selected_id = row.node->id;
+                    m_last_sel_time = std::chrono::steady_clock::now();
+                    m_has_sel_time = true;
+                }
+                mark_needs_paint();
+                if (m_on_selection_changed) m_on_selection_changed(row.node->id, row.node->label);
+            }
+        };
+
+        m_col_resize_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int hdiv = hit_header_divider(e.local_position);
+            return hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size());
+        };
+        m_col_resize_drag.should_eager_accept_on_down = [this](const PointerEvent& e) {
+            return !e.is_touch();
+        };
+        m_col_resize_drag.on_start = [this](const DragStartDetails& d) {
+            m_arena_resize_active = true;
+            int hdiv = hit_header_divider(d.local_position);
+            if (hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
+                m_resizing_col = hdiv;
+                m_resize_start_x = d.local_position.x;
+                m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
+            }
+        };
+        m_col_resize_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
+                float dx = d.local_position.x - m_resize_start_x;
+                m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(64.0f, m_resize_start_w + dx);
+                m_user_resized = true;
+                mark_needs_paint();
+            }
+        };
+        m_col_resize_drag.on_end = [this](const DragEndDetails&) {
+            m_arena_resize_active = false;
+            m_resizing_col = -1;
+            mark_needs_paint();
+        };
+        m_col_resize_drag.on_cancel = [this]() {
+            m_arena_resize_active = false;
+            m_resizing_col = -1;
+            mark_needs_paint();
+        };
+        add_recognizer(&m_col_resize_drag);
+
+        m_item_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            if (hit_header_divider(e.local_position) >= 0) return false;
+            if (m_scroll.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+            return hit_row(e.local_position) >= 0;
+        };
+        m_item_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+        };
+        m_item_tap.on_tap = [this, activate_row_at](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            if (e.is_touch() && m_hovered_row != -1) {
+                update_checkbox_hover(m_hovered_row, false);
+                m_hovered_row = -1;
+            }
+            activate_row_at(e.local_position, e.is_touch());
+        };
+        m_item_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+        };
+        add_recognizer(&m_item_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             m_scroll.handle_pointer_enter(false);
         };
@@ -617,12 +729,12 @@ private:
             }
         };
         on_pointer_move = [this](PointerEvent& e) {
+            if (m_arena_resize_active) return;
             if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
                 float dx = e.local_position.x - m_resize_start_x;
                 m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(64.0f, m_resize_start_w + dx);
                 m_user_resized = true;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             m_scroll.handle_pointer_move(e);
@@ -637,62 +749,31 @@ private:
         };
         on_pointer_down = [this](PointerEvent& e) {
             if (e.button != PointerButton::Primary) return;
+            if (m_arena_resize_active || m_arena_tap_active) {
+                m_scroll.handle_pointer_down(e);
+                return;
+            }
             int hdiv = hit_header_divider(e.local_position);
             if (hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
                 m_resizing_col = hdiv;
                 m_resize_start_x = e.local_position.x;
                 m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
-                e.stop_propagation();
                 return;
             }
             m_scroll.handle_pointer_down(e);
         };
-        on_pointer_up = [this](PointerEvent& e) {
+        on_pointer_up = [this, activate_row_at](PointerEvent& e) {
+            if (m_arena_resize_active) return;
             if (m_resizing_col >= 0) { m_resizing_col = -1; mark_needs_paint(); return; }
             const bool suppress_tap = m_scroll.consume_touch_scroll_ended();
             if (m_scroll.handle_pointer_up(e, false)) return;
+            if (m_arena_tap_active) return;
             if (suppress_tap || e.button != PointerButton::Primary) return;
-
-            int idx = hit_row(e.local_position);
-            if (idx < 0 || idx >= static_cast<int>(m_rows.size())) return;
-
-            FlatRow& row = m_rows[static_cast<size_t>(idx)];
-            float chev_x0 = 4.0f + 10.0f + static_cast<float>(row.depth) * kIndent;
-            float chev_x1 = chev_x0 + 22.0f;
-            float chev_pad = e.is_touch() ? 10.0f : 4.0f;
-
-            if (!row.node->children.empty() && e.local_position.x >= chev_x0 - chev_pad && e.local_position.x <= chev_x1 + (e.is_touch() ? 8.0f : 0.0f)) {
-                row.node->is_expanded = !row.node->is_expanded;
-                m_expand_anim_active = true;
-                m_last_expand_time = std::chrono::steady_clock::now();
-                rebuild_flat_rows();
-                mark_needs_layout();
-                e.stop_propagation();
-                return;
-            }
-
-            if (m_selection_mode == TreeViewSelectionMode::Multiple) {
-                CheckState st = compute_check_state(*row.node);
-                set_subtree_checked(*row.node, st != CheckState::Checked);
-                rebuild_flat_rows(true);
-                mark_needs_paint();
-                if (m_on_checked_changed) m_on_checked_changed(checked_ids());
-                e.stop_propagation();
-                return;
-            }
-
-            if (m_selection_mode == TreeViewSelectionMode::Single) {
-                if (m_selected_id != row.node->id) {
-                    m_selected_id = row.node->id;
-                    m_last_sel_time = std::chrono::steady_clock::now();
-                    m_has_sel_time = true;
-                }
-                mark_needs_paint();
-                if (m_on_selection_changed) m_on_selection_changed(row.node->id, row.node->label);
-                e.stop_propagation();
-            }
+            activate_row_at(e.local_position, e.is_touch());
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            m_arena_resize_active = false;
             m_resizing_col = -1;
             m_hover_divider = -1;
             if (m_hovered_row != -1) {
@@ -736,6 +817,10 @@ private:
     float m_resize_start_w{0.0f};
     bool m_user_resized{false};
     ScrollableController m_scroll;
+    TapGestureRecognizer m_item_tap{nullptr};
+    HorizontalDragGestureRecognizer m_col_resize_drag{nullptr};
+    bool m_arena_tap_active{false};
+    bool m_arena_resize_active{false};
 
     Fn<void(const std::string&, const std::string&)> m_on_selection_changed;
     Fn<void(const std::vector<std::string>&)> m_on_checked_changed;

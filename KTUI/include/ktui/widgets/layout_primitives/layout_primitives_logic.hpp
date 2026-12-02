@@ -16,6 +16,19 @@ public:
         set_flex_data(data);
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_child_box(std::shared_ptr<RenderBox> child) {
         if (m_child == child) return;
         if (m_child) remove_child(m_child.get());
@@ -126,6 +139,19 @@ public:
         set_flex_data(FlexItemData{flex, 1.0f, FlexFit::Tight, std::nullopt});
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_params(float flex, float min_len) noexcept {
         set_flex_data(FlexItemData{flex, 1.0f, FlexFit::Tight, std::nullopt});
         if (m_min_length != min_len) {
@@ -181,6 +207,19 @@ public:
                 float width_factor = -1.0f,
                 float height_factor = -1.0f) noexcept
         : m_alignment(alignment), m_width_factor(width_factor), m_height_factor(height_factor) {}
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     void set_alignment(Alignment a) noexcept {
         if (!(m_alignment == a)) {
@@ -317,6 +356,19 @@ class RenderPadding : public RenderBox {
 public:
     explicit RenderPadding(EdgeInsets insets = EdgeInsets::zero()) noexcept : m_insets(insets) {}
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_insets(EdgeInsets insets) noexcept {
         if (!(m_insets == insets)) {
             m_insets = insets;
@@ -400,6 +452,19 @@ class RenderAspectRatio : public RenderBox {
 public:
     explicit RenderAspectRatio(float ratio = 16.0f / 9.0f) noexcept
         : m_ratio(ratio > 0.001f ? ratio : 1.0f) {}
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     void set_ratio(float r) noexcept {
         float clamped = (r > 0.001f) ? r : 1.0f;
@@ -505,6 +570,19 @@ public:
         : m_vertical(vertical), m_thickness(thickness), m_length(length),
           m_indent(indent), m_end_indent(end_indent), m_color(color) {}
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_props(bool vertical, float thickness, float length, float indent, float end_indent,
                    std::optional<Color> color) noexcept {
         m_vertical = vertical;
@@ -596,6 +674,19 @@ class RenderVisibility : public RenderBox {
 public:
     RenderVisibility(bool visible = true, bool maintain_size = false) noexcept
         : m_visible(visible), m_maintain_size(maintain_size) {}
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     void set_visible(bool v) noexcept {
         if (m_visible != v) {

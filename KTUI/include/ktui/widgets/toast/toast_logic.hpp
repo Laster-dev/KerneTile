@@ -29,6 +29,24 @@ public:
 
     ~RenderToast() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && !m_closing) {
+                    begin_dismiss();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] Vec2 compute_size() const {
         float w = std::clamp(m_desc.width > 0.0f ? m_desc.width : 340.0f, 260.0f, 460.0f);
         bool has_both = !m_desc.title.empty() && !m_desc.message.empty();
@@ -255,6 +273,94 @@ private:
     }
 
     void setup_behavior() {
+        auto hit_close_or_action = [this](const PointerEvent& e, bool& is_close, bool& is_action) {
+            Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, touch::kMinTargetSize) : m_close_rect;
+            Rect act_hit = (m_action_rect.width() > 0.0f)
+                ? (e.is_touch() ? touch::expand_hit_rect(m_action_rect, touch::kMinTargetSize) : m_action_rect)
+                : Rect{};
+            is_close = close_hit.contains(e.local_position);
+            is_action = !is_close && (act_hit.width() > 0.0f && act_hit.contains(e.local_position));
+        };
+
+        m_tap.allow_pointer_predicate = [this, hit_close_or_action](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            bool is_close = false, is_action = false;
+            hit_close_or_action(e, is_close, is_action);
+            return is_close || is_action;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+            m_hovered = true;
+        };
+        m_tap.on_tap = [this, hit_close_or_action](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            m_hovered = false;
+            bool is_close = false, is_action = false;
+            hit_close_or_action(e, is_close, is_action);
+            if (is_close) {
+                begin_dismiss();
+            } else if (is_action) {
+                if (m_desc.on_action) m_desc.on_action();
+                begin_dismiss();
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            m_hovered = false;
+        };
+        add_recognizer(&m_tap);
+
+        auto config_swipe = [this](DragGestureRecognizer& drag, bool is_bottom_vertical) {
+            drag.touch_only = true;
+            drag.allow_pointer_predicate = [this, is_bottom_vertical](const PointerEvent& e) {
+                if (e.button != PointerButton::Primary) return false;
+                return (m_desc.placement == ToastPlacement::BottomCenter) == is_bottom_vertical;
+            };
+            drag.on_start = [this](const DragStartDetails& d) {
+                m_arena_swipe_active = true;
+                m_hovered = true;
+                m_touch_swiping = true;
+                m_touch_start = d.local_position;
+                m_touch_dx = 0.0f;
+                m_touch_dy = 0.0f;
+            };
+            drag.on_update = [this](const DragUpdateDetails& d) {
+                if (!m_touch_swiping) return;
+                m_touch_dx = d.local_position.x - m_touch_start.x;
+                m_touch_dy = d.local_position.y - m_touch_start.y;
+                mark_needs_paint();
+            };
+            drag.on_end = [this](const DragEndDetails& d) {
+                m_arena_swipe_active = false;
+                if (!m_touch_swiping) return;
+                m_touch_swiping = false;
+                m_hovered = false;
+                const float dx = m_touch_dx;
+                const float dy = m_touch_dy;
+                m_touch_dx = 0.0f;
+                m_touch_dy = 0.0f;
+                bool dismiss = (m_desc.placement == ToastPlacement::BottomCenter)
+                    ? (dy > 36.0f || d.primary_velocity > touch::kSwipeVelocityPxSec)
+                    : (std::abs(dx) > size().x * 0.35f || std::abs(d.primary_velocity) > touch::kSwipeVelocityPxSec);
+                if (dismiss) {
+                    begin_dismiss();
+                } else {
+                    mark_needs_paint();
+                }
+            };
+            drag.on_cancel = [this]() {
+                m_arena_swipe_active = false;
+                m_touch_swiping = false;
+                m_touch_dx = 0.0f;
+                m_touch_dy = 0.0f;
+                m_hovered = false;
+                mark_needs_paint();
+            };
+            add_recognizer(&drag);
+        };
+        config_swipe(m_h_swipe, false);
+        config_swipe(m_v_swipe, true);
+
         on_pointer_hover = [this](PointerEvent& e) {
             m_hovered = true;
             bool ch = m_close_rect.contains(e.local_position);
@@ -264,16 +370,13 @@ private:
                 m_action_hovered = ah;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
         on_pointer_move = [this](PointerEvent& e) {
-            if (e.is_touch()) {
-                if (m_touch_swiping) {
-                    m_touch_dx = e.local_position.x - m_touch_start.x;
-                    m_touch_dy = e.local_position.y - m_touch_start.y;
-                    mark_needs_paint();
-                }
-                e.stop_propagation();
+            if (m_arena_swipe_active) return;
+            if (e.is_touch() && m_touch_swiping) {
+                m_touch_dx = e.local_position.x - m_touch_start.x;
+                m_touch_dy = e.local_position.y - m_touch_start.y;
+                mark_needs_paint();
             }
         };
         on_pointer_exit = [this](PointerEvent&) {
@@ -283,6 +386,7 @@ private:
             mark_needs_paint();
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active || m_arena_swipe_active) return;
             if (e.button != PointerButton::Primary) return;
             Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, 40.0f) : m_close_rect;
             Rect act_hit = (m_action_rect.width() > 0.0f)
@@ -290,24 +394,22 @@ private:
                 : Rect{};
             if (close_hit.contains(e.local_position)) {
                 begin_dismiss();
-                e.stop_propagation();
                 return;
             } else if (act_hit.width() > 0.0f && act_hit.contains(e.local_position)) {
                 if (m_desc.on_action) m_desc.on_action();
                 begin_dismiss();
-                e.stop_propagation();
                 return;
             }
             if (e.is_touch()) {
-                m_hovered = true; // 按住暂停倒计时
+                m_hovered = true;
                 m_touch_swiping = true;
                 m_touch_start = e.local_position;
                 m_touch_dx = 0.0f;
                 m_touch_dy = 0.0f;
             }
-            e.stop_propagation();
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active || m_arena_swipe_active) return;
             if (e.is_touch() && m_touch_swiping) {
                 m_touch_swiping = false;
                 m_hovered = false;
@@ -323,10 +425,11 @@ private:
                 } else {
                     mark_needs_paint();
                 }
-                e.stop_propagation();
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            m_arena_swipe_active = false;
             m_touch_swiping = false;
             m_touch_dx = 0.0f;
             m_touch_dy = 0.0f;
@@ -337,6 +440,11 @@ private:
         };
     }
 
+    TapGestureRecognizer m_tap{nullptr};
+    HorizontalDragGestureRecognizer m_h_swipe{nullptr};
+    VerticalDragGestureRecognizer m_v_swipe{nullptr};
+    bool m_arena_tap_active{false};
+    bool m_arena_swipe_active{false};
     ToastDesc m_desc;
     bool m_touch_swiping{false};
     PointF m_touch_start{};

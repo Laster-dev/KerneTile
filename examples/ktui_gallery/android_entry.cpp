@@ -213,6 +213,15 @@ Java_com_kernetile_studio_KerneTileBridge_nativeOnTouch(
 }
 
 JNIEXPORT void JNICALL
+Java_com_kernetile_studio_KerneTileBridge_nativeOnTouchPointer(
+    JNIEnv*, jclass, jint action, jint pointer_id, jfloat x, jfloat y, jfloat pressure, jfloat touch_major) {
+    if (auto* backend = ktui::AndroidBackend::instance()) {
+        backend->on_touch_pointer(action, static_cast<uint32_t>(std::max(0, pointer_id)),
+                                  x, y, pressure, touch_major);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_kernetile_studio_KerneTileBridge_nativeOnKey(
     JNIEnv*, jclass, jint action, jint key_code, jboolean shift, jboolean ctrl, jboolean alt) {
     if (auto* backend = ktui::AndroidBackend::instance()) {
@@ -232,6 +241,40 @@ JNIEXPORT void JNICALL
 Java_com_kernetile_studio_KerneTileBridge_nativeOnImeCommit(JNIEnv* env, jclass, jstring text) {
     if (auto* backend = ktui::AndroidBackend::instance()) {
         backend->on_ime_commit(jstring_to_utf8(env, text));
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_kernetile_studio_KerneTileBridge_nativeOnImeAction(JNIEnv*, jclass, jint action) {
+    if (auto* backend = ktui::AndroidBackend::instance()) {
+        backend->on_ime_action(static_cast<uint8_t>(std::max(0, action)));
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_kernetile_studio_KerneTileBridge_nativeOnImeEditingValue(
+    JNIEnv* env, jclass, jstring text, jint sel_base, jint sel_extent) {
+    if (auto* backend = ktui::AndroidBackend::instance()) {
+        backend->on_ime_editing_value(
+            jstring_to_utf8(env, text),
+            static_cast<size_t>(std::max(0, sel_base)),
+            static_cast<size_t>(std::max(0, sel_extent)));
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_kernetile_studio_KerneTileBridge_nativeOnViewInsetsChanged(
+    JNIEnv*, jclass, jfloat left, jfloat top, jfloat right, jfloat bottom) {
+    if (auto* backend = ktui::AndroidBackend::instance()) {
+        backend->on_view_insets_changed(left, top, right, bottom);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_kernetile_studio_KerneTileBridge_nativeOnSystemBack(
+    JNIEnv*, jclass, jint phase, jfloat progress, jint edge) {
+    if (auto* backend = ktui::AndroidBackend::instance()) {
+        backend->on_system_back(phase, progress, edge);
     }
 }
 

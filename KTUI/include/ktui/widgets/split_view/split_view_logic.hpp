@@ -32,6 +32,19 @@ public:
         setup_behavior();
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_vertical(bool v) noexcept {
         if (m_vertical != v) { m_vertical = v; mark_needs_layout(); }
     }
@@ -233,29 +246,56 @@ private:
     }
 
     void setup_behavior() {
-        m_splitter_drag.allow_pointer_predicate = [this](const PointerEvent& ev) -> bool {
+        auto config_splitter_drag = [this](DragGestureRecognizer& drag, bool is_vert) {
+            drag.allow_pointer_predicate = [this, is_vert](const PointerEvent& ev) -> bool {
+                if (m_vertical != is_vert || ev.button != PointerButton::Primary) return false;
+                Rect hit_r = ev.is_touch()
+                    ? touch::expand_hit_rect(m_splitter_rect, touch::kSplitterTargetSize)
+                    : m_splitter_rect;
+                return hit_r.contains(ev.local_position);
+            };
+            drag.should_eager_accept_on_down = [this](const PointerEvent& ev) {
+                return !ev.is_touch();
+            };
+            drag.on_start = [this](const DragStartDetails&) {
+                m_dragging = true;
+                mark_needs_paint();
+            };
+            drag.on_update = [this](const DragUpdateDetails& d) {
+                if (m_dragging) apply_drag_pos(d.local_position);
+            };
+            drag.on_end = [this](const DragEndDetails& d) {
+                if (m_dragging) {
+                    m_dragging = false;
+                    if (d.device_kind == PointerDeviceKind::Touch) m_hovered = false;
+                    mark_needs_paint();
+                }
+            };
+            drag.on_cancel = [this]() {
+                if (m_dragging) { m_dragging = false; mark_needs_paint(); }
+            };
+            add_recognizer(&drag);
+        };
+        config_splitter_drag(m_h_splitter_drag, false);
+        config_splitter_drag(m_v_splitter_drag, true);
+
+        m_splitter_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            if (ev.button != PointerButton::Primary) return false;
             Rect hit_r = ev.is_touch()
                 ? touch::expand_hit_rect(m_splitter_rect, touch::kSplitterTargetSize)
                 : m_splitter_rect;
             return hit_r.contains(ev.local_position);
         };
-        m_splitter_drag.should_eager_accept_on_down = [this](const PointerEvent& ev) {
-            return ev.is_touch();
+        m_splitter_tap.on_tap = [this](const PointerEvent&) {
+            auto now = std::chrono::steady_clock::now();
+            auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_click_time).count();
+            m_last_click_time = now;
+            if (dt_ms > 0 && dt_ms < 320) {
+                set_ratio(m_default_ratio);
+                if (m_on_ratio_changed) m_on_ratio_changed(m_ratio);
+            }
         };
-        m_splitter_drag.on_start = [this](const DragStartDetails&) {
-            m_dragging = true;
-            mark_needs_paint();
-        };
-        m_splitter_drag.on_update = [this](const DragUpdateDetails& d) {
-            if (m_dragging) apply_drag_pos(d.local_position);
-        };
-        m_splitter_drag.on_end = [this](const DragEndDetails&) {
-            if (m_dragging) { m_dragging = false; mark_needs_paint(); }
-        };
-        m_splitter_drag.on_cancel = [this]() {
-            if (m_dragging) { m_dragging = false; mark_needs_paint(); }
-        };
-        add_recognizer(&m_splitter_drag);
+        add_recognizer(&m_splitter_tap);
 
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_hovered) { m_hovered = true; mark_needs_paint(); }
@@ -270,23 +310,6 @@ private:
                 m_hovered = on_handle;
                 mark_needs_paint();
             }
-        };
-        on_pointer_down = [this](PointerEvent& ev) {
-            if (ev.button != PointerButton::Primary) return;
-            Rect hit_r = ev.is_touch()
-                ? touch::expand_hit_rect(m_splitter_rect, touch::kSplitterTargetSize)
-                : m_splitter_rect;
-            if (!hit_r.contains(ev.local_position)) return;
-            auto now = std::chrono::steady_clock::now();
-            auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_click_time).count();
-            m_last_click_time = now;
-            if (dt_ms > 0 && dt_ms < 320) {
-                set_ratio(m_default_ratio);
-                if (m_on_ratio_changed) m_on_ratio_changed(m_ratio);
-                ev.stop_propagation();
-                return;
-            }
-            ev.stop_propagation();
         };
         on_pointer_cancel = [this](PointerEvent&) {
             if (m_dragging || m_hovered) {
@@ -308,7 +331,9 @@ private:
     Rect m_splitter_rect{};
     bool m_hovered{false};
     bool m_dragging{false};
-    PanGestureRecognizer m_splitter_drag;
+    HorizontalDragGestureRecognizer m_h_splitter_drag;
+    VerticalDragGestureRecognizer m_v_splitter_drag;
+    TapGestureRecognizer m_splitter_tap{nullptr};
     std::chrono::steady_clock::time_point m_last_click_time{};
     Fn<void(float)> m_on_ratio_changed{nullptr};
     std::shared_ptr<RenderBox> m_first;

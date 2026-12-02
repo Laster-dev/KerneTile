@@ -60,7 +60,7 @@ class RenderTouchSelectionHandles : public RenderBox {
 public:
     static constexpr float kHandleSize = 16.0f;
     static constexpr float kDragHandleSize = 18.0f;
-    static constexpr float kHitRadius = 22.0f; // 44x44px 触控最小命中区
+    static constexpr float kHitRadius = 15.0f; // 贴合水滴本体的 30px 命中圈，避免向下越界遮挡相邻控件
 
     static constexpr const char* kCaretTeardropSvg =
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
@@ -85,6 +85,19 @@ public:
         float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 0.0f;
         float h = std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 0.0f;
         set_size(Vec2{w, h});
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
     }
 
     bool hit_test(HitTestResult& result, PointF local_position) override {
@@ -146,13 +159,13 @@ private:
     [[nodiscard]] static PointF handle_hit_center(TouchHandleKind kind, const TouchSelectionHandlesState& st) noexcept {
         const float half = kHandleSize * 0.5f;
         if (kind == TouchHandleKind::Start) {
-            return PointF{st.start_bottom.x - half, st.start_bottom.y + 14.0f};
+            return PointF{st.start_bottom.x - half, st.start_bottom.y + 10.0f};
         }
         if (kind == TouchHandleKind::End) {
-            return PointF{st.end_bottom.x + half, st.end_bottom.y + 14.0f};
+            return PointF{st.end_bottom.x + half, st.end_bottom.y + 10.0f};
         }
         if (kind == TouchHandleKind::Caret) {
-            return PointF{st.caret_bottom.x, st.caret_bottom.y + 14.0f};
+            return PointF{st.caret_bottom.x, st.caret_bottom.y + 10.0f};
         }
         return {};
     }
@@ -249,7 +262,70 @@ private:
     }
 
     void setup_behavior() {
+        m_drag.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            if (ev.button != PointerButton::Primary) return false;
+            return pick_handle(ev.local_position, query_safe()) != TouchHandleKind::None;
+        };
+        m_drag.should_eager_accept_on_down = [this](const PointerEvent&) {
+            return true;
+        };
+        m_drag.on_start = [this](const DragStartDetails& d) {
+            m_arena_drag_active = true;
+            const TouchSelectionHandlesState st = query_safe();
+            TouchHandleKind hit = pick_handle(d.local_position, st);
+            if (hit == TouchHandleKind::None) return;
+
+            m_dragging = hit;
+            PointF anchor_mid{};
+            if (hit == TouchHandleKind::Start) {
+                anchor_mid = PointF{st.start_bottom.x, (st.start_top.y + st.start_bottom.y) * 0.5f};
+            } else if (hit == TouchHandleKind::End) {
+                anchor_mid = PointF{st.end_bottom.x, (st.end_top.y + st.end_bottom.y) * 0.5f};
+            } else {
+                anchor_mid = PointF{st.caret_bottom.x, (st.caret_top.y + st.caret_bottom.y) * 0.5f};
+            }
+            m_grab_offset = PointF{d.global_position.x - anchor_mid.x, d.global_position.y - anchor_mid.y};
+            if (m_owner_alive && *m_owner_alive && m_on_drag_begin) {
+                m_on_drag_begin(hit, anchor_mid);
+            }
+            mark_needs_paint();
+        };
+        m_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (m_dragging == TouchHandleKind::None) return;
+            if (!m_owner_alive || !(*m_owner_alive)) {
+                m_dragging = TouchHandleKind::None;
+                return;
+            }
+            PointF target{d.global_position.x - m_grab_offset.x, d.global_position.y - m_grab_offset.y};
+            if (m_on_drag_update) {
+                m_on_drag_update(m_dragging, target);
+            }
+            mark_needs_paint();
+        };
+        m_drag.on_end = [this](const DragEndDetails&) {
+            m_arena_drag_active = false;
+            if (m_dragging == TouchHandleKind::None) return;
+            TouchHandleKind finished = m_dragging;
+            m_dragging = TouchHandleKind::None;
+            if (m_owner_alive && *m_owner_alive && m_on_drag_end) {
+                m_on_drag_end(finished);
+            }
+            mark_needs_paint();
+        };
+        m_drag.on_cancel = [this]() {
+            m_arena_drag_active = false;
+            if (m_dragging == TouchHandleKind::None) return;
+            TouchHandleKind finished = m_dragging;
+            m_dragging = TouchHandleKind::None;
+            if (m_owner_alive && *m_owner_alive && m_on_drag_end) {
+                m_on_drag_end(finished);
+            }
+            mark_needs_paint();
+        };
+        add_recognizer(&m_drag);
+
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_drag_active) return;
             if (ev.button != PointerButton::Primary) return;
             const TouchSelectionHandlesState st = query_safe();
             TouchHandleKind hit = pick_handle(ev.local_position, st);
@@ -269,10 +345,10 @@ private:
                 m_on_drag_begin(hit, anchor_mid);
             }
             mark_needs_paint();
-            ev.stop_propagation();
         };
 
         on_pointer_move = [this](PointerEvent& ev) {
+            if (m_arena_drag_active) return;
             if (m_dragging == TouchHandleKind::None) return;
             if (!m_owner_alive || !(*m_owner_alive)) {
                 m_dragging = TouchHandleKind::None;
@@ -283,10 +359,10 @@ private:
                 m_on_drag_update(m_dragging, target);
             }
             mark_needs_paint();
-            ev.stop_propagation();
         };
 
-        on_pointer_up = [this](PointerEvent& ev) {
+        on_pointer_up = [this](PointerEvent&) {
+            if (m_arena_drag_active) return;
             if (m_dragging == TouchHandleKind::None) return;
             TouchHandleKind finished = m_dragging;
             m_dragging = TouchHandleKind::None;
@@ -294,10 +370,10 @@ private:
                 m_on_drag_end(finished);
             }
             mark_needs_paint();
-            ev.stop_propagation();
         };
 
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_drag_active = false;
             if (m_dragging == TouchHandleKind::None) return;
             TouchHandleKind finished = m_dragging;
             m_dragging = TouchHandleKind::None;
@@ -307,6 +383,9 @@ private:
             mark_needs_paint();
         };
     }
+
+    PanGestureRecognizer m_drag{nullptr};
+    bool m_arena_drag_active{false};
 
     std::shared_ptr<bool> m_owner_alive;
     Fn<TouchSelectionHandlesState()> m_query;

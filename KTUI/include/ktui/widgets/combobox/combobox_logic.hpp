@@ -49,6 +49,19 @@ public:
 
     ~RenderComboBoxPopup() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] int hovered_index() const noexcept { return m_hovered_index; }
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll_ctrl.offset(); }
     [[nodiscard]] bool is_closing() const noexcept { return m_closing; }
@@ -233,6 +246,38 @@ private:
             .allow_touch_drag_without_overflow = false
         });
 
+        m_item_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary || m_closing) return false;
+            if (m_scroll_ctrl.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+            int idx = hit_test_item_index(e.local_position.y);
+            return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
+        };
+        m_item_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed_index = hit_test_item_index(e.local_position.y);
+            mark_needs_paint();
+        };
+        m_item_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int pressed = m_pressed_index;
+            m_pressed_index = -1;
+            if (e.is_touch()) m_hovered_index = -1;
+            int idx = hit_test_item_index(e.local_position.y);
+            if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled) {
+                if (m_on_select) m_on_select(idx);
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_item_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_index != -1) {
+                m_pressed_index = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_item_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             m_popup_hovered = true;
             bool sb_consumed = false;
@@ -287,12 +332,13 @@ private:
 
         on_pointer_down = [this](PointerEvent& e) {
             if (m_scroll_ctrl.handle_pointer_down(e)) {
+                m_pressed_index = -1;
                 return;
             }
+            if (m_arena_tap_active) return;
             if (m_scroll_ctrl.is_touch_dragging()) {
                 m_pressed_index = -1;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             int idx = hit_test_item_index(e.local_position.y);
@@ -300,7 +346,6 @@ private:
                 m_pressed_index = idx;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
 
         on_pointer_up = [this](PointerEvent& e) {
@@ -308,9 +353,9 @@ private:
             if (m_scroll_ctrl.handle_pointer_up(e) || suppress_tap) {
                 m_pressed_index = -1;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
+            if (m_arena_tap_active) return;
             int idx = hit_test_item_index(e.local_position.y);
             int pressed = m_pressed_index;
             m_pressed_index = -1;
@@ -320,7 +365,14 @@ private:
                 }
             }
             mark_needs_paint();
-            e.stop_propagation();
+        };
+
+        on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            m_scroll_ctrl.handle_pointer_cancel();
+            m_hovered_index = -1;
+            m_pressed_index = -1;
+            mark_needs_paint();
         };
     }
 
@@ -359,6 +411,8 @@ private:
     bool m_popup_hovered{false};
     bool m_initialized_scroll{false};
     ScrollableController m_scroll_ctrl;
+    TapGestureRecognizer m_item_tap{nullptr};
+    bool m_arena_tap_active{false};
     float m_open_progress{0.0f};
     std::chrono::steady_clock::time_point m_open_start;
     bool m_closing{false};
@@ -379,6 +433,24 @@ public:
 
     ~RenderComboBox() override {
         close_popup(true);
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && m_state.is_open) {
+                    close_popup(false);
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
     }
 
     [[nodiscard]] int selected_index() const noexcept { return m_data.selected_index; }
@@ -704,7 +776,53 @@ private:
             mark_needs_paint();
         };
 
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return !m_state.is_disabled && e.button == PointerButton::Primary;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            auto now = std::chrono::steady_clock::now();
+            if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
+                std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
+                m_suppress_next_open = true;
+                return;
+            }
+            m_suppress_next_open = false;
+            m_state.is_pressed = true;
+            m_last_anim_time = now;
+            if (!e.is_touch()) {
+                toggle_popup();
+            }
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            m_state.is_pressed = false;
+            m_last_anim_time = std::chrono::steady_clock::now();
+            if (e.is_touch()) {
+                m_state.is_hovered = false;
+                m_reveal_active = false;
+                if (!m_suppress_next_open && !m_state.is_disabled) {
+                    toggle_popup();
+                }
+            }
+            m_suppress_next_open = false;
+            mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            m_suppress_next_open = false;
+            if (m_state.is_pressed) {
+                m_state.is_pressed = false;
+                m_last_anim_time = std::chrono::steady_clock::now();
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            m_suppress_next_open = false;
             m_state.is_hovered = false;
             m_state.is_pressed = false;
             m_reveal_active = false;
@@ -712,29 +830,28 @@ private:
             mark_needs_paint();
         };
 
-        on_pointer_down = [this](PointerEvent& e) {
+        on_pointer_down = [this](PointerEvent&) {
+            if (m_arena_tap_active) return;
             if (m_state.is_disabled) return;
             // 若刚刚在本次点击中被 OverlayManager 外部点击关闭，则不再立即重新打开
             auto now = std::chrono::steady_clock::now();
             if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
                 std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
-                e.stop_propagation();
                 return;
             }
             m_state.is_pressed = true;
             m_last_anim_time = now;
             toggle_popup();
-            e.stop_propagation();
             mark_needs_paint();
         };
 
-        on_pointer_up = [this](PointerEvent& e) {
+        on_pointer_up = [this](PointerEvent&) {
+            if (m_arena_tap_active) return;
             if (m_state.is_pressed) {
                 m_state.is_pressed = false;
                 m_last_anim_time = std::chrono::steady_clock::now();
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
 
         on_focus = [this](FocusEvent& e) {
@@ -809,6 +926,9 @@ private:
         }
     }
 
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
+    bool m_suppress_next_open{false};
     ComboBoxData m_data;
     ComboBoxInteractiveState m_state;
     uint64_t m_overlay_id{0};

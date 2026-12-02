@@ -61,6 +61,19 @@ public:
 
     ~RenderExpander() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(const std::string& header,
                         const std::string& subtitle,
                         const std::string& svg_path,
@@ -298,6 +311,37 @@ private:
     }
 
     void setup_behavior() {
+        m_header_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return !m_disabled && e.button == PointerButton::Primary &&
+                   e.local_position.y >= 0.0f && e.local_position.y <= m_header_h;
+        };
+        m_header_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+            m_pressed = true;
+            mark_needs_paint();
+        };
+        m_header_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            m_pressed = false;
+            if (e.is_touch()) {
+                m_header_hovered = false;
+                m_reveal_active = false;
+            }
+            if (!m_disabled && e.local_position.y >= 0.0f && e.local_position.y <= m_header_h) {
+                toggle();
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_header_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed) {
+                m_pressed = false;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_header_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             if (m_disabled) return;
             bool hh = (e.local_position.y >= 0.0f && e.local_position.y <= m_header_h);
@@ -328,14 +372,15 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (m_disabled || e.button != PointerButton::Primary) return;
             if (e.local_position.y >= 0.0f && e.local_position.y <= m_header_h) {
                 m_pressed = true;
                 mark_needs_paint();
-                e.stop_propagation();
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (m_pressed) {
                 m_pressed = false;
                 if (e.local_position.y >= 0.0f && e.local_position.y <= m_header_h) {
@@ -343,10 +388,10 @@ private:
                 } else {
                     mark_needs_paint();
                 }
-                e.stop_propagation();
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_header_hovered || m_pressed || m_reveal_active) {
                 m_header_hovered = false;
                 m_pressed = false;
@@ -356,6 +401,9 @@ private:
             }
         };
     }
+
+    TapGestureRecognizer m_header_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     bool m_initialized{false};
     std::string m_header;

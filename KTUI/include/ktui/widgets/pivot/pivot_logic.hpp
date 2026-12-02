@@ -27,6 +27,19 @@ public:
 
     ~RenderPivot() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(std::vector<PivotItem> items,
                         int selected_index,
                         float width,
@@ -431,6 +444,64 @@ private:
     }
 
     void setup_behavior() {
+        m_header_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int idx = hit_item(e.local_position);
+            return idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled;
+        };
+        m_header_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed = hit_item(e.local_position);
+            mark_needs_paint();
+        };
+        m_header_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            m_pressed = -1;
+            if (e.is_touch()) m_hovered = -1;
+            int idx = hit_item(e.local_position);
+            if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled) {
+                select(idx);
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_header_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed != -1) {
+                m_pressed = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_header_tap);
+
+        m_swipe_drag.touch_only = true;
+        m_swipe_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && e.local_position.y > m_strip_total_h && m_items.size() > 1;
+        };
+        m_swipe_drag.on_start = [this](const DragStartDetails& d) {
+            m_touch_swiping = true;
+            m_touch_start_x = d.local_position.x;
+        };
+        m_swipe_drag.on_end = [this](const DragEndDetails& d) {
+            if (!m_touch_swiping) return;
+            m_touch_swiping = false;
+            if (std::abs(d.primary_velocity) >= touch::kSwipeVelocityPxSec && !m_items.empty()) {
+                int dir = (d.primary_velocity < 0.0f) ? 1 : -1;
+                int n = static_cast<int>(m_items.size());
+                for (int step = 1; step <= n; ++step) {
+                    int cand = m_selected + dir * step;
+                    if (cand >= 0 && cand < n && !m_items[static_cast<size_t>(cand)].disabled) {
+                        select(cand);
+                        break;
+                    }
+                }
+            }
+        };
+        m_swipe_drag.on_cancel = [this]() {
+            m_touch_swiping = false;
+        };
+        add_recognizer(&m_swipe_drag);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int h = hit_item(e.local_position);
             if (h != m_hovered) {
@@ -449,21 +520,22 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             int idx = hit_item(e.local_position);
             if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled) {
                 m_pressed = idx;
                 select(idx);
-                e.stop_propagation();
                 return;
             }
-            if (e.is_touch() && e.local_position.y > m_strip_total_h) {
+            if (e.is_touch() && e.local_position.y > m_strip_total_h && !m_touch_swiping) {
                 m_touch_swiping = true;
                 m_touch_start_x = e.local_position.x;
                 m_touch_start_y = e.local_position.y;
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (m_pressed != -1) {
                 m_pressed = -1;
                 mark_needs_paint();
@@ -486,6 +558,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_touch_swiping = false;
             if (m_hovered != -1 || m_pressed != -1) {
                 m_hovered = -1;
@@ -515,6 +588,9 @@ private:
     int m_selected{0};
     int m_hovered{-1};
     int m_pressed{-1};
+    TapGestureRecognizer m_header_tap{nullptr};
+    HorizontalDragGestureRecognizer m_swipe_drag{nullptr};
+    bool m_arena_tap_active{false};
     bool m_touch_swiping{false};
     float m_touch_start_x{0.0f};
     float m_touch_start_y{0.0f};

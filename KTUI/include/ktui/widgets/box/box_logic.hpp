@@ -16,6 +16,19 @@ public:
     RenderDecoratedBox() noexcept = default;
     ~RenderDecoratedBox() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(float w, float h, Color bg, Color border, float border_w, float radius, EdgeInsets pad, bool clip = true) {
         bool needs_relayout = (m_width != w || m_height != h || !(m_padding == pad));
         bool needs_repainting = (m_background_color != bg || m_border_color != border ||
@@ -288,6 +301,26 @@ public:
 private:
     void setup_tactile_handlers() {
         m_tactile_handlers_ready = true;
+        m_tactile_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return m_tactile_press.enabled() && ev.button == PointerButton::Primary;
+        };
+        m_tactile_tap.on_tap_down = [this](const PointerEvent& ev) {
+            m_arena_tap_active = true;
+            m_tactile_press.on_down(ev.local_position, m_size);
+            mark_needs_paint();
+        };
+        m_tactile_tap.on_tap = [this](const PointerEvent&) {
+            m_arena_tap_active = false;
+            m_tactile_press.on_up();
+            mark_needs_paint();
+        };
+        m_tactile_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            m_tactile_press.on_exit();
+            mark_needs_paint();
+        };
+        add_recognizer(&m_tactile_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (m_tactile_press.enabled()) {
                 m_tactile_press.on_enter();
@@ -301,12 +334,14 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (m_tactile_press.enabled() && ev.button == PointerButton::Primary) {
                 m_tactile_press.on_down(ev.local_position, m_size);
                 mark_needs_paint();
             }
         };
         on_pointer_up = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (m_tactile_press.enabled() && ev.button == PointerButton::Primary) {
                 m_tactile_press.on_up();
                 mark_needs_paint();
@@ -319,6 +354,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_tactile_press.enabled()) {
                 m_tactile_press.on_exit();
                 mark_needs_paint();
@@ -353,6 +389,8 @@ private:
     Vec2 m_inset_offset{0.0f, 2.0f};
     Color m_inset_color{Color::transparent()};
     TactilePressPhysics m_tactile_press;
+    TapGestureRecognizer m_tactile_tap{nullptr};
+    bool m_arena_tap_active{false};
     bool m_tactile_handlers_ready{false};
     bool m_concentric_inner{false};
     float m_concentric_min_radius{2.0f};

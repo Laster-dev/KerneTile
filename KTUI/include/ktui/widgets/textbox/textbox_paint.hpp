@@ -180,7 +180,7 @@ inline void RenderTextBox::paint(PaintContext& context) {
                     context.draw_rect(frame.rect, caret_col, style.caret_width * 0.5f, 0.0f);
                 }
             }
-            if (frame.animating) any_anim_active = true;
+            if (frame.animating) mark_needs_paint();
         } else if (m_blink_visible) {
             context.draw_rect(Rect::from_xywh(cursor_x, caret_y, style.caret_width, caret_h), style.caret, 0.0f, 0.0f);
         }

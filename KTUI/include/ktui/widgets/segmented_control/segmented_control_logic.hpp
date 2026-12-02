@@ -44,6 +44,19 @@ public:
         }
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     ~RenderSegmentedControl() override = default;
 
     void set_properties(std::vector<SegmentedItem> items,
@@ -330,6 +343,38 @@ private:
     }
 
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && hit_segment(e.local_position) >= 0;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed = hit_segment(e.local_position);
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            m_pressed = -1;
+            if (e.is_touch()) {
+                m_hovered = -1;
+                m_reveal_active = false;
+            }
+            int idx = hit_segment(e.local_position);
+            if (idx >= 0) {
+                if (e.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                select(idx);
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed != -1) {
+                m_pressed = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         m_touch_drag.touch_only = true;
         m_touch_drag.slop_override = 8.0f;
         m_touch_drag.on_start = [this](const DragStartDetails&) {
@@ -357,7 +402,8 @@ private:
             int h = hit_segment(e.local_position);
             bool dirty = (h != m_hovered);
             m_hovered = h;
-            if (ThemeContext::current().resolve_pointer_reveal(m_pointer_reveal)) {
+            if (e.device_kind != PointerDeviceKind::Touch &&
+                ThemeContext::current().resolve_pointer_reveal(m_pointer_reveal)) {
                 m_reveal_pos = e.local_position;
                 m_reveal_active = true;
                 dirty = true;
@@ -373,6 +419,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_touch_dragging = false;
             m_hovered = -1;
             m_pressed = -1;
@@ -380,6 +427,7 @@ private:
             mark_needs_paint();
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             int idx = hit_segment(e.local_position);
             if (idx >= 0) {
@@ -389,10 +437,10 @@ private:
                 } else {
                     mark_needs_paint();
                 }
-                e.stop_propagation();
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             const int prev_pressed = m_pressed;
             const bool was_drag = m_touch_dragging;
             m_touch_dragging = false;
@@ -409,6 +457,8 @@ private:
     int m_hovered{-1};
     int m_pressed{-1};
     bool m_touch_dragging{false};
+    bool m_arena_tap_active{false};
+    TapGestureRecognizer m_tap{nullptr};
     HorizontalDragGestureRecognizer m_touch_drag;
     float m_width{0.0f};
     bool m_pill_init{false};

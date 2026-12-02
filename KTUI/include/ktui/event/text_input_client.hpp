@@ -58,7 +58,9 @@ enum class TextInputAction : uint8_t {
     Next,
     Search,
     Send,
-    Newline
+    Newline,
+    Go,
+    Previous
 };
 
 struct TextInputConfiguration {
@@ -100,6 +102,11 @@ public:
 
     // 接收最终确认上屏的 UTF-8 文本 (如 "你好" 或普通键入字符)
     virtual void on_ime_commit(const std::string& utf8_text) = 0;
+
+    // 接收软键盘动作按键事件 (如 Done/Search/Next/Send/Newline/Go/Previous)
+    virtual void on_text_input_action(TextInputAction action) {
+        (void)action;
+    }
 
     // 推进光标闪烁时钟，若光标显隐状态发生变化返回 true 并请求单帧重绘
     virtual bool tick_cursor_blink() { return false; }

@@ -32,6 +32,24 @@ public:
         close_active_menu();
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && m_open_index >= 0) {
+                    close_active_menu();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_items(std::vector<MenuBarItem> items) {
         m_items = std::move(items);
         mark_needs_layout();
@@ -263,7 +281,52 @@ private:
         mark_needs_paint();
     }
 
+    bool hit_test_touch(HitTestResult& result, PointF position) override {
+        if (touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(position)) {
+            result.add(this, position);
+            return true;
+        }
+        return false;
+    }
+
     void setup_behavior() {
+        auto activate_item = [this](int idx) {
+            if (idx < 0) return;
+            clear_aim_cone();
+            auto now = std::chrono::steady_clock::now();
+            if (m_last_dismiss_idx == idx && m_last_dismiss.time_since_epoch().count() != 0 &&
+                std::chrono::duration<float>(now - m_last_dismiss).count() < 0.08f) {
+                m_last_dismiss_idx = -1;
+                return;
+            }
+            if (m_open_index == idx) {
+                close_active_menu();
+            } else {
+                open_menu_at(idx);
+            }
+        };
+
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && hit_item(e.local_position) >= 0;
+        };
+        m_tap.on_tap_down = [this, activate_item](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            if (!e.is_touch()) {
+                activate_item(hit_item(e.local_position));
+            }
+        };
+        m_tap.on_tap = [this, activate_item](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            if (e.is_touch()) {
+                m_hovered_index = -1;
+                activate_item(hit_item(e.local_position));
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int idx = hit_item(e.local_position);
             const PointF cur_pos = e.position;
@@ -323,6 +386,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             clear_aim_cone();
             m_has_prev_mouse = false;
             if (m_hovered_index != -1) {
@@ -332,6 +396,7 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             int idx = hit_item(e.local_position);
             if (idx < 0) return;
@@ -341,7 +406,6 @@ private:
             if (m_last_dismiss_idx == idx && m_last_dismiss.time_since_epoch().count() != 0 &&
                 std::chrono::duration<float>(now - m_last_dismiss).count() < 0.08f) {
                 m_last_dismiss_idx = -1;
-                e.stop_propagation();
                 return;
             }
             if (m_open_index == idx) {
@@ -349,9 +413,11 @@ private:
             } else {
                 open_menu_at(idx);
             }
-            e.stop_propagation();
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     std::vector<MenuBarItem> m_items;
     std::vector<Rect> m_item_rects;

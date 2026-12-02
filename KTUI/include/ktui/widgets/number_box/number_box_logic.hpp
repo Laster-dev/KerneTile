@@ -120,9 +120,28 @@ public:
     }
 
     ~RenderNumberBox() override {
-        if (m_input && m_input->parent() == this) {
-            remove_child(m_input.get());
+        if (m_input) {
+            m_input->remove_recognizer(&m_spin_tap);
+            m_input->set_touch_tap_exclude_predicate(nullptr);
+            if (m_input->parent() == this) {
+                remove_child(m_input.get());
+            }
         }
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:
+                return m_input ? m_input->handle_input_message(msg) : route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:
+                return m_input ? m_input->handle_input_message(msg) : route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
     }
 
     void set_properties(double value,
@@ -342,6 +361,12 @@ private:
                 commit_text_if_editing();
             });
         m_input->set_disabled(m_disabled);
+        TextInputConfiguration cfg;
+        cfg.input_type = TextInputType::Number;
+        cfg.input_action = TextInputAction::Done;
+        cfg.autocorrect = false;
+        cfg.enable_suggestions = false;
+        m_input->set_text_input_configuration(cfg);
     }
 
     void apply_new_value(double raw, bool fire_cb) {
@@ -433,19 +458,70 @@ private:
             if (orig_scroll) orig_scroll(e);
         };
 
+        auto hit_spin = [this](const PointerEvent& e) -> SpinPart {
+            if (m_disabled || e.button != PointerButton::Primary || !spin_buttons_visible()) {
+                return SpinPart::None;
+            }
+            Rect up_hit = e.is_touch()
+                ? touch::expand_hit_rect(input_local_up_rect(), touch::kCompactTargetSize)
+                : input_local_up_rect();
+            Rect down_hit = e.is_touch()
+                ? touch::expand_hit_rect(input_local_down_rect(), touch::kCompactTargetSize)
+                : input_local_down_rect();
+            if (up_hit.contains(e.local_position)) return SpinPart::Up;
+            if (down_hit.contains(e.local_position)) return SpinPart::Down;
+            return SpinPart::None;
+        };
+
+        m_input->set_touch_tap_exclude_predicate([hit_spin](const PointerEvent& e) {
+            return hit_spin(e) != SpinPart::None;
+        });
+        m_spin_tap.allow_pointer_predicate = [hit_spin](const PointerEvent& e) {
+            return hit_spin(e) != SpinPart::None;
+        };
+        m_spin_tap.on_tap_down = [this, hit_spin](const PointerEvent& e) {
+            m_arena_spin_active = true;
+            m_press_spin = hit_spin(e);
+            if (!e.is_touch()) {
+                if (m_press_spin == SpinPart::Up) step(m_small_change);
+                else if (m_press_spin == SpinPart::Down) step(-m_small_change);
+            }
+            mark_needs_paint();
+        };
+        m_spin_tap.on_tap = [this, hit_spin](const PointerEvent& e) {
+            m_arena_spin_active = false;
+            SpinPart p = m_press_spin;
+            m_press_spin = SpinPart::None;
+            if (e.is_touch()) {
+                m_hover_spin = SpinPart::None;
+                if (p != SpinPart::None && hit_spin(e) == p) {
+                    Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                    step(p == SpinPart::Up ? m_small_change : -m_small_change);
+                }
+            }
+            mark_needs_paint();
+        };
+        m_spin_tap.on_tap_cancel = [this]() {
+            m_arena_spin_active = false;
+            if (m_press_spin != SpinPart::None) {
+                m_press_spin = SpinPart::None;
+                mark_needs_paint();
+            }
+        };
+        m_input->add_recognizer(&m_spin_tap);
+
         m_input->on_pointer_down = [this, orig_down](PointerEvent& e) {
             if (m_disabled) return;
+            if (m_arena_spin_active) return;
             if (e.button == PointerButton::Primary && spin_buttons_visible()) {
                 if (input_local_up_rect().contains(e.local_position)) {
                     m_press_spin = SpinPart::Up;
                     step(m_small_change);
-                    e.stop_propagation();
                     return;
                 }
                 if (input_local_down_rect().contains(e.local_position)) {
                     m_press_spin = SpinPart::Down;
                     step(-m_small_change);
-                    e.stop_propagation();
                     return;
                 }
             }
@@ -453,10 +529,10 @@ private:
         };
 
         m_input->on_pointer_up = [this, orig_up](PointerEvent& e) {
+            if (m_arena_spin_active) return;
             if (m_press_spin != SpinPart::None) {
                 m_press_spin = SpinPart::None;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             if (orig_up) orig_up(e);
@@ -500,6 +576,8 @@ private:
     }
 
     std::shared_ptr<RenderTextBox> m_input;
+    TapGestureRecognizer m_spin_tap{nullptr};
+    bool m_arena_spin_active{false};
     bool m_initialized{false};
     double m_value{0.0};
     double m_minimum{-1e9};

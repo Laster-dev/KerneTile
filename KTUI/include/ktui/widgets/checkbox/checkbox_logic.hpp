@@ -29,6 +29,19 @@ public:
 
     ~RenderCheckbox() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     // 向后兼容历史接口 (Legacy Setter)
     void set_properties(bool is_chk, std::string lbl, float box_sz, float radius,
                         Color bg_norm, Color bg_chk, Color border_c,
@@ -346,6 +359,36 @@ private:
     }
 
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return !m_state.is_disabled && ev.button == PointerButton::Primary;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+            m_state.is_pressed = true;
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& ev) {
+            m_arena_tap_active = false;
+            m_state.is_pressed = false;
+            if (ev.is_touch()) {
+                m_state.is_hovered = false;
+            }
+            if (!m_state.is_disabled) {
+                if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                cycle_state();
+            } else {
+                mark_needs_paint();
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_state.is_pressed) {
+                m_state.is_pressed = false;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_state.is_disabled) {
                 m_state.is_hovered = true;
@@ -360,12 +403,14 @@ private:
         };
 
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_state.is_hovered = false;
             m_state.is_pressed = false;
             mark_needs_paint();
         };
 
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (ev.button == PointerButton::Primary && !m_state.is_disabled) {
                 m_state.is_pressed = true;
                 if (ev.device_kind != PointerDeviceKind::Touch) {
@@ -377,6 +422,7 @@ private:
         };
 
         on_pointer_up = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (ev.button == PointerButton::Primary && !m_state.is_disabled) {
                 const bool was_pressed = m_state.is_pressed;
                 m_state.is_pressed = false;
@@ -408,6 +454,8 @@ private:
         };
     }
 
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
     CheckboxData m_data;
     CheckboxInteractiveState m_state;
 

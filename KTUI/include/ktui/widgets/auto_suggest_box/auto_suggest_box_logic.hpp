@@ -4,6 +4,7 @@
 #include "auto_suggest_box_style.hpp"
 #include "../common/fluent_chrome.hpp"
 #include "../common/fluent_icons.hpp"
+#include "../scroll/scrollable_controller.hpp"
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
@@ -33,13 +34,26 @@ public:
 
     ~RenderAutoSuggestPopup() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_suggestions(std::vector<std::string> suggestions) {
         m_suggestions = std::move(suggestions);
         if (m_highlighted >= static_cast<int>(m_suggestions.size())) {
             m_highlighted = m_suggestions.empty() ? -1 : static_cast<int>(m_suggestions.size()) - 1;
         }
         m_hovered = -1;
-        m_scroll_offset = 0.0f;
+        m_scroll.jump_to(0.0f);
         set_size(compute_ideal_size());
         mark_needs_paint();
     }
@@ -65,6 +79,7 @@ public:
     }
 
     void paint(PaintContext& ctx) override {
+        if (m_scroll.update_frame()) mark_needs_paint();
         auto st = m_surface.tick();
         if (st.animating) mark_needs_paint();
 
@@ -88,7 +103,7 @@ public:
         }
 
         ctx.push_clip(Rect::from_xywh(1.0f, 4.0f, size().x - 2.0f, std::max(0.0f, anim_h - 8.0f)));
-        float y = 4.0f - m_scroll_offset;
+        float y = 4.0f - m_scroll.offset();
         for (size_t i = 0; i < m_suggestions.size(); ++i) {
             Rect row = Rect::from_xywh(4.0f, y, size().x - 8.0f, kItemH);
             if (row.max_y >= 0.0f && row.min_y <= anim_h) {
@@ -108,6 +123,7 @@ public:
             y += kItemH;
         }
         ctx.pop_clip();
+        m_scroll.paint_scrollbar(ctx, theme);
     }
 
 private:
@@ -119,89 +135,91 @@ private:
         float item_top = static_cast<float>(m_highlighted) * kItemH;
         float item_bot = item_top + kItemH;
         float view_h = std::max(kItemH, size().y - 8.0f);
-        if (item_top < m_scroll_offset) m_scroll_offset = item_top;
-        else if (item_bot > m_scroll_offset + view_h) m_scroll_offset = item_bot - view_h;
-        float max_scroll = std::max(0.0f, static_cast<float>(m_suggestions.size()) * kItemH - view_h);
-        m_scroll_offset = std::clamp(m_scroll_offset, 0.0f, max_scroll);
+        float cur = m_scroll.offset();
+        if (item_top < cur) m_scroll.jump_to(item_top);
+        else if (item_bot > cur + view_h) m_scroll.jump_to(item_bot - view_h);
     }
 
     int hit_row(Vec2 local) const noexcept {
         if (local.x < 0.0f || local.x > size().x || local.y < 4.0f || local.y > size().y - 4.0f) return -1;
-        int idx = static_cast<int>(std::floor((local.y - 4.0f + m_scroll_offset) / kItemH));
+        int idx = static_cast<int>(std::floor((local.y - 4.0f + m_scroll.offset()) / kItemH));
         return (idx >= 0 && idx < static_cast<int>(m_suggestions.size())) ? idx : -1;
     }
 
     void setup_behavior() {
-        on_pointer_scroll = [this](PointerEvent& e) {
-            float view_h = std::max(kItemH, size().y - 8.0f);
-            float max_scroll = std::max(0.0f, static_cast<float>(m_suggestions.size()) * kItemH - view_h);
-            if (max_scroll > 0.0f) {
-                m_scroll_offset = std::clamp(m_scroll_offset - e.delta.y * 32.0f, 0.0f, max_scroll);
-                mark_needs_paint();
-                e.stop_propagation();
+        m_scroll.attach(*this, ScrollableController::Config{
+            .get_viewport = [this]() {
+                return Rect::from_xywh(1.0f, 4.0f, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - 8.0f));
+            },
+            .get_content_height = [this]() { return static_cast<float>(m_suggestions.size()) * kItemH; },
+            .on_scroll_changed = nullptr,
+            .can_start_touch_drag = [this](const PointerEvent& e) {
+                return e.local_position.y >= 4.0f && e.local_position.y <= size().y - 4.0f;
+            },
+            .line_step = 32.0f,
+            .enable_touch_drag = true,
+            .allow_touch_drag_without_overflow = false
+        });
+
+        m_row_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            if (m_scroll.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+            return hit_row(e.local_position) >= 0;
+        };
+        m_row_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_touch_down_row = hit_row(e.local_position);
+        };
+        m_row_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int down_row = m_touch_down_row;
+            m_touch_down_row = -1;
+            if (e.is_touch()) m_hovered = -1;
+            int row = hit_row(e.local_position);
+            if (row >= 0 && row == down_row && row < static_cast<int>(m_suggestions.size())) {
+                if (m_on_pick) m_on_pick(m_suggestions[static_cast<size_t>(row)]);
             }
         };
+        m_row_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            m_touch_down_row = -1;
+        };
+        add_recognizer(&m_row_tap);
+
+        on_pointer_scroll = [this](PointerEvent& e) {
+            m_scroll.handle_pointer_wheel(e);
+        };
         on_pointer_hover = [this](PointerEvent& e) {
+            bool sb_consumed = false;
+            m_scroll.handle_pointer_hover(e, &sb_consumed);
+            if (sb_consumed) return;
             int idx = hit_row(e.local_position);
             cursor_shape = (idx >= 0) ? CursorShape::PointingHand : CursorShape::Arrow;
             if (idx != m_hovered) { m_hovered = idx; mark_needs_paint(); }
         };
         on_pointer_move = [this](PointerEvent& e) {
-            if (e.is_touch() && m_touch_down) {
-                float dy_total = std::abs(e.local_position.y - m_touch_start_y);
-                if (!m_touch_scrolling && dy_total > touch::kTouchSlopPx) {
-                    m_touch_scrolling = true;
-                }
-                if (m_touch_scrolling) {
-                    float view_h = std::max(kItemH, size().y - 8.0f);
-                    float max_scroll = std::max(0.0f, static_cast<float>(m_suggestions.size()) * kItemH - view_h);
-                    float dy = e.local_position.y - m_touch_last_y;
-                    m_touch_last_y = e.local_position.y;
-                    if (max_scroll > 0.0f) {
-                        m_scroll_offset = std::clamp(m_scroll_offset - dy, 0.0f, max_scroll);
-                        mark_needs_paint();
-                    }
-                    e.stop_propagation();
-                }
-            }
+            m_scroll.handle_pointer_move(e);
         };
         on_pointer_exit = [this](PointerEvent&) {
+            m_scroll.handle_pointer_exit();
             if (m_hovered != -1) { m_hovered = -1; mark_needs_paint(); }
         };
         on_pointer_down = [this](PointerEvent& e) {
             if (e.button != PointerButton::Primary) return;
-            if (e.is_touch()) {
-                m_touch_down = true;
-                m_touch_scrolling = false;
-                m_touch_start_y = e.local_position.y;
-                m_touch_last_y = e.local_position.y;
-                m_touch_down_row = hit_row(e.local_position);
-                e.stop_propagation();
-                return;
-            }
+            if (m_scroll.handle_pointer_down(e)) return;
+            if (m_arena_tap_active) return;
             int idx = hit_row(e.local_position);
             if (idx >= 0 && idx < static_cast<int>(m_suggestions.size())) {
                 if (m_on_pick) m_on_pick(m_suggestions[static_cast<size_t>(idx)]);
-                e.stop_propagation();
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
-            if (e.is_touch() && m_touch_down) {
-                bool was_scroll = m_touch_scrolling;
-                int row = hit_row(e.local_position);
-                m_touch_down = false;
-                m_touch_scrolling = false;
-                if (!was_scroll && row >= 0 && row == m_touch_down_row &&
-                    row < static_cast<int>(m_suggestions.size())) {
-                    if (m_on_pick) m_on_pick(m_suggestions[static_cast<size_t>(row)]);
-                }
-                e.stop_propagation();
-            }
+            m_scroll.handle_pointer_up(e, false);
         };
         on_pointer_cancel = [this](PointerEvent&) {
-            m_touch_down = false;
-            m_touch_scrolling = false;
+            m_arena_tap_active = false;
             m_touch_down_row = -1;
+            m_scroll.handle_pointer_cancel();
             if (m_hovered != -1) { m_hovered = -1; mark_needs_paint(); }
         };
     }
@@ -211,11 +229,9 @@ private:
     Fn<void(const std::string&)> m_on_pick;
     int m_hovered{-1};
     int m_highlighted{-1};
-    float m_scroll_offset{0.0f};
-    bool m_touch_down{false};
-    bool m_touch_scrolling{false};
-    float m_touch_start_y{0.0f};
-    float m_touch_last_y{0.0f};
+    ScrollableController m_scroll;
+    TapGestureRecognizer m_row_tap{nullptr};
+    bool m_arena_tap_active{false};
     int m_touch_down_row{-1};
     FluentPopupSurface m_surface;
 };
@@ -233,9 +249,33 @@ public:
 
     ~RenderAutoSuggestBox() override {
         close_popup();
-        if (m_input && m_input->parent() == this) {
-            remove_child(m_input.get());
+        if (m_input) {
+            m_input->remove_recognizer(&m_btn_tap);
+            m_input->set_touch_tap_exclude_predicate(nullptr);
+            if (m_input->parent() == this) {
+                remove_child(m_input.get());
+            }
         }
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:
+                return m_input ? m_input->handle_input_message(msg) : route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && is_popup_open()) {
+                    close_popup();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:
+                return m_input ? m_input->handle_input_message(msg) : route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
     }
 
     void set_properties(const std::string& text,
@@ -297,6 +337,10 @@ public:
     [[nodiscard]] const std::vector<std::string>& filtered_items() const noexcept { return m_filtered; }
     [[nodiscard]] bool is_popup_open() const noexcept { return m_popup_handle.is_open(); }
     [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }
+    void close_popup() {
+        m_popup_handle.close();
+        m_popup.reset();
+    }
 
     void select_suggestion(size_t idx) {
         if (idx < m_filtered.size()) apply_chosen_suggestion(m_filtered[idx]);
@@ -403,6 +447,10 @@ private:
                 }
             });
         m_input->set_disabled(m_disabled);
+        TextInputConfiguration cfg;
+        cfg.input_type = TextInputType::Text;
+        cfg.input_action = TextInputAction::Search;
+        m_input->set_text_input_configuration(cfg);
     }
 
     static std::string to_lower_ascii(const std::string& s) {
@@ -453,11 +501,6 @@ private:
             *token = false;
             m_popup.reset();
         });
-    }
-
-    void close_popup() {
-        m_popup_handle.close();
-        m_popup.reset();
     }
 
     void apply_chosen_suggestion(const std::string& chosen) {
@@ -513,7 +556,49 @@ private:
             if (orig_exit) orig_exit(e);
         };
 
+        auto hit_action_btn = [this](const PointerEvent& e) -> int {
+            if (m_disabled || e.button != PointerButton::Primary) return 0;
+            Rect clear_hit = e.is_touch()
+                ? touch::expand_hit_rect(input_local_clear_rect(), touch::kCompactTargetSize)
+                : input_local_clear_rect();
+            Rect search_hit = e.is_touch()
+                ? touch::expand_hit_rect(input_local_search_rect(), touch::kCompactTargetSize)
+                : input_local_search_rect();
+            if (!m_text.empty() && clear_hit.contains(e.local_position)) return 1;
+            if (search_hit.contains(e.local_position)) return 2;
+            return 0;
+        };
+
+        m_input->set_touch_tap_exclude_predicate([hit_action_btn](const PointerEvent& e) {
+            return hit_action_btn(e) != 0;
+        });
+        m_btn_tap.allow_pointer_predicate = [hit_action_btn](const PointerEvent& e) {
+            return hit_action_btn(e) != 0;
+        };
+        m_btn_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_btn_active = true;
+        };
+        m_btn_tap.on_tap = [this, hit_action_btn](const PointerEvent& e) {
+            m_arena_btn_active = false;
+            int act = hit_action_btn(e);
+            if (act == 1) {
+                m_text.clear();
+                m_input->set_text("");
+                m_input->set_cursor_index(0);
+                update_input_padding();
+                notify_text_edited();
+            } else if (act == 2) {
+                close_popup();
+                if (m_on_query_submitted) m_on_query_submitted(m_text);
+            }
+        };
+        m_btn_tap.on_tap_cancel = [this]() {
+            m_arena_btn_active = false;
+        };
+        m_input->add_recognizer(&m_btn_tap);
+
         m_input->on_pointer_cancel = [this, orig_cancel](PointerEvent& e) {
+            m_arena_btn_active = false;
             if (m_hover_clear || m_hover_search) {
                 m_hover_clear = false;
                 m_hover_search = false;
@@ -522,32 +607,30 @@ private:
             if (orig_cancel) orig_cancel(e);
         };
 
-        m_input->on_pointer_down = [this, orig_down](PointerEvent& e) {
+        m_input->on_pointer_down = [this, orig_down, hit_action_btn](PointerEvent& e) {
             if (m_disabled) return;
+            if (m_arena_btn_active) return;
             if (e.button == PointerButton::Primary) {
-                Rect clear_hit = e.is_touch()
-                    ? touch::expand_hit_rect(input_local_clear_rect(), 36.0f)
-                    : input_local_clear_rect();
-                Rect search_hit = e.is_touch()
-                    ? touch::expand_hit_rect(input_local_search_rect(), 36.0f)
-                    : input_local_search_rect();
-                if (!m_text.empty() && clear_hit.contains(e.local_position)) {
-                    m_text.clear();
-                    m_input->set_text("");
-                    m_input->set_cursor_index(0);
-                    update_input_padding();
-                    notify_text_edited();
-                    e.stop_propagation();
-                    return;
-                }
-                if (search_hit.contains(e.local_position)) {
-                    close_popup();
-                    if (m_on_query_submitted) m_on_query_submitted(m_text);
-                    e.stop_propagation();
-                    return;
+                if (!e.is_touch()) {
+                    int act = hit_action_btn(e);
+                    if (act == 1) {
+                        m_text.clear();
+                        m_input->set_text("");
+                        m_input->set_cursor_index(0);
+                        update_input_padding();
+                        notify_text_edited();
+                        return;
+                    }
+                    if (act == 2) {
+                        close_popup();
+                        if (m_on_query_submitted) m_on_query_submitted(m_text);
+                        return;
+                    }
                 }
                 if (orig_down) orig_down(e);
-                open_or_update_popup();
+                if (!e.is_touch()) {
+                    open_or_update_popup();
+                }
                 return;
             }
             // 右键直接透传给内置 RenderTextBox 弹出 WinUI 3 标准文本上下文菜单
@@ -595,6 +678,8 @@ private:
     }
 
     std::shared_ptr<RenderTextBox> m_input;
+    TapGestureRecognizer m_btn_tap{nullptr};
+    bool m_arena_btn_active{false};
     std::string m_text;
     std::string m_placeholder{FrameworkStrings::current().search_placeholder};
     std::string m_header;

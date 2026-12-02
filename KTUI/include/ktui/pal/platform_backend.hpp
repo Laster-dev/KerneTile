@@ -4,6 +4,7 @@
 #include "platform_dispatcher.hpp"
 #include "vsync_source.hpp"
 #include "font_resolver.hpp"
+#include <ktui/event/text_input_client.hpp>
 #include <ktui/a11y/semantics.hpp>
 #include <memory>
 #include <ktui/core/fn.hpp>
@@ -98,6 +99,12 @@ public:
     // ==================== 框架级 IME 输入法与光标形状控制 ====================
     virtual void set_ime_enabled(bool enabled) = 0;
     virtual void set_ime_cursor_rect(Rect cursor_rect) = 0;
+    virtual void set_ime_configuration(const TextInputConfiguration& config) { (void)config; }
+    virtual void update_ime_editing_value(std::string_view text, size_t sel_base, size_t sel_extent) {
+        (void)text;
+        (void)sel_base;
+        (void)sel_extent;
+    }
     virtual void set_cursor(CursorShape cursor) = 0;
 
     // ==================== 跨平台无障碍桥接 (按需惰性激活，默认零开销空实现) ====================
@@ -142,6 +149,9 @@ public:
 
     // 注册全局事件监听器
     virtual void set_event_callback(Fn<void(const PlatformEvent&)> callback) = 0;
+
+    // 触感反馈 (HapticFeedback)
+    virtual void trigger_haptic(HapticFeedbackKind kind) { (void)kind; }
 
     virtual void shutdown() = 0;
 };

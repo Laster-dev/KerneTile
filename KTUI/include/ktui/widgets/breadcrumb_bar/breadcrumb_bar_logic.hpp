@@ -27,6 +27,19 @@ public:
 
     ~RenderBreadcrumbBar() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(std::vector<BreadcrumbItem> items,
                         float font_size,
                         Fn<void(size_t, const BreadcrumbItem&)> on_item_clicked,
@@ -283,7 +296,70 @@ private:
         }
     }
 
+    bool hit_test_touch(HitTestResult& result, PointF position) override {
+        if (touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(position)) {
+            result.add(this, position);
+            return true;
+        }
+        return false;
+    }
+
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int hs = -1;
+            bool hc = false;
+            hit_test_slot(e.local_position, hs, hc);
+            if (hs < 0) return false;
+            const auto& slot = m_slots[static_cast<size_t>(hs)];
+            return hc || slot.is_ellipsis || slot.item_idx + 1 < m_items.size();
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            int hs = -1;
+            bool hc = false;
+            hit_test_slot(e.local_position, hs, hc);
+            if (hs >= 0) {
+                m_pressed_slot = hs;
+                m_pressed_chev = hc;
+                mark_needs_paint();
+            }
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int ps = m_pressed_slot;
+            bool pc = m_pressed_chev;
+            m_pressed_slot = -1;
+            m_pressed_chev = false;
+            if (e.is_touch()) {
+                m_hovered_slot = -1;
+                m_hovered_chev = false;
+            }
+            int hs = -1;
+            bool hc = false;
+            hit_test_slot(e.local_position, hs, hc);
+            if (ps >= 0 && hs == ps && hc == pc && ps < static_cast<int>(m_slots.size())) {
+                const auto& slot = m_slots[static_cast<size_t>(ps)];
+                if (pc) {
+                    open_sibling_menu(slot.item_idx, slot.chev_rect);
+                } else if (slot.is_ellipsis) {
+                    open_collapsed_menu(slot.rect);
+                } else if (slot.item_idx < m_items.size() && m_on_item_clicked) {
+                    m_on_item_clicked(slot.item_idx, m_items[slot.item_idx]);
+                }
+            }
+            mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_slot != -1) {
+                m_pressed_slot = -1;
+                m_pressed_chev = false;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int hs = -1;
             bool hc = false;
@@ -310,6 +386,7 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             int hs = -1;
             bool hc = false;
@@ -320,11 +397,11 @@ private:
                     m_pressed_slot = hs;
                     m_pressed_chev = hc;
                     mark_needs_paint();
-                    e.stop_propagation();
                 }
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int ps = m_pressed_slot;
             bool pc = m_pressed_chev;
             m_pressed_slot = -1;
@@ -341,11 +418,11 @@ private:
                 } else if (slot.item_idx < m_items.size() && m_on_item_clicked) {
                     m_on_item_clicked(slot.item_idx, m_items[slot.item_idx]);
                 }
-                e.stop_propagation();
             }
             mark_needs_paint();
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_hovered_slot = -1;
             m_hovered_chev = false;
             m_pressed_slot = -1;
@@ -354,6 +431,9 @@ private:
             mark_needs_paint();
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     std::vector<BreadcrumbItem> m_items;
     float m_font_size{14.0f};

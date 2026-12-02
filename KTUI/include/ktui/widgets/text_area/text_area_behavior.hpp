@@ -149,8 +149,80 @@ inline void RenderTextArea::setup_behavior() {
         .on_scroll_changed = nullptr,
         .can_start_touch_drag = nullptr,
         .line_step = 32.0f,
-        .enable_touch_drag = false
+        .enable_touch_drag = true,
+        .allow_touch_drag_without_overflow = false
     });
+
+    m_touch_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+        if (m_disabled || !e.is_touch() || e.button != PointerButton::Primary) return false;
+        return !m_scroll.hit_test_scrollbar(e.local_position, e.device_kind);
+    };
+    m_touch_tap.on_tap_down = [this](const PointerEvent&) {
+        m_arena_tap_active = true;
+    };
+    m_touch_tap.on_tap = [this](const PointerEvent& e) {
+        m_arena_tap_active = false;
+        if (m_disabled) return;
+
+        if (Window* win = Window::active_window()) {
+            win->focus_manager().request_focus(this);
+            win->request_show_ime();
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        const bool has_prev = (m_last_click_time.time_since_epoch().count() != 0);
+        const float dt_ms = has_prev
+            ? std::chrono::duration<float, std::milli>(now - m_last_click_time).count()
+            : 1e6f;
+        const float click_dist = std::hypot(e.local_position.x - m_last_click_pos.x,
+                                            e.local_position.y - m_last_click_pos.y);
+        if (has_prev && dt_ms < 400.0f && click_dist <= 18.0f) {
+            m_click_count = (m_click_count % 3) + 1;
+        } else {
+            m_click_count = 1;
+        }
+        m_last_click_time = now;
+        m_last_click_pos = e.local_position;
+
+        size_t idx = byte_index_at_point(e.local_position);
+        if (m_click_count == 2) {
+            m_pending_touch_collapse = false;
+            select_word_at(idx);
+            if (has_selection()) {
+                Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                m_show_touch_handles = true;
+                sync_touch_handles();
+                open_context_menu(e.position, true);
+            }
+        } else if (m_click_count == 3) {
+            m_pending_touch_collapse = false;
+            select_line_at(idx);
+            if (has_selection()) {
+                Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                m_show_touch_handles = true;
+                sync_touch_handles();
+                open_context_menu(e.position, true);
+            }
+        } else {
+            m_pending_touch_collapse = false;
+            m_caret = idx;
+            m_sel_anchor = m_caret;
+            if (m_focused && !m_text.empty()) {
+                m_show_touch_handles = true;
+                sync_touch_handles();
+            } else {
+                m_show_touch_handles = false;
+                m_touch_handles.hide();
+            }
+        }
+        reset_blink();
+        mark_needs_paint();
+    };
+    m_touch_tap.on_tap_cancel = [this]() {
+        m_arena_tap_active = false;
+        m_pending_touch_collapse = false;
+    };
+    add_recognizer(&m_touch_tap);
 
     on_pointer_enter = [this](PointerEvent&) {
         if (!m_disabled) { m_hovered = true; mark_needs_paint(); }
@@ -213,6 +285,7 @@ inline void RenderTextArea::setup_behavior() {
         }
 
         const bool is_touch = (e.device_kind == PointerDeviceKind::Touch);
+        if (is_touch && m_arena_tap_active) return;
         if (!is_touch) {
             m_show_touch_handles = false;
             m_touch_handles.hide();
@@ -278,7 +351,6 @@ inline void RenderTextArea::setup_behavior() {
         }
         reset_blink();
         mark_needs_paint();
-        e.stop_propagation();
     };
     on_pointer_up = [this](PointerEvent& e) {
         const bool was_dragging = m_dragging;
@@ -304,6 +376,7 @@ inline void RenderTextArea::setup_behavior() {
         if (was_dragging) e.stop_propagation();
     };
     on_pointer_cancel = [this](PointerEvent&) {
+        m_arena_tap_active = false;
         m_hovered = false;
         m_pending_touch_collapse = false;
         m_dragging = false;
@@ -485,15 +558,66 @@ inline void RenderTextArea::setup_behavior() {
     m_touch_long_press.touch_only = true;
     m_touch_long_press.on_long_press_start = [this](const PointerEvent& ev) {
         if (m_disabled) return;
+        m_arena_tap_active = false;
         m_pending_touch_collapse = false;
         m_dragging = false;
         m_drag_threshold_passed = false;
-        if (!has_selection() && !m_text.empty()) {
-            select_word_at(byte_index_at_point(ev.position - global_offset()));
+        if (Window* win = Window::active_window()) {
+            win->focus_manager().request_focus(this);
+            win->request_show_ime();
         }
+        const bool had_selection = has_selection();
+        if (!had_selection && !m_text.empty()) {
+            select_word_at(byte_index_at_point(ev.local_position));
+        }
+        m_lp_anchor_start = sel_start();
+        m_lp_anchor_end = sel_end();
+        m_lp_dragging = !had_selection && !m_text.empty();
+        m_lp_moved = false;
+        Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
         m_show_touch_handles = true;
         sync_touch_handles();
         open_context_menu(ev.position, true);
+        mark_needs_paint();
+    };
+    m_touch_long_press.on_long_press_move_update = [this](const PointerEvent& ev) {
+        if (!m_lp_dragging || m_disabled || m_text.empty()) return;
+        m_lp_moved = true;
+        if (Window* win = Window::active_window()) {
+            win->overlay_manager().dismiss_non_modal();
+        }
+        const size_t saved_anchor = m_sel_anchor;
+        const size_t saved_caret = m_caret;
+        select_word_at(byte_index_at_point(ev.local_position));
+        const size_t ws = sel_start();
+        const size_t we = sel_end();
+        if (ws < m_lp_anchor_start) {
+            m_sel_anchor = m_lp_anchor_end;
+            m_caret = ws;
+        } else if (we > m_lp_anchor_end) {
+            m_sel_anchor = m_lp_anchor_start;
+            m_caret = we;
+        } else if (ws == we) {
+            m_sel_anchor = saved_anchor;
+            m_caret = saved_caret;
+        } else {
+            m_sel_anchor = m_lp_anchor_start;
+            m_caret = m_lp_anchor_end;
+        }
+        sync_touch_handles();
+        ensure_caret_visible();
+        mark_needs_paint();
+    };
+    m_touch_long_press.on_long_press_end = [this](const PointerEvent& ev) {
+        const bool was_moved = m_lp_moved;
+        m_lp_dragging = false;
+        m_lp_moved = false;
+        if (m_disabled) return;
+        if (was_moved && has_selection()) {
+            m_show_touch_handles = true;
+            sync_touch_handles();
+            open_context_menu(ev.position, true);
+        }
         mark_needs_paint();
     };
     add_recognizer(&m_touch_long_press);

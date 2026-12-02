@@ -4,6 +4,7 @@
 #include <ktui/event/event_types.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -19,10 +20,16 @@ public:
     using RouteId = uint64_t;
     using RouteCallback = Fn<void(const PointerEvent&)>;
 
-    RouteId add_route(uint32_t pointer_id, RouteCallback cb) {
+    RouteId add_route(uint32_t pointer_id, RouteCallback cb,
+                      std::optional<PointF> local_origin = std::nullopt) {
         if (!cb) return 0;
         const RouteId id = m_next_id++;
-        m_routes[pointer_id].push_back({id, std::move(cb)});
+        m_routes[pointer_id].push_back({
+            id,
+            std::move(cb),
+            local_origin.value_or(PointF{0.0f, 0.0f}),
+            local_origin.has_value()
+        });
         return id;
     }
 
@@ -65,7 +72,12 @@ public:
             std::vector<Entry> snapshot = it->second;
             for (const auto& entry : snapshot) {
                 if (is_route_still_active(event.pointer, entry.id) && entry.callback) {
-                    entry.callback(event);
+                    if (entry.has_origin) {
+                        const PointerEvent local_ev = event.transformed(event.position - entry.local_origin);
+                        entry.callback(local_ev);
+                    } else {
+                        entry.callback(event);
+                    }
                 }
             }
         }
@@ -92,6 +104,8 @@ private:
     struct Entry {
         RouteId id{0};
         RouteCallback callback;
+        PointF local_origin{0.0f, 0.0f};
+        bool has_origin{false};
     };
 
     [[nodiscard]] bool is_route_still_active(uint32_t pointer_id, RouteId id) const noexcept {

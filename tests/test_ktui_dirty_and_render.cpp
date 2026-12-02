@@ -57,6 +57,19 @@ public:
     RenderVisualBox(Vec2 size, Color color, float radius = 0.0f)
         : m_fixed_size(size), m_color(color), m_radius(radius) {}
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void perform_layout() override {
         m_size = m_constraints.constrain(m_fixed_size);
         for (RenderNode* child = first_child(); child != nullptr; child = child->next_sibling()) {
@@ -335,6 +348,18 @@ void test_paint_context_and_kernetile_integration() {
 void test_overlay_requests_followup_frames() {
     class AnimatedOverlay final : public RenderBox {
     public:
+        InputMessageResult handle_input_message(const InputMessage& msg) override {
+            switch (msg.kind) {
+                case InputMessageKind::Pointer:    return route_pointer_input(msg);
+                case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+                case InputMessageKind::TextInput:  return route_text_input(msg);
+                case InputMessageKind::Focus:      return route_focus_input(msg);
+                case InputMessageKind::Semantics:  return route_semantics_input(msg);
+                case InputMessageKind::SystemBack: return route_system_back_input(msg);
+                case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+            }
+            return InputMessageResult::Ignored;
+        }
         void perform_layout() override { set_size({50.0f, 30.0f}); }
         void paint(PaintContext&) override {
             if (++frames < 3) mark_needs_paint();
@@ -462,6 +487,19 @@ class CustomPaintBox final : public RenderBox {
 public:
     using PaintFn = Fn<void(PaintContext&, Vec2)>;
     CustomPaintBox(Vec2 sz, PaintFn fn) : m_fixed(sz), m_fn(std::move(fn)) {}
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     void perform_layout() override {
         m_size = m_constraints.constrain(m_fixed);
@@ -1687,6 +1725,18 @@ void test_dark_mica_overlay_repro() {
     // Open an overlay with backdrop blur
     class BackdropPopup : public RenderBox {
     public:
+        InputMessageResult handle_input_message(const InputMessage& msg) override {
+            switch (msg.kind) {
+                case InputMessageKind::Pointer:    return route_pointer_input(msg);
+                case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+                case InputMessageKind::TextInput:  return route_text_input(msg);
+                case InputMessageKind::Focus:      return route_focus_input(msg);
+                case InputMessageKind::Semantics:  return route_semantics_input(msg);
+                case InputMessageKind::SystemBack: return route_system_back_input(msg);
+                case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+            }
+            return InputMessageResult::Ignored;
+        }
         void perform_layout() override { m_size = Vec2{220.0f, 160.0f}; }
         void paint(PaintContext& ctx) override {
             ctx.draw_backdrop_blur(bounds(), Color{0.15f, 0.15f, 0.15f, 0.8f}, 8.0f, 44.0f);

@@ -39,6 +39,19 @@ public:
 
     ~RenderToggleSwitch() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] bool checked() const noexcept { return m_data.checked; }
     [[nodiscard]] const std::string& label() const noexcept { return m_data.label; }
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
@@ -380,7 +393,10 @@ private:
                 m_state.is_hovered = false;
                 is_hovered = false;
             }
-            if (!m_state.is_disabled) toggle();
+            if (!m_state.is_disabled) {
+                if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                toggle();
+            }
         };
         m_tap.on_tap_cancel = [this]() {
             m_state.is_pressed = false;

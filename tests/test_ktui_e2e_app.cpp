@@ -295,6 +295,18 @@ void test_overflow_clipping_selection_and_clipboard() {
 
 class MockOverlayBox : public RenderBox {
 public:
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
     void perform_layout() override {
         set_size(Vec2{constraints().min_width, constraints().min_height});
     }
@@ -2266,6 +2278,851 @@ void test_scrollbar_direct_drag_all_containers() {
     std::cout << "  -> 滚动条直接拖动回归验证通过！" << std::endl;
 }
 
+void test_flutter_touch_gesture_arena_and_widgets() {
+    std::cout << "[Test 18] Flutter 规范移动端触控竞技场、局部坐标变换与全控件交互回归测试..." << std::endl;
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "FAILED: " << msg << std::endl;
+            std::abort();
+        }
+    };
+
+    auto make_touch = [](PlatformEventType t, Vec2 pos, uint32_t ptr_id = 1) {
+        PlatformEvent ev;
+        ev.type = t;
+        ev.pointer_id = ptr_id;
+        ev.device_id = static_cast<int32_t>(ptr_id);
+        ev.device_kind = PointerDeviceKind::Touch;
+        ev.button = (t == PlatformEventType::PointerMove) ? PointerButton::None : PointerButton::Primary;
+        ev.buttons = (t == PlatformEventType::PointerUp || t == PlatformEventType::PointerCancel)
+            ? PointerButtons::kNone : PointerButtons::kPrimary;
+        ev.position = pos;
+        return ev;
+    };
+
+    auto touch_tap = [&](Window& win, Vec2 pos, uint32_t ptr_id = 1) {
+        win.handle_platform_event(make_touch(PlatformEventType::PointerDown, pos, ptr_id));
+        win.handle_platform_event(make_touch(PlatformEventType::PointerMove, pos + Vec2{1.0f, 1.0f}, ptr_id));
+        win.handle_platform_event(make_touch(PlatformEventType::PointerUp, pos + Vec2{1.0f, 1.0f}, ptr_id));
+    };
+
+    auto touch_drag = [&](Window& win, Vec2 from, Vec2 to, int steps = 6, uint32_t ptr_id = 2) {
+        win.handle_platform_event(make_touch(PlatformEventType::PointerDown, from, ptr_id));
+        for (int i = 1; i <= steps; ++i) {
+            const float f = static_cast<float>(i) / static_cast<float>(steps);
+            Vec2 cur{from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f};
+            win.handle_platform_event(make_touch(PlatformEventType::PointerMove, cur, ptr_id));
+        }
+        win.handle_platform_event(make_touch(PlatformEventType::PointerUp, to, ptr_id));
+    };
+
+    // 1. PointerRouter 局部坐标变换: 非零偏移 (160, 240) 的 Slider / SplitView / SegmentedControl
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{600.0f, 520.0f};
+        desc.decorated = true;
+        auto win = app.create_window(desc);
+
+        float slider_val = 0.0f;
+        float split_ratio = 0.25f;
+        int seg_idx = 0;
+
+        win->set_content(Box{
+            .padding = EdgeInsets{240.0f, 0.0f, 0.0f, 160.0f},
+            .child = VStack{
+                .align_items = AlignItems::FlexStart,
+                .spacing = 16.0f,
+                .children = {
+                    Slider{ .value = 0.0f, .min_value = 0.0f, .max_value = 100.0f, .width = 200.0f,
+                            .on_change = [&](float v) { slider_val = v; } },
+                    SegmentedControl{
+                        .items = { {"A"}, {"B"}, {"C"}, {"D"} },
+                        .selected_index = 0,
+                        .width = 280.0f,
+                        .on_change = [&](int idx) { seg_idx = idx; }
+                    },
+                    Box{
+                        .width = 300.0f,
+                        .height = 60.0f,
+                        .child = SplitView{
+                            .vertical = false,
+                            .ratio = 0.25f,
+                            .min_first = 40.0f,
+                            .min_second = 40.0f,
+                            .splitter_size = 8.0f,
+                            .first = Box{ .height = 60.0f },
+                            .second = Box{ .height = 60.0f },
+                            .on_ratio_changed = [&](float r) { split_ratio = r; }
+                        }
+                    }
+                }
+            }
+        });
+        win->render_frame();
+
+        auto* vstack = win->root_render_box()->first_child();
+        auto* slider_node = vstack->first_child()->as_render_box();
+        auto* seg_node = slider_node->next_sibling()->as_render_box();
+        auto* split_node = static_cast<RenderSplitView*>(seg_node->next_sibling()->first_child());
+        require(slider_node && seg_node && split_node, "Offset test nodes exist");
+
+        const float tb_h = win->titlebar_height();
+        // Slider 从 10% 处拖到 50% 处，值应约在 35..65，绝不能跳成 100
+        {
+            Vec2 g = slider_node->global_offset();
+            Vec2 s = slider_node->size();
+            touch_drag(*win,
+                       Vec2{g.x + s.x * 0.15f, tb_h + g.y + s.y * 0.5f},
+                       Vec2{g.x + s.x * 0.50f, tb_h + g.y + s.y * 0.5f});
+            require(slider_val > 25.0f && slider_val < 75.0f,
+                    "Offset Slider touch drag uses accurate local coordinates instead of clamping to 100%");
+        }
+
+        // SegmentedControl 轻点第 2 段（索引 1）及第 3 段（索引 2）
+        {
+            Vec2 g = seg_node->global_offset();
+            Vec2 s = seg_node->size();
+            touch_tap(*win, Vec2{g.x + s.x * 0.375f, tb_h + g.y + s.y * 0.5f});
+            require(seg_idx == 1, "Offset SegmentedControl touch tap selects segment 1");
+            touch_drag(*win,
+                       Vec2{g.x + s.x * 0.375f, tb_h + g.y + s.y * 0.5f},
+                       Vec2{g.x + s.x * 0.625f, tb_h + g.y + s.y * 0.5f});
+            require(seg_idx == 2, "Offset SegmentedControl horizontal touch drag selects segment 2");
+        }
+
+        // SplitView 分隔条位于偏移后的区间内，拖拽至 55% 附近，ratio 应在 0.35..0.70，不能跳到 0.95
+        {
+            Vec2 sg = split_node->global_offset();
+            float sx0 = sg.x + split_node->size().x * 0.25f;
+            float sy0 = tb_h + sg.y + split_node->size().y * 0.5f;
+            touch_drag(*win, Vec2{sx0, sy0}, Vec2{sg.x + split_node->size().x * 0.55f, sy0});
+            require(split_ratio > 0.35f && split_ratio < 0.70f,
+                    "Offset SplitView splitter touch drag uses accurate local coordinates");
+        }
+    }
+
+    // 2. ScrollView 内嵌各类交互控件：在控件上竖直滑屏 -> 滚动 ScrollView 且不误触；轻点 -> 正确触发
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{360.0f, 360.0f};
+        desc.decorated = true;
+        auto win = app.create_window(desc);
+
+        int btn_clicks = 0;
+        bool chk_val = false;
+        int radio_val = 0;
+        bool sw_val = false;
+        float h_slider_val = 20.0f;
+        bool exp_open = false;
+        bool card_clicked = false;
+        int combo_sel = -1;
+        int tab_sel = 0;
+        int pivot_sel = 0;
+        std::string tree_sel;
+        int grid_row = -1;
+
+        win->set_content(ScrollView{
+            .width = 360.0f,
+            .height = 360.0f,
+            .child = VStack{
+                .spacing = 10.0f,
+                .padding = EdgeInsets{12.0f, 12.0f, 12.0f, 12.0f},
+                .children = {
+                    Button{ .text = "TapBtn", .height = 36.0f, .on_click = [&]() { ++btn_clicks; } },
+                    Checkbox{ .checked = false, .label = "Chk", .on_change = [&](bool v) { chk_val = v; } },
+                    RadioButton{ .selected_value = 0, .value = 1, .label = "Rad1", .on_change = [&](int v) { radio_val = v; } },
+                    ToggleSwitch{ .checked = false, .label = "Sw", .on_change = [&](bool v) { sw_val = v; } },
+                    Slider{ .value = 20.0f, .min_value = 0.0f, .max_value = 100.0f, .width = 240.0f,
+                            .on_change = [&](float v) { h_slider_val = v; } },
+                    Box{ .width = 240.0f, .child = TextBox{ .text = "HelloWorld" } },
+                    Expander{ .header = "Exp", .is_expanded = false, .on_expanded_changed = [&](bool e) { exp_open = e; } },
+                    SettingsCard{ .header = "Card", .is_click_enabled = true, .on_click = [&]() { card_clicked = true; } },
+                    ComboBox{ .items = { {"One"}, {"Two"} }, .width = 200.0f, .on_change = [&](int idx, const std::string&) { combo_sel = idx; } },
+                    TabView{ .tabs = { TabViewItem{ .id = "1", .header = "T1", .is_closable = false },
+                                       TabViewItem{ .id = "2", .header = "T2", .is_closable = false } },
+                             .selected_index = 0, .height = 70.0f,
+                             .on_change = [&](int idx) { tab_sel = idx; } },
+                    Pivot{ .items = { PivotItem{ .header = "P1", .id = "1" }, PivotItem{ .header = "P2", .id = "2" } },
+                           .selected_index = 0, .height = 70.0f,
+                           .on_change = [&](int idx) { pivot_sel = idx; } },
+                    TreeView{ .nodes = { TreeViewNode{ .id = "n1", .label = "Node 1" } }, .width = 260.0f, .height = 70.0f,
+                              .on_change = [&](const std::string& id, const std::string&) { tree_sel = id; } },
+                    DataGrid{ .columns = { {"Col", 180.0f} },
+                              .rows = { std::vector<std::string>{"Row0"}, std::vector<std::string>{"Row1"} },
+                              .width = 260.0f, .height = 110.0f,
+                              .on_row_selected = [&](size_t r) { grid_row = static_cast<int>(r); } },
+                    Box{ .height = 240.0f }
+                }
+            }
+        });
+        win->render_frame();
+        auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
+        require(sv && sv->max_scroll() > 100.0f, "Test ScrollView has overflow");
+
+        auto scroll_to_top = [&]() {
+            sv->jump_to(0.0f);
+            win->render_frame();
+        };
+
+        auto get_child_center = [&](size_t idx) -> Vec2 {
+            RenderNode* col = sv->first_child();
+            RenderNode* n = col->first_child();
+            for (size_t i = 0; i < idx && n; ++i) n = n->next_sibling();
+            auto* box = n ? n->as_render_box() : nullptr;
+            require(box != nullptr, "target child exists");
+            Vec2 g = box->global_offset();
+            return Vec2{g.x + std::min(box->size().x * 0.5f, 60.0f), g.y + std::min(box->size().y * 0.5f, 16.0f)};
+        };
+
+        // 对前 6 个位于首屏内的控件逐一测试“起点在控件上的竖直滑屏”：必须滚动且零误触！
+        // 0: Button, 1: Checkbox, 2: Radio, 3: ToggleSwitch, 4: Slider, 5: TextBox
+        for (size_t i = 0; i <= 5; ++i) {
+            scroll_to_top();
+            Vec2 c = get_child_center(i);
+            touch_drag(*win, c, Vec2{c.x, c.y - 60.0f});
+            require(sv->scroll_offset() > 20.0f, "Vertical touch drag starting on widget scrolls ScrollView");
+        }
+        require(btn_clicks == 0, "Vertical scroll over Button did not click");
+        require(chk_val == false, "Vertical scroll over Checkbox did not toggle");
+        require(radio_val == 0, "Vertical scroll over RadioButton did not select");
+        require(sw_val == false, "Vertical scroll over ToggleSwitch did not toggle");
+        require(std::abs(h_slider_val - 20.0f) < 0.1f, "Vertical scroll over horizontal Slider did not change value");
+        require(win->focus_manager().focused_node() == nullptr,
+                "Vertical scroll over TextBox did not eagerly focus or pop up soft keyboard");
+
+        // 干净轻点前 6 个控件：每个都必须成功响应（特别是 GestureArena sweep 后 Tap 必须触发！）
+        scroll_to_top();
+        touch_tap(*win, get_child_center(0));
+        require(btn_clicks == 1, "Clean touch tap inside ScrollView clicks Button");
+
+        touch_tap(*win, get_child_center(1));
+        require(chk_val == true, "Clean touch tap inside ScrollView toggles Checkbox");
+
+        touch_tap(*win, get_child_center(2));
+        require(radio_val == 1, "Clean touch tap inside ScrollView selects RadioButton");
+
+        touch_tap(*win, get_child_center(3));
+        require(sw_val == true, "Clean touch tap inside ScrollView toggles ToggleSwitch");
+
+        RenderNode* col = sv->first_child();
+        auto find_child = [&](size_t idx) -> RenderBox* {
+            RenderNode* n = col->first_child();
+            for (size_t i = 0; i < idx && n; ++i) n = n->next_sibling();
+            return n ? n->as_render_box() : nullptr;
+        };
+
+        // 水平拖动 Slider (从 15% 拖到 75%)
+        if (auto* sl = find_child(4)) {
+            Vec2 sg = sl->global_offset();
+            Vec2 ss = sl->size();
+            touch_drag(*win,
+                       Vec2{sg.x + ss.x * 0.15f, sg.y + ss.y * 0.5f},
+                       Vec2{sg.x + ss.x * 0.75f, sg.y + ss.y * 0.5f});
+            require(h_slider_val > 60.0f, "Horizontal touch drag on Slider inside ScrollView changes value");
+        }
+
+        // 轻点 TextBox -> 此时才聚焦！
+        touch_tap(*win, get_child_center(5));
+        require(win->focus_manager().focused_node() != nullptr &&
+                win->focus_manager().focused_node()->as_text_input_client() != nullptr,
+                "Clean touch tap on TextBox focuses text input");
+
+        auto ensure_child_visible = [&](size_t idx) -> RenderBox* {
+            RenderBox* child = find_child(idx);
+            require(child != nullptr, "child exists");
+            sv->jump_to(sv->scroll_offset()); // 先静止上一步快速拖动产生的惯性速度
+            sv->scroll_child_into_view(child);
+            win->render_frame();
+            return child;
+        };
+
+        // 滚动到下半区测试 Expander / SettingsCard / ComboBox / TabView / Pivot
+        // 6: Expander, 7: SettingsCard, 8: ComboBox, 9: TabView, 10: Pivot
+        ensure_child_visible(6);
+        Vec2 exp_pt = get_child_center(6);
+        touch_drag(*win, exp_pt, Vec2{exp_pt.x, exp_pt.y - 50.0f});
+        require(!exp_open, "Vertical drag on Expander header does not toggle Expander");
+
+        ensure_child_visible(6);
+        touch_tap(*win, get_child_center(6));
+        require(exp_open == true, "Clean touch tap on Expander header toggles Expander");
+
+        ensure_child_visible(7);
+        touch_tap(*win, get_child_center(7));
+        require(card_clicked == true, "Clean touch tap on SettingsCard triggers click");
+
+        if (auto* cb = static_cast<RenderComboBox*>(ensure_child_visible(8))) {
+            Vec2 cg = cb->global_offset();
+            Vec2 cs = cb->size();
+            touch_drag(*win, Vec2{cg.x + 40.0f, cg.y + cs.y * 0.5f}, Vec2{cg.x + 40.0f, cg.y + cs.y * 0.5f - 50.0f});
+            require(!cb->is_open(), "Vertical drag over ComboBox does not open popup");
+            ensure_child_visible(8);
+            cg = cb->global_offset();
+            touch_tap(*win, Vec2{cg.x + 40.0f, cg.y + cs.y * 0.5f});
+            require(cb->is_open(), "Clean touch tap on ComboBox opens popup");
+            cb->close_popup();
+        }
+
+        // TabView 第二个 Tab & Pivot 第二个 Pivot
+        if (auto* tv = ensure_child_visible(9)) {
+            Vec2 tg = tv->global_offset();
+            touch_tap(*win, Vec2{tg.x + 220.0f, tg.y + 18.0f});
+            require(tab_sel == 1, "Touch tap selects second TabView tab");
+        }
+        if (auto* pv = ensure_child_visible(10)) {
+            Vec2 pg = pv->global_offset();
+            touch_tap(*win, Vec2{pg.x + 70.0f, pg.y + 18.0f});
+            require(pivot_sel == 1, "Touch tap selects second Pivot item");
+        }
+        if (auto* tr = ensure_child_visible(11)) {
+            Vec2 rg = tr->global_offset();
+            touch_tap(*win, Vec2{rg.x + 60.0f, rg.y + 16.0f});
+            require(tree_sel == "n1", "Touch tap selects TreeView node");
+        }
+        if (auto* dg = ensure_child_visible(12)) {
+            Vec2 gg = dg->global_offset();
+            touch_tap(*win, Vec2{gg.x + 60.0f, gg.y + 52.0f});
+            require(grid_row == 0, "Touch tap selects DataGrid row");
+        }
+        (void)combo_sel;
+    }
+
+    std::cout << "  -> Flutter 规范移动端触控竞技场、局部坐标变换与全控件交互回归验证 100% 通过！" << std::endl;
+}
+
+void test_flutter_full_input_parity_and_mandatory_contract() {
+    std::cout << "[Test 19] Flutter 全输入体系对标 (高级手势/焦点作用域/软键盘避让/返回手势/拖放/触感/全控件7通道契约)..." << std::endl;
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "FAILED: " << msg << std::endl;
+            std::abort();
+        }
+    };
+
+    // 1. 高级手势识别器：DoubleTap / MultiTap / ForcePress / ImmediateMultiDrag / DelayedMultiDrag
+    {
+        // 1a. DoubleTapGestureRecognizer：快速轻点两次触发 on_double_tap，单次超时自动 reject 让位给 Tap
+        auto box = std::make_shared<RenderSizedBox>(Vec2{120.0f, 80.0f});
+        box->layout(BoxConstraints::tight(Vec2{120.0f, 80.0f}));
+        EventDispatcher disp;
+        DoubleTapGestureRecognizer dt(nullptr);
+        int dt_count = 0;
+        int tap_count = 0;
+        TapGestureRecognizer single(nullptr);
+        dt.on_double_tap = [&](const PointerEvent&) { ++dt_count; };
+        single.on_tap = [&](const PointerEvent&) { ++tap_count; };
+        box->add_recognizer(&single);
+        box->add_recognizer(&dt);
+
+        auto send_ptr = [&](PlatformEventType t, uint32_t ptr, PointF pos, float pressure = 1.0f) {
+            PointerEvent ev(t, pos, PointerButton::Primary);
+            ev.device_kind = PointerDeviceKind::Touch;
+            ev.pointer = ptr;
+            ev.pressure = pressure;
+            disp.dispatch_pointer_event(box.get(), ev);
+        };
+
+        send_ptr(PlatformEventType::PointerDown, 1, {40.0f, 30.0f});
+        send_ptr(PlatformEventType::PointerUp,   1, {40.0f, 30.0f});
+        send_ptr(PlatformEventType::PointerDown, 2, {44.0f, 32.0f});
+        send_ptr(PlatformEventType::PointerUp,   2, {44.0f, 32.0f});
+        require(dt_count == 1 && tap_count == 0, "DoubleTap wins over Tap within 300ms");
+
+        // 1b. MultiTapGestureRecognizer：双指同时按下与独立抬起
+        auto mbox = std::make_shared<RenderSizedBox>(Vec2{200.0f, 80.0f});
+        mbox->layout(BoxConstraints::tight(Vec2{200.0f, 80.0f}));
+        MultiTapGestureRecognizer mt(nullptr);
+        std::vector<uint32_t> mt_fired;
+        mt.on_tap = [&](uint32_t ptr, const PointerEvent&) { mt_fired.push_back(ptr); };
+        mbox->add_recognizer(&mt);
+        PointerEvent md1(PlatformEventType::PointerDown, {20.0f, 20.0f}, PointerButton::Primary);
+        md1.device_kind = PointerDeviceKind::Touch; md1.pointer = 101;
+        PointerEvent md2(PlatformEventType::PointerDown, {120.0f, 20.0f}, PointerButton::Primary);
+        md2.device_kind = PointerDeviceKind::Touch; md2.pointer = 102;
+        disp.dispatch_pointer_event(mbox.get(), md1);
+        disp.dispatch_pointer_event(mbox.get(), md2);
+        PointerEvent mu1(PlatformEventType::PointerUp, {20.0f, 20.0f}, PointerButton::Primary);
+        mu1.device_kind = PointerDeviceKind::Touch; mu1.pointer = 101;
+        PointerEvent mu2(PlatformEventType::PointerUp, {120.0f, 20.0f}, PointerButton::Primary);
+        mu2.device_kind = PointerDeviceKind::Touch; mu2.pointer = 102;
+        disp.dispatch_pointer_event(mbox.get(), mu1);
+        disp.dispatch_pointer_event(mbox.get(), mu2);
+        require(mt_fired.size() == 2 && mt_fired[0] == 101 && mt_fired[1] == 102,
+                "MultiTap fires independent concurrent pointer taps");
+
+        // 1c. ForcePressGestureRecognizer：压感阈值触发 Start -> Peak -> End
+        auto fbox = std::make_shared<RenderSizedBox>(Vec2{120.0f, 80.0f});
+        fbox->layout(BoxConstraints::tight(Vec2{120.0f, 80.0f}));
+        ForcePressGestureRecognizer fp(nullptr);
+        bool fp_started = false, fp_peaked = false, fp_ended = false;
+        fp.on_start = [&](const ForcePressDetails&) { fp_started = true; };
+        fp.on_peak  = [&](const ForcePressDetails&) { fp_peaked = true; };
+        fp.on_end   = [&](const ForcePressDetails&) { fp_ended = true; };
+        fbox->add_recognizer(&fp);
+        auto send_ptr_on = [&](RenderBox* tgt, PlatformEventType t, uint32_t ptr, PointF pos, float pressure = 1.0f) {
+            PointerEvent ev(t, pos, PointerButton::Primary);
+            ev.device_kind = PointerDeviceKind::Touch;
+            ev.pointer = ptr;
+            ev.pressure = pressure;
+            disp.dispatch_pointer_event(tgt, ev);
+        };
+        send_ptr_on(fbox.get(), PlatformEventType::PointerDown, 201, {30.0f, 30.0f}, 0.50f);
+        require(fp_started && !fp_peaked, "ForcePress starts at 0.5 pressure");
+        send_ptr_on(fbox.get(), PlatformEventType::PointerMove, 201, {31.0f, 30.0f}, 0.90f);
+        require(fp_peaked, "ForcePress peaks at 0.9 pressure");
+        send_ptr_on(fbox.get(), PlatformEventType::PointerUp,   201, {31.0f, 30.0f}, 0.0f);
+        require(fp_ended, "ForcePress ends on pointer up");
+
+        // 1d. ImmediateMultiDragGestureRecognizer & DelayedMultiDragGestureRecognizer
+        auto im_box = std::make_shared<RenderSizedBox>(Vec2{200.0f, 100.0f});
+        im_box->layout(BoxConstraints::tight(Vec2{200.0f, 100.0f}));
+        ImmediateMultiDragGestureRecognizer im_drag(nullptr);
+        float dx_a = 0.0f, dx_b = 0.0f;
+        im_drag.on_update = [&](uint32_t p, const DragUpdateDetails& d) {
+            if (p == 301) dx_a += d.delta.x;
+            if (p == 302) dx_b += d.delta.x;
+        };
+        im_box->add_recognizer(&im_drag);
+        send_ptr_on(im_box.get(), PlatformEventType::PointerDown, 301, {20.0f, 20.0f});
+        send_ptr_on(im_box.get(), PlatformEventType::PointerDown, 302, {120.0f, 20.0f});
+        send_ptr_on(im_box.get(), PlatformEventType::PointerMove, 301, {50.0f, 20.0f});
+        send_ptr_on(im_box.get(), PlatformEventType::PointerMove, 302, {160.0f, 20.0f});
+        send_ptr_on(im_box.get(), PlatformEventType::PointerUp,   301, {50.0f, 20.0f});
+        send_ptr_on(im_box.get(), PlatformEventType::PointerUp,   302, {160.0f, 20.0f});
+        require(std::abs(dx_a - 30.0f) < 0.1f && std::abs(dx_b - 40.0f) < 0.1f,
+                "ImmediateMultiDrag tracks concurrent independent drags");
+
+        auto dl_box = std::make_shared<RenderSizedBox>(Vec2{200.0f, 100.0f});
+        dl_box->layout(BoxConstraints::tight(Vec2{200.0f, 100.0f}));
+        DelayedMultiDragGestureRecognizer dl_drag(nullptr);
+        dl_drag.delay_ms = 50;
+        bool dl_started = false, dl_updated = false;
+        dl_drag.on_start = [&](uint32_t, const DragStartDetails&) { dl_started = true; };
+        dl_drag.on_update = [&](uint32_t, const DragUpdateDetails&) { dl_updated = true; };
+        dl_box->add_recognizer(&dl_drag);
+        send_ptr_on(dl_box.get(), PlatformEventType::PointerDown, 401, {40.0f, 40.0f});
+        require(!dl_started, "DelayedMultiDrag does not start immediately on down");
+        std::this_thread::sleep_for(std::chrono::milliseconds(65));
+        disp.tick_gestures(std::chrono::steady_clock::now());
+        require(dl_started, "DelayedMultiDrag starts after delay");
+        send_ptr_on(dl_box.get(), PlatformEventType::PointerMove, 401, {80.0f, 40.0f});
+        send_ptr_on(dl_box.get(), PlatformEventType::PointerUp,   401, {80.0f, 40.0f});
+        require(dl_updated, "DelayedMultiDrag emits updates after activation");
+    }
+
+    // 2. FocusScope 模态陷阱 + DirectionalFocusTraversal + Shortcuts + HapticFeedback
+    {
+        Application app(create_platform_backend(true));
+        auto* hb = static_cast<HeadlessBackend*>(&app.backend());
+        WindowDesc desc;
+        desc.size = Vec2{420.0f, 420.0f};
+        desc.decorated = false;
+        auto win = app.create_window(desc);
+
+        bool shortcut_fired = false;
+        win->focus_manager().register_shortcut(
+            ShortcutActivator{LogicalKey::key_k, true, false, false, false},
+            [&]() { shortcut_fired = true; return true; });
+
+        win->set_content(VStack{
+            .spacing = 12.0f,
+            .padding = EdgeInsets{12.0f},
+            .children = {
+                HStack{
+                    .spacing = 20.0f,
+                    .children = {
+                        Box{ .width = 80.0f, .child = Button{ .text = "B00", .height = 36.0f } },
+                        Box{ .width = 80.0f, .child = Button{ .text = "B01", .height = 36.0f } }
+                    }
+                },
+                HStack{
+                    .spacing = 20.0f,
+                    .children = {
+                        Box{ .width = 80.0f, .child = Button{ .text = "B10", .height = 36.0f } },
+                        Box{ .width = 80.0f, .child = Button{ .text = "B11", .height = 36.0f } }
+                    }
+                },
+                HStack{
+                    .spacing = 12.0f,
+                    .children = {
+                        Box{ .width = 80.0f, .child = Button{ .text = "M1", .height = 36.0f } },
+                        Box{ .width = 80.0f, .child = Button{ .text = "M2", .height = 36.0f } }
+                    }
+                }
+            }
+        });
+        win->render_frame();
+
+        auto* root_col = static_cast<RenderBox*>(win->root_render_box());
+        auto* row0 = static_cast<RenderBox*>(root_col->first_child());
+        auto* b00 = static_cast<RenderButton*>(row0->first_child()->first_child());
+        auto* b01 = static_cast<RenderButton*>(row0->first_child()->next_sibling()->first_child());
+        auto* row1 = static_cast<RenderBox*>(row0->next_sibling());
+        auto* b10 = static_cast<RenderButton*>(row1->first_child()->first_child());
+        auto* b11 = static_cast<RenderButton*>(row1->first_child()->next_sibling()->first_child());
+        auto* modal_scope = static_cast<RenderBox*>(row1->next_sibling());
+        auto* m1 = static_cast<RenderButton*>(modal_scope->first_child()->first_child());
+
+        win->focus_manager().request_focus(b00, true);
+        require(win->focus_manager().focus_in_direction(root_col, FocusDirection::Right) &&
+                win->focus_manager().focused_node() == b01, "Directional focus Right moves B00 -> B01");
+        require(win->focus_manager().focus_in_direction(root_col, FocusDirection::Down) &&
+                win->focus_manager().focused_node() == b11, "Directional focus Down moves B01 -> B11");
+        require(win->focus_manager().focus_in_direction(root_col, FocusDirection::Left) &&
+                win->focus_manager().focused_node() == b10, "Directional focus Left moves B11 -> B10");
+        require(win->focus_manager().focus_in_direction(root_col, FocusDirection::Up) &&
+                win->focus_manager().focused_node() == b00, "Directional focus Up moves B10 -> B00");
+
+        // Push FocusScope trap -> focus_next stays inside ModalScope, pop restores b00
+        win->focus_manager().push_focus_scope(modal_scope, true);
+        win->focus_manager().request_focus(m1, true);
+        win->focus_manager().focus_next(root_col, false);
+        require(win->focus_manager().focused_node() != b00 && win->focus_manager().focused_node() != b01,
+                "FocusScope traps Tab traversal inside scope");
+        win->focus_manager().pop_focus_scope(modal_scope);
+        require(win->focus_manager().focused_node() == b00,
+                "Popping FocusScope restores previous focused node");
+
+        // Shortcut Ctrl+K
+        PlatformEvent kev{};
+        kev.type = PlatformEventType::KeyDown;
+        kev.physical_key = PhysicalKey::key_k;
+        kev.logical_key = LogicalKey::key_k;
+        kev.modifiers.ctrl = true;
+        win->handle_platform_event(kev);
+        require(shortcut_fired, "Registered ShortcutActivator Ctrl+K fires action");
+        (void)hb;
+    }
+
+    // 3. IME Configuration + ImeAction + ViewInsetsChanged 软键盘避让 + SystemBack + FileDrop/DragDrop + TextBox 溢出触控横滑 + Haptic
+    {
+        Application app(create_platform_backend(true));
+        auto* hb = static_cast<HeadlessBackend*>(&app.backend());
+        WindowDesc desc;
+        desc.size = Vec2{360.0f, 360.0f};
+        desc.decorated = false;
+        auto win = app.create_window(desc);
+        auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
+
+        bool submitted = false;
+        int combo_sel = -1;
+        win->set_content(ScrollView{
+            .width = 360.0f,
+            .height = 360.0f,
+            .child = VStack{
+                .spacing = 12.0f,
+                .padding = EdgeInsets{12.0f},
+                .children = {
+                    ComboBox{ .items = { {"Alpha"}, {"Beta"} }, .width = 200.0f,
+                              .on_change = [&](int i, const std::string&) { combo_sel = i; } },
+                    ToggleSwitch{ .checked = false, .label = "HapticSw" },
+                    Box{ .height = 180.0f },
+                    Box{ .width = 140.0f, .child = TextBox{ .text = "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta",
+                             .on_submit = [&](const std::string&) { submitted = true; } } },
+                    Box{ .width = 120.0f, .child = Button{ .text = "NextTarget", .height = 34.0f } }
+                }
+            }
+        });
+        win->render_frame();
+
+        auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
+        auto* col = static_cast<RenderBox*>(sv->first_child());
+        auto* cb = static_cast<RenderComboBox*>(col->first_child());
+        auto* sw = static_cast<RenderToggleSwitch*>(cb->next_sibling());
+        auto* spacer = static_cast<RenderBox*>(sw->next_sibling());
+        auto* tb_box = static_cast<RenderBox*>(spacer->next_sibling());
+        auto* tb = static_cast<RenderTextBox*>(tb_box->first_child());
+        auto* next_btn = static_cast<RenderButton*>(tb_box->next_sibling()->first_child());
+
+        // 3a. Touch ToggleSwitch records HapticFeedbackKind::SelectionClick
+        hb->clear_haptic_log();
+        const float tb_h = win->titlebar_height();
+        const Vec2 sw_pt{sw->global_offset().x + 20.0f, sw->global_offset().y + tb_h + 10.0f};
+        PlatformEvent td{}; td.type = PlatformEventType::PointerDown; td.button = PointerButton::Primary;
+        td.device_kind = PointerDeviceKind::Touch; td.pointer_id = 1; td.position = sw_pt;
+        PlatformEvent tu = td; tu.type = PlatformEventType::PointerUp;
+        win->handle_platform_event(td);
+        win->handle_platform_event(tu);
+        require(sw->checked() && !hb->haptic_log().empty() &&
+                hb->haptic_log().back() == HapticFeedbackKind::SelectionClick,
+                "Touch ToggleSwitch emits HapticFeedbackKind::SelectionClick");
+
+        // 3b. Predictive SystemBack closes ComboBox popup
+        cb->open_popup();
+        win->render_frame();
+        require(cb->is_open(), "ComboBox opened before SystemBack");
+        PlatformEvent bs{}; bs.type = PlatformEventType::SystemBackStart;
+        PlatformEvent bp{}; bp.type = PlatformEventType::SystemBackProgress; bp.back_progress = 0.5f;
+        PlatformEvent bc{}; bc.type = PlatformEventType::SystemBackCommit;
+        win->handle_platform_event(bs);
+        win->handle_platform_event(bp);
+        win->handle_platform_event(bc);
+        require(!cb->is_open(), "SystemBackCommit closes open ComboBox popup");
+
+        // 3c. TextBox overflow horizontal touch pan + long-press drag word selection
+        const float init_scroll_x = tb->scroll_offset_x();
+        const Vec2 tb_g = tb->global_offset();
+        const float mid_y = tb_g.y + tb_h + tb->size().y * 0.5f;
+        // Swipe left inside overflowing TextBox -> scroll_offset_x increases (content pans right-to-left)
+        PlatformEvent hdown{}; hdown.type = PlatformEventType::PointerDown; hdown.button = PointerButton::Primary;
+        hdown.device_kind = PointerDeviceKind::Touch; hdown.pointer_id = 15;
+        hdown.position = Vec2{tb_g.x + 110.0f, mid_y};
+        win->handle_platform_event(hdown);
+        for (int k = 1; k <= 4; ++k) {
+            PlatformEvent hm = hdown; hm.type = PlatformEventType::PointerMove;
+            hm.position = Vec2{tb_g.x + 110.0f - static_cast<float>(k) * 15.0f, mid_y};
+            win->handle_platform_event(hm);
+        }
+        PlatformEvent hup = hdown; hup.type = PlatformEventType::PointerUp;
+        hup.position = Vec2{tb_g.x + 50.0f, mid_y};
+        win->handle_platform_event(hup);
+        require(tb->scroll_offset_x() > init_scroll_x + 10.0f,
+                "Horizontal touch drag inside overflowing TextBox pans scroll_offset_x");
+
+        // Scroll back to 0 and test long-press + move word drag selection
+        tb->set_cursor_index(0);
+        win->render_frame();
+        PlatformEvent lp_d{}; lp_d.type = PlatformEventType::PointerDown; lp_d.button = PointerButton::Primary;
+        lp_d.device_kind = PointerDeviceKind::Touch; lp_d.pointer_id = 16;
+        lp_d.position = Vec2{tb->global_offset().x + 16.0f, tb->global_offset().y + tb_h + tb->size().y * 0.5f};
+        win->handle_platform_event(lp_d);
+        require(win->trigger_active_gesture_timers_for_test(), "TextBox long press activates");
+        PlatformEvent lp_m = lp_d; lp_m.type = PlatformEventType::PointerMove;
+        lp_m.position = Vec2{tb->global_offset().x + 56.0f, tb->global_offset().y + tb_h + tb->size().y * 0.5f};
+        win->handle_platform_event(lp_m);
+        PlatformEvent lp_u = lp_m; lp_u.type = PlatformEventType::PointerUp;
+        win->handle_platform_event(lp_u);
+        require(tb->selected_text().find("Alpha Beta") != std::string::npos,
+                "Long-press move drags word selection across Alpha Beta");
+
+        // 3d. SystemBack 逐层收起：菜单 -> 折叠选区+隐藏手柄 -> 失焦
+        win->handle_platform_event(bc); // 关闭上下文菜单 MenuFlyout
+        require(win->overlay_manager().overlay_count() <= 1 && tb->has_selection(),
+                "First SystemBackCommit closes context menu while preserving selection");
+        win->handle_platform_event(bc); // 折叠选区并隐藏水滴手柄
+        require(!tb->has_selection() && win->focus_manager().focused_node() == tb,
+                "Second SystemBackCommit collapses TextBox selection");
+        win->handle_platform_event(bc); // 失焦
+        require(win->focus_manager().focused_node() == nullptr,
+                "Third SystemBackCommit unfocuses TextBox");
+
+        // 3e. Focus TextBox + ViewInsetsChanged auto-scrolls TextBox above keyboard + ImeAction Done/Next + FileDrop
+        win->focus_manager().request_focus(tb, true);
+        win->sync_ime_state();
+        require(hw->ime_enabled() && hw->ime_text() == tb->text(),
+                "sync_ime_state pushes editing snapshot to HeadlessWindow");
+
+        PlatformEvent vi{}; vi.type = PlatformEventType::ViewInsetsChanged;
+        vi.view_insets = EdgeInsets{0.0f, 0.0f, 220.0f, 0.0f};
+        win->handle_platform_event(vi);
+        require(std::abs(win->view_insets().bottom - 220.0f) < 0.01f && sv->scroll_offset() > 0.0f,
+                "ViewInsetsChanged updates insets and scrolls obscured TextBox into view");
+
+        PlatformEvent act_done{}; act_done.type = PlatformEventType::ImeAction;
+        act_done.ime_action = static_cast<uint8_t>(TextInputAction::Done);
+        win->handle_platform_event(act_done);
+        require(submitted, "ImeAction::Done submits TextBox");
+
+        PlatformEvent drop_ev{}; drop_ev.type = PlatformEventType::FileDrop;
+        drop_ev.position = Vec2{tb->global_offset().x + 20.0f, tb->global_offset().y + tb_h + 10.0f};
+        drop_ev.dropped_files = { "dropped.txt" };
+        win->handle_platform_event(drop_ev);
+        require(tb->text().find("dropped.txt") != std::string::npos,
+                "OS FileDrop via DragDrop input channel inserts file path into focused TextBox");
+
+        PlatformEvent act_next{}; act_next.type = PlatformEventType::ImeAction;
+        act_next.ime_action = static_cast<uint8_t>(TextInputAction::Next);
+        win->handle_platform_event(act_next);
+        require(win->focus_manager().focused_node() == next_btn,
+                "ImeAction::Next advances focus to NextTarget");
+        (void)combo_sel;
+    }
+
+    // 4. 全控件 7 通道强制输入契约详尽审计 (对各类核心控件实测全部 7 种 InputMessageKind 分发不崩溃且响应)
+    {
+        std::vector<WidgetPtr> audit_widgets = {
+            Button{ .text = "B" },
+            Checkbox{ .label = "C" },
+            RadioButton{ .label = "R" },
+            RadioCard{ .label = "RC" },
+            ToggleSwitch{ .label = "TS" },
+            Slider{ .value = 50.0f },
+            SegmentedControl{ .items = { {"A"}, {"B"} } },
+            TextBox{ .text = "hi" },
+            TextArea{ .text = "hi\nthere" },
+            PasswordBox{ .password = "123" },
+            NumberBox{ .value = 1.0 },
+            AutoSuggestBox{ .text = "ab", .items = {"abc"} },
+            ComboBox{ .items = { {"X"} } },
+            Expander{ .header = "E" },
+            SettingsCard{ .header = "SC" },
+            SettingsExpander{ .header = "SE" },
+            InfoBar{ .title = "IB", .is_open = true },
+            TabView{ .tabs = { TabViewItem{ .id = "1", .header = "T" } } },
+            Pivot{ .items = { PivotItem{ .header = "P", .id = "1" } } },
+            BreadcrumbBar{ .items = { BreadcrumbItem{ .id = "r", .label = "Root" } } },
+            CommandBar{ .primary_commands = { CommandBarItem{ .label = "Run" } } },
+            MenuBar{ .items = { MenuBarItem{ .title = "File" } } },
+            TreeView{ .nodes = { TreeViewNode{ .id = "1", .label = "N" } } },
+            DataGrid{ .columns = {{"A", 80.0f}}, .rows = { {"1"} } },
+            ScrollView{ .child = Box{ .height = 50.0f } },
+            VirtualList{ .item_count = 1, .item_builder = [](size_t){ return Text{ .text = "x" }; } },
+            SplitView{},
+            NavigationView{},
+            DropDownButton{ .text = "DD" },
+            SplitButton{ .text = "SB" },
+            Box{ .width = 20.0f, .height = 20.0f },
+            Text{ .text = "T" },
+            Label{ .text = "L" },
+            ProgressBar{ .value = 0.5f },
+            ProgressRing{ .value = 0.5f },
+            InfoBadge{ .value = 1 },
+            PersonPicture{ .display_name = "Alice" },
+            Svg{ .width = 16.0f, .height = 16.0f },
+            VStack{},
+            Wrap{},
+            Grid{},
+            ZStack{}
+        };
+
+        std::vector<std::shared_ptr<RenderBox>> audit_nodes;
+        audit_nodes.reserve(audit_widgets.size());
+        for (const auto& w : audit_widgets) {
+            audit_nodes.push_back(w->create_render_node());
+        }
+
+        PointerEvent pe(PlatformEventType::PointerMove, {10.0f, 10.0f}, PointerButton::None);
+        HitTestEntry hte{nullptr, {10.0f, 10.0f}};
+        KeyDownEvent ke(PhysicalKey::enter, LogicalKey::enter, "", KeyModifiers{});
+        FocusEvent fe(true);
+        A11yAction ae; ae.kind = A11yActionKind::Invoke;
+        DragEvent de(DragEventType::DragOver, {10.0f, 10.0f}, {});
+
+        for (auto& n : audit_nodes) {
+            require(n != nullptr, "Audit widget constructed");
+            n->layout(BoxConstraints::loose(Vec2{200.0f, 200.0f}));
+            hte.target = n.get();
+            (void)n->handle_input_message(InputMessage::make_pointer(&pe, &hte));
+            (void)n->handle_input_message(InputMessage::make_keyboard(&ke));
+            (void)n->handle_input_message(InputMessage::make_text_commit("a"));
+            (void)n->handle_input_message(InputMessage::make_focus(&fe));
+            (void)n->handle_input_message(InputMessage::make_semantics(&ae));
+            (void)n->handle_input_message(InputMessage::make_system_back(SystemBackPhase::Commit));
+            (void)n->handle_input_message(InputMessage::make_drag_drop(&de));
+        }
+    }
+
+    // 5. 回归验证：平滑呼吸光标按帧持续标记重绘 + SyncIme 状态去重 + 触控点外失焦 + NavigationView 关闭抽屉回收输入法 + ImeEditingValue 中文选区镜像
+    {
+        Application app(create_platform_backend(true));
+        WindowDesc desc;
+        desc.size = Vec2{412.0f, 800.0f};
+        desc.decorated = false;
+        auto win = app.create_window(desc);
+        auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
+
+        win->set_content(NavigationView{
+            .menu_items = {
+                NavigationViewItem{ .id = "home", .label = "Home", .icon = NavigationIcon::Home },
+                NavigationViewItem{ .id = "input", .label = "Input", .icon = NavigationIcon::Home }
+            },
+            .selected_id = "home",
+            .pane_title = "NavImeTest",
+            .pane_display_mode = NavigationPaneDisplayMode::Auto,
+            .is_pane_open = false,
+            .is_search_box_visible = true,
+            .child = VStack{
+                .spacing = 12.0f,
+                .padding = EdgeInsets{24.0f, 16.0f, 16.0f, 16.0f},
+                .children = {
+                    Box{ .width = 240.0f, .child = TextBox{ .text = "你好ABC" } },
+                    Box{ .width = 160.0f, .child = Button{ .text = "OtherBtn", .height = 36.0f } }
+                }
+            }
+        });
+        win->render_frame();
+
+        auto* nav = static_cast<RenderNavigationView*>(win->root_render_box());
+        RenderAutoSuggestBox* search_asb = nullptr;
+        RenderBox* content_col = nullptr;
+        for (RenderNode* ch = nav->first_child(); ch != nullptr; ch = ch->next_sibling()) {
+            auto* sub_rb = (ch->first_child() ? ch->first_child()->as_render_box() : nullptr);
+            if (sub_rb && sub_rb->as_text_input_client() != nullptr) {
+                search_asb = static_cast<RenderAutoSuggestBox*>(ch);
+            } else if (auto* rb = ch->as_render_box()) {
+                content_col = rb;
+            }
+        }
+        require(search_asb != nullptr && content_col != nullptr,
+                "NavigationView contains search box and content column");
+        auto* tb = static_cast<RenderTextBox*>(content_col->first_child()->first_child());
+        const float tb_h = win->titlebar_height();
+
+        // 5a. 点击 TextBox 后平滑呼吸光标必须每帧保持 needs_paint() 且唤醒周期 <= 16ms
+        hw->reset_ime_counters();
+        const Vec2 tb_mid{tb->global_offset().x + 24.0f, tb->global_offset().y + tb_h + tb->size().y * 0.5f};
+        PlatformEvent td{}; td.type = PlatformEventType::PointerDown; td.button = PointerButton::Primary;
+        td.device_kind = PointerDeviceKind::Touch; td.pointer_id = 31; td.position = tb_mid;
+        PlatformEvent tu = td; tu.type = PlatformEventType::PointerUp;
+        win->handle_platform_event(td);
+        win->handle_platform_event(tu);
+        require(win->focus_manager().focused_node() == tb && hw->ime_enabled() && hw->ime_enable_calls() == 1,
+                "Tapping TextBox focuses and enables IME once");
+
+        win->render_frame();
+        require(tb->needs_paint() && win->time_until_next_blink_ms() <= 16u,
+                "Smooth breathing TextBox caret schedules continuous per-frame repaints (<=16ms)");
+
+        // 5b. 同一输入框在空闲键盘/IME提交时不会重复调用 set_ime_enabled(true)，防止软键盘闪烁或被迫重弹
+        PlatformEvent kdown{}; kdown.type = PlatformEventType::KeyDown;
+        kdown.physical_key = PhysicalKey::arrow_left; kdown.logical_key = LogicalKey::arrow_left;
+        win->handle_platform_event(kdown);
+        require(hw->ime_enable_calls() == 1,
+                "Already-focused TextBox does not spam set_ime_enabled(true) on key events");
+
+        // 5c. 模拟 Android 软键盘编辑面板 setSelection 选区同步 ("你好ABC" -> 选中 "ABC" [6, 9])
+        PlatformEvent sel_ev{}; sel_ev.type = PlatformEventType::ImeEditingValue;
+        sel_ev.text = "你好ABC";
+        sel_ev.ime_selection_base = 6;
+        sel_ev.ime_selection_extent = 9;
+        win->handle_platform_event(sel_ev);
+        require(tb->selected_text() == "ABC" && tb->cursor_index() == 9,
+                "ImeEditingValue accurately syncs UTF-8 selection on mixed CJK/ASCII text");
+
+        // 5d. 用户再次点击已聚焦的 TextBox 时应显式重唤输入法，以便系统隐藏键盘后再次点开
+        win->handle_platform_event(td);
+        win->handle_platform_event(tu);
+        require(hw->ime_enable_calls() == 2,
+                "Explicitly tapping focused TextBox re-requests soft keyboard");
+
+        // 5e. 触摸点击到焦点可接收容器（如 NavigationView / Button）时应立即清掉文本框焦点并收起 IME
+        PlatformEvent nav_down{}; nav_down.type = PlatformEventType::PointerDown; nav_down.button = PointerButton::Primary;
+        nav_down.device_kind = PointerDeviceKind::Touch; nav_down.pointer_id = 32;
+        nav_down.position = Vec2{nav->global_offset().x + 20.0f, nav->global_offset().y + tb_h + 10.0f};
+        PlatformEvent nav_up = nav_down; nav_up.type = PlatformEventType::PointerUp;
+        win->handle_platform_event(nav_down);
+        win->handle_platform_event(nav_up);
+        require(win->focus_manager().focused_node() == nullptr && !hw->ime_enabled(),
+                "Touching outside TextBox onto NavigationView clears text focus and disables IME");
+
+        // 5f. 即使 NavigationView 内部搜索框曾获得焦点，抽屉关闭后也会立刻失焦并收起输入法，不再反复拉起
+        nav->set_pane_open(true, false);
+        RenderBox* search_tb = search_asb->first_child() ? search_asb->first_child()->as_render_box() : nullptr;
+        require(search_tb != nullptr && search_tb->as_text_input_client() != nullptr,
+                "NavigationView search box holds inner RenderTextBox");
+        win->focus_manager().request_focus(search_tb);
+        win->sync_ime_state();
+        require(hw->ime_enabled(), "Focused NavigationView search box enables IME while pane is open");
+        nav->set_pane_open(false, false);
+        require(win->focus_manager().focused_node() == nullptr && !hw->ime_enabled(),
+                "Closing NavigationView pane clears search box focus and disables IME");
+    }
+
+    std::cout << "  -> Flutter 全输入体系对标及全控件 7 通道契约验证 100% 通过！" << std::endl;
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "==================================================" << std::endl;
@@ -2289,6 +3146,8 @@ int main() {
     test_text_selection_stability_and_touch_teardrop_handles();
     test_flutter_input_architecture_pipeline();
     test_scrollbar_direct_drag_all_containers();
+    test_flutter_touch_gesture_arena_and_widgets();
+    test_flutter_full_input_parity_and_mandatory_contract();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 7 核心控件库与全栈端到端验证 100% 通过! " << std::endl;

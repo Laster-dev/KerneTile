@@ -38,6 +38,19 @@ public:
 
     ~RenderRadioButton() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] bool checked() const noexcept { return m_data.checked; }
     [[nodiscard]] int value() const noexcept { return m_data.value; }
     [[nodiscard]] const std::string& label() const noexcept { return m_data.label; }
@@ -180,6 +193,38 @@ public:
 
 private:
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return !m_state.is_disabled && ev.button == PointerButton::Primary;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+            m_state.is_pressed = true;
+            m_last_anim_time = std::chrono::steady_clock::now();
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& ev) {
+            m_arena_tap_active = false;
+            m_state.is_pressed = false;
+            if (ev.is_touch()) {
+                m_state.is_hovered = false;
+                is_hovered = false;
+            }
+            m_last_anim_time = std::chrono::steady_clock::now();
+            if (!m_state.is_disabled) {
+                if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                select();
+            } else mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_state.is_pressed) {
+                m_state.is_pressed = false;
+                m_last_anim_time = std::chrono::steady_clock::now();
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_state.is_disabled) {
                 m_state.is_hovered = true;
@@ -198,6 +243,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_state.is_hovered = false;
             m_state.is_pressed = false;
             is_hovered = false;
@@ -205,6 +251,7 @@ private:
             mark_needs_paint();
         };
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (!m_state.is_disabled && ev.button == PointerButton::Primary) {
                 m_state.is_pressed = true;
                 m_last_anim_time = std::chrono::steady_clock::now();
@@ -212,6 +259,7 @@ private:
             }
         };
         on_pointer_up = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (!m_state.is_disabled && ev.button == PointerButton::Primary && m_state.is_pressed) {
                 m_state.is_pressed = false;
                 m_last_anim_time = std::chrono::steady_clock::now();
@@ -265,6 +313,8 @@ private:
         if (animating) mark_needs_paint();
     }
 
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
     RadioButtonData m_data;
     RadioButtonInteractiveState m_state;
     bool m_initialized{false};
@@ -423,6 +473,19 @@ public:
     }
 
     ~RenderRadioCard() override = default;
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     [[nodiscard]] bool checked() const noexcept { return m_data.checked; }
     [[nodiscard]] int value() const noexcept { return m_data.value; }
@@ -642,6 +705,36 @@ private:
     }
 
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return !m_state.is_disabled && ev.button == PointerButton::Primary;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+            m_state.is_pressed = true;
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& ev) {
+            m_arena_tap_active = false;
+            m_state.is_pressed = false;
+            if (ev.is_touch()) {
+                m_state.is_hovered = false;
+                is_hovered = false;
+                m_reveal_active = false;
+            }
+            if (!m_state.is_disabled) {
+                if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                select();
+            } else mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_state.is_pressed) {
+                m_state.is_pressed = false;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             if (!m_state.is_disabled) {
                 m_state.is_hovered = true;
@@ -670,6 +763,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             m_state.is_hovered = false;
             m_state.is_pressed = false;
             m_reveal_active = false;
@@ -678,12 +772,14 @@ private:
             mark_needs_paint();
         };
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (!m_state.is_disabled && ev.button == PointerButton::Primary) {
                 m_state.is_pressed = true;
                 mark_needs_paint();
             }
         };
         on_pointer_up = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return;
             if (!m_state.is_disabled && ev.button == PointerButton::Primary && m_state.is_pressed) {
                 m_state.is_pressed = false;
                 select();
@@ -707,6 +803,8 @@ private:
     static constexpr float kLabelDurSec = 0.28f;
     static constexpr CubicBezier kEaseCurve{0.25f, 0.10f, 0.25f, 1.00f};
 
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
     RadioCardData m_data;
     RadioButtonInteractiveState m_state;
 

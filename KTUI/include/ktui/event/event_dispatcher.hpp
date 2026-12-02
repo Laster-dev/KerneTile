@@ -145,14 +145,29 @@ public:
                 }
 
                 // 沿命中路径从叶子向根调用 handle_event (触发 GestureRecognizer::add_pointer 与原始 listener)
+                // 注意：即使子节点在原始 listener 调用 stop_propagation()，仍需继续将祖先手势识别器加入 Arena 公平竞争
                 m_tree_mutated = false;
+                bool raw_stopped = false;
                 for (const auto& entry : hit.path()) {
                     RenderBox* target = entry.target;
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(entry.local_position);
-                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
-                    if (m_tree_mutated || local_ev.is_propagation_stopped()) {
-                        if (local_ev.is_propagation_stopped()) event.stop_propagation();
+                    if (!raw_stopped) {
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &entry, &m_binding_ctx, &m_signal_resolver);
+                        const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                        if (local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                            raw_stopped = true;
+                            event.stop_propagation();
+                        }
+                    } else {
+                        for (GestureRecognizer* r : target->recognizers()) {
+                            if (r) {
+                                r->bind_context(&m_binding_ctx);
+                                r->add_pointer(local_ev);
+                            }
+                        }
+                    }
+                    if (m_tree_mutated) {
                         break;
                     }
                 }
@@ -195,27 +210,24 @@ public:
                     RenderBox* new_drop = find_drop_target(drag_hit);
                     if (new_drop != m_drop_target) {
                         if (m_drop_target) {
-                            if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_leave) {
-                                DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
-                                leave_ev.local_position = event.position - m_drop_target->global_offset();
-                                dh->on_drag_leave(leave_ev);
-                            }
+                            DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
+                            leave_ev.local_position = event.position - m_drop_target->global_offset();
+                            InputMessage msg = InputMessage::make_drag_drop(&leave_ev);
+                            m_drop_target->handle_input_message(msg);
                         }
                         m_drop_target = new_drop;
                         if (m_drop_target) {
-                            if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_enter) {
-                                DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
-                                enter_ev.local_position = event.position - m_drop_target->global_offset();
-                                dh->on_drag_enter(enter_ev);
-                            }
+                            DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
+                            enter_ev.local_position = event.position - m_drop_target->global_offset();
+                            InputMessage msg = InputMessage::make_drag_drop(&enter_ev);
+                            m_drop_target->handle_input_message(msg);
                         }
                     }
                     if (m_drop_target) {
-                        if (auto* dh = m_drop_target->drag_handlers_if_any(); dh && dh->on_drag_over) {
-                            DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
-                            over_ev.local_position = event.position - m_drop_target->global_offset();
-                            dh->on_drag_over(over_ev);
-                        }
+                        DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
+                        over_ev.local_position = event.position - m_drop_target->global_offset();
+                        InputMessage msg = InputMessage::make_drag_drop(&over_ev);
+                        m_drop_target->handle_input_message(msg);
                     }
                     break;
                 }
@@ -232,8 +244,9 @@ public:
                         if (!target) continue;
                         PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
                         HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
-                        target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                        if (m_tree_mutated || local_ev.is_propagation_stopped()) {
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                        if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
                             break;
                         }
                     }
@@ -247,20 +260,18 @@ public:
                     if (!drop_node) drop_node = m_drop_target;
                     bool dropped = false;
                     if (drop_node) {
-                        if (auto* dh = drop_node->drag_handlers_if_any(); dh && dh->on_drop) {
-                            DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
-                            drop_ev.local_position = event.position - drop_node->global_offset();
-                            dh->on_drop(drop_ev);
-                            dropped = drop_ev.accepted;
-                        }
+                        DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
+                        drop_ev.local_position = event.position - drop_node->global_offset();
+                        InputMessage msg = InputMessage::make_drag_drop(&drop_ev);
+                        const InputMessageResult res = drop_node->handle_input_message(msg);
+                        dropped = drop_ev.accepted || (res != InputMessageResult::Ignored);
                     }
                     if (m_drag_source) {
-                        if (auto* dh = m_drag_source->drag_handlers_if_any(); dh && dh->on_drag_end) {
-                            DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
-                            end_ev.local_position = event.position - m_drag_source->global_offset();
-                            end_ev.accepted = dropped;
-                            dh->on_drag_end(end_ev);
-                        }
+                        DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
+                        end_ev.local_position = event.position - m_drag_source->global_offset();
+                        end_ev.accepted = dropped;
+                        InputMessage msg = InputMessage::make_drag_drop(&end_ev);
+                        m_drag_source->handle_input_message(msg);
                     }
                     end_drag_session();
                     clear_active_for_pointer(event.pointer);
@@ -293,8 +304,9 @@ public:
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
                     HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
-                    target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                    if (m_tree_mutated || local_ev.is_propagation_stopped()) {
+                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                    if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
                         break;
                     }
                 }
@@ -328,7 +340,8 @@ public:
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(Vec2{-10000.0f, -10000.0f});
                     HitTestEntry dyn_entry{target, local_ev.local_position};
-                    target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    target->handle_input_message(ptr_msg);
                     if (m_tree_mutated) break;
                 }
                 clear_active_for_pointer(event.pointer);
@@ -352,7 +365,8 @@ public:
                     RenderBox* target = entry.target;
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(entry.local_position);
-                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
+                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &entry, &m_binding_ctx, &m_signal_resolver);
+                    target->handle_input_message(ptr_msg);
                     if (m_tree_mutated) break;
                 }
                 m_signal_resolver.resolve(static_cast<const PointerSignalEvent&>(event));
@@ -362,12 +376,27 @@ public:
                 HitTestResult hit = perform_hit_test(root, event.position, PointerDeviceKind::Trackpad);
                 m_hit_tests[event.pointer] = hit;
                 m_tree_mutated = false;
+                bool raw_stopped = false;
                 for (const auto& entry : hit.path()) {
                     RenderBox* target = entry.target;
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(entry.local_position);
-                    target->handle_event(local_ev, entry, &m_binding_ctx, &m_signal_resolver);
-                    if (m_tree_mutated || local_ev.is_propagation_stopped()) break;
+                    if (!raw_stopped) {
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &entry, &m_binding_ctx, &m_signal_resolver);
+                        const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                        if (local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                            raw_stopped = true;
+                        }
+                    } else {
+                        const auto& pz = static_cast<const PointerPanZoomStartEvent&>(local_ev);
+                        for (GestureRecognizer* r : target->recognizers()) {
+                            if (r) {
+                                r->bind_context(&m_binding_ctx);
+                                r->add_pointer_pan_zoom(pz);
+                            }
+                        }
+                    }
+                    if (m_tree_mutated) break;
                 }
                 m_binding_ctx.gesture_arena.close(event.pointer);
                 break;
@@ -380,8 +409,9 @@ public:
                         if (!entry.target) continue;
                         PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
                         HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
-                        entry.target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                        if (local_ev.is_propagation_stopped()) break;
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        const InputMessageResult ptr_res = entry.target->handle_input_message(ptr_msg);
+                        if (local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
                     }
                 }
                 break;
@@ -397,8 +427,9 @@ public:
                     if (!entry.target) continue;
                     PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
                     HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
-                    entry.target->handle_event(local_ev, dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                    if (local_ev.is_propagation_stopped()) break;
+                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                    const InputMessageResult ptr_res = entry.target->handle_input_message(ptr_msg);
+                    if (local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
                 }
                 m_binding_ctx.gesture_arena.sweep(event.pointer);
                 break;
@@ -439,11 +470,11 @@ public:
         m_tree_mutated = false;
         for (const auto& entry : result.path()) {
             RenderBox* target = entry.target;
-            auto* dh = target ? target->drag_handlers_if_any() : nullptr;
-            if (!dh || !dh->on_drop) continue;
+            if (!target) continue;
             ev.local_position = entry.local_position;
-            dh->on_drop(ev);
-            if (ev.accepted || ev.is_propagation_stopped() || m_tree_mutated) {
+            InputMessage msg = InputMessage::make_drag_drop(&ev);
+            const InputMessageResult res = target->handle_input_message(msg);
+            if (res != InputMessageResult::Ignored || ev.accepted || ev.is_propagation_stopped() || m_tree_mutated) {
                 return true;
             }
         }
@@ -556,7 +587,8 @@ private:
         for (const auto& entry : result.path()) {
             if (!entry.target) continue;
             auto* dh = entry.target->drag_handlers_if_any();
-            if (entry.target->is_drop_target || (dh && (dh->on_drop || dh->on_drag_over))) {
+            if (entry.target->is_drop_target || entry.target->on_drag_drop ||
+                (dh && (dh->on_drop || dh->on_drag_over))) {
                 return entry.target;
             }
         }

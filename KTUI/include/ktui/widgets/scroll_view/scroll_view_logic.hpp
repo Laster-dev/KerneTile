@@ -23,6 +23,19 @@ public:
 
     ~RenderScrollView() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
     [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
     [[nodiscard]] float content_height() const noexcept { return m_content_height; }
@@ -74,18 +87,20 @@ public:
     }
 
     void scroll_to(float offset) { m_scroll.scroll_to(offset); }
+    void jump_to(float offset) { m_scroll.jump_to(offset); }
     void scroll_by(float delta_px) { m_scroll.scroll_by(delta_px); }
 
-    void scroll_child_into_view(RenderBox* descendant) override {
+    void scroll_child_into_view(RenderBox* descendant, float bottom_inset = 0.0f) override {
         if (!descendant || m_size.y <= 0.0f || m_scroll.max_scroll() <= 0.0f) return;
+        const float effective_h = std::max(24.0f, m_size.y - std::max(0.0f, bottom_inset));
         const float rel_top = descendant->global_offset().y - global_offset().y;
         const float rel_bot = rel_top + descendant->size().y;
         constexpr float kMargin = 16.0f;
         float target = m_scroll.offset();
         if (rel_top < kMargin) {
             target += (rel_top - kMargin);
-        } else if (rel_bot > m_size.y - kMargin) {
-            target += (rel_bot - (m_size.y - kMargin));
+        } else if (rel_bot > effective_h - kMargin) {
+            target += (rel_bot - (effective_h - kMargin));
         } else {
             return;
         }

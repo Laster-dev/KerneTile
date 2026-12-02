@@ -71,6 +71,18 @@ struct KanbanBoardState {
 // 可拖拽任务卡片 RenderBox (展示 is_draggable + on_drag_start + on_drag_end)
 class RenderDraggableTaskCard : public RenderBox {
 public:
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
     RenderDraggableTaskCard(std::shared_ptr<KanbanBoardState> state, KanbanTask task,
                             GalleryApp* app)
         : m_state(std::move(state)), m_task(std::move(task)), m_app(app) {
@@ -166,6 +178,18 @@ private:
 // 投放区容器 RenderBox (展示 is_drop_target + on_drag_enter/over/leave/drop)
 class RenderTaskDropColumn : public RenderBox {
 public:
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
     RenderTaskDropColumn(int col_idx, std::string title, Color header_accent,
                          std::shared_ptr<KanbanBoardState> state, GalleryApp* app)
         : m_col_idx(col_idx), m_title(std::move(title)), m_accent(header_accent),
@@ -333,6 +357,18 @@ private:
 // OS 文件专属投放区 (展示 RenderBox::on_drop 接收 payload.files)
 class RenderOsFileDropZone : public RenderBox {
 public:
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
     explicit RenderOsFileDropZone(GalleryApp* app) : m_app(app) {
         is_drop_target = true;
         drag_handlers().on_drag_enter = [this](DragEvent& ev) {

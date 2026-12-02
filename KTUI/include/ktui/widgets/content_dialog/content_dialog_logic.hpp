@@ -24,7 +24,33 @@ public:
         setup_behavior();
     }
 
-    ~RenderContentDialog() override = default;
+    ~RenderContentDialog() override {
+        if (Window* win = Window::active_window()) {
+            win->focus_manager().pop_focus_scope(this);
+        }
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (on_system_back) {
+                    const InputMessageResult custom = on_system_back(msg);
+                    if (custom != InputMessageResult::Ignored) return custom;
+                }
+                if (msg.back_phase == SystemBackPhase::Commit && !m_closing) {
+                    if (m_on_close) m_on_close(ContentDialogResult::None);
+                    return InputMessageResult::Handled;
+                }
+                return InputMessageResult::Ignored;
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
 
     [[nodiscard]] Vec2 compute_size() const {
         float max_w = 540.0f;
@@ -283,6 +309,44 @@ private:
     }
 
     void setup_behavior() {
+        auto hit_btn = [this](const PointerEvent& e) -> int {
+            for (int i = 0; i < static_cast<int>(m_buttons.size()); ++i) {
+                Rect r = e.is_touch()
+                    ? touch::expand_hit_rect(m_buttons[static_cast<size_t>(i)].rect, touch::kMinTargetSize)
+                    : m_buttons[static_cast<size_t>(i)].rect;
+                if (r.contains(e.local_position)) return i;
+            }
+            return -1;
+        };
+
+        m_btn_tap.allow_pointer_predicate = [this, hit_btn](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && hit_btn(e) >= 0;
+        };
+        m_btn_tap.on_tap_down = [this, hit_btn](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed_btn = hit_btn(e);
+            mark_needs_paint();
+        };
+        m_btn_tap.on_tap = [this, hit_btn](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int pressed = m_pressed_btn;
+            m_pressed_btn = -1;
+            if (e.is_touch()) m_hovered_btn = -1;
+            if (pressed >= 0 && pressed < static_cast<int>(m_buttons.size()) && hit_btn(e) == pressed) {
+                ContentDialogResult res = m_buttons[static_cast<size_t>(pressed)].result;
+                if (m_on_close) m_on_close(res);
+            }
+            mark_needs_paint();
+        };
+        m_btn_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_btn != -1) {
+                m_pressed_btn = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_btn_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int hov = -1;
             for (int i = 0; i < static_cast<int>(m_buttons.size()); ++i) {
@@ -296,7 +360,6 @@ private:
                 cursor_shape = (hov >= 0) ? CursorShape::PointingHand : CursorShape::Defer;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
         on_pointer_exit = [this](PointerEvent&) {
             if (m_hovered_btn != -1 || m_pressed_btn != -1) {
@@ -307,6 +370,7 @@ private:
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_hovered_btn != -1 || m_pressed_btn != -1) {
                 m_hovered_btn = -1;
                 m_pressed_btn = -1;
@@ -315,6 +379,7 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             for (int i = 0; i < static_cast<int>(m_buttons.size()); ++i) {
                 if (m_buttons[static_cast<size_t>(i)].rect.contains(e.local_position)) {
@@ -323,9 +388,9 @@ private:
                     break;
                 }
             }
-            e.stop_propagation();
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int pressed = m_pressed_btn;
             m_pressed_btn = -1;
             if (pressed >= 0 && pressed < static_cast<int>(m_buttons.size()) &&
@@ -334,9 +399,11 @@ private:
                 if (m_on_close) m_on_close(res);
             }
             mark_needs_paint();
-            e.stop_propagation();
         };
     }
+
+    TapGestureRecognizer m_btn_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     ContentDialogDesc m_desc;
     Fn<void(ContentDialogResult)> m_on_close;
@@ -405,13 +472,18 @@ struct ContentDialog {
         entry.is_modal = true;
         entry.center_in_viewport = true;
         entry.barrier_color = Color::transparent(); // 由 RenderContentDialog 自绘平滑淡入/淡出 Smoke 遮罩
-        entry.on_dismiss = [on_result, result_fired]() {
+        auto raw_dlg = dialog.get();
+        entry.on_dismiss = [on_result, result_fired, raw_dlg]() {
+            if (Window* w = Window::active_window()) {
+                w->focus_manager().pop_focus_scope(raw_dlg);
+            }
             if (!*result_fired && on_result) {
                 *result_fired = true;
                 on_result(ContentDialogResult::None);
             }
         };
 
+        win->focus_manager().push_focus_scope(raw_dlg, true);
         *overlay_id = win->show_overlay(std::move(entry));
         return *overlay_id;
     }

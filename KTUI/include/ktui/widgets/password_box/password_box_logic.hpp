@@ -28,8 +28,12 @@ public:
     }
 
     ~RenderPasswordBox() override {
-        if (m_input && m_input->parent() == this) {
-            remove_child(m_input.get());
+        if (m_input) {
+            m_input->remove_recognizer(&m_eye_tap);
+            m_input->set_touch_tap_exclude_predicate(nullptr);
+            if (m_input->parent() == this) {
+                remove_child(m_input.get());
+            }
         }
     }
 
@@ -73,6 +77,29 @@ public:
 
     [[nodiscard]] const std::string& password() const noexcept { return m_password; }
     [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:
+                return m_input ? m_input->handle_input_message(msg) : route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && m_peeking) {
+                    m_peeking = false;
+                    if (m_input) m_input->set_password_revealed(is_revealing());
+                    mark_needs_paint();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:
+                return m_input ? m_input->handle_input_message(msg) : route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void on_ime_commit(const std::string& utf8_text) {
         if (!m_disabled && m_input) m_input->on_ime_commit(utf8_text);
     }
@@ -201,6 +228,39 @@ private:
         auto orig_cancel = m_input->on_pointer_cancel;
         auto orig_focus = m_input->on_focus;
 
+        auto hit_eye = [this](const PointerEvent& e) -> bool {
+            if (m_disabled || e.button != PointerButton::Primary || !has_reveal_button()) return false;
+            Rect eye_hit = e.is_touch()
+                ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)
+                : input_local_eye_rect();
+            return eye_hit.contains(e.local_position);
+        };
+
+        m_input->set_touch_tap_exclude_predicate(hit_eye);
+        m_eye_tap.allow_pointer_predicate = hit_eye;
+        m_eye_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_eye_active = true;
+            m_peeking = true;
+            if (e.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+            m_input->set_password_revealed(true);
+            mark_needs_paint();
+        };
+        m_eye_tap.on_tap = [this](const PointerEvent&) {
+            m_arena_eye_active = false;
+            m_peeking = false;
+            m_input->set_password_revealed(is_revealing());
+            mark_needs_paint();
+        };
+        m_eye_tap.on_tap_cancel = [this]() {
+            m_arena_eye_active = false;
+            if (m_peeking) {
+                m_peeking = false;
+                m_input->set_password_revealed(is_revealing());
+                mark_needs_paint();
+            }
+        };
+        m_input->add_recognizer(&m_eye_tap);
+
         m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
             if (!m_disabled && !e.is_touch()) {
                 bool eh = has_reveal_button() && input_local_eye_rect().contains(e.local_position);
@@ -225,32 +285,33 @@ private:
 
         m_input->on_pointer_down = [this, orig_down](PointerEvent& e) {
             if (m_disabled) return;
+            if (m_arena_eye_active) return;
             Rect eye_hit = e.is_touch()
-                ? touch::expand_hit_rect(input_local_eye_rect(), 40.0f)
+                ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)
                 : input_local_eye_rect();
             if (e.button == PointerButton::Primary && has_reveal_button() &&
                 eye_hit.contains(e.local_position)) {
                 m_peeking = true;
                 m_input->set_password_revealed(true);
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             if (orig_down) orig_down(e);
         };
 
         m_input->on_pointer_up = [this, orig_up](PointerEvent& e) {
+            if (m_arena_eye_active) return;
             if (m_peeking) {
                 m_peeking = false;
                 m_input->set_password_revealed(is_revealing());
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             if (orig_up) orig_up(e);
         };
 
         m_input->on_pointer_cancel = [this, orig_cancel](PointerEvent& e) {
+            m_arena_eye_active = false;
             if (m_eye_hovered || m_peeking) {
                 m_eye_hovered = false;
                 m_peeking = false;
@@ -271,6 +332,8 @@ private:
     }
 
     std::shared_ptr<RenderTextBox> m_input;
+    TapGestureRecognizer m_eye_tap{nullptr};
+    bool m_arena_eye_active{false};
     std::string m_password;
     std::string m_placeholder;
     std::string m_header;

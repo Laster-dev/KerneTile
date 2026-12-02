@@ -30,6 +30,19 @@ public:
 
     ~RenderDataGrid() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(std::vector<DataGridColumn> columns,
                         std::vector<std::vector<std::string>> rows,
                         float row_height,
@@ -613,6 +626,102 @@ private:
             .enable_touch_drag = true
         });
 
+        auto select_body_row = [this](int hr, const KeyModifiers& mods) {
+            if (hr < 0 || hr >= static_cast<int>(m_order.size())) return;
+            size_t orig = m_order[static_cast<size_t>(hr)];
+            if (mods.primary_shortcut()) {
+                if (orig < m_selected_mask.size()) m_selected_mask[orig] = !m_selected_mask[orig];
+                m_selected_orig_row = static_cast<int>(orig);
+            } else if (mods.shift && m_anchor_vis_row >= 0) {
+                int lo = std::min(m_anchor_vis_row, hr);
+                int hi = std::max(m_anchor_vis_row, hr);
+                std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+                for (int vi = lo; vi <= hi && vi < static_cast<int>(m_order.size()); ++vi) {
+                    size_t o = m_order[static_cast<size_t>(vi)];
+                    if (o < m_selected_mask.size()) m_selected_mask[o] = true;
+                }
+                m_selected_orig_row = static_cast<int>(orig);
+            } else {
+                std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+                if (orig < m_selected_mask.size()) m_selected_mask[orig] = true;
+                m_selected_orig_row = static_cast<int>(orig);
+                m_anchor_vis_row = hr;
+            }
+            m_last_sel_time = std::chrono::steady_clock::now();
+            m_has_sel_time = true;
+            mark_needs_paint();
+            if (m_on_row_selected) m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
+        };
+
+        m_col_resize_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int hdiv = hit_header_divider(e.local_position);
+            return hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size());
+        };
+        m_col_resize_drag.should_eager_accept_on_down = [this](const PointerEvent& e) {
+            return !e.is_touch();
+        };
+        m_col_resize_drag.on_start = [this](const DragStartDetails& d) {
+            m_arena_resize_active = true;
+            int hdiv = hit_header_divider(d.local_position);
+            if (hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
+                m_resizing_col = hdiv;
+                m_resize_start_x = d.local_position.x;
+                m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
+                mark_needs_paint();
+            }
+        };
+        m_col_resize_drag.on_update = [this](const DragUpdateDetails& d) {
+            if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
+                float dx = d.local_position.x - m_resize_start_x;
+                m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(56.0f, m_resize_start_w + dx);
+                m_user_resized = true;
+                mark_needs_paint();
+            }
+        };
+        m_col_resize_drag.on_end = [this](const DragEndDetails&) {
+            m_arena_resize_active = false;
+            m_resizing_col = -1;
+            mark_needs_paint();
+        };
+        m_col_resize_drag.on_cancel = [this]() {
+            m_arena_resize_active = false;
+            m_resizing_col = -1;
+            mark_needs_paint();
+        };
+        add_recognizer(&m_col_resize_drag);
+
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            if (hit_header_divider(e.local_position) >= 0) return false;
+            if (e.local_position.y > kHeaderH && m_scroll.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+            return hit_header_col(e.local_position) >= 0 || hit_body_row(e.local_position) >= 0;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+        };
+        m_tap.on_tap = [this, select_body_row](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            if (e.is_touch()) {
+                m_hovered_col = -1;
+                m_hovered_vis_row = -1;
+            }
+            int hc = hit_header_col(e.local_position);
+            if (hc >= 0) {
+                sort_by_column(static_cast<size_t>(hc));
+                mark_needs_paint();
+                return;
+            }
+            int hr = hit_body_row(e.local_position);
+            if (hr >= 0) {
+                select_body_row(hr, e.modifiers);
+            }
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_enter = [this](PointerEvent&) {
             m_scroll.handle_pointer_enter(false);
         };
@@ -645,13 +754,13 @@ private:
         };
 
         on_pointer_move = [this](PointerEvent& e) {
+            if (m_arena_resize_active) return;
             if (m_scroll.is_touch_dragging() && e.device_kind == PointerDeviceKind::Touch) return;
             if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
                 float dx = e.local_position.x - m_resize_start_x;
                 m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(56.0f, m_resize_start_w + dx);
                 m_user_resized = true;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             if (m_drag_col_tracking) {
@@ -663,7 +772,6 @@ private:
                     m_drop_vis_slot = compute_drop_vis_slot(m_drag_cur_x);
                     cursor_shape = CursorShape::PointingHand;
                     mark_needs_paint();
-                    e.stop_propagation();
                     return;
                 }
             }
@@ -680,14 +788,13 @@ private:
                     m_marquee_cur_cy = cur_cy;
                     update_marquee_selection();
                     mark_needs_paint();
-                    e.stop_propagation();
                     return;
                 }
             }
             m_scroll.handle_pointer_move(e);
         };
 
-        on_pointer_down = [this](PointerEvent& e) {
+        on_pointer_down = [this, select_body_row](PointerEvent& e) {
             if (e.button == PointerButton::Secondary) {
                 if (e.local_position.y >= 1.0f && e.local_position.y <= kHeaderH) {
                     show_header_column_menu(e.position);
@@ -696,17 +803,24 @@ private:
                 return;
             }
             if (e.button != PointerButton::Primary) return;
+            if (m_arena_resize_active) return;
+
+            Rect vp = body_rect();
+            if (e.local_position.y > kHeaderH && m_scroll.handle_pointer_down(e)) {
+                return;
+            }
+
+            if (e.is_touch()) {
+                // 触控模式：列排序与行选中由 m_tap / m_col_resize_drag / m_scroll 经 GestureArena 公平仲裁
+                return;
+            }
+
             int hdiv = hit_header_divider(e.local_position);
-            if (hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
+            if (!m_arena_tap_active && hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
                 m_resizing_col = hdiv;
                 m_resize_start_x = e.local_position.x;
                 m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
                 mark_needs_paint();
-                e.stop_propagation();
-                return;
-            }
-            Rect vp = body_rect();
-            if (e.local_position.y > kHeaderH && m_scroll.handle_pointer_down(e)) {
                 return;
             }
             int hc = hit_header_col(e.local_position);
@@ -716,45 +830,22 @@ private:
                 m_dragging_col = -1;
                 m_drop_vis_slot = -1;
                 m_drag_start_x = m_drag_cur_x = e.local_position.x;
-                e.stop_propagation();
                 return;
             }
-            if (e.local_position.y > kHeaderH && e.device_kind != PointerDeviceKind::Touch) {
+            if (e.local_position.y > kHeaderH) {
                 m_marquee_tracking = true;
                 m_marquee_active = false;
                 m_marquee_start_x = m_marquee_cur_x = std::clamp(e.local_position.x, vp.min_x, vp.max_x);
                 m_marquee_start_cy = m_marquee_cur_cy = std::max(0.0f, e.local_position.y - vp.min_y + m_scroll.offset());
             }
-            int hr = hit_body_row(e.local_position);
-            if (hr >= 0 && hr < static_cast<int>(m_order.size())) {
-                size_t orig = m_order[static_cast<size_t>(hr)];
-                if (e.modifiers.primary_shortcut()) {
-                    if (orig < m_selected_mask.size()) m_selected_mask[orig] = !m_selected_mask[orig];
-                    m_selected_orig_row = static_cast<int>(orig);
-                } else if (e.modifiers.shift && m_anchor_vis_row >= 0) {
-                    int lo = std::min(m_anchor_vis_row, hr);
-                    int hi = std::max(m_anchor_vis_row, hr);
-                    std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
-                    for (int vi = lo; vi <= hi && vi < static_cast<int>(m_order.size()); ++vi) {
-                        size_t o = m_order[static_cast<size_t>(vi)];
-                        if (o < m_selected_mask.size()) m_selected_mask[o] = true;
-                    }
-                    m_selected_orig_row = static_cast<int>(orig);
-                } else {
-                    std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
-                    if (orig < m_selected_mask.size()) m_selected_mask[orig] = true;
-                    m_selected_orig_row = static_cast<int>(orig);
-                    m_anchor_vis_row = hr;
-                }
-                m_last_sel_time = std::chrono::steady_clock::now();
-                m_has_sel_time = true;
-                mark_needs_paint();
-                if (m_on_row_selected) m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
-                e.stop_propagation();
+            if (!m_arena_tap_active) {
+                int hr = hit_body_row(e.local_position);
+                if (hr >= 0) select_body_row(hr, e.modifiers);
             }
         };
 
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_resize_active) return;
             if (m_resizing_col >= 0) { m_resizing_col = -1; mark_needs_paint(); return; }
             if (m_drag_col_tracking) {
                 int dragged = m_dragging_col;
@@ -766,7 +857,7 @@ private:
                 m_drop_vis_slot = -1;
                 if (dragged >= 0 && slot >= 0) {
                     reorder_column(static_cast<size_t>(dragged), slot);
-                } else if (cand >= 0) {
+                } else if (!m_arena_tap_active && cand >= 0) {
                     sort_by_column(static_cast<size_t>(cand));
                 }
                 mark_needs_paint();
@@ -786,6 +877,8 @@ private:
         };
 
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            m_arena_resize_active = false;
             m_hovered_col = -1;
             m_hover_divider = -1;
             m_hovered_vis_row = -1;
@@ -839,6 +932,10 @@ private:
     float m_marquee_cur_cy{0.0f};
     size_t m_last_visible_count{0};
     ScrollableController m_scroll;
+    TapGestureRecognizer m_tap{nullptr};
+    HorizontalDragGestureRecognizer m_col_resize_drag{nullptr};
+    bool m_arena_tap_active{false};
+    bool m_arena_resize_active{false};
     DataGridCellOverflow m_cell_overflow{DataGridCellOverflow::Ellipsis};
     Fn<void(size_t)> m_on_row_selected;
     bool m_edge_feather{true};

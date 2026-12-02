@@ -28,6 +28,19 @@ public:
 
     ~RenderSlider() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] float value() const noexcept { return m_data.value; }
     [[nodiscard]] float min_value() const noexcept { return m_data.min_value; }
     [[nodiscard]] float max_value() const noexcept { return m_data.max_value; }
@@ -407,43 +420,90 @@ private:
     }
 
     void setup_behavior() {
-        // 滑块拖拽识别器：在竞技场中即时获胜，防止 ScrollView 抢占滑块拖拽
-        m_slider_drag.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
-        m_slider_drag.should_eager_accept_on_down = [this](const PointerEvent&) { return !m_state.is_disabled; };
-        m_slider_drag.on_start = [this](const DragStartDetails& d) {
-            if (m_state.is_disabled) return;
+        auto configure_drag = [this](DragGestureRecognizer& drag, bool is_vertical_drag) {
+            drag.allow_pointer_predicate = [this, is_vertical_drag](const PointerEvent& ev) {
+                if (m_state.is_disabled || ev.button != PointerButton::Primary) return false;
+                const bool vertical = (m_data.orientation == SliderOrientation::Vertical);
+                return vertical == is_vertical_drag;
+            };
+            // 桌面鼠标按下立即拖动；移动端触控进入 GestureArena 与父级 ScrollView 公平竞争主轴
+            drag.should_eager_accept_on_down = [this](const PointerEvent& ev) {
+                return !m_state.is_disabled && !ev.is_touch();
+            };
+            drag.on_start = [this](const DragStartDetails& d) {
+                if (m_state.is_disabled) return;
+                m_state.is_pressed = true;
+                m_state.is_dragging = true;
+                m_last_anim_time = std::chrono::steady_clock::now();
+                if (m_data.range_mode) {
+                    m_active_thumb = pick_closest_thumb(pos_to_norm(d.local_position));
+                    m_hovered_thumb = m_active_thumb;
+                }
+                update_value_from_pos(d.local_position);
+                mark_needs_paint();
+            };
+            drag.on_update = [this](const DragUpdateDetails& d) {
+                if (m_state.is_disabled || !m_state.is_dragging) return;
+                update_value_from_pos(d.local_position);
+                mark_needs_paint();
+            };
+            drag.on_end = [this](const DragEndDetails& d) {
+                if (!m_state.is_dragging && !m_state.is_pressed) return;
+                m_state.is_pressed = false;
+                m_state.is_dragging = false;
+                if (d.device_kind == PointerDeviceKind::Touch) {
+                    m_state.is_hovered = false;
+                    m_hovered_thumb = -1;
+                }
+                m_last_anim_time = std::chrono::steady_clock::now();
+                if (!m_data.range_mode && m_data.on_change_end) {
+                    m_data.on_change_end(m_data.value);
+                }
+                mark_needs_paint();
+            };
+            drag.on_cancel = [this]() {
+                m_state.is_pressed = false;
+                m_state.is_dragging = false;
+                m_last_anim_time = std::chrono::steady_clock::now();
+                mark_needs_paint();
+            };
+            add_recognizer(&drag);
+        };
+        configure_drag(m_h_drag, false);
+        configure_drag(m_v_drag, true);
+
+        // 触控轻点轨道直接定位数值（由 GestureArena 保护，上下滑屏时自动取消）
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return !m_state.is_disabled && ev.is_touch() && ev.button == PointerButton::Primary;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent&) {
             m_state.is_pressed = true;
-            m_state.is_dragging = true;
             m_last_anim_time = std::chrono::steady_clock::now();
-            if (m_data.range_mode) {
-                m_active_thumb = pick_closest_thumb(pos_to_norm(d.local_position));
-                m_hovered_thumb = m_active_thumb;
-            }
-            update_value_from_pos(d.local_position);
             mark_needs_paint();
         };
-        m_slider_drag.on_update = [this](const DragUpdateDetails& d) {
-            if (m_state.is_disabled || !m_state.is_dragging) return;
-            update_value_from_pos(d.local_position);
-            mark_needs_paint();
-        };
-        m_slider_drag.on_end = [this](const DragEndDetails&) {
-            if (!m_state.is_dragging && !m_state.is_pressed) return;
+        m_tap.on_tap = [this](const PointerEvent& ev) {
             m_state.is_pressed = false;
-            m_state.is_dragging = false;
+            m_state.is_hovered = false;
+            m_hovered_thumb = -1;
             m_last_anim_time = std::chrono::steady_clock::now();
-            if (!m_data.range_mode && m_data.on_change_end) {
-                m_data.on_change_end(m_data.value);
+            if (!m_state.is_disabled) {
+                if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
+                if (m_data.range_mode) {
+                    m_active_thumb = pick_closest_thumb(pos_to_norm(ev.local_position));
+                }
+                update_value_from_pos(ev.local_position);
+                if (!m_data.range_mode && m_data.on_change_end) {
+                    m_data.on_change_end(m_data.value);
+                }
             }
             mark_needs_paint();
         };
-        m_slider_drag.on_cancel = [this]() {
+        m_tap.on_tap_cancel = [this]() {
             m_state.is_pressed = false;
-            m_state.is_dragging = false;
             m_last_anim_time = std::chrono::steady_clock::now();
             mark_needs_paint();
         };
-        add_recognizer(&m_slider_drag);
+        add_recognizer(&m_tap);
 
         on_pointer_enter = [this](PointerEvent& e) {
             m_state.is_hovered = true;
@@ -588,7 +648,9 @@ private:
     float m_hover_progress{0.0f};
     float m_press_progress{0.0f};
     std::chrono::steady_clock::time_point m_last_anim_time;
-    PanGestureRecognizer m_slider_drag{nullptr};
+    HorizontalDragGestureRecognizer m_h_drag{nullptr};
+    VerticalDragGestureRecognizer m_v_drag{nullptr};
+    TapGestureRecognizer m_tap{nullptr};
 };
 
 // C++20 指定初始化器声明式滑块控件 (Slider DSL Wrapper)

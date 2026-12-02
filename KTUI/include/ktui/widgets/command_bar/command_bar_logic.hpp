@@ -25,6 +25,19 @@ public:
 
     ~RenderCommandBar() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_properties(std::string content_text,
                         std::vector<CommandBarItem> primary_commands,
                         std::vector<CommandBarItem> secondary_commands,
@@ -340,7 +353,50 @@ private:
         return -1;
     }
 
+    bool hit_test_touch(HitTestResult& result, PointF position) override {
+        if (touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(position)) {
+            result.add(this, position);
+            return true;
+        }
+        return false;
+    }
+
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && hit_test_slot(e.local_position) >= 0;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed_slot = hit_test_slot(e.local_position);
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int ps = m_pressed_slot;
+            m_pressed_slot = -1;
+            if (e.is_touch()) {
+                m_hovered_slot = -1;
+                m_reveal_active = false;
+            }
+            if (ps >= 0 && hit_test_slot(e.local_position) == ps && ps < static_cast<int>(m_slots.size())) {
+                const auto& slot = m_slots[static_cast<size_t>(ps)];
+                if (slot.is_more) {
+                    open_overflow_menu(slot.rect);
+                } else {
+                    trigger_primary_item(slot.primary_idx);
+                }
+            }
+            mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_slot != -1) {
+                m_pressed_slot = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int hs = hit_test_slot(e.local_position);
             bool need_paint = false;
@@ -370,15 +426,16 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary) return;
             int hs = hit_test_slot(e.local_position);
             if (hs >= 0) {
                 m_pressed_slot = hs;
                 mark_needs_paint();
-                e.stop_propagation();
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int ps = m_pressed_slot;
             m_pressed_slot = -1;
             if (ps >= 0 && hit_test_slot(e.local_position) == ps && ps < static_cast<int>(m_slots.size())) {
@@ -388,11 +445,11 @@ private:
                 } else {
                     trigger_primary_item(slot.primary_idx);
                 }
-                e.stop_propagation();
             }
             mark_needs_paint();
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_hovered_slot != -1 || m_pressed_slot != -1 || m_reveal_active) {
                 m_hovered_slot = -1;
                 m_pressed_slot = -1;
@@ -402,6 +459,9 @@ private:
             }
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     std::string m_content_text;
     std::vector<CommandBarItem> m_primary;

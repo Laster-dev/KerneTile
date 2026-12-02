@@ -194,7 +194,22 @@ struct LogicalKeyboardKey {
     constexpr bool operator==(const LogicalKeyboardKey&) const noexcept = default;
 };
 
-// 跨平台统一输入与系统事件类型 (对齐 Flutter PointerData + KeyData + TextInput)
+// 跨平台触感反馈类型 (对齐 Flutter HapticFeedback)
+enum class HapticFeedbackKind : uint8_t {
+    LightImpact = 0,
+    MediumImpact,
+    HeavyImpact,
+    SelectionClick,
+    Vibrate
+};
+
+// 系统预测性返回手势触发边缘
+enum class BackGestureEdge : uint8_t {
+    Left = 0,
+    Right = 1
+};
+
+// 跨平台统一输入与系统事件类型 (对齐 Flutter PointerData + KeyData + TextInput + BackGesture)
 enum class PlatformEventType {
     // 指针 / 触控 / 鼠标 / 触控板 (PointerData)
     PointerAdded,
@@ -217,6 +232,15 @@ enum class PlatformEventType {
     // IME 与文本输入通道 (TextInput)
     ImeComposition,
     ImeCommit,
+    ImeAction,
+    ImeEditingValue,
+    ViewInsetsChanged,
+
+    // 系统导航与预测性返回手势 (Predictive Back / SystemNavigation)
+    SystemBackStart,
+    SystemBackProgress,
+    SystemBackCommit,
+    SystemBackCancel,
 
     // 窗口与文件拖放
     WindowResize,
@@ -264,6 +288,14 @@ struct PlatformEvent {
     // 文本与 IME 通道数据 (TextInput)
     std::string text;                       // 预编辑或提交文本 (UTF-8)
     size_t ime_cursor_byte = std::string::npos;
+    uint8_t ime_action = 0;                 // 对应 TextInputAction
+    size_t ime_selection_base = 0;
+    size_t ime_selection_extent = 0;
+    EdgeInsets view_insets{};               // 软键盘等系统遮挡区域 (viewInsets)
+
+    // 系统导航 / 预测性返回手势数据
+    float back_progress = 0.0f;             // [0.0, 1.0]
+    BackGestureEdge back_edge = BackGestureEdge::Left;
 
     // 拖放与窗口附加数据
     std::vector<std::string> dropped_files;

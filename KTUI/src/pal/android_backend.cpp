@@ -16,6 +16,9 @@ namespace {
 std::atomic<JavaVM*> g_pal_jvm{nullptr};
 jclass g_pal_bridge_class{nullptr};
 jmethodID g_set_ime_method{nullptr};
+jmethodID g_set_ime_config_method{nullptr};
+jmethodID g_update_ime_val_method{nullptr};
+jmethodID g_trigger_haptic_method{nullptr};
 jmethodID g_get_clip_method{nullptr};
 jmethodID g_set_clip_method{nullptr};
 
@@ -159,6 +162,23 @@ void AndroidWindow::set_ime_enabled(bool enabled) {
     }
 }
 
+void AndroidWindow::set_ime_configuration(const TextInputConfiguration& config) {
+    if (m_backend) {
+        m_backend->set_ime_configuration_jni(
+            static_cast<int>(config.input_type),
+            static_cast<int>(config.input_action));
+    }
+}
+
+void AndroidWindow::update_ime_editing_value(std::string_view text,
+                                             size_t selection_base,
+                                             size_t selection_extent) {
+    if (m_backend) {
+        m_backend->update_ime_editing_value_jni(
+            std::string(text), static_cast<int>(selection_base), static_cast<int>(selection_extent));
+    }
+}
+
 void AndroidWindow::close() {
     if (m_closed) return;
     if (m_on_close && !m_on_close()) return;
@@ -191,8 +211,17 @@ void AndroidBackend::set_jni_bridge(JNIEnv* env, jclass bridge_class) {
     }
     g_pal_bridge_class = static_cast<jclass>(env->NewGlobalRef(bridge_class));
     g_set_ime_method = env->GetStaticMethodID(g_pal_bridge_class, "setImeEnabled", "(Z)V");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_set_ime_method = nullptr; }
+    g_set_ime_config_method = env->GetStaticMethodID(g_pal_bridge_class, "setImeConfiguration", "(II)V");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_set_ime_config_method = nullptr; }
+    g_update_ime_val_method = env->GetStaticMethodID(g_pal_bridge_class, "updateImeEditingValue", "(Ljava/lang/String;II)V");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_update_ime_val_method = nullptr; }
+    g_trigger_haptic_method = env->GetStaticMethodID(g_pal_bridge_class, "triggerHaptic", "(I)V");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_trigger_haptic_method = nullptr; }
     g_get_clip_method = env->GetStaticMethodID(g_pal_bridge_class, "getClipboardText", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_get_clip_method = nullptr; }
     g_set_clip_method = env->GetStaticMethodID(g_pal_bridge_class, "setClipboardText", "(Ljava/lang/String;)V");
+    if (env->ExceptionCheck()) { env->ExceptionClear(); g_set_clip_method = nullptr; }
 }
 
 std::unique_ptr<IPlatformWindow> AndroidBackend::create_window(const WindowDesc& desc) {
@@ -327,12 +356,100 @@ void AndroidBackend::on_ime_commit(const std::string& text) {
     dispatch_event(pe);
 }
 
+void AndroidBackend::on_ime_action(uint8_t action) {
+    if (m_windows.empty()) return;
+    AndroidWindow* target = m_windows.back();
+    PlatformEvent pe{};
+    pe.type = PlatformEventType::ImeAction;
+    pe.window_handle = target->get_native_handle();
+    pe.ime_action = action;
+    pe.timestamp_ms = now_ms();
+    dispatch_event(pe);
+}
+
+void AndroidBackend::on_ime_editing_value(const std::string& text, size_t sel_base, size_t sel_extent) {
+    if (m_windows.empty()) return;
+    AndroidWindow* target = m_windows.back();
+    PlatformEvent pe{};
+    pe.type = PlatformEventType::ImeEditingValue;
+    pe.window_handle = target->get_native_handle();
+    pe.text = text;
+    pe.ime_selection_base = sel_base;
+    pe.ime_selection_extent = sel_extent;
+    pe.timestamp_ms = now_ms();
+    dispatch_event(pe);
+}
+
+void AndroidBackend::on_view_insets_changed(float left, float top, float right, float bottom) {
+    if (m_windows.empty()) return;
+    AndroidWindow* target = m_windows.back();
+    PlatformEvent pe{};
+    pe.type = PlatformEventType::ViewInsetsChanged;
+    pe.window_handle = target->get_native_handle();
+    pe.view_insets = EdgeInsets{top, right, bottom, left};
+    pe.timestamp_ms = now_ms();
+    dispatch_event(pe);
+}
+
+void AndroidBackend::on_system_back(int phase, float progress, int edge) {
+    if (m_windows.empty()) return;
+    AndroidWindow* target = m_windows.back();
+    PlatformEvent pe{};
+    switch (phase) {
+        case 0: pe.type = PlatformEventType::SystemBackStart; break;
+        case 1: pe.type = PlatformEventType::SystemBackProgress; break;
+        case 2: pe.type = PlatformEventType::SystemBackCommit; break;
+        default: pe.type = PlatformEventType::SystemBackCancel; break;
+    }
+    pe.window_handle = target->get_native_handle();
+    pe.back_progress = progress;
+    pe.back_edge = (edge != 0) ? BackGestureEdge::Right : BackGestureEdge::Left;
+    pe.timestamp_ms = now_ms();
+    dispatch_event(pe);
+}
+
+void AndroidBackend::trigger_haptic(HapticFeedbackKind kind) {
+    bool attached = false;
+    JNIEnv* env = get_pal_env(attached);
+    if (env && g_pal_bridge_class && g_trigger_haptic_method) {
+        env->CallStaticVoidMethod(g_pal_bridge_class, g_trigger_haptic_method, static_cast<jint>(kind));
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    release_pal_env(attached);
+}
+
 void AndroidBackend::set_ime_enabled_jni(bool enabled) {
     bool attached = false;
     JNIEnv* env = get_pal_env(attached);
     if (env && g_pal_bridge_class && g_set_ime_method) {
         env->CallStaticVoidMethod(g_pal_bridge_class, g_set_ime_method, enabled ? JNI_TRUE : JNI_FALSE);
         if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    release_pal_env(attached);
+}
+
+void AndroidBackend::set_ime_configuration_jni(int input_type, int ime_action) {
+    bool attached = false;
+    JNIEnv* env = get_pal_env(attached);
+    if (env && g_pal_bridge_class && g_set_ime_config_method) {
+        env->CallStaticVoidMethod(g_pal_bridge_class, g_set_ime_config_method,
+                                  static_cast<jint>(input_type), static_cast<jint>(ime_action));
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    release_pal_env(attached);
+}
+
+void AndroidBackend::update_ime_editing_value_jni(const std::string& text, int sel_base, int sel_extent) {
+    bool attached = false;
+    JNIEnv* env = get_pal_env(attached);
+    if (env && g_pal_bridge_class && g_update_ime_val_method) {
+        jstring jstr = env->NewStringUTF(text.c_str());
+        if (jstr) {
+            env->CallStaticVoidMethod(g_pal_bridge_class, g_update_ime_val_method, jstr,
+                                      static_cast<jint>(sel_base), static_cast<jint>(sel_extent));
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(jstr);
+        }
     }
     release_pal_env(attached);
 }

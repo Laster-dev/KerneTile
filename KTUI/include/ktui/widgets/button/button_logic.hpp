@@ -39,6 +39,19 @@ public:
 
     ~RenderButton() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     // 向后兼容历史接口 (Legacy Setter)
     void set_properties(std::string text, float h, float radius, EdgeInsets pad,
                         Color bg, Color hover, Color active, Color txt_col,
@@ -408,7 +421,38 @@ public:
 
 private:
     void setup_behavior() {
+        m_tap_recognizer.allow_pointer_predicate = [this](const PointerEvent& ev) {
+            return !m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary;
+        };
+        m_tap_recognizer.on_tap_down = [this](const PointerEvent& ev) {
+            m_arena_tap_active = true;
+            m_state.is_pressed = true;
+            is_active = true;
+            m_tactile_press.on_down(ev.local_position, m_size);
+            if (m_data.enable_ripple) {
+                begin_ripple(ev.local_position);
+            }
+            mark_needs_paint();
+        };
+        m_tap_recognizer.on_tap = [this](const PointerEvent& ev) {
+            m_arena_tap_active = false;
+            const bool inside = ev.is_touch()
+                ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
+                : bounds().contains(ev.local_position);
+            m_state.is_pressed = false;
+            is_active = false;
+            if (ev.is_touch()) {
+                m_state.is_hovered = false;
+                is_hovered = false;
+            }
+            m_tactile_press.on_up();
+            mark_needs_paint();
+            if (inside && !m_state.is_disabled && !m_state.is_loading) {
+                trigger_activate();
+            }
+        };
         m_tap_recognizer.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
             bool need_paint = m_state.is_pressed || is_active || m_tactile_press.is_active();
             m_state.is_pressed = false;
             is_active = false;
@@ -467,6 +511,7 @@ private:
         };
 
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             bool need_paint = m_state.is_pressed || m_state.is_hovered || m_reveal_active || m_tactile_press.is_active();
             m_state.is_pressed = false;
             m_state.is_hovered = false;
@@ -478,6 +523,7 @@ private:
         };
 
         on_pointer_down = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return; // 已由 TapGestureRecognizer + GestureArena 接管
             if (!m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary) {
                 m_state.is_pressed = true;
                 is_active = true;
@@ -490,6 +536,7 @@ private:
         };
 
         on_pointer_up = [this](PointerEvent& ev) {
+            if (m_arena_tap_active) return; // 交由 GestureArena::sweep() 裁决后在 on_tap 触发
             if (!m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary) {
                 bool inside = ev.is_touch()
                     ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
@@ -500,7 +547,6 @@ private:
                 m_tactile_press.on_up();
                 mark_needs_paint();
                 if (should_click && (m_data.toggleable || m_data.on_click)) {
-                    ev.stop_propagation();
                     trigger_activate();
                 }
             }
@@ -529,6 +575,7 @@ private:
     }
 
     TapGestureRecognizer m_tap_recognizer{nullptr};
+    bool m_arena_tap_active{false};
     ButtonData m_data;
     ButtonInteractiveState m_state;
 

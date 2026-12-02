@@ -19,6 +19,19 @@ public:
 
     ~RenderNavigationSubmenuFlyout() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] Vec2 compute_ideal_size() const {
         float max_w = 160.0f;
         for (const auto& item : m_children) {
@@ -122,13 +135,42 @@ private:
     }
 
     void setup_behavior() {
+        m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+            if (e.button != PointerButton::Primary) return false;
+            int idx = hit_index(e.local_position.y);
+            return idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled;
+        };
+        m_tap.on_tap_down = [this](const PointerEvent& e) {
+            m_arena_tap_active = true;
+            m_pressed_index = hit_index(e.local_position.y);
+            mark_needs_paint();
+        };
+        m_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            int pressed = m_pressed_index;
+            m_pressed_index = -1;
+            if (e.is_touch()) m_hovered_index = -1;
+            int idx = hit_index(e.local_position.y);
+            if (idx >= 0 && idx == pressed && !m_children[static_cast<size_t>(idx)].disabled) {
+                if (m_on_select) m_on_select(m_children[static_cast<size_t>(idx)].effective_id());
+            }
+            mark_needs_paint();
+        };
+        m_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+            if (m_pressed_index != -1) {
+                m_pressed_index = -1;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int idx = hit_index(e.local_position.y);
             if (idx != m_hovered_index) {
                 m_hovered_index = idx;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
         on_pointer_exit = [this](PointerEvent&) {
             if (m_hovered_index != -1 || m_pressed_index != -1) {
@@ -137,15 +179,24 @@ private:
                 mark_needs_paint();
             }
         };
+        on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
+            if (m_hovered_index != -1 || m_pressed_index != -1) {
+                m_hovered_index = -1;
+                m_pressed_index = -1;
+                mark_needs_paint();
+            }
+        };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int idx = hit_index(e.local_position.y);
             if (idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled) {
                 m_pressed_index = idx;
                 mark_needs_paint();
             }
-            e.stop_propagation();
         };
         on_pointer_up = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             int idx = hit_index(e.local_position.y);
             int pressed = m_pressed_index;
             m_pressed_index = -1;
@@ -153,9 +204,11 @@ private:
                 if (m_on_select) m_on_select(m_children[static_cast<size_t>(idx)].effective_id());
             }
             mark_needs_paint();
-            e.stop_propagation();
         };
     }
+
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     std::vector<NavigationViewItem> m_children;
     std::string m_selected_id;

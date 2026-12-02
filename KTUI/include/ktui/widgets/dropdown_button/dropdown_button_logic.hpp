@@ -33,6 +33,19 @@ public:
         }
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void set_props(std::string text, std::string svg_path, std::vector<MenuFlyoutItem> items, bool disabled) {
         m_items = std::move(items);
         m_disabled = disabled;
@@ -175,7 +188,7 @@ public:
 
         // 兼容直接向 RenderSplitButton 派发指针事件的调用方，按点击区域转发给对应子 RenderButton
         on_pointer_down = [this](PointerEvent& e) {
-            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, 40.0f) : kDropW;
+            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, touch::kMinTargetSize) : kDropW;
             float split_x = std::max(0.0f, size().x - drop_w);
             auto& target = (e.local_position.x >= split_x) ? m_drop_btn : m_main_btn;
             if (target && target->on_pointer_down) {
@@ -185,7 +198,7 @@ public:
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
-            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, 40.0f) : kDropW;
+            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, touch::kMinTargetSize) : kDropW;
             float split_x = std::max(0.0f, size().x - drop_w);
             auto& target = (e.local_position.x >= split_x) ? m_drop_btn : m_main_btn;
             if (target && target->on_pointer_up) {
@@ -203,6 +216,19 @@ public:
     ~RenderSplitButton() override {
         if (m_main_btn && m_main_btn->parent() == this) remove_child(m_main_btn.get());
         if (m_drop_btn && m_drop_btn->parent() == this) remove_child(m_drop_btn.get());
+    }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
     }
 
     void set_props(std::string text, std::string svg_path, bool accent,
@@ -297,6 +323,20 @@ public:
             ctx.draw_line(PointF{cx - 3.6f, cy - 1.8f}, PointF{cx, cy + 1.8f}, fg, 1.25f);
             ctx.draw_line(PointF{cx, cy + 1.8f}, PointF{cx + 3.6f, cy - 1.8f}, fg, 1.25f);
         }
+    }
+
+    bool hit_test_touch(HitTestResult& result, PointF position) override {
+        if (!touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(position)) {
+            return false;
+        }
+        const float drop_w = std::max(kDropW, touch::kMinTargetSize);
+        const float split_x = std::max(0.0f, size().x - drop_w);
+        auto& target = (position.x >= split_x) ? m_drop_btn : m_main_btn;
+        if (target) {
+            result.add(target.get(), position - target->offset());
+        }
+        result.add(this, position);
+        return true;
     }
 
     void set_visual_polish(std::optional<bool> pointer_reveal, bool tactile_press) {

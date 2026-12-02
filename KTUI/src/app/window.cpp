@@ -1,4 +1,5 @@
 #include <ktui/app/window.hpp>
+#include <ktui/app/application.hpp>
 #include <ktui/animation/frame_clock.hpp>
 #include <ktui/material/material_painter.hpp>
 #include <ktui/presentation/paint_context.hpp>
@@ -45,9 +46,13 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
     }
     m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
         if (next && m_focus_manager.is_focus_visible()) {
+            const float visible_bottom = std::max(0.0f, size().y - m_view_insets.bottom - titlebar_height());
             for (RenderNode* p = next->parent(); p != nullptr; p = p->parent()) {
                 if (auto* pbox = p->as_render_box()) {
-                    pbox->scroll_child_into_view(next);
+                    const float overlap = (m_view_insets.bottom > 0.0f)
+                        ? std::max(0.0f, (pbox->global_offset().y + pbox->size().y) - visible_bottom)
+                        : 0.0f;
+                    pbox->scroll_child_into_view(next, overlap);
                 }
             }
         }
@@ -79,6 +84,7 @@ void Window::forget_subtree(RenderNode* root) noexcept {
     if (auto* box = root->as_render_box()) {
         m_event_dispatcher.forget_node(box);
         m_focus_manager.forget_node(box);
+        m_drag_drop.on_node_destroyed(box);
         m_overlay_manager.forget_node(box);
         m_a11y_tree.forget_node(box);
 #if KTUI_INSPECTOR_ACTIVE
@@ -116,12 +122,12 @@ bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action)
             handled = true;
         }
     } else {
-        handled = box->perform_a11y_action(action);
+        const InputMessage sem_msg = InputMessage::make_semantics(&action);
+        handled = (box->handle_input_message(sem_msg) != InputMessageResult::Ignored);
         if (!handled && (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle)) {
-            if (box->on_key_event) {
-                KeyDownEvent kev(PhysicalKey::enter, LogicalKey::enter, "", KeyModifiers{});
-                handled = (box->on_key_event(kev) == KeyEventResult::Handled);
-            }
+            KeyDownEvent kev(PhysicalKey::enter, LogicalKey::enter, "", KeyModifiers{});
+            const InputMessage key_msg = InputMessage::make_keyboard(&kev);
+            handled = (box->handle_input_message(key_msg) != InputMessageResult::Ignored);
         }
     }
     if (handled) {
@@ -137,6 +143,7 @@ void Window::on_render_box_destroyed(RenderBox* box) noexcept {
         if (w) {
             w->m_event_dispatcher.forget_node(box);
             w->m_focus_manager.forget_node(box);
+            w->m_drag_drop.on_node_destroyed(box);
             w->m_overlay_manager.forget_node(box);
             w->m_a11y_tree.forget_node(box);
             w->m_a11y_dirty = true;
@@ -270,17 +277,52 @@ Rect Window::offset_ime_rect(Rect r) const {
     return r;
 }
 
-void Window::sync_ime_state() {
+void Window::sync_ime_state(bool force_show) {
     if (!m_platform_window) return;
     RenderBox* focused = m_focus_manager.focused_node();
     if (auto* client = (focused ? focused->as_text_input_client() : nullptr)) {
         if (client->accepts_text_input()) {
-            m_platform_window->set_ime_enabled(true);
+            const bool client_changed = (!m_ime_active || m_ime_active_client != focused);
+            if (client_changed || force_show) {
+                m_platform_window->set_ime_enabled(true);
+                m_platform_window->set_ime_configuration(client->get_text_input_configuration());
+            }
+            const TextEditingValue val = client->current_editing_value();
+            const size_t base = val.selection.base_offset >= 0 ? static_cast<size_t>(val.selection.base_offset) : 0;
+            const size_t extent = val.selection.extent_offset >= 0 ? static_cast<size_t>(val.selection.extent_offset) : 0;
+            if (client_changed || force_show || val.text != m_last_ime_text ||
+                base != m_last_ime_sel_base || extent != m_last_ime_sel_extent) {
+                m_platform_window->update_ime_editing_value(val.text, base, extent);
+                m_last_ime_text = val.text;
+                m_last_ime_sel_base = base;
+                m_last_ime_sel_extent = extent;
+            }
             m_platform_window->set_ime_cursor_rect(offset_ime_rect(client->get_ime_cursor_rect()));
+            m_ime_active = true;
+            m_ime_active_client = focused;
             return;
         }
     }
-    m_platform_window->set_ime_enabled(false);
+    if (m_ime_active) {
+        m_platform_window->set_ime_enabled(false);
+    }
+    m_ime_active = false;
+    m_ime_active_client = nullptr;
+    m_last_ime_text.clear();
+    m_last_ime_sel_base = 0;
+    m_last_ime_sel_extent = 0;
+}
+
+void Window::trigger_haptic(HapticFeedbackKind kind) noexcept {
+    if (Application* app = Application::current()) {
+        app->backend().trigger_haptic(kind);
+    }
+}
+
+void Window::trigger_haptic_global(HapticFeedbackKind kind) noexcept {
+    if (Application* app = Application::current()) {
+        app->backend().trigger_haptic(kind);
+    }
 }
 
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
@@ -884,7 +926,22 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
                 }
             }
             if (new_focus) {
-                m_focus_manager.request_focus(new_focus);
+                // 移动端触控在 Down 阶段尚不确定是“点击”还是“滑屏”，禁止提前抢占焦点（文本控件在 Tap/LongPress 胜出时再聚焦）；
+                // 但如果当前聚焦的是文本输入控件而本次触摸不在该输入控件路径内（例如点击了 NavigationView / 列表 / 按钮），需立刻失焦并收起输入法
+                if (pe.device_kind != PointerDeviceKind::Touch) {
+                    m_focus_manager.request_focus(new_focus);
+                } else if (RenderBox* cur = m_focus_manager.focused_node(); cur && cur->as_text_input_client() && !hit_in_overlay) {
+                    bool hit_cur = false;
+                    for (const auto& entry : focus_hit_res.path()) {
+                        if (entry.target == cur) {
+                            hit_cur = true;
+                            break;
+                        }
+                    }
+                    if (!hit_cur) {
+                        m_focus_manager.clear_focus();
+                    }
+                }
             } else if (!hit_in_overlay) {
                 m_focus_manager.clear_focus();
             }
@@ -916,6 +973,18 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
                     m_overlay_manager.dismiss_top();
                 } else if (pe.logical_key == LogicalKey::tab) {
                     m_focus_manager.focus_next(key_root, pe.modifiers.shift);
+                } else if (m_focus_manager.is_focus_visible() && !pe.modifiers.ctrl && !pe.modifiers.alt && !pe.modifiers.meta) {
+                    if (pe.logical_key == LogicalKey::arrow_up) {
+                        m_focus_manager.focus_in_direction(key_root, FocusDirection::Up);
+                    } else if (pe.logical_key == LogicalKey::arrow_down) {
+                        m_focus_manager.focus_in_direction(key_root, FocusDirection::Down);
+                    } else if (pe.logical_key == LogicalKey::arrow_left) {
+                        m_focus_manager.focus_in_direction(key_root, FocusDirection::Left);
+                    } else if (pe.logical_key == LogicalKey::arrow_right) {
+                        m_focus_manager.focus_in_direction(key_root, FocusDirection::Right);
+                    } else if (pe.logical_key == LogicalKey::escape) {
+                        m_focus_manager.clear_focus();
+                    }
                 } else if (pe.logical_key == LogicalKey::escape) {
                     m_focus_manager.clear_focus();
                 }
@@ -926,10 +995,13 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             break;
         }
         case PlatformEventType::ImeComposition: {
-            if (auto* client = (m_focus_manager.focused_node() ? m_focus_manager.focused_node()->as_text_input_client() : nullptr)) {
-                if (client->accepts_text_input()) {
-                    client->on_ime_preedit(pe.text, std::min(pe.ime_cursor_byte, pe.text.size()));
-                    if (m_platform_window) m_platform_window->set_ime_cursor_rect(offset_ime_rect(client->get_ime_cursor_rect()));
+            if (RenderBox* focused = m_focus_manager.focused_node()) {
+                const InputMessage msg = InputMessage::make_text_composition(
+                    pe.text, std::min(pe.ime_cursor_byte, pe.text.size()));
+                if (focused->handle_input_message(msg) != InputMessageResult::Ignored) {
+                    if (auto* client = focused->as_text_input_client(); client && m_platform_window) {
+                        m_platform_window->set_ime_cursor_rect(offset_ime_rect(client->get_ime_cursor_rect()));
+                    }
                     request_redraw();
                     if (m_platform_window) m_platform_window->invalidate();
                 }
@@ -937,15 +1009,134 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             break;
         }
         case PlatformEventType::ImeCommit: {
-            // TextInput 专有轨道：仅派发给处于激活状态的 ITextInputClient，绝不回落混淆到物理按键 KeyEvent
-            RenderBox* focused = m_focus_manager.focused_node();
-            if (auto* client = (focused ? focused->as_text_input_client() : nullptr)) {
-                if (client->accepts_text_input()) {
-                    client->on_ime_commit(pe.text);
-                    if (m_platform_window) m_platform_window->set_ime_cursor_rect(offset_ime_rect(client->get_ime_cursor_rect()));
+            // TextInput 专有轨道：经强制 InputContract 派发给聚焦 ITextInputClient
+            if (RenderBox* focused = m_focus_manager.focused_node()) {
+                const InputMessage msg = InputMessage::make_text_commit(pe.text);
+                if (focused->handle_input_message(msg) != InputMessageResult::Ignored) {
+                    sync_ime_state();
                     request_redraw();
                     if (m_platform_window) m_platform_window->invalidate();
                 }
+            }
+            break;
+        }
+        case PlatformEventType::ImeAction: {
+            if (RenderBox* focused = m_focus_manager.focused_node()) {
+                const InputMessage msg = InputMessage::make_text_action(static_cast<TextInputAction>(pe.ime_action));
+                if (focused->handle_input_message(msg) != InputMessageResult::Ignored) {
+                    sync_ime_state();
+                    request_redraw();
+                    if (m_platform_window) m_platform_window->invalidate();
+                }
+            }
+            break;
+        }
+        case PlatformEventType::ImeEditingValue: {
+            if (RenderBox* focused = m_focus_manager.focused_node()) {
+                TextEditingValue tv;
+                tv.text = pe.text;
+                tv.selection = TextSelection{static_cast<int32_t>(pe.ime_selection_base),
+                                             static_cast<int32_t>(pe.ime_selection_extent)};
+                const InputMessage msg = InputMessage::make_editing_value(&tv);
+                if (focused->handle_input_message(msg) != InputMessageResult::Ignored) {
+                    sync_ime_state();
+                    request_redraw();
+                    if (m_platform_window) m_platform_window->invalidate();
+                }
+            }
+            break;
+        }
+        case PlatformEventType::ViewInsetsChanged: {
+            m_view_insets = pe.view_insets;
+            if (RenderBox* focused = m_focus_manager.focused_node()) {
+                const InputMessage msg = InputMessage::make_view_insets_changed(pe.view_insets);
+                focused->handle_input_message(msg);
+                if (m_view_insets.bottom > 0.0f) {
+                    const float visible_bottom = std::max(0.0f, size().y - m_view_insets.bottom - titlebar_height());
+                    for (RenderNode* p = focused->parent(); p != nullptr; p = p->parent()) {
+                        if (auto* pbox = p->as_render_box()) {
+                            const float overlap = std::max(0.0f, (pbox->global_offset().y + pbox->size().y) - visible_bottom);
+                            if (overlap > 0.0f) {
+                                pbox->scroll_child_into_view(focused, overlap);
+                            }
+                        }
+                    }
+                }
+            }
+            request_redraw();
+            if (m_platform_window) m_platform_window->invalidate();
+            break;
+        }
+        case PlatformEventType::SystemBackStart:
+        case PlatformEventType::SystemBackProgress:
+        case PlatformEventType::SystemBackCommit:
+        case PlatformEventType::SystemBackCancel: {
+            SystemBackPhase phase = SystemBackPhase::Cancel;
+            if (pe.type == PlatformEventType::SystemBackStart) phase = SystemBackPhase::Start;
+            else if (pe.type == PlatformEventType::SystemBackProgress) phase = SystemBackPhase::Progress;
+            else if (pe.type == PlatformEventType::SystemBackCommit) phase = SystemBackPhase::Commit;
+
+            const InputMessage back_msg = InputMessage::make_system_back(phase, pe.back_progress, pe.back_edge);
+            bool consumed = false;
+
+            if (m_overlay_manager.has_active_overlay()) {
+                const auto snapshot = m_overlay_manager.entries();
+                for (size_t i = snapshot.size(); i > 0 && !consumed; --i) {
+                    const auto& entry = snapshot[i - 1];
+                    if (entry.content && entry.content->handle_input_message(back_msg) != InputMessageResult::Ignored) {
+                        consumed = true;
+                        break;
+                    }
+                    if (phase == SystemBackPhase::Commit && entry.dismiss_on_outside_click) {
+                        m_overlay_manager.hide(entry.id);
+                        consumed = true;
+                        break;
+                    }
+                    if (entry.is_modal) break;
+                }
+            }
+
+            if (!consumed) {
+                RenderBox* cur = m_focus_manager.focused_node() ? m_focus_manager.focused_node() : m_root_render_box.get();
+                while (cur) {
+                    if (cur->handle_input_message(back_msg) != InputMessageResult::Ignored) {
+                        consumed = true;
+                        break;
+                    }
+                    cur = cur->parent() ? cur->parent()->as_render_box() : nullptr;
+                }
+            }
+            if (!consumed && m_on_system_back) {
+                consumed = m_on_system_back(phase, pe.back_progress);
+            }
+            if (consumed) {
+                sync_ime_state();
+                request_redraw();
+                if (m_platform_window) m_platform_window->invalidate();
+            }
+            break;
+        }
+        case PlatformEventType::FileDragEnter:
+        case PlatformEventType::FileDragOver:
+        case PlatformEventType::FileDragLeave: {
+            if (m_root_render_box) {
+                DragEventType dt = DragEventType::DragOver;
+                if (pe.type == PlatformEventType::FileDragEnter) dt = DragEventType::DragEnter;
+                else if (pe.type == PlatformEventType::FileDragLeave) dt = DragEventType::DragLeave;
+                DragPayload payload;
+                payload.mime_type = "text/uri-list";
+                payload.files = pe.dropped_files;
+                DragEvent dev(dt, client_pos, std::move(payload), pe.modifiers);
+                HitTestResult hit = m_event_dispatcher.perform_hit_test(m_root_render_box.get(), client_pos, PointerDeviceKind::Mouse);
+                for (const auto& entry : hit.path()) {
+                    if (!entry.target) continue;
+                    dev.local_position = entry.local_position;
+                    InputMessage dmsg = InputMessage::make_drag_drop(&dev);
+                    if (entry.target->handle_input_message(dmsg) != InputMessageResult::Ignored || dev.accepted) {
+                        break;
+                    }
+                }
+                request_redraw();
             }
             break;
         }

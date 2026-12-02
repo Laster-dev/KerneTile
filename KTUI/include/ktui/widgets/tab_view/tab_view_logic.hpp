@@ -41,6 +41,19 @@ public:
         };
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::TabList;
         if (m_selected_index >= 0 && m_selected_index < static_cast<int>(m_tabs.size())) {
@@ -411,6 +424,62 @@ private:
     }
 
     void setup_behavior() {
+        auto hit_strip_action = [this](const PointerEvent& e) -> bool {
+            if (e.local_position.y > m_strip_h) return false;
+            Rect add_hit = e.is_touch() ? touch::expand_hit_rect(m_add_btn_rect, touch::kCompactTargetSize) : m_add_btn_rect;
+            if (m_show_add_button && add_hit.contains(e.local_position)) return true;
+            for (const auto& r : m_tab_rects) {
+                if (r.contains(e.local_position)) return true;
+            }
+            return false;
+        };
+
+        m_strip_tap.allow_pointer_predicate = [this, hit_strip_action](const PointerEvent& e) {
+            return e.button == PointerButton::Primary && hit_strip_action(e);
+        };
+        m_strip_tap.on_tap_down = [this](const PointerEvent&) {
+            m_arena_tap_active = true;
+        };
+        m_strip_tap.on_tap = [this](const PointerEvent& e) {
+            m_arena_tap_active = false;
+            if (e.is_touch()) {
+                m_hovered_tab = -1;
+                m_hovered_close = -1;
+                m_add_hovered = false;
+                m_reveal_active = false;
+            }
+            if (e.local_position.y > m_strip_h) {
+                mark_needs_paint();
+                return;
+            }
+            Rect add_hit = e.is_touch() ? touch::expand_hit_rect(m_add_btn_rect, touch::kCompactTargetSize) : m_add_btn_rect;
+            if (m_show_add_button && add_hit.contains(e.local_position)) {
+                if (m_on_add_tab) m_on_add_tab();
+                return;
+            }
+            for (size_t i = 0; i < m_tab_rects.size(); ++i) {
+                if (m_tab_rects[i].contains(e.local_position)) {
+                    Rect close_r = close_rect_for(m_tab_rects[i]);
+                    Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
+                    if (m_tabs[i].is_closable && close_hit.contains(e.local_position)) {
+                        if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
+                    } else if (static_cast<int>(i) != m_selected_index) {
+                        trigger_tab_switch_anim(m_selected_index, static_cast<int>(i));
+                        m_selected_index = static_cast<int>(i);
+                        rebuild_active_content();
+                        mark_needs_layout();
+                        if (m_on_selection_changed) m_on_selection_changed(m_selected_index);
+                    }
+                    return;
+                }
+            }
+            mark_needs_paint();
+        };
+        m_strip_tap.on_tap_cancel = [this]() {
+            m_arena_tap_active = false;
+        };
+        add_recognizer(&m_strip_tap);
+
         on_pointer_hover = [this](PointerEvent& e) {
             int ht = -1;
             int hc = -1;
@@ -457,17 +526,17 @@ private:
             }
         };
         on_pointer_down = [this](PointerEvent& e) {
+            if (m_arena_tap_active) return;
             if (e.button != PointerButton::Primary || e.local_position.y > m_strip_h) return;
-            Rect add_hit = e.is_touch() ? touch::expand_hit_rect(m_add_btn_rect, 40.0f) : m_add_btn_rect;
+            Rect add_hit = e.is_touch() ? touch::expand_hit_rect(m_add_btn_rect, touch::kCompactTargetSize) : m_add_btn_rect;
             if (m_show_add_button && add_hit.contains(e.local_position)) {
                 if (m_on_add_tab) m_on_add_tab();
-                e.stop_propagation();
                 return;
             }
             for (size_t i = 0; i < m_tab_rects.size(); ++i) {
                 if (m_tab_rects[i].contains(e.local_position)) {
                     Rect close_r = close_rect_for(m_tab_rects[i]);
-                    Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, 32.0f) : close_r;
+                    Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
                     if (m_tabs[i].is_closable && close_hit.contains(e.local_position)) {
                         if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
                     } else if (static_cast<int>(i) != m_selected_index) {
@@ -477,12 +546,12 @@ private:
                         mark_needs_layout();
                         if (m_on_selection_changed) m_on_selection_changed(m_selected_index);
                     }
-                    e.stop_propagation();
                     return;
                 }
             }
         };
         on_pointer_cancel = [this](PointerEvent&) {
+            m_arena_tap_active = false;
             if (m_hovered_tab != -1 || m_hovered_close != -1 || m_add_hovered || m_reveal_active) {
                 m_hovered_tab = -1;
                 m_hovered_close = -1;
@@ -493,6 +562,9 @@ private:
             }
         };
     }
+
+    TapGestureRecognizer m_strip_tap{nullptr};
+    bool m_arena_tap_active{false};
 
     void trigger_tab_switch_anim(int old_idx, int new_idx) noexcept {
         if (old_idx >= 0 && new_idx >= 0 && old_idx != new_idx) {

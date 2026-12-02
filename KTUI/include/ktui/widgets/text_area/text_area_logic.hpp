@@ -31,6 +31,70 @@ namespace ktui {
 class RenderTextArea : public RenderBox, public ITextInputClient {
 public:
     [[nodiscard]] ITextInputClient* as_text_input_client() noexcept override { return this; }
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput: {
+                if (msg.text_input_kind == TextInputMessageKind::ViewInsetsChanged) {
+                    if (m_focused) {
+                        ensure_caret_visible();
+                        for (RenderNode* p = parent(); p != nullptr; p = p->parent()) {
+                            if (auto* pbox = p->as_render_box()) pbox->scroll_child_into_view(this);
+                        }
+                        return InputMessageResult::Handled;
+                    }
+                    return InputMessageResult::Ignored;
+                }
+                return route_text_input(msg);
+            }
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: {
+                if (on_system_back) {
+                    const InputMessageResult custom = on_system_back(msg);
+                    if (custom != InputMessageResult::Ignored) return custom;
+                }
+                if (msg.back_phase == SystemBackPhase::Commit) {
+                    if (has_selection() || m_show_touch_handles) {
+                        m_sel_anchor = m_caret;
+                        m_show_touch_handles = false;
+                        m_touch_handles.hide();
+                        mark_needs_paint();
+                        return InputMessageResult::Handled;
+                    }
+                    if (m_focused) {
+                        if (Window* win = Window::active_window()) {
+                            win->focus_manager().clear_focus();
+                        }
+                        return InputMessageResult::Handled;
+                    }
+                }
+                return InputMessageResult::Ignored;
+            }
+            case InputMessageKind::DragDrop: {
+                const InputMessageResult base = route_drag_drop_input(msg);
+                if (base != InputMessageResult::Ignored) return base;
+                if (msg.drag_event && msg.drag_event->type == DragEventType::Drop && !m_disabled) {
+                    std::string to_insert = msg.drag_event->payload.data;
+                    if (to_insert.empty() && !msg.drag_event->payload.files.empty()) {
+                        for (size_t i = 0; i < msg.drag_event->payload.files.size(); ++i) {
+                            if (i > 0) to_insert += '\n';
+                            to_insert += msg.drag_event->payload.files[i];
+                        }
+                    }
+                    if (!to_insert.empty()) {
+                        insert_text(to_insert);
+                        msg.drag_event->accepted = true;
+                        return InputMessageResult::Handled;
+                    }
+                }
+                return InputMessageResult::Ignored;
+            }
+        }
+        return InputMessageResult::Ignored;
+    }
     RenderTextArea() noexcept {
         is_focusable = true;
         cursor_shape = CursorShape::IBeam;
@@ -184,6 +248,53 @@ public:
     // ==================== ITextInputClient ====================
     [[nodiscard]] bool accepts_text_input() const noexcept override { return !m_disabled; }
 
+    [[nodiscard]] TextInputConfiguration get_text_input_configuration() const noexcept override {
+        TextInputConfiguration cfg;
+        cfg.input_type = TextInputType::Multiline;
+        cfg.input_action = TextInputAction::Newline;
+        return cfg;
+    }
+
+    [[nodiscard]] TextEditingValue current_editing_value() const override {
+        TextEditingValue v;
+        v.text = m_text;
+        v.selection = TextSelection{static_cast<int32_t>(m_sel_anchor), static_cast<int32_t>(m_caret)};
+        if (!m_ime_preedit.empty()) {
+            v.composing = TextRange{static_cast<int32_t>(m_caret),
+                                    static_cast<int32_t>(m_caret + m_ime_preedit.size())};
+        }
+        return v;
+    }
+
+    void update_editing_value(const TextEditingValue& value) override {
+        if (m_disabled) return;
+        const bool text_changed = (m_text != value.text);
+        if (text_changed) push_undo_snapshot();
+        m_text = value.text;
+        const size_t n = m_text.size();
+        m_sel_anchor = value.selection.is_valid()
+            ? std::min(static_cast<size_t>(value.selection.base_offset), n) : n;
+        m_caret = value.selection.is_valid()
+            ? std::min(static_cast<size_t>(value.selection.extent_offset), n) : n;
+        m_caret_visible = true;
+        m_blink_time = std::chrono::steady_clock::now();
+        m_spring_caret.notify_activity();
+        if (text_changed) notify_edited();
+        else { rebuild_lines(); mark_needs_paint(); }
+        if (m_show_touch_handles) sync_touch_handles();
+    }
+
+    void on_text_input_action(TextInputAction action) override {
+        if (m_disabled) return;
+        if (action == TextInputAction::Newline) {
+            insert_text("\n");
+        } else if (action == TextInputAction::Next || action == TextInputAction::Previous) {
+            if (Window* win = Window::active_window()) {
+                win->focus_manager().focus_next(win->root_render_box(), action == TextInputAction::Previous);
+            }
+        }
+    }
+
     [[nodiscard]] Rect get_ime_cursor_rect() const override {
         Vec2 g = global_offset();
         Rect b = box_rect();
@@ -230,6 +341,7 @@ public:
 
     [[nodiscard]] uint32_t time_until_next_blink_ms() const noexcept override {
         if (!m_focused || m_disabled) return 1000;
+        if (m_smooth_caret) return 16u;
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - m_blink_time).count();
         return (ms >= 530) ? 16 : static_cast<uint32_t>(530 - ms);
@@ -705,6 +817,12 @@ private:
     bool m_smooth_caret{true};
     SpringCaretSolver m_spring_caret;
     LongPressGestureRecognizer m_touch_long_press;
+    TapGestureRecognizer m_touch_tap{nullptr};
+    bool m_arena_tap_active{false};
+    size_t m_lp_anchor_start{0};
+    size_t m_lp_anchor_end{0};
+    bool m_lp_dragging{false};
+    bool m_lp_moved{false};
     Fn<void(const std::string&)> m_on_change;
 
 public:

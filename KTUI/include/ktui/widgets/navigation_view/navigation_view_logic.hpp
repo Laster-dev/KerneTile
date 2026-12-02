@@ -42,6 +42,31 @@ public:
         }
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit) {
+                    if (is_submenu_open()) {
+                        close_submenu_flyout();
+                        return InputMessageResult::Handled;
+                    }
+                    if (m_data.is_pane_open &&
+                        is_overlay_pane(effective_display_mode())) {
+                        set_pane_open(false, true);
+                        return InputMessageResult::Handled;
+                    }
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] const NavigationViewData& data() const noexcept { return m_data; }
 
     void set_search_options(bool visible, std::string placeholder) {
@@ -164,6 +189,19 @@ public:
             if (!open) {
                 m_saved_expanded_scroll_y = m_menu_scroll_ctrl.offset();
                 m_restore_expanded_scroll = false;
+                if (m_search_box) {
+                    m_search_box->close_popup();
+                    if (Window* win = Window::active_window()) {
+                        RenderBox* focused = win->focus_manager().focused_node();
+                        for (RenderNode* n = focused; n != nullptr; n = n->parent()) {
+                            if (n == m_search_box.get()) {
+                                win->focus_manager().clear_focus();
+                                win->sync_ime_state();
+                                break;
+                            }
+                        }
+                    }
+                }
             } else {
                 m_restore_expanded_scroll = true;
             }
@@ -291,7 +329,7 @@ public:
                 return true;
             }
         } else {
-            if (m_search_box && m_data.is_search_box_visible && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
+            if (m_search_box && m_data.is_search_box_visible && m_data.is_pane_open && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
                 Vec2 soff = m_search_box->offset();
                 PointF spos{local_position.x - soff.x, local_position.y - soff.y};
                 if (m_search_box->hit_test(result, spos)) {
@@ -335,7 +373,7 @@ public:
                 return true;
             }
         } else {
-            if (m_search_box && m_data.is_search_box_visible && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
+            if (m_search_box && m_data.is_search_box_visible && m_data.is_pane_open && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
                 Vec2 soff = m_search_box->offset();
                 PointF spos{local_position.x - soff.x, local_position.y - soff.y};
                 if (m_search_box->hit_test_touch(result, spos)) {
@@ -1011,6 +1049,8 @@ private:
     float m_page_enter_progress{1.0f};
 
     HorizontalDragGestureRecognizer m_edge_swipe_drag;
+    TapGestureRecognizer m_nav_tap{nullptr};
+    bool m_arena_tap_active{false};
     ScrollableController m_menu_scroll_ctrl;
     std::shared_ptr<RenderAutoSuggestBox> m_search_box;
     std::vector<std::pair<std::string, std::string>> m_search_map;

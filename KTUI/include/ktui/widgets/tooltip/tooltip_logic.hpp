@@ -28,6 +28,19 @@ public:
 
     ~RenderTooltipPopup() override = default;
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     [[nodiscard]] Vec2 compute_ideal_size() const {
         if (m_text.empty()) return Vec2{0.0f, 0.0f};
         Vec2 ts = TextMeasure::measure(m_text, kFontSize);
@@ -118,6 +131,24 @@ public:
         dismiss();
     }
 
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack:
+                if (msg.back_phase == SystemBackPhase::Commit && is_tooltip_open()) {
+                    dismiss();
+                    return InputMessageResult::Handled;
+                }
+                return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
+        return InputMessageResult::Ignored;
+    }
+
     void perform_layout() override {
         if (m_child) {
             m_child->layout(m_constraints, true);
@@ -185,8 +216,8 @@ private:
         m_touch_long_press.touch_only = true;
         m_touch_long_press.on_long_press_start = [this](const PointerEvent&) {
             if (!m_text.empty()) {
-                m_hovered = true;
-                m_hover_start_sec = FrameClock::global().frame_time_sec();
+                m_hovered = false;
+                show_tooltip();
                 mark_needs_paint();
             }
         };

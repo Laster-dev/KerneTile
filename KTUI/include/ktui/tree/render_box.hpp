@@ -8,6 +8,7 @@
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
 #include <ktui/event/gesture_recognizer.hpp>
+#include <ktui/event/input_contract.hpp>
 #include <ktui/event/pointer_signal_resolver.hpp>
 #include <ktui/event/touch_metrics.hpp>
 #include <algorithm>
@@ -215,6 +216,9 @@ public:
                on_pointer_pan_zoom_start || on_pointer_pan_zoom_update || on_pointer_pan_zoom_end;
     }
 
+    // 强制全通道输入消息契约：每个控件子类都必须显式实现并穷举处理全部 7 种输入消息
+    virtual InputMessageResult handle_input_message(const InputMessage& msg) = 0;
+
     // 对齐 Flutter RenderObject::handleEvent(event, entry)
     virtual void handle_event(PointerEvent& event, const HitTestEntry& entry,
                               GestureBindingContext* binding_ctx = nullptr,
@@ -296,8 +300,11 @@ public:
     // 控件处于禁用态时返回 true，Tab 遍历将自动跳过
     [[nodiscard]] virtual bool is_focus_disabled() const noexcept { return false; }
 
-    // 滚动容器覆写此方法：当键盘 Tab 聚焦到不可见后代节点时自动滚动使其进入视口
-    virtual void scroll_child_into_view(RenderBox* descendant) { (void)descendant; }
+    // 滚动容器覆写此方法：当键盘 Tab 聚焦或软键盘遮挡到不可见后代节点时自动滚动使其进入视口
+    virtual void scroll_child_into_view(RenderBox* descendant, float bottom_inset = 0.0f) {
+        (void)descendant;
+        (void)bottom_inset;
+    }
 
     // 返回 true 表示控件自行绘制焦点视觉反馈（例如 TextBox/TextArea 底部高亮线），Window 不再叠加通用焦点环
     [[nodiscard]] virtual bool draws_own_focus_ring() const noexcept {
@@ -343,6 +350,8 @@ public:
     Fn<void(PointerEvent&)> on_pointer_pan_zoom_end;
     Fn<KeyEventResult(const KeyEvent&)> on_key_event;
     Fn<void(FocusEvent&)> on_focus;
+    Fn<InputMessageResult(const InputMessage&)> on_system_back;
+    Fn<InputMessageResult(DragEvent&)> on_drag_drop;
 
     // 拖拽与文件拖放回调 (按需惰性分配，避免非拖拽节点白占 240 字节)
     struct DragHandlers {
@@ -400,6 +409,84 @@ public:
     }
 
 protected:
+    [[nodiscard]] InputMessageResult route_pointer_input(const InputMessage& msg) {
+        if (!msg.pointer) return InputMessageResult::Ignored;
+        HitTestEntry fallback_entry{this, msg.pointer->local_position};
+        handle_event(*msg.pointer, msg.hit_entry ? *msg.hit_entry : fallback_entry,
+                     msg.binding_ctx, msg.signal_resolver);
+        if (msg.pointer->is_propagation_stopped()) return InputMessageResult::ConsumedAndStop;
+        return has_pointer_handlers() ? InputMessageResult::Handled : InputMessageResult::Ignored;
+    }
+
+    [[nodiscard]] InputMessageResult route_keyboard_input(const InputMessage& msg) {
+        if (!msg.key_event || !on_key_event) return InputMessageResult::Ignored;
+        const KeyEventResult res = on_key_event(*msg.key_event);
+        if (res == KeyEventResult::Handled) return InputMessageResult::Handled;
+        if (res == KeyEventResult::SkipRemainingHandlers) return InputMessageResult::ConsumedAndStop;
+        return InputMessageResult::Ignored;
+    }
+
+    [[nodiscard]] InputMessageResult route_text_input(const InputMessage& msg) {
+        ITextInputClient* client = as_text_input_client();
+        if (!client || !client->accepts_text_input()) return InputMessageResult::Ignored;
+        switch (msg.text_input_kind) {
+            case TextInputMessageKind::Composition:
+                client->on_ime_preedit(std::string(msg.text), msg.ime_cursor_byte);
+                return InputMessageResult::Handled;
+            case TextInputMessageKind::Commit:
+                client->on_ime_commit(std::string(msg.text));
+                return InputMessageResult::Handled;
+            case TextInputMessageKind::Action:
+                client->on_text_input_action(msg.text_action);
+                return InputMessageResult::Handled;
+            case TextInputMessageKind::EditingValue:
+                if (msg.editing_value) {
+                    client->update_editing_value(*msg.editing_value);
+                    return InputMessageResult::Handled;
+                }
+                return InputMessageResult::Ignored;
+            case TextInputMessageKind::ViewInsetsChanged:
+                return InputMessageResult::Ignored;
+        }
+        return InputMessageResult::Ignored;
+    }
+
+    [[nodiscard]] InputMessageResult route_focus_input(const InputMessage& msg) {
+        if (!msg.focus_event || !on_focus) return InputMessageResult::Ignored;
+        on_focus(*msg.focus_event);
+        return InputMessageResult::Handled;
+    }
+
+    [[nodiscard]] InputMessageResult route_semantics_input(const InputMessage& msg) {
+        if (!msg.a11y_action) return InputMessageResult::Ignored;
+        return perform_a11y_action(*msg.a11y_action) ? InputMessageResult::Handled : InputMessageResult::Ignored;
+    }
+
+    [[nodiscard]] InputMessageResult route_system_back_input(const InputMessage& msg) {
+        if (on_system_back) return on_system_back(msg);
+        return InputMessageResult::Ignored;
+    }
+
+    [[nodiscard]] InputMessageResult route_drag_drop_input(const InputMessage& msg) {
+        if (!msg.drag_event) return InputMessageResult::Ignored;
+        if (on_drag_drop) {
+            const InputMessageResult r = on_drag_drop(*msg.drag_event);
+            if (r != InputMessageResult::Ignored) return r;
+        }
+        if (auto* dh = drag_handlers_if_any()) {
+            switch (msg.drag_event->type) {
+                case DragEventType::DragStart: if (dh->on_drag_start) dh->on_drag_start(*msg.drag_event); break;
+                case DragEventType::DragEnter: if (dh->on_drag_enter) dh->on_drag_enter(*msg.drag_event); break;
+                case DragEventType::DragOver:  if (dh->on_drag_over)  dh->on_drag_over(*msg.drag_event);  break;
+                case DragEventType::DragLeave: if (dh->on_drag_leave) dh->on_drag_leave(*msg.drag_event); break;
+                case DragEventType::Drop:      if (dh->on_drop)       dh->on_drop(*msg.drag_event);       break;
+                case DragEventType::DragEnd:   if (dh->on_drag_end)   dh->on_drag_end(*msg.drag_event);   break;
+            }
+            if (msg.drag_event->accepted) return InputMessageResult::Handled;
+        }
+        return InputMessageResult::Ignored;
+    }
+
     static uint32_t next_a11y_id() noexcept {
         static std::atomic<uint32_t> s_next_id{100u};
         return s_next_id.fetch_add(1u, std::memory_order_relaxed);

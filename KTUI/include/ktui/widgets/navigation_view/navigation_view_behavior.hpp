@@ -103,6 +103,134 @@ inline void RenderNavigationView::setup_behavior() {
     };
     add_recognizer(&m_edge_swipe_drag);
 
+    m_nav_tap.allow_pointer_predicate = [this](const PointerEvent& e) -> bool {
+        if (e.button != PointerButton::Primary) return false;
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        if (eff == NavigationPaneDisplayMode::Top) {
+            if (hit_test_chrome(e.local_position, eff) != ChromeButton::None) return true;
+            auto layouts = compute_top_layouts();
+            for (const auto& tl : layouts) {
+                if (tl.rect.contains(e.local_position)) return true;
+            }
+            return false;
+        }
+        const float pane_w = current_pane_width(eff);
+        if (is_overlay_pane(eff) && m_data.is_pane_open && e.local_position.x > pane_w) return true;
+        if (m_menu_scroll_ctrl.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+        if (hit_test_chrome(e.local_position, eff) != ChromeButton::None) return true;
+        int r_idx = -1;
+        bool r_footer = false;
+        hit_test_left_row(e.local_position, eff, r_idx, r_footer);
+        return r_idx >= 0;
+    };
+    m_nav_tap.on_tap_down = [this](const PointerEvent& e) {
+        m_arena_tap_active = true;
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        if (eff == NavigationPaneDisplayMode::Top) {
+            ChromeButton cb = hit_test_chrome(e.local_position, eff);
+            if (cb != ChromeButton::None) {
+                m_pressed_chrome = cb;
+                mark_needs_paint();
+                return;
+            }
+            auto layouts = compute_top_layouts();
+            for (int i = 0; i < static_cast<int>(layouts.size()); ++i) {
+                if (layouts[static_cast<size_t>(i)].rect.contains(e.local_position)) {
+                    m_pressed_top = i;
+                    mark_needs_paint();
+                    return;
+                }
+            }
+            return;
+        }
+        ChromeButton cb = hit_test_chrome(e.local_position, eff);
+        if (cb != ChromeButton::None) {
+            m_pressed_chrome = cb;
+            mark_needs_paint();
+            return;
+        }
+        int r_idx = -1;
+        bool r_footer = false;
+        hit_test_left_row(e.local_position, eff, r_idx, r_footer);
+        if (r_idx >= 0) {
+            m_pressed_row = r_idx;
+            m_pressed_in_footer = r_footer;
+            mark_needs_paint();
+        }
+    };
+    m_nav_tap.on_tap = [this](const PointerEvent& e) {
+        m_arena_tap_active = false;
+        if (e.is_touch()) {
+            m_hovered_chrome = ChromeButton::None;
+            m_hovered_row = -1;
+            m_hovered_top = -1;
+            m_settings_hovered = false;
+            m_has_reveal_cursor = false;
+        }
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        const float pane_w = current_pane_width(eff);
+        if (eff != NavigationPaneDisplayMode::Top && is_overlay_pane(eff) && m_data.is_pane_open &&
+            e.local_position.x > pane_w && m_pressed_chrome == ChromeButton::None && m_pressed_row < 0) {
+            set_pane_open(false, true);
+            mark_needs_paint();
+            return;
+        }
+        if (m_pressed_chrome != ChromeButton::None) {
+            ChromeButton pressed = m_pressed_chrome;
+            m_pressed_chrome = ChromeButton::None;
+            if (hit_test_chrome(e.local_position, eff) == pressed) {
+                if (pressed == ChromeButton::Back && can_go_back()) {
+                    go_back();
+                } else if (pressed == ChromeButton::Toggle) {
+                    toggle_pane();
+                }
+            }
+            mark_needs_paint();
+            return;
+        }
+        if (eff == NavigationPaneDisplayMode::Top && m_pressed_top >= 0) {
+            int pressed = m_pressed_top;
+            m_pressed_top = -1;
+            auto layouts = compute_top_layouts();
+            if (pressed < static_cast<int>(layouts.size()) &&
+                layouts[static_cast<size_t>(pressed)].rect.contains(e.local_position)) {
+                const auto& tl = layouts[static_cast<size_t>(pressed)];
+                activate_item(*tl.item, eff, tl.is_settings,
+                              PointF{tl.rect.min_x, tl.rect.max_y + 4.0f}, true);
+            }
+            mark_needs_paint();
+            return;
+        }
+        if (m_pressed_row >= 0) {
+            int pr = m_pressed_row;
+            bool pf = m_pressed_in_footer;
+            m_pressed_row = -1;
+            int hr = -1;
+            bool hf = false;
+            float row_y = 0.0f;
+            hit_test_left_row(e.local_position, eff, hr, hf, &row_y);
+            if (hr == pr && hf == pf) {
+                const auto& list = pf ? m_footer_rows : m_main_rows;
+                if (pr >= 0 && pr < static_cast<int>(list.size()) && list[static_cast<size_t>(pr)].item) {
+                    const auto& row = list[static_cast<size_t>(pr)];
+                    activate_item(*row.item, eff, row.is_settings,
+                                  PointF{current_pane_width(eff) + 4.0f, row_y}, false);
+                }
+            }
+            mark_needs_paint();
+        }
+    };
+    m_nav_tap.on_tap_cancel = [this]() {
+        m_arena_tap_active = false;
+        if (m_pressed_chrome != ChromeButton::None || m_pressed_top != -1 || m_pressed_row != -1) {
+            m_pressed_chrome = ChromeButton::None;
+            m_pressed_top = -1;
+            m_pressed_row = -1;
+            mark_needs_paint();
+        }
+    };
+    add_recognizer(&m_nav_tap);
+
     // 2. 侧边栏菜单列表垂直滚动 (ScrollableController)
     m_menu_scroll_ctrl.attach(*this, ScrollableController::Config{
         .get_viewport = [this]() {
@@ -261,6 +389,7 @@ inline void RenderNavigationView::setup_behavior() {
     };
 
     on_pointer_down = [this](PointerEvent& e) {
+        if (m_arena_tap_active) return;
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
 
         if (eff == NavigationPaneDisplayMode::Top) {
@@ -268,7 +397,6 @@ inline void RenderNavigationView::setup_behavior() {
             if (cb != ChromeButton::None) {
                 m_pressed_chrome = cb;
                 mark_needs_paint();
-                e.stop_propagation();
                 return;
             }
             auto layouts = compute_top_layouts();
@@ -276,7 +404,6 @@ inline void RenderNavigationView::setup_behavior() {
                 if (layouts[static_cast<size_t>(i)].rect.contains(e.local_position)) {
                     m_pressed_top = i;
                     mark_needs_paint();
-                    e.stop_propagation();
                     return;
                 }
             }
@@ -286,7 +413,6 @@ inline void RenderNavigationView::setup_behavior() {
         const float pane_w = current_pane_width(eff);
         if (is_overlay_pane(eff) && m_data.is_pane_open && e.local_position.x > pane_w) {
             set_pane_open(false, true);
-            e.stop_propagation();
             return;
         }
 
@@ -298,7 +424,6 @@ inline void RenderNavigationView::setup_behavior() {
         if (cb != ChromeButton::None) {
             m_pressed_chrome = cb;
             mark_needs_paint();
-            e.stop_propagation();
             return;
         }
 
@@ -309,7 +434,6 @@ inline void RenderNavigationView::setup_behavior() {
             m_pressed_row = r_idx;
             m_pressed_in_footer = r_footer;
             mark_needs_paint();
-            e.stop_propagation();
         }
     };
 
@@ -319,6 +443,7 @@ inline void RenderNavigationView::setup_behavior() {
             mark_needs_paint();
             return;
         }
+        if (m_arena_tap_active) return;
 
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
 
@@ -333,7 +458,6 @@ inline void RenderNavigationView::setup_behavior() {
                 }
             }
             mark_needs_paint();
-            e.stop_propagation();
             return;
         }
 
@@ -348,7 +472,6 @@ inline void RenderNavigationView::setup_behavior() {
                               PointF{tl.rect.min_x, tl.rect.max_y + 4.0f}, true);
             }
             mark_needs_paint();
-            e.stop_propagation();
             return;
         }
 
@@ -369,11 +492,11 @@ inline void RenderNavigationView::setup_behavior() {
                 }
             }
             mark_needs_paint();
-            e.stop_propagation();
         }
     };
 
     on_pointer_cancel = [this](PointerEvent&) {
+        m_arena_tap_active = false;
         m_menu_scroll_ctrl.handle_pointer_cancel();
         m_pressed_chrome = ChromeButton::None;
         m_pressed_top = -1;
