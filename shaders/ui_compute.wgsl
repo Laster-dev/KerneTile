@@ -184,7 +184,7 @@ fn eval_font_gamma_cov(cov: f32, font_px: f32, fg_pm: vec4f, bg_pm: vec4f) -> f3
     let bg_a = clamp(bg_pm.a, 0.0, 1.0);
     let bg_luma = select(0.5, clamp(dot(bg_pm.rgb / bg_pm.a, luma_w), 0.0, 1.0), bg_pm.a > 1e-4);
     let polarity = clamp(fg_luma - bg_luma, -1.0, 1.0) * bg_a;
-    let gamma = select(1.0 / (1.0 + 0.36 * size_w * (-polarity)), 1.0 + 0.12 * size_w * polarity, polarity >= 0.0);
+    let gamma = select(1.0 / (1.0 + 0.48 * size_w * (-polarity)), 1.0 + 0.12 * size_w * polarity, polarity >= 0.0);
     if (abs(gamma - 1.0) <= 0.001) { return cov; }
     return clamp(pow(max(cov, 1e-5), gamma), 0.0, 1.0);
 }
@@ -199,10 +199,18 @@ fn blend_glyph_linear_premul(fg_pm: vec4f, bg_pm: vec4f, cov: f32) -> vec4f {
     if (out_a <= 1e-5) { return vec4f(0.0); }
     let fg_srgb = select(vec3f(0.0), clamp(fg_pm.rgb / fg_pm.a, vec3f(0.0), vec3f(1.0)), fg_pm.a > 1e-4);
     let bg_srgb = select(vec3f(0.0), clamp(bg_pm.rgb / dst_a, vec3f(0.0), vec3f(1.0)), dst_a > 1e-4);
+    let luma_w = vec3f(0.2126, 0.7152, 0.0722);
+    let fg_luma = dot(fg_srgb, luma_w);
+    let bg_luma = select(0.5, dot(bg_srgb, luma_w), dst_a > 1e-4);
+    let polarity = clamp(fg_luma - bg_luma, -1.0, 1.0) * dst_a;
+    let lin_w = clamp((polarity + 0.25) * 4.0, 0.0, 1.0);
+    let srgb_col = vec4f(fg_pm.rgb * cov + bg_pm.rgb * one_minus_sa, out_a);
+    if (lin_w <= 0.001) { return srgb_col; }
     let fg_lin = srgb_to_linear_rgb(fg_srgb);
     let bg_lin = srgb_to_linear_rgb(bg_srgb);
     let out_lin = (fg_lin * sa + bg_lin * (dst_a * one_minus_sa)) / out_a;
-    return vec4f(linear_to_srgb_rgb(out_lin) * out_a, out_a);
+    let lin_col = vec4f(linear_to_srgb_rgb(out_lin) * out_a, out_a);
+    return mix(srgb_col, lin_col, lin_w);
 }
 
 fn eval_acrylic_grain(p: vec2f, scale: f32) -> f32 {

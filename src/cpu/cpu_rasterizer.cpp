@@ -817,11 +817,11 @@ void render_tile_range(
             const auto blend_glyph_px = [&](uint32_t idx, float raw_cov, float clip_a) noexcept {
                 if (prep.apply_font_gamma) {
                     const float dst_a = std::clamp(tile_a[idx], 0.0f, 1.0f);
+                    const float bg_luma = (dst_a > 1e-4f)
+                        ? std::clamp((0.2126f * tile_r[idx] + 0.7152f * tile_g[idx] + 0.0722f * tile_b[idx]) / dst_a, 0.0f, 1.0f)
+                        : 0.5f;
                     float cov = raw_cov;
                     if (cov > 0.0001f && cov < 0.9999f) {
-                        const float bg_luma = (dst_a > 1e-4f)
-                            ? std::clamp((0.2126f * tile_r[idx] + 0.7152f * tile_g[idx] + 0.0722f * tile_b[idx]) / dst_a, 0.0f, 1.0f)
-                            : 0.5f;
                         cov = text::StemDarkener::evaluate_irradiation_coverage(cov, prep.font_px, prep.fg_luma, bg_luma, dst_a);
                     }
                     cov *= clip_a;
@@ -842,6 +842,19 @@ void render_tile_range(
                         tile_a[idx] = 0.0f;
                         return;
                     }
+                    const float srgb_r = cr * cov + tile_r[idx] * one_minus_sa;
+                    const float srgb_g = cg * cov + tile_g[idx] * one_minus_sa;
+                    const float srgb_b = cb * cov + tile_b[idx] * one_minus_sa;
+                    // 亮底深字 (polarity < 0) 采用 sRGB 混合以保持 Windows 原生笔画字重；深底浅字采用线性混合消除暗边光渗
+                    const float polarity = std::clamp(prep.fg_luma - bg_luma, -1.0f, 1.0f) * dst_a;
+                    const float lin_w = std::clamp((polarity + 0.25f) * 4.0f, 0.0f, 1.0f);
+                    if (lin_w <= 0.001f) {
+                        tile_r[idx] = srgb_r;
+                        tile_g[idx] = srgb_g;
+                        tile_b[idx] = srgb_b;
+                        tile_a[idx] = out_a;
+                        return;
+                    }
                     const float inv_ca = (ca > 1e-4f) ? (1.0f / ca) : 0.0f;
                     const float inv_da = (dst_a > 1e-4f) ? (1.0f / dst_a) : 0.0f;
                     const float fg_lr = math::srgb_to_linear(cr * inv_ca);
@@ -852,12 +865,12 @@ void render_tile_range(
                     const float bg_lb = math::srgb_to_linear(tile_b[idx] * inv_da);
                     const float inv_oa = 1.0f / out_a;
                     const float dst_w = dst_a * one_minus_sa;
-                    const float out_lr = (fg_lr * sa + bg_lr * dst_w) * inv_oa;
-                    const float out_lg = (fg_lg * sa + bg_lg * dst_w) * inv_oa;
-                    const float out_lb = (fg_lb * sa + bg_lb * dst_w) * inv_oa;
-                    tile_r[idx] = math::linear_to_srgb(out_lr) * out_a;
-                    tile_g[idx] = math::linear_to_srgb(out_lg) * out_a;
-                    tile_b[idx] = math::linear_to_srgb(out_lb) * out_a;
+                    const float lin_r = math::linear_to_srgb((fg_lr * sa + bg_lr * dst_w) * inv_oa) * out_a;
+                    const float lin_g = math::linear_to_srgb((fg_lg * sa + bg_lg * dst_w) * inv_oa) * out_a;
+                    const float lin_b = math::linear_to_srgb((fg_lb * sa + bg_lb * dst_w) * inv_oa) * out_a;
+                    tile_r[idx] = srgb_r + (lin_r - srgb_r) * lin_w;
+                    tile_g[idx] = srgb_g + (lin_g - srgb_g) * lin_w;
+                    tile_b[idx] = srgb_b + (lin_b - srgb_b) * lin_w;
                     tile_a[idx] = out_a;
                     return;
                 }

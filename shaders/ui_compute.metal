@@ -180,7 +180,7 @@ inline float eval_font_gamma_cov(float cov, float font_px, float4 fg_pm, float4 
     float polarity = clamp(fg_luma - bg_luma, -1.0f, 1.0f) * bg_a;
     float gamma = (polarity >= 0.0f)
         ? (1.0f + 0.12f * size_w * polarity)
-        : (1.0f / (1.0f + 0.36f * size_w * (-polarity)));
+        : (1.0f / (1.0f + 0.48f * size_w * (-polarity)));
     if (abs(gamma - 1.0f) <= 0.001f) return cov;
     return clamp(pow(max(cov, 1e-5f), gamma), 0.0f, 1.0f);
 }
@@ -195,10 +195,18 @@ inline float4 blend_glyph_linear_premul(float4 fg_pm, float4 bg_pm, float cov) {
     if (out_a <= 1e-5f) return float4(0.0f);
     float3 fg_srgb = (fg_pm.a > 1e-4f) ? clamp(fg_pm.rgb / fg_pm.a, float3(0.0f), float3(1.0f)) : float3(0.0f);
     float3 bg_srgb = (dst_a > 1e-4f) ? clamp(bg_pm.rgb / dst_a, float3(0.0f), float3(1.0f)) : float3(0.0f);
+    float3 luma_w = float3(0.2126f, 0.7152f, 0.0722f);
+    float fg_luma = dot(fg_srgb, luma_w);
+    float bg_luma = (dst_a > 1e-4f) ? dot(bg_srgb, luma_w) : 0.5f;
+    float polarity = clamp(fg_luma - bg_luma, -1.0f, 1.0f) * dst_a;
+    float lin_w = clamp((polarity + 0.25f) * 4.0f, 0.0f, 1.0f);
+    float4 srgb_col = float4(fg_pm.rgb * cov + bg_pm.rgb * one_minus_sa, out_a);
+    if (lin_w <= 0.001f) return srgb_col;
     float3 fg_lin = srgb_to_linear_rgb(fg_srgb);
     float3 bg_lin = srgb_to_linear_rgb(bg_srgb);
     float3 out_lin = (fg_lin * sa + bg_lin * (dst_a * one_minus_sa)) / out_a;
-    return float4(linear_to_srgb_rgb(out_lin) * out_a, out_a);
+    float4 lin_col = float4(linear_to_srgb_rgb(out_lin) * out_a, out_a);
+    return mix(srgb_col, lin_col, lin_w);
 }
 
 inline float eval_acrylic_grain(float2 p, float scale) {
