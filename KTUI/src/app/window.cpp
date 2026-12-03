@@ -117,7 +117,9 @@ uint64_t Window::show_overlay(OverlayEntry entry) {
             const Rect local_rect = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y, entry.size.x, entry.size.y);
             if (auto popup = open_os_popup(local_rect, entry.content, false)) {
                 const uint64_t id = (entry.id != 0) ? entry.id : m_next_os_popup_id++;
-                m_os_popups.push_back(ManagedOsPopup{id, std::move(popup), std::move(entry.on_dismiss)});
+                m_os_popups.push_back(ManagedOsPopup{
+                    id, std::move(popup), std::move(entry.on_dismiss), entry.dismiss_on_outside_click
+                });
                 return id;
             }
         }
@@ -153,6 +155,28 @@ void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
     }
     m_overlay_manager.update_position(id, global_pos);
     request_redraw();
+}
+
+bool Window::dismiss_auto_os_popups() {
+    if (m_os_popups.empty()) return false;
+    std::vector<ManagedOsPopup> to_close;
+    std::vector<ManagedOsPopup> remaining;
+    for (auto& p : m_os_popups) {
+        if (p.dismiss_on_outside_click) {
+            to_close.push_back(std::move(p));
+        } else {
+            remaining.push_back(std::move(p));
+        }
+    }
+    if (to_close.empty()) return false;
+    m_os_popups = std::move(remaining);
+    for (auto& p : to_close) {
+        if (p.popup_window) p.popup_window->close();
+        if (p.on_dismiss) p.on_dismiss();
+    }
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
+    return true;
 }
 
 void Window::dismiss_all_overlays() {
@@ -994,6 +1018,10 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             break;
         }
         case PlatformEventType::PointerDown: {
+            // 独立 OS 浮窗外部点击自动关闭（点击宿主窗口任意位置均视为浮窗外部）
+            if (dismiss_auto_os_popups()) {
+                return;
+            }
             // 浮层外部点击自动关闭与模态遮罩判定
             if (m_overlay_manager.has_active_overlay()) {
                 if (m_overlay_manager.process_outside_clicks_on_down(pe.position)) {
@@ -1065,7 +1093,9 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
             if (!key_root) key_root = m_root_render_box.get();
             const KeyEventResult res = m_event_dispatcher.dispatch_platform_key_event(m_focus_manager, key_root, pe);
             if (pe.type == PlatformEventType::KeyDown && res == KeyEventResult::Ignored) {
-                if (pe.logical_key == LogicalKey::escape && m_overlay_manager.has_active_overlay()) {
+                if (pe.logical_key == LogicalKey::escape && dismiss_auto_os_popups()) {
+                    // 已关闭独立 OS 浮窗
+                } else if (pe.logical_key == LogicalKey::escape && m_overlay_manager.has_active_overlay()) {
                     m_overlay_manager.dismiss_top();
                 } else if (pe.logical_key == LogicalKey::tab) {
                     m_focus_manager.focus_next(key_root, pe.modifiers.shift);
@@ -1330,6 +1360,7 @@ void Window::init_internal_hooks() {
     });
 
     m_platform_window->on_moved([this](Vec2) {
+        dismiss_auto_os_popups();
         if (m_backdrop != WindowBackdrop::None) {
             request_redraw();
         }
@@ -1370,6 +1401,7 @@ void Window::init_internal_hooks() {
         m_window_focused = focused;
         m_transition_ctrl.reset_clock();
         if (!focused) {
+            dismiss_auto_os_popups();
             m_titlebar.handle_pointer_leave();
             RenderBox* key_root = m_overlay_manager.top_modal_content();
             if (!key_root) key_root = m_root_render_box.get();

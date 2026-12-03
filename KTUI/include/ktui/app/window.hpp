@@ -356,7 +356,9 @@ private:
         uint64_t id{0};
         std::unique_ptr<Window> popup_window;
         Fn<void()> on_dismiss;
+        bool dismiss_on_outside_click{true};
     };
+    bool dismiss_auto_os_popups();
     std::vector<ManagedOsPopup> m_os_popups;
     uint64_t m_next_os_popup_id{1000000ULL};
     A11yTree m_a11y_tree;
