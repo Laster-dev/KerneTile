@@ -6,7 +6,7 @@
 > - **极致轻量**：最小应用 ~600 KB，完整 60+ 控件 Gallery ~1 MB（零第三方运行时 / VC++ Redist 依赖）。
 > - **超低内存**：Windows Pure-GDI 模式下私有工作集仅 ~8.2 MB，无需重型浏览器内核或脚本虚拟机。
 > - **双后端同源渲染**：依托 [KerneTile-Core](https://github.com/Laster-dev/KerneTile-Core)，同时支持 **GPU Compute**（D3D12 / Vulkan / Metal / WebGPU）与 **多线程 SIMD CPU 瓦片光栅器**（Windows Pure-GDI / Linux / 嵌入式），外加 16×16 脏瓦片局部更新与 Dual-Kawase 毛玻璃。
-> - **开箱即用**：C++20 指定初始化器声明式语法、弹簧微动效、内置 PNG/JPG/BMP/GIF/SVG 解码、原生文件对话框、IME 与无障碍支持。
+> - **开箱即用**：C++20 指定初始化器声明式语法、弹簧微动效、2D `VectorPath` 贝塞尔矢量绘图、`TransformScope`/`OpacityScope` 变换与透明度、线性空间亚像素字体与彩色 Emoji、UAX #14 英文按词折行与中文避头尾标点、内存 `.ttf/.otf` 字体注册（`FontRegistry`）、OS 级独立非激活浮窗（Popup）、内置 PNG/JPG/BMP/GIF/SVG 解码、原生文件对话框、IME 与跨平台无障碍支持。
 > - 🌐 **在线体验（WebAssembly）**：https://laster-dev.github.io/KerneTile/
 
 ---
@@ -62,7 +62,7 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 - **Pure-GDI 模式**：配置时追加 `-DKERNETILE_WINDOWS_PURE_GDI=ON`
-- **本地内核联调**（无需每次推送内核仓库）：配置时追加 `-DKERNETILE_CORE_LOCAL_DIR=d:/KerneTile-Core`
+- **本地内核联调**：将 `KerneTile-Core` 放在同级目录 `../KerneTile-Core` 下即可自动识别，或显式追加 `-DKERNETILE_CORE_LOCAL_DIR=D:/KTUI/KerneTile-Core`
 
 ---
 

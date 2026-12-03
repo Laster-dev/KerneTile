@@ -266,7 +266,7 @@ private:
             if (ev.button != PointerButton::Primary) return false;
             return pick_handle(ev.local_position, query_safe()) != TouchHandleKind::None;
         };
-        m_drag.should_eager_accept_on_down = [this](const PointerEvent&) {
+        m_drag.should_eager_accept_on_down = [](const PointerEvent&) {
             return true;
         };
         m_drag.on_start = [this](const DragStartDetails& d) {

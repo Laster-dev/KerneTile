@@ -43,6 +43,9 @@ public:
     void set_selected_index(int idx);
 
     [[nodiscard]] int selected_index() const noexcept { return m_selected; }
+    [[nodiscard]] Rect item_rect(size_t idx) const noexcept {
+        return idx < m_item_rects.size() ? m_item_rects[idx] : Rect{};
+    }
 
     void select(int idx);
 

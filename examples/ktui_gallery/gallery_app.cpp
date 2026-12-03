@@ -439,6 +439,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"file_dialog",          pages::build_file_dialog_page},
             {"drag_drop",            pages::build_drag_drop_page},
             {"svg",                  pages::build_svg_page},
+            {"v14_showcase",         pages::build_v14_showcase_page},
             {"__settings__",         pages::build_settings_page},
             {"about",                pages::build_about_page}
         };
@@ -499,6 +500,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"settings_card",     "SettingsCard",         "New"}
             }),
             make_cat("cat_media", "媒体", NavigationIcon::Media, false, {
+                {"v14_showcase",        "v1.4 图形与排版",  "New"},
                 {"image",               "Image 位图与动图", "New"},
                 {"svg",                 "NanoSVG 矢量",     nullptr},
                 {"person_picture",      "PersonPicture",    nullptr}

@@ -2571,9 +2571,12 @@ void test_flutter_touch_gesture_arena_and_widgets() {
             touch_tap(*win, Vec2{tg.x + 220.0f, tg.y + 18.0f});
             require(tab_sel == 1, "Touch tap selects second TabView tab");
         }
-        if (auto* pv = ensure_child_visible(10)) {
+        if (auto* pv = static_cast<RenderPivot*>(ensure_child_visible(10))) {
             Vec2 pg = pv->global_offset();
-            touch_tap(*win, Vec2{pg.x + 70.0f, pg.y + 18.0f});
+            Rect r1 = pv->item_rect(1);
+            float tx = r1.width() > 0.0f ? (pg.x + r1.min_x + r1.width() * 0.5f) : (pg.x + 70.0f);
+            float ty = r1.height() > 0.0f ? (pg.y + r1.min_y + r1.height() * 0.5f) : (pg.y + 18.0f);
+            touch_tap(*win, Vec2{tx, ty});
             require(pivot_sel == 1, "Touch tap selects second Pivot item");
         }
         if (auto* tr = ensure_child_visible(11)) {

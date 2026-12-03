@@ -185,8 +185,8 @@ void AndroidWindow::notify_a11y_focus_changed(uint32_t node_id) {
     if (!m_a11y_bridge) return;
     m_a11y_bridge->ensure_a11y_tree_synced();
     if (const SemanticNode* sn = m_a11y_bridge->find_semantic_node(node_id)) {
-        if (!sn->info.label.empty()) {
-            notify_a11y_announcement(sn->info.label);
+        if (!sn->info.name.empty()) {
+            notify_a11y_announcement(sn->info.name);
         }
     }
 }
@@ -609,7 +609,7 @@ void android_show_file_dialog_async(const FileDialogOptions& options, FileDialog
         if (mid && !env->ExceptionCheck()) {
             jstring jtitle = env->NewStringUTF(options.title.c_str());
             jstring jdef = env->NewStringUTF(options.default_name.c_str());
-            const bool multi = (options.kind == FileDialogKind::OpenMultiple);
+            const bool multi = (options.kind == FileDialogKind::OpenMultipleFiles);
             env->CallStaticVoidMethod(g_pal_bridge_class, mid,
                                       static_cast<jint>(options.kind), jtitle, jdef,
                                       multi ? JNI_TRUE : JNI_FALSE);

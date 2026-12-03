@@ -860,32 +860,7 @@ public:
         ktui_js_set_cursor(m_win_id, css_cursor);
     }
 
-    // ==================== Web ARIA DOM 无障碍镜像桥接 ====================
-    void set_a11y_bridge(IA11yBridge* bridge) override { m_a11y_bridge = bridge; }
-    bool is_a11y_active() const noexcept override { return m_a11y_bridge != nullptr; }
-
-    void notify_a11y_focus_changed(uint32_t node_id) override {
-        if (!m_a11y_bridge) return;
-        if (const A11yNode* node = m_a11y_bridge->a11y_tree().find_node(node_id)) {
-            const char* aria_role = "generic";
-            switch (node->role) {
-                case A11yRole::Button:   aria_role = "button"; break;
-                case A11yRole::CheckBox: aria_role = "checkbox"; break;
-                case A11yRole::Radio:    aria_role = "radio"; break;
-                case A11yRole::Switch:   aria_role = "switch"; break;
-                case A11yRole::Slider:   aria_role = "slider"; break;
-                case A11yRole::TextBox:  aria_role = "textbox"; break;
-                case A11yRole::ComboBox: aria_role = "combobox"; break;
-                case A11yRole::Tab:      aria_role = "tab"; break;
-                case A11yRole::MenuItem: aria_role = "menuitem"; break;
-                case A11yRole::Link:     aria_role = "link"; break;
-                case A11yRole::Heading:  aria_role = "heading"; break;
-                default: break;
-            }
-            ktui_js_a11y_focus_node(static_cast<int>(node_id), aria_role, node->name.c_str(), node->value.c_str());
-        }
-    }
-
+    // ==================== Web ARIA live-region 播报 ====================
     void notify_a11y_announcement(std::string_view text) override {
         if (text.empty()) return;
         std::string msg(text);
@@ -961,7 +936,6 @@ private:
     Fn<void(Vec2)> m_move_handler;
     Fn<void(float)> m_dpi_handler;
     Fn<void(bool)> m_focus_handler;
-    IA11yBridge* m_a11y_bridge{nullptr};
 };
 
 // ==================== Web 平台抽象层统一后端 (全屏单画板) ====================
