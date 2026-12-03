@@ -523,7 +523,7 @@ WidgetPtr build_home_page(GalleryApp& app) {
                         .corner_radius = 10.0f,
                         .padding = EdgeInsets(3.0f, 9.0f),
                         .child = Text {
-                            .text = "v1.4 · C++20",
+                            .text = "v1.5 · C++20",
                             .font_size = 11.0f,
                             .font_weight = FontWeight::SemiBold,
                             .role = TextRole::Accent

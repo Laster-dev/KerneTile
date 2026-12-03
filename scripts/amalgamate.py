@@ -616,7 +616,7 @@ module;
 #  include <windows.h>
 #  include <ole2.h>
 #  include <uiautomation.h>
-#  include <dwrite_1.h>
+#  include <dwrite_3.h>
 #  include <imm.h>
 #  include <shellapi.h>
 #  include <shlobj.h>

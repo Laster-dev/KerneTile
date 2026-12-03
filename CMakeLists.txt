@@ -180,7 +180,7 @@ endif()
 # ==================== 引入外部绘制内核 (KerneTile-Core) ====================
 include(FetchContent)
 set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
-set(KERNETILE_CORE_GIT_TAG "v1.4.0" CACHE STRING "KerneTile-Core Git tag or commit")
+set(KERNETILE_CORE_GIT_TAG "v1.5.0" CACHE STRING "KerneTile-Core Git tag or commit")
 set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
 if (NOT KERNETILE_CORE_LOCAL_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core/CMakeLists.txt")
