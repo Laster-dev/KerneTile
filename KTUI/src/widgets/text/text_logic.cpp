@@ -25,42 +25,36 @@ void RenderText::perform_layout() {
     const bool needs_wrap = !m_text.empty() && (has_newline || (m_overflow == TextOverflow::Wrap && max_w < BoxConstraints::kInfinity && measured.x > max_w));
 
     if (needs_wrap) {
-        const auto stops = kernetile::text::grapheme_boundaries(m_text);
-        const auto next_stop = [&stops](size_t pos) { return *std::upper_bound(stops.begin(), stops.end(), pos); };
         const bool soft_wrap = (m_overflow == TextOverflow::Wrap && max_w < BoxConstraints::kInfinity);
-        // UTF-8 码点安全自动换行与显式换行拆分
-        size_t line_start = 0;
-        size_t pos = 0;
         float max_line_w = 0.0f;
-        while (pos < m_text.size()) {
-            size_t next = next_stop(pos);
-            if (m_text[pos] == '\n' || m_text[pos] == '\r') {
-                std::string line = m_text.substr(line_start, pos - line_start);
-                if (!soft_wrap) {
-                    max_line_w = std::max(max_line_w, TextMeasure::measure_width(line, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
+        if (soft_wrap) {
+            // 使用 UAX #14 英文按词折行 + 中文避头尾标点（Kinsoku）线性断行算法
+            m_wrapped_lines = TextMeasure::wrap_lines(
+                m_text, m_font_size, max_w, m_font_weight, false, m_font_family, m_tabular_nums);
+            for (const auto& line : m_wrapped_lines) {
+                if (!line.empty()) {
+                    max_line_w = std::max(max_line_w, TextMeasure::measure_width(
+                        line, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
+                }
+            }
+        } else {
+            size_t start = 0;
+            while (start <= m_text.size()) {
+                size_t nl = m_text.find_first_of("\r\n", start);
+                size_t end = (nl == std::string::npos) ? m_text.size() : nl;
+                std::string line = m_text.substr(start, end - start);
+                if (!line.empty()) {
+                    max_line_w = std::max(max_line_w, TextMeasure::measure_width(
+                        line, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
                 }
                 m_wrapped_lines.emplace_back(std::move(line));
-                line_start = next;
-                pos = next;
-                continue;
-            }
-            if (soft_wrap) {
-                float w = TextMeasure::measure_width(std::string_view(m_text).substr(line_start, next - line_start), m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
-                if (w > max_w && pos > line_start) {
-                    m_wrapped_lines.emplace_back(m_text.substr(line_start, pos - line_start));
-                    line_start = pos;
-                    continue;
+                if (nl == std::string::npos) break;
+                start = nl + 1;
+                if (m_text[nl] == '\r' && start < m_text.size() && m_text[start] == '\n') {
+                    ++start;
                 }
-                max_line_w = std::max(max_line_w, w);
+                if (start == m_text.size()) break;
             }
-            pos = next;
-        }
-        if (line_start < m_text.size()) {
-            std::string tail = m_text.substr(line_start);
-            if (!soft_wrap) {
-                max_line_w = std::max(max_line_w, TextMeasure::measure_width(tail, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums));
-            }
-            m_wrapped_lines.emplace_back(std::move(tail));
         }
         float line_h = TextMeasure::measure({}, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums).y;
         m_cached_line_height = line_h;

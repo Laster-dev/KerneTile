@@ -251,7 +251,6 @@ WidgetPtr build_v14_showcase_page(GalleryApp& app) {
                         .overflow = TextOverflow::Wrap
                     },
                     Box {
-                        .width = 360.0f,
                         .border_width = 1.0f,
                         .corner_radius = 6.0f,
                         .padding = EdgeInsets(8.0f, 10.0f),
