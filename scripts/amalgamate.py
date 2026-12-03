@@ -434,6 +434,10 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         "KTUI/src/app/application.cpp",
         "KTUI/src/app/window.cpp",
     ]
+    widget_src_dir = ROOT / "KTUI" / "src" / "widgets"
+    if widget_src_dir.is_dir():
+        for wcpp in sorted(widget_src_dir.rglob("*.cpp")):
+            common_sources.append(wcpp.relative_to(ROOT).as_posix())
     for src in common_sources:
         append_unit(src)
 

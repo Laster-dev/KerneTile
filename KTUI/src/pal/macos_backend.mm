@@ -439,6 +439,33 @@ public:
     void set_ime_enabled(bool enabled) override { m_ime_enabled = enabled; }
     void set_ime_cursor_rect(Rect cursor_rect) override { m_ime_cursor_rect = cursor_rect; }
 
+    void set_a11y_bridge(IA11yBridge* bridge) override { m_a11y_bridge = bridge; }
+    bool is_a11y_active() const noexcept override { return m_a11y_bridge != nullptr; }
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        if (!m_a11y_bridge || !m_window) return;
+        m_a11y_bridge->ensure_a11y_tree_synced();
+        if (const SemanticNode* sn = m_a11y_bridge->find_semantic_node(node_id)) {
+            if (!sn->info.label.empty()) {
+                notify_a11y_announcement(sn->info.label);
+            }
+        }
+    }
+    void notify_a11y_announcement(std::string_view text) override {
+        if (text.empty() || !m_window) return;
+        @autoreleasepool {
+            NSString* msg = [[NSString alloc] initWithBytes:text.data()
+                                                     length:text.size()
+                                                   encoding:NSUTF8StringEncoding];
+            if (msg) {
+                NSDictionary* info = @{
+                    NSAccessibilityAnnouncementKey: msg,
+                    NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh)
+                };
+                NSAccessibilityPostNotificationWithUserInfo(m_window, NSAccessibilityAnnouncementRequestedNotification, info);
+            }
+        }
+    }
+
     void set_cursor(CursorShape cursor) override {
         if (m_cursor_shape == cursor) return;
         m_cursor_shape = cursor;
@@ -636,6 +663,7 @@ private:
     uint32_t m_refresh_rate{60};
     Rect m_ime_cursor_rect{};
     CursorShape m_cursor_shape{CursorShape::Arrow};
+    IA11yBridge* m_a11y_bridge{nullptr};
 
     Fn<TitlebarHitTest(PointF)> m_hit_test_cb;
     Fn<void()> m_paint_requested;
@@ -1561,5 +1589,108 @@ static uint32_t first_char_cp(NSString* s) noexcept {
 }
 
 @end
+
+// ==================== macOS Native System Tray (NSStatusBar + NSMenu) ====================
+
+@interface KTUIMacOSTrayTarget : NSObject
+@property (nonatomic, assign) ktui::Fn<void(size_t)>* callbackPtr;
+- (void)onMenuItem:(id)sender;
+@end
+
+@implementation KTUIMacOSTrayTarget
+- (void)onMenuItem:(id)sender {
+    if (!self.callbackPtr || !(*self.callbackPtr)) return;
+    NSMenuItem* item = (NSMenuItem*)sender;
+    (*self.callbackPtr)(static_cast<size_t>(item.tag));
+}
+@end
+
+namespace ktui {
+
+struct MacOSTrayHolder {
+    NSStatusItem* status_item{nil};
+    KTUIMacOSTrayTarget* target{nil};
+    Fn<void(size_t)> menu_callback;
+};
+
+void* macos_tray_create(const std::string& tooltip, const std::string& icon_path) {
+    @autoreleasepool {
+        auto* holder = new MacOSTrayHolder();
+        holder->status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+        if (!holder->status_item) {
+            delete holder;
+            return nullptr;
+        }
+        NSStatusBarButton* btn = holder->status_item.button;
+        if (btn) {
+            if (!icon_path.empty()) {
+                NSString* nsPath = [NSString stringWithUTF8String:icon_path.c_str()];
+                NSImage* img = [[NSImage alloc] initWithContentsOfFile:nsPath];
+                if (img) {
+                    img.size = NSMakeSize(18, 18);
+                    btn.image = img;
+                }
+            }
+            if (!btn.image) {
+                btn.title = @"KT";
+            }
+            if (!tooltip.empty()) {
+                btn.toolTip = [NSString stringWithUTF8String:tooltip.c_str()];
+            }
+        }
+        holder->target = [[KTUIMacOSTrayTarget alloc] init];
+        holder->target.callbackPtr = &holder->menu_callback;
+        return holder;
+    }
+}
+
+void macos_tray_destroy(void* handle) {
+    if (!handle) return;
+    @autoreleasepool {
+        auto* holder = static_cast<MacOSTrayHolder*>(handle);
+        if (holder->status_item) {
+            [[NSStatusBar systemStatusBar] removeStatusItem:holder->status_item];
+            holder->status_item = nil;
+        }
+        holder->target = nil;
+        delete holder;
+    }
+}
+
+void macos_tray_set_tooltip(void* handle, const std::string& tooltip) {
+    if (!handle) return;
+    @autoreleasepool {
+        auto* holder = static_cast<MacOSTrayHolder*>(handle);
+        if (holder->status_item && holder->status_item.button) {
+            holder->status_item.button.toolTip = [NSString stringWithUTF8String:tooltip.c_str()];
+        }
+    }
+}
+
+void macos_tray_set_menu(void* handle, const std::vector<std::pair<std::string, bool>>& items,
+                         Fn<void(size_t)> on_select) {
+    if (!handle) return;
+    @autoreleasepool {
+        auto* holder = static_cast<MacOSTrayHolder*>(handle);
+        holder->menu_callback = std::move(on_select);
+        NSMenu* menu = [[NSMenu alloc] init];
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i].second) {
+                [menu addItem:[NSMenuItem separatorItem]];
+            } else {
+                NSString* title = [NSString stringWithUTF8String:items[i].first.c_str()];
+                NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:title
+                                                            action:@selector(onMenuItem:)
+                                                     keyEquivalent:@""];
+                mi.target = holder->target;
+                mi.tag = static_cast<NSInteger>(i);
+                [menu addItem:mi];
+            }
+        }
+        holder->status_item.menu = menu;
+    }
+}
+
+} // namespace ktui
 
 #endif // defined(__APPLE__)

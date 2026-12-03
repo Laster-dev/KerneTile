@@ -3,6 +3,7 @@
 #include <ktui/pal/platform_backend.hpp>
 #include <ktui/a11y/a11y_tree.hpp>
 #include <ktui/app/window_titlebar.hpp>
+#include <ktui/app/frame_telemetry.hpp>
 #include <ktui/app/ui_inspector.hpp>
 #include <ktui/widgets/widget.hpp>
 #include <ktui/tree/overlay.hpp>
@@ -137,6 +138,7 @@ public:
         }
     }
     [[nodiscard]] WindowBackdrop backdrop() const noexcept { return m_backdrop; }
+    [[nodiscard]] const FrameTelemetry& telemetry() const noexcept { return m_telemetry; }
     void set_transparent_background(bool transparent) {
         if (m_transparent_background != transparent) {
             m_transparent_background = transparent;
@@ -370,6 +372,7 @@ private:
     size_t m_last_ime_sel_extent{0};
     Fn<bool(SystemBackPhase, float)> m_on_system_back;
     bool m_a11y_dirty{true};
+    FrameTelemetry m_telemetry;
 #if KTUI_INSPECTOR_ACTIVE
     UiInspectorState m_inspector;
 #endif

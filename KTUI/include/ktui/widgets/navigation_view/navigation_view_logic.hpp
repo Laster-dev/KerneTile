@@ -42,46 +42,11 @@ public:
         }
     }
 
-    InputMessageResult handle_input_message(const InputMessage& msg) override {
-        switch (msg.kind) {
-            case InputMessageKind::Pointer:    return route_pointer_input(msg);
-            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
-            case InputMessageKind::TextInput:  return route_text_input(msg);
-            case InputMessageKind::Focus:      return route_focus_input(msg);
-            case InputMessageKind::Semantics:  return route_semantics_input(msg);
-            case InputMessageKind::SystemBack:
-                if (msg.back_phase == SystemBackPhase::Commit) {
-                    if (is_submenu_open()) {
-                        close_submenu_flyout();
-                        return InputMessageResult::Handled;
-                    }
-                    if (m_data.is_pane_open &&
-                        is_overlay_pane(effective_display_mode())) {
-                        set_pane_open(false, true);
-                        return InputMessageResult::Handled;
-                    }
-                }
-                return route_system_back_input(msg);
-            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
-        }
-        return InputMessageResult::Ignored;
-    }
+    InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     [[nodiscard]] const NavigationViewData& data() const noexcept { return m_data; }
 
-    void set_search_options(bool visible, std::string placeholder) {
-        m_data.is_search_box_visible = visible;
-        m_data.search_placeholder = std::move(placeholder);
-        if (visible && !m_search_box) {
-            m_search_box = make_render_node<RenderAutoSuggestBox>();
-            append_child(m_search_box.get());
-        } else if (!visible && m_search_box) {
-            if (m_search_box->parent() == this) remove_child(m_search_box.get());
-            m_search_box.reset();
-        }
-        rebuild_search_items();
-        mark_needs_layout();
-    }
+    void set_search_options(bool visible, std::string placeholder);
 
     [[nodiscard]] const std::string& selected_id() const noexcept { return m_data.selected_id; }
     [[nodiscard]] bool is_pane_open() const noexcept { return m_data.is_pane_open; }
@@ -101,22 +66,7 @@ public:
         }
     }
 
-    void set_menu_items(std::vector<NavigationViewItem> items) {
-        m_data.menu_items = std::move(items);
-        if (m_data.selected_id.empty()) {
-            for (const auto& it : m_data.menu_items) {
-                if (it.kind == NavigationItemKind::Item && !it.disabled) {
-                    m_data.selected_id = it.effective_id();
-                    m_history.clear();
-                    m_history.push_back(m_data.selected_id);
-                    break;
-                }
-            }
-        }
-        rebuild_flat_items();
-        rebuild_search_items();
-        mark_needs_layout();
-    }
+    void set_menu_items(std::vector<NavigationViewItem> items);
 
     void set_footer_items(std::vector<NavigationViewItem> items) {
         m_data.footer_items = std::move(items);
@@ -125,94 +75,13 @@ public:
         mark_needs_layout();
     }
 
-    void set_selected_id(const std::string& id, bool notify = true, bool record_history = true) {
-        if (id.empty() || m_data.selected_id == id) return;
-        m_data.selected_id = id;
-        if (record_history) {
-            if (m_history.empty() || m_history.back() != id) {
-                m_history.push_back(id);
-                if (m_history.size() > 32) m_history.erase(m_history.begin());
-            }
-        }
-        m_page_enter_progress = 0.0f;
-        m_last_anim_time = std::chrono::steady_clock::now();
+    void set_selected_id(const std::string& id, bool notify = true, bool record_history = true);
 
-        if (m_page_builder) {
-            auto w = m_page_builder(id);
-            if (w) {
-                set_content_widget(std::move(w));
-            }
-        }
-        if (notify && m_data.on_selection_changed) {
-            m_data.on_selection_changed(id);
-        }
-        mark_needs_paint();
-    }
+    bool go_back();
 
-    bool go_back() {
-        if (m_data.on_back_requested) {
-            m_data.on_back_requested();
-            return true;
-        }
-        if (m_history.size() > 1) {
-            m_history.pop_back();
-            std::string prev = m_history.back();
-            set_selected_id(prev, true, false);
-            return true;
-        }
-        return false;
-    }
+    void set_pane_display_mode(NavigationPaneDisplayMode mode);
 
-    void set_pane_display_mode(NavigationPaneDisplayMode mode) {
-        if (m_data.pane_display_mode != mode) {
-            close_submenu_flyout();
-            m_has_reveal_cursor = false;
-            m_data.pane_display_mode = mode;
-            m_last_auto_mode = NavigationPaneDisplayMode::Auto;
-            if (mode == NavigationPaneDisplayMode::LeftCompact || mode == NavigationPaneDisplayMode::LeftMinimal) {
-                m_data.is_pane_open = false;
-                m_pane_open_anim = 0.0f;
-            } else if (mode == NavigationPaneDisplayMode::Left) {
-                m_data.is_pane_open = true;
-                m_pane_open_anim = 1.0f;
-            }
-            m_pill_initialized = false;
-            mark_needs_layout();
-            mark_needs_paint();
-        }
-    }
-
-    void set_pane_open(bool open, bool notify = false) {
-        if (m_data.is_pane_open != open) {
-            close_submenu_flyout();
-            m_has_reveal_cursor = false;
-            if (!open) {
-                m_saved_expanded_scroll_y = m_menu_scroll_ctrl.offset();
-                m_restore_expanded_scroll = false;
-                if (m_search_box) {
-                    m_search_box->close_popup();
-                    if (Window* win = Window::active_window()) {
-                        RenderBox* focused = win->focus_manager().focused_node();
-                        for (RenderNode* n = focused; n != nullptr; n = n->parent()) {
-                            if (n == m_search_box.get()) {
-                                win->focus_manager().clear_focus();
-                                win->sync_ime_state();
-                                break;
-                            }
-                        }
-                    }
-                }
-            } else {
-                m_restore_expanded_scroll = true;
-            }
-            m_data.is_pane_open = open;
-            m_last_anim_time = std::chrono::steady_clock::now();
-            if (notify && m_data.on_pane_toggled) {
-                m_data.on_pane_toggled(open);
-            }
-            mark_needs_layout();
-        }
-    }
+    void set_pane_open(bool open, bool notify = false);
 
     void toggle_pane() {
         set_pane_open(!m_data.is_pane_open, true);
@@ -222,22 +91,7 @@ public:
                             bool settings_visible, std::string settings_label,
                             std::string pane_title, std::string header,
                             float open_len, float compact_len,
-                            float compact_thresh, float expanded_thresh) {
-        m_data.is_back_button_visible = back_visible;
-        m_data.is_back_enabled = back_enabled;
-        m_data.is_pane_toggle_button_visible = toggle_visible;
-        m_data.is_settings_visible = settings_visible;
-        m_data.settings_label = std::move(settings_label);
-        m_data.pane_title = std::move(pane_title);
-        m_data.header = std::move(header);
-        if (open_len > 100.0f) m_data.open_pane_length = open_len;
-        if (compact_len >= 36.0f) m_data.compact_pane_length = compact_len;
-        if (compact_thresh > 0.0f) m_data.compact_mode_threshold_width = compact_thresh;
-        if (expanded_thresh > 0.0f) m_data.expanded_mode_threshold_width = expanded_thresh;
-        rebuild_flat_items();
-        rebuild_search_items();
-        mark_needs_layout();
-    }
+                            float compact_thresh, float expanded_thresh);
 
     void set_callbacks(Fn<void(const std::string&)> on_sel,
                        Fn<void()> on_back,
@@ -264,142 +118,13 @@ public:
         }
     }
 
-    void set_content_box(std::shared_ptr<RenderBox> box) {
-        if (m_content_box == box) return;
-        if (m_content_box) {
-            remove_child(m_content_box.get());
-        }
-        m_content_box = std::move(box);
-        if (m_content_box) {
-            append_child(m_content_box.get());
-        }
-        mark_needs_layout();
-    }
+    void set_content_box(std::shared_ptr<RenderBox> box);
 
-    void perform_layout() override {
-        float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 800.0f;
-        float h = std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 600.0f;
-        set_size(Vec2{w, h});
+    void perform_layout() override;
 
-        NavigationPaneDisplayMode eff = compute_effective_mode(w);
-        if (m_data.pane_display_mode == NavigationPaneDisplayMode::Auto && eff != m_last_auto_mode) {
-            m_last_auto_mode = eff;
-            bool should_open = (eff == NavigationPaneDisplayMode::Left);
-            m_data.is_pane_open = should_open;
-            m_pane_open_anim = should_open ? 1.0f : 0.0f;
-        }
+    bool hit_test(HitTestResult& result, PointF local_position) override;
 
-        if (eff != NavigationPaneDisplayMode::Top) {
-            float pw = current_pane_width(eff);
-            if (m_search_box && m_data.is_search_box_visible) {
-                float sy = compute_left_search_top();
-                m_search_box->layout(BoxConstraints::tight(Vec2{std::max(60.0f, pw - 20.0f), 32.0f}), false);
-                m_search_box->set_offset(Vec2{10.0f, sy});
-            }
-            Rect menu_vp = compute_left_menu_viewport(h, pw);
-            float total_menu_h = compute_left_menu_total_height();
-            m_menu_scroll_ctrl.physics().set_viewport_extent(menu_vp.height());
-            m_menu_scroll_ctrl.physics().set_max_scroll(std::max(0.0f, total_menu_h - menu_vp.height()));
-        }
-
-        Rect content_rect = compute_content_body_rect(w, h, eff);
-        if (m_content_box) {
-            BoxConstraints cc = BoxConstraints::tight(Vec2{
-                std::max(0.0f, content_rect.width()),
-                std::max(0.0f, content_rect.height())
-            });
-            m_content_box->layout(cc);
-            m_content_box->set_offset(Vec2{content_rect.min_x, content_rect.min_y});
-        }
-    }
-
-    bool hit_test(HitTestResult& result, PointF local_position) override {
-        if (local_position.x < 0.0f || local_position.y < 0.0f ||
-            local_position.x > size().x || local_position.y > size().y) {
-            return false;
-        }
-
-        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
-        const bool overlay_active = is_overlay_pane(eff) && m_pane_open_anim > 0.05f;
-        const float pane_w = current_pane_width(eff);
-
-        if (eff == NavigationPaneDisplayMode::Top) {
-            if (local_position.y <= 44.0f) {
-                result.add(this, local_position);
-                return true;
-            }
-        } else {
-            if (m_search_box && m_data.is_search_box_visible && m_data.is_pane_open && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
-                Vec2 soff = m_search_box->offset();
-                PointF spos{local_position.x - soff.x, local_position.y - soff.y};
-                if (m_search_box->hit_test(result, spos)) {
-                    return true;
-                }
-            }
-            if (local_position.x <= pane_w || overlay_active) {
-                result.add(this, local_position);
-                return true;
-            }
-            if (eff == NavigationPaneDisplayMode::LeftMinimal && local_position.x <= 88.0f && local_position.y <= 44.0f) {
-                result.add(this, local_position);
-                return true;
-            }
-        }
-
-        if (m_content_box) {
-            Vec2 off = m_content_box->offset();
-            PointF child_pos{local_position.x - off.x, local_position.y - off.y};
-            if (m_content_box->hit_test(result, child_pos)) {
-                return true;
-            }
-        }
-        result.add(this, local_position);
-        return true;
-    }
-
-    bool hit_test_touch(HitTestResult& result, PointF local_position) override {
-        if (local_position.x < 0.0f || local_position.y < 0.0f ||
-            local_position.x > size().x || local_position.y > size().y) {
-            return false;
-        }
-
-        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
-        const bool overlay_active = is_overlay_pane(eff) && m_pane_open_anim > 0.05f;
-        const float pane_w = current_pane_width(eff);
-
-        if (eff == NavigationPaneDisplayMode::Top) {
-            if (local_position.y <= 44.0f) {
-                result.add(this, local_position);
-                return true;
-            }
-        } else {
-            if (m_search_box && m_data.is_search_box_visible && m_data.is_pane_open && m_pane_open_anim > 0.5f && local_position.x <= pane_w) {
-                Vec2 soff = m_search_box->offset();
-                PointF spos{local_position.x - soff.x, local_position.y - soff.y};
-                if (m_search_box->hit_test_touch(result, spos)) {
-                    return true;
-                }
-            }
-            if (local_position.x <= pane_w || overlay_active) {
-                result.add(this, local_position);
-                return true;
-            }
-            if (eff == NavigationPaneDisplayMode::LeftMinimal && local_position.x <= 88.0f && local_position.y <= 44.0f) {
-                result.add(this, local_position);
-                return true;
-            }
-        }
-
-        if (m_content_box) {
-            Vec2 off = m_content_box->offset();
-            PointF child_pos{local_position.x - off.x, local_position.y - off.y};
-            if (m_content_box->hit_test_touch(result, child_pos)) {
-                return true;
-            }
-        }
-        result.add(this, local_position);
-        return true;
-    }
+    bool hit_test_touch(HitTestResult& result, PointF local_position) override;
 
     void paint(PaintContext& ctx) override;
 
@@ -420,20 +145,7 @@ private:
         return fallback_expanded ? 1.0f : 0.0f;
     }
 
-    void sync_expand_anims() {
-        for (const auto& item : m_data.menu_items) {
-            if (item.kind == NavigationItemKind::Item && !item.children.empty()) {
-                const std::string& id = item.effective_id();
-                bool exists = false;
-                for (const auto& kv : m_expand_anims) {
-                    if (kv.first == id) { exists = true; break; }
-                }
-                if (!exists) {
-                    m_expand_anims.emplace_back(id, item.expanded ? 1.0f : 0.0f);
-                }
-            }
-        }
-    }
+    void sync_expand_anims();
 
     enum class ChromeButton {
         None,
@@ -441,18 +153,7 @@ private:
         Toggle
     };
 
-    [[nodiscard]] NavigationPaneDisplayMode compute_effective_mode(float total_w) const noexcept {
-        if (m_data.pane_display_mode != NavigationPaneDisplayMode::Auto) {
-            return m_data.pane_display_mode;
-        }
-        if (total_w >= m_data.expanded_mode_threshold_width) {
-            return NavigationPaneDisplayMode::Left;
-        }
-        if (total_w >= m_data.compact_mode_threshold_width) {
-            return NavigationPaneDisplayMode::LeftCompact;
-        }
-        return NavigationPaneDisplayMode::LeftMinimal;
-    }
+    [[nodiscard]] NavigationPaneDisplayMode compute_effective_mode(float total_w) const noexcept;
 
     [[nodiscard]] bool is_overlay_pane(NavigationPaneDisplayMode eff) const noexcept {
         return eff == NavigationPaneDisplayMode::LeftCompact ||
@@ -492,45 +193,9 @@ private:
     }
 
     // 检查某导航项或其任意子项是否处于选中态 (折叠态父项继承选中高亮与 3px 强调条)
-    [[nodiscard]] bool is_item_or_child_selected(const NavigationViewItem& item, bool children_visible) const noexcept {
-        if (item.kind != NavigationItemKind::Item) return false;
-        if (item.effective_id() == m_data.selected_id) return true;
-        if (!children_visible && !item.children.empty()) {
-            for (const auto& c : item.children) {
-                if (c.effective_id() == m_data.selected_id) return true;
-            }
-        }
-        return false;
-    }
+    [[nodiscard]] bool is_item_or_child_selected(const NavigationViewItem& item, bool children_visible) const noexcept;
 
-    void rebuild_flat_items() {
-        sync_expand_anims();
-        m_main_rows.clear();
-        m_footer_rows.clear();
-        m_settings_item = NavigationViewItem{};
-        m_settings_item.id = m_data.settings_id;
-        m_settings_item.label = m_data.settings_label;
-        m_settings_item.icon = NavigationIcon::Settings;
-
-        for (const auto& item : m_data.menu_items) {
-            float rh = (item.kind == NavigationItemKind::Separator) ? 13.0f
-                     : (item.kind == NavigationItemKind::Header ? 30.0f : 36.0f);
-            m_main_rows.push_back(FlatRow{&item, nullptr, 0, false, false, rh});
-            if (item.kind == NavigationItemKind::Item && !item.children.empty()) {
-                for (const auto& child : item.children) {
-                    m_main_rows.push_back(FlatRow{&child, &item, 1, false, false, 34.0f});
-                }
-            }
-        }
-
-        for (const auto& item : m_data.footer_items) {
-            float rh = (item.kind == NavigationItemKind::Separator) ? 13.0f : 36.0f;
-            m_footer_rows.push_back(FlatRow{&item, nullptr, 0, true, false, rh});
-        }
-        if (m_data.is_settings_visible) {
-            m_footer_rows.push_back(FlatRow{&m_settings_item, nullptr, 0, true, true, 36.0f});
-        }
-    }
+    void rebuild_flat_items();
 
     [[nodiscard]] bool has_left_top_row() const noexcept {
         return m_data.is_back_button_visible || m_data.is_pane_toggle_button_visible || !m_data.pane_title.empty();
@@ -552,58 +217,9 @@ private:
 
     void collect_searchable(const std::vector<NavigationViewItem>& items,
                             std::vector<std::string>& labels,
-                            std::vector<std::pair<std::string, std::string>>& pairs) const {
-        for (const auto& it : items) {
-            if (it.kind == NavigationItemKind::Item && !it.disabled) {
-                if (it.children.empty()) {
-                    labels.push_back(it.label);
-                    pairs.emplace_back(it.label, it.effective_id());
-                } else {
-                    collect_searchable(it.children, labels, pairs);
-                }
-            }
-        }
-    }
+                            std::vector<std::pair<std::string, std::string>>& pairs) const;
 
-    void rebuild_search_items() {
-        if (!m_search_box || !m_data.is_search_box_visible) return;
-        std::vector<std::string> labels;
-        m_search_map.clear();
-        collect_searchable(m_data.menu_items, labels, m_search_map);
-        collect_searchable(m_data.footer_items, labels, m_search_map);
-
-        auto navigate_by_label = [this](const std::string& chosen) {
-            std::string target_id;
-            for (const auto& kv : m_search_map) {
-                if (kv.first == chosen) { target_id = kv.second; break; }
-            }
-            if (target_id.empty() && !chosen.empty()) {
-                // 子串回退匹配首项
-                std::string q = chosen;
-                for (char& c : q) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                for (const auto& kv : m_search_map) {
-                    std::string low = kv.first;
-                    for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                    if (low.find(q) != std::string::npos) { target_id = kv.second; break; }
-                }
-            }
-            if (!target_id.empty()) {
-                set_selected_id(target_id, true, true);
-                if (m_search_box) m_search_box->set_text_value("");
-            }
-        };
-
-        m_search_box->set_properties(
-            m_search_box->text(),
-            m_data.search_placeholder,
-            "",
-            std::move(labels),
-            std::max(80.0f, m_data.open_pane_length - 20.0f),
-            false,
-            nullptr,
-            navigate_by_label,
-            navigate_by_label);
-    }
+    void rebuild_search_items();
 
     [[nodiscard]] float compute_left_footer_height() const noexcept {
         if (m_footer_rows.empty()) return 8.0f;
@@ -618,107 +234,15 @@ private:
         return Rect::from_xywh(0.0f, top, std::max(0.0f, pane_w), std::max(0.0f, bottom - top));
     }
 
-    [[nodiscard]] float compute_left_menu_total_height() const noexcept {
-        float y = 2.0f;
-        const bool compact_hide = (m_pane_open_anim < 0.35f);
-        for (const auto& r : m_main_rows) {
-            if (compact_hide && (r.depth > 0 || (r.item && r.item->kind == NavigationItemKind::Header))) {
-                continue;
-            }
-            if (r.depth > 0 && r.parent) {
-                float ef = get_expand_anim(r.parent->effective_id(), r.parent->expanded);
-                if (ef <= 0.004f) continue;
-                y += (r.height + 2.0f) * ef;
-            } else {
-                y += r.height + 2.0f;
-            }
-        }
-        return y + 4.0f;
-    }
+    [[nodiscard]] float compute_left_menu_total_height() const noexcept;
 
-    void close_submenu_flyout() {
-        if (m_submenu_overlay_id != 0) {
-            uint64_t id = m_submenu_overlay_id;
-            m_submenu_overlay_id = 0;
-            m_submenu_parent_id.clear();
-            if (Window* win = Window::active_window()) {
-                win->hide_overlay(id);
-            }
-        }
-    }
+    void close_submenu_flyout();
 
-    void open_submenu_flyout(const NavigationViewItem& parent, PointF anchor_local, bool below_anchor) {
-        if (parent.children.empty()) return;
-        std::string pid = parent.effective_id();
-        if (m_submenu_overlay_id != 0 && m_submenu_parent_id == pid) {
-            close_submenu_flyout();
-            return;
-        }
-        close_submenu_flyout();
-
-        Window* win = Window::active_window();
-        if (!win) return;
-
-        auto flyout = make_render_node<RenderNavigationSubmenuFlyout>(
-            parent.children,
-            m_data.selected_id,
-            [this](const std::string& chosen_id) {
-                set_selected_id(chosen_id, true, true);
-                close_submenu_flyout();
-            });
-
-        Vec2 fsz = flyout->compute_ideal_size();
-        Vec2 base = global_offset();
-        base.y += win->titlebar_height();
-        Vec2 win_sz = win->size();
-
-        float gx = base.x + anchor_local.x;
-        float gy = base.y + anchor_local.y;
-        if (!below_anchor) {
-            // Compact 模式: 弹在 48px 图标栏右侧
-            gx = std::clamp(gx, 4.0f, std::max(4.0f, win_sz.x - fsz.x - 4.0f));
-            gy = std::clamp(gy, win->titlebar_height() + 4.0f, std::max(win->titlebar_height() + 4.0f, win_sz.y - fsz.y - 4.0f));
-        } else {
-            // Top 模式: 弹在顶部导航项正下方
-            gx = std::clamp(gx, 4.0f, std::max(4.0f, win_sz.x - fsz.x - 4.0f));
-            gy = std::clamp(gy, win->titlebar_height() + 4.0f, std::max(win->titlebar_height() + 4.0f, win_sz.y - fsz.y - 4.0f));
-        }
-
-        OverlayEntry entry;
-        entry.content = flyout;
-        entry.global_pos = Vec2{gx, gy};
-        entry.size = fsz;
-        entry.dismiss_on_outside_click = true;
-        entry.is_modal = false;
-        entry.on_dismiss = [this]() {
-            m_submenu_overlay_id = 0;
-            m_submenu_parent_id.clear();
-            m_last_submenu_dismiss = std::chrono::steady_clock::now();
-            mark_needs_paint();
-        };
-
-        m_submenu_parent_id = pid;
-        m_submenu_overlay_id = win->show_overlay(std::move(entry));
-    }
+    void open_submenu_flyout(const NavigationViewItem& parent, PointF anchor_local, bool below_anchor);
 
     void paint_content_area(PaintContext& ctx, const ResolvedNavigationViewStyle& style, NavigationPaneDisplayMode eff);
 
-    void paint_item_pointer_reveal(PaintContext& ctx, Rect r, float corner_radius, bool enabled, float alpha_mul = 1.0f) const {
-        if (!ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) || !m_has_reveal_cursor || !enabled || r.is_empty() || alpha_mul <= 0.01f) {
-            return;
-        }
-        constexpr float kRevealRadius = 72.0f;
-        if (r.max_x < m_reveal_cursor.x - kRevealRadius || r.min_x > m_reveal_cursor.x + kRevealRadius ||
-            r.max_y < m_reveal_cursor.y - kRevealRadius || r.min_y > m_reveal_cursor.y + kRevealRadius) {
-            return;
-        }
-        const bool is_dark = ThemeContext::current().is_dark;
-        const Color surface = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.085f * alpha_mul}
-                                      : Color{0.0f, 0.0f, 0.0f, 0.055f * alpha_mul};
-        const Color edge = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.28f * alpha_mul}
-                                   : Color{0.0f, 0.0f, 0.0f, 0.18f * alpha_mul};
-        ctx.draw_pointer_reveal(r, m_reveal_cursor, kRevealRadius, surface, edge, corner_radius, 1.0f);
-    }
+    void paint_item_pointer_reveal(PaintContext& ctx, Rect r, float corner_radius, bool enabled, float alpha_mul = 1.0f) const;
 
     void paint_chrome_button(PaintContext& ctx, Rect r, ChromeButton btn,
                              const ResolvedNavigationViewStyle& style, bool enabled) const;
@@ -738,118 +262,13 @@ private:
         bool is_settings{false};
     };
 
-    std::vector<TopItemLayout> compute_top_layouts() const {
-        std::vector<TopItemLayout> out;
-        float x = 8.0f;
-        if (m_data.is_back_button_visible) x += 42.0f;
-
-        for (const auto& item : m_data.menu_items) {
-            if (item.kind != NavigationItemKind::Item) continue;
-            Vec2 ts = TextMeasure::measure(item.label, 13.0f);
-            float icon_w = (item.icon != NavigationIcon::None || item.icon_painter) ? 22.0f : 0.0f;
-            float chev_w = !item.children.empty() ? 14.0f : 0.0f;
-            float w = std::ceil(ts.x + icon_w + chev_w + 24.0f);
-            out.push_back(TopItemLayout{&item, Rect::from_xywh(x, 4.0f, w, 36.0f), false});
-            x += w + 4.0f;
-        }
-
-        float rx = size().x - 8.0f;
-        if (m_data.is_settings_visible) {
-            float w = 38.0f;
-            rx -= w;
-            out.push_back(TopItemLayout{&m_settings_item, Rect::from_xywh(rx, 4.0f, w, 36.0f), true});
-            rx -= 4.0f;
-        }
-        return out;
-    }
+    std::vector<TopItemLayout> compute_top_layouts() const;
 
     void paint_top_nav(PaintContext& ctx, const ResolvedNavigationViewStyle& style);
 
     ChromeButton hit_test_chrome(PointF p, NavigationPaneDisplayMode eff) const noexcept;
 
-    void hit_test_left_row(PointF p, NavigationPaneDisplayMode eff, int& out_idx, bool& out_footer, float* out_y = nullptr) const noexcept {
-        out_idx = -1;
-        out_footer = false;
-        const float pane_w = current_pane_width(eff);
-        if (p.x < 0.0f || p.x > pane_w) return;
-
-        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-        const bool compact_hide = (m_pane_open_anim < 0.35f);
-
-        if (menu_vp.contains(p)) {
-            float y = menu_vp.min_y + 2.0f - m_menu_scroll_ctrl.offset();
-            const int main_count = static_cast<int>(m_main_rows.size());
-            for (int i = 0; i < main_count; ) {
-                const auto& row = m_main_rows[static_cast<size_t>(i)];
-                if (!row.item) { ++i; continue; }
-                if (compact_hide && (row.depth > 0 || row.item->kind == NavigationItemKind::Header)) { ++i; continue; }
-
-                if (row.depth > 0 && row.parent) {
-                    const NavigationViewItem* grp_parent = row.parent;
-                    int j = i;
-                    float full_h = 0.0f;
-                    while (j < main_count && m_main_rows[static_cast<size_t>(j)].depth > 0 &&
-                           m_main_rows[static_cast<size_t>(j)].parent == grp_parent) {
-                        full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
-                        ++j;
-                    }
-                    float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
-                    if (ef > 0.004f) {
-                        float vis_h = full_h * ef;
-                        if (p.y >= y && p.y < y + vis_h) {
-                            float slide_up = (1.0f - ef) * std::min(16.0f, full_h * 0.25f);
-                            float cy = y - slide_up;
-                            for (int k = i; k < j; ++k) {
-                                const auto& crow = m_main_rows[static_cast<size_t>(k)];
-                                if (crow.item && p.y >= cy && p.y <= cy + crow.height) {
-                                    if (crow.item->kind == NavigationItemKind::Item && ef > 0.5f) {
-                                        out_idx = k;
-                                        out_footer = false;
-                                        if (out_y) *out_y = cy;
-                                    }
-                                    return;
-                                }
-                                cy += crow.height + 2.0f;
-                            }
-                            return;
-                        }
-                        y += vis_h;
-                    }
-                    i = j;
-                    continue;
-                }
-
-                if (p.y >= y && p.y <= y + row.height) {
-                    if (row.item->kind == NavigationItemKind::Item) {
-                        out_idx = i;
-                        out_footer = false;
-                        if (out_y) *out_y = y;
-                    }
-                    return;
-                }
-                y += row.height + 2.0f;
-                ++i;
-            }
-            return;
-        }
-
-        if (!m_footer_rows.empty()) {
-            float fy = menu_vp.max_y + 11.0f;
-            for (int i = 0; i < static_cast<int>(m_footer_rows.size()); ++i) {
-                const auto& row = m_footer_rows[static_cast<size_t>(i)];
-                if (!row.item) continue;
-                if (p.y >= fy && p.y <= fy + row.height) {
-                    if (row.item->kind == NavigationItemKind::Item) {
-                        out_idx = i;
-                        out_footer = true;
-                        if (out_y) *out_y = fy;
-                    }
-                    return;
-                }
-                fy += row.height + 2.0f;
-            }
-        }
-    }
+    void hit_test_left_row(PointF p, NavigationPaneDisplayMode eff, int& out_idx, bool& out_footer, float* out_y = nullptr) const noexcept;
 
     void activate_item(const NavigationViewItem& item, NavigationPaneDisplayMode eff,
                        bool is_settings, PointF flyout_anchor, bool flyout_below);
@@ -868,132 +287,12 @@ private:
         float height{36.0f};
     };
 
-    std::vector<NavKbdTarget> collect_kbd_targets(NavigationPaneDisplayMode eff) const {
-        std::vector<NavKbdTarget> out;
-        if (eff == NavigationPaneDisplayMode::Top) {
-            if (m_data.is_back_button_visible) {
-                out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(6.0f, 4.0f, 38.0f, 36.0f), 0.0f, 36.0f});
-            }
-            return out;
-        }
-        const float pane_w = current_pane_width(eff);
-        const bool compact_hide = (m_pane_open_anim < 0.35f);
+    std::vector<NavKbdTarget> collect_kbd_targets(NavigationPaneDisplayMode eff) const;
 
-        // 1. 顶部 Back / Toggle 按钮
-        if (m_data.is_back_button_visible && m_data.is_pane_toggle_button_visible) {
-            if (m_pane_open_anim > 0.35f) {
-                out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(4.0f, 4.0f, 36.0f, 36.0f), 0.0f, 36.0f});
-            }
-            float tx = 4.0f + 38.0f * m_pane_open_anim;
-            float tw = 40.0f - 4.0f * m_pane_open_anim;
-            out.push_back({NavKbdTargetKind::ChromeToggle, -1, Rect::from_xywh(tx, 4.0f, tw, 36.0f), 0.0f, 36.0f});
-        } else if (m_data.is_back_button_visible) {
-            out.push_back({NavKbdTargetKind::ChromeBack, -1, Rect::from_xywh(4.0f, 4.0f, 40.0f, 36.0f), 0.0f, 36.0f});
-        } else if (m_data.is_pane_toggle_button_visible) {
-            out.push_back({NavKbdTargetKind::ChromeToggle, -1, Rect::from_xywh(4.0f, 4.0f, 40.0f, 36.0f), 0.0f, 36.0f});
-        }
-
-        // 2. 主菜单区可见项
-        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-        const float scroll_y = m_menu_scroll_ctrl.offset();
-        float content_y = 2.0f;
-        const int main_count = static_cast<int>(m_main_rows.size());
-        for (int i = 0; i < main_count; ) {
-            const auto& row = m_main_rows[static_cast<size_t>(i)];
-            if (!row.item) { ++i; continue; }
-            if (compact_hide && (row.depth > 0 || row.item->kind == NavigationItemKind::Header)) { ++i; continue; }
-
-            if (row.depth > 0 && row.parent) {
-                const NavigationViewItem* grp_parent = row.parent;
-                int j = i;
-                float full_h = 0.0f;
-                while (j < main_count && m_main_rows[static_cast<size_t>(j)].depth > 0 &&
-                       m_main_rows[static_cast<size_t>(j)].parent == grp_parent) {
-                    full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
-                    ++j;
-                }
-                float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
-                if (ef > 0.5f) {
-                    float cy = content_y;
-                    for (int k = i; k < j; ++k) {
-                        const auto& crow = m_main_rows[static_cast<size_t>(k)];
-                        if (crow.item && crow.item->kind == NavigationItemKind::Item && !crow.item->disabled) {
-                            Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + cy - scroll_y, std::max(1.0f, pane_w - 8.0f), crow.height);
-                            out.push_back({NavKbdTargetKind::MainRow, k, r, cy, crow.height});
-                        }
-                        cy += crow.height + 2.0f;
-                    }
-                }
-                content_y += full_h * ef;
-                i = j;
-                continue;
-            }
-
-            if (row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
-                Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + content_y - scroll_y, std::max(1.0f, pane_w - 8.0f), row.height);
-                out.push_back({NavKbdTargetKind::MainRow, i, r, content_y, row.height});
-            }
-            content_y += row.height + 2.0f;
-            ++i;
-        }
-
-        // 3. 底部 Footer 项（含 Settings）
-        float footer_h = compute_left_footer_height();
-        float fy = size().y - footer_h + 6.0f;
-        for (int i = 0; i < static_cast<int>(m_footer_rows.size()); ++i) {
-            const auto& row = m_footer_rows[static_cast<size_t>(i)];
-            if (row.item && row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
-                Rect r = Rect::from_xywh(4.0f, fy, std::max(1.0f, pane_w - 8.0f), row.height);
-                out.push_back({NavKbdTargetKind::FooterRow, i, r, 0.0f, row.height});
-            }
-            fy += row.height + 2.0f;
-        }
-        return out;
-    }
-
-    void scroll_kbd_target_into_view(const NavKbdTarget& target, NavigationPaneDisplayMode eff) {
-        if (target.kind != NavKbdTargetKind::MainRow) return;
-        const float pane_w = current_pane_width(eff);
-        Rect menu_vp = compute_left_menu_viewport(size().y, pane_w);
-        const float vp_h = menu_vp.height();
-        if (vp_h <= 0.0f) return;
-        const float total_h = compute_left_menu_total_height();
-        const float max_s = std::max(0.0f, total_h - vp_h);
-        m_menu_scroll_ctrl.physics().set_viewport_extent(vp_h);
-        m_menu_scroll_ctrl.physics().set_max_scroll(max_s);
-        if (max_s <= 0.0f) return;
-
-        const float cur = m_menu_scroll_ctrl.offset();
-        constexpr float kPad = 8.0f;
-        float next = cur;
-        if (target.content_y - kPad < cur) {
-            next = target.content_y - kPad;
-        } else if (target.content_y + target.height + kPad > cur + vp_h) {
-            next = target.content_y + target.height + kPad - vp_h;
-        } else {
-            return;
-        }
-        next = std::clamp(next, 0.0f, max_s);
-        m_menu_scroll_ctrl.jump_to(next);
-    }
+    void scroll_kbd_target_into_view(const NavKbdTarget& target, NavigationPaneDisplayMode eff);
 
 public:
-    [[nodiscard]] Rect focus_ring_local_rect() const noexcept override {
-        if (!m_kbd_focused) return Rect{};
-        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
-        auto targets = collect_kbd_targets(eff);
-        if (m_kbd_focus_idx < 0 || m_kbd_focus_idx >= static_cast<int>(targets.size())) {
-            return Rect{};
-        }
-        Rect r = targets[static_cast<size_t>(m_kbd_focus_idx)].rect;
-        if (targets[static_cast<size_t>(m_kbd_focus_idx)].kind == NavKbdTargetKind::MainRow) {
-            Rect vp = compute_left_menu_viewport(size().y, current_pane_width(eff));
-            r.min_y = std::max(r.min_y, vp.min_y);
-            r.max_y = std::min(r.max_y, vp.max_y);
-            if (r.max_y <= r.min_y) return Rect{};
-        }
-        return r;
-    }
+    [[nodiscard]] Rect focus_ring_local_rect() const noexcept override;
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::Toolbar;
@@ -1059,6 +358,148 @@ private:
 
 } // namespace ktui
 
-#include "navigation_view_paint.hpp"
-#include "navigation_view_behavior.hpp"
-#include "navigation_view_widget.hpp"
+namespace ktui {
+
+// C++20 指定初始化器声明式 WinUI 3 NavigationView 控件
+struct NavigationView : BindableMixin<NavigationView, RenderNavigationView> {
+    std::vector<NavigationViewItem> menu_items;
+    std::vector<NavigationViewItem> footer_items;
+
+    std::string selected_id{""};
+    std::string pane_title{""};
+    std::string header{""};
+    NavigationPaneDisplayMode pane_display_mode{NavigationPaneDisplayMode::Auto};
+    bool is_pane_open{true};
+
+    bool is_pane_toggle_button_visible{true};
+    bool is_back_button_visible{true};
+    bool is_back_enabled{false};
+    bool is_settings_visible{true};
+    bool is_search_box_visible{false};
+    std::string search_placeholder{FrameworkStrings::current().nav_search_placeholder};
+    std::string settings_label{FrameworkStrings::current().nav_settings_label};
+
+    float open_pane_length{240.0f};
+    float compact_pane_length{48.0f};
+    float compact_mode_threshold_width{641.0f};
+    float expanded_mode_threshold_width{900.0f};
+
+    WidgetPtr child{nullptr};
+    Fn<WidgetPtr(const std::string&)> page_builder{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
+    Fn<void()> on_back_requested{nullptr};
+    Fn<void(bool)> on_pane_toggled{nullptr};
+    std::optional<bool> enable_pointer_reveal{std::nullopt};
+
+    NavigationView& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
+    NavigationView&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+
+    operator WidgetPtr() const&;
+
+    operator WidgetPtr() &&;
+};
+
+inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node, Property<std::string>& prop, BindingGroup& bg) {
+    auto guard = std::make_shared<bool>(false);
+    if (!prop.get().empty()) {
+        node->set_selected_id(prop.get(), false, true);
+    }
+    std::weak_ptr<RenderNavigationView> weak = node;
+    bg.subscribe(prop, [weak, guard](const std::string& id) {
+        if (!*guard) {
+            if (auto n = weak.lock()) n->set_selected_id(id, false, true);
+        }
+    });
+    auto prev = node->data().on_selection_changed;
+    Property<std::string>* p = &prop;
+    auto alive = prop.alive_token();
+    node->set_callbacks(
+        [prev = std::move(prev), p, guard, alive](const std::string& id) {
+            *guard = true;
+            if (auto ag = alive.lock(); ag && *ag) { p->set(id); }
+            if (prev) prev(id);
+            *guard = false;
+        },
+        node->data().on_back_requested,
+        node->data().on_pane_toggled);
+}
+
+inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node, Property<bool>& prop, BindingGroup& bg) {
+    auto guard = std::make_shared<bool>(false);
+    node->set_pane_open(prop.get(), false);
+    std::weak_ptr<RenderNavigationView> weak = node;
+    bg.subscribe(prop, [weak, guard](bool open) {
+        if (!*guard) {
+            if (auto n = weak.lock()) n->set_pane_open(open, false);
+        }
+    });
+    auto prev = node->data().on_pane_toggled;
+    Property<bool>* p = &prop;
+    auto alive = prop.alive_token();
+    node->set_callbacks(
+        node->data().on_selection_changed,
+        node->data().on_back_requested,
+        [prev = std::move(prev), p, guard, alive](bool open) {
+            *guard = true;
+            if (auto ag = alive.lock(); ag && *ag) { p->set(open); }
+            if (prev) prev(open);
+            *guard = false;
+        });
+}
+
+class NavigationViewWidget : public Widget {
+public:
+    explicit NavigationViewWidget(const NavigationView& desc) : m_desc(desc) {}
+    explicit NavigationViewWidget(NavigationView&& desc) noexcept : m_desc(std::move(desc)) {}
+    ~NavigationViewWidget() override = default;
+
+    std::shared_ptr<RenderBox> create_render_node() override {
+        auto node = make_render_node<RenderNavigationView>();
+        apply_desc_to_node(node);
+        return node;
+    }
+
+    void update_render_node(std::shared_ptr<RenderBox> node) override {
+        if (auto nav = std::static_pointer_cast<RenderNavigationView>(node)) {
+            apply_desc_to_node(nav);
+        }
+    }
+
+private:
+    void apply_desc_to_node(const std::shared_ptr<RenderNavigationView>& node) {
+        node->set_chrome_options(
+            m_desc.is_back_button_visible, m_desc.is_back_enabled,
+            m_desc.is_pane_toggle_button_visible, m_desc.is_settings_visible,
+            m_desc.settings_label, m_desc.pane_title, m_desc.header,
+            m_desc.open_pane_length, m_desc.compact_pane_length,
+            m_desc.compact_mode_threshold_width, m_desc.expanded_mode_threshold_width);
+        node->set_pane_display_mode(m_desc.pane_display_mode);
+        node->set_pane_open(m_desc.is_pane_open, false);
+        node->set_menu_items(m_desc.menu_items);
+        node->set_footer_items(m_desc.footer_items);
+        node->set_search_options(m_desc.is_search_box_visible, m_desc.search_placeholder);
+        node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+
+        node->set_callbacks(m_desc.on_change, m_desc.on_back_requested, m_desc.on_pane_toggled);
+
+        if (!m_desc.selected_id.empty()) {
+            node->set_selected_id(m_desc.selected_id, false, true);
+        }
+        if (m_desc.page_builder) {
+            node->set_page_builder(m_desc.page_builder);
+        } else if (m_desc.child) {
+            node->set_content_widget(m_desc.child);
+        }
+    }
+
+    NavigationView m_desc;
+};
+
+inline NavigationView::operator WidgetPtr() const& {
+    return make_widget<NavigationViewWidget>(*this);
+}
+inline NavigationView::operator WidgetPtr() && {
+    return make_widget<NavigationViewWidget>(std::move(*this));
+}
+
+} // namespace ktui

@@ -8,6 +8,7 @@ option(KTUI_ENABLE_SVG "Enable built-in NanoSVG vector icon rasterizer" ON)
 option(KTUI_ENABLE_IMAGE_DECODER "Enable built-in stb_image PNG/JPEG/BMP/GIF decoder" ON)
 option(KTUI_ENABLE_FILE_DIALOG "Enable native OS file open/save dialog module" ON)
 option(KTUI_ENABLE_MICA_WALLPAPER "Enable homemade Mica desktop wallpaper sampler" ON)
+option(KTUI_ENABLE_DX_OVERLAY_HOST "Enable optional Windows DirectX external overlay host (for KerneTile-OverlayExt)" OFF)
 
 set(KTUI_PAL_SOURCES
     src/pal/headless_backend.cpp
@@ -16,6 +17,12 @@ set(KTUI_PAL_SOURCES
     src/app/window.cpp
     src/app/devtools_window.cpp
 )
+
+file(GLOB_RECURSE KTUI_WIDGET_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/*.cpp"
+)
+list(SORT KTUI_WIDGET_SOURCES)
+list(APPEND KTUI_PAL_SOURCES ${KTUI_WIDGET_SOURCES})
 
 if (KTUI_ENABLE_FILE_DIALOG)
     list(APPEND KTUI_PAL_SOURCES src/pal/file_dialog.cpp)
@@ -37,7 +44,10 @@ if (KTUI_ENABLE_RICH_CLIPBOARD)
 endif()
 
 if (WIN32)
-    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp src/pal/win32_uia.cpp src/app/dx_overlay_host.cpp src/app/d3d12_overlay_host.cpp)
+    list(APPEND KTUI_PAL_SOURCES src/pal/win32_backend.cpp src/pal/win32_uia.cpp)
+    if (KTUI_ENABLE_DX_OVERLAY_HOST)
+        list(APPEND KTUI_PAL_SOURCES src/app/dx_overlay_host.cpp src/app/d3d12_overlay_host.cpp)
+    endif()
 elseif (ANDROID)
     list(APPEND KTUI_PAL_SOURCES src/pal/android_backend.cpp)
 elseif (EMSCRIPTEN)
@@ -52,10 +62,11 @@ endif()
 add_library(ktui_pal STATIC ${KTUI_PAL_SOURCES})
 add_library(KTUI::core ALIAS ktui_pal)
 target_include_directories(ktui_pal PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
 )
 target_include_directories(ktui_pal PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
 )
@@ -153,6 +164,21 @@ else()
                     )
                     target_sources(ktui_pal PRIVATE "${KT_FRAC_C}" "${KT_FRAC_H}")
                     target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND_FRACTIONAL_SCALE=1)
+                endif()
+
+                set(KT_TI_XML "${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v3.xml")
+                if (EXISTS "${KT_TI_XML}")
+                    set(KT_TI_H "${KT_WL_GEN_DIR}/text-input-unstable-v3-client-protocol.h")
+                    set(KT_TI_C "${KT_WL_GEN_DIR}/text-input-unstable-v3-client-protocol.c")
+                    add_custom_command(
+                        OUTPUT "${KT_TI_H}" "${KT_TI_C}"
+                        COMMAND ${WAYLAND_SCANNER} client-header "${KT_TI_XML}" "${KT_TI_H}"
+                        COMMAND ${WAYLAND_SCANNER} private-code  "${KT_TI_XML}" "${KT_TI_C}"
+                        DEPENDS "${KT_TI_XML}"
+                        COMMENT "Generating Wayland text-input-unstable-v3 client protocol"
+                    )
+                    target_sources(ktui_pal PRIVATE "${KT_TI_C}" "${KT_TI_H}")
+                    target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND_TEXT_INPUT=1)
                 endif()
                 message(STATUS "KTUI: Native Wayland backend enabled (with automatic X11 fallback)")
             endif()

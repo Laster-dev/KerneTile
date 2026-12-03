@@ -1,0 +1,786 @@
+#include <ktui/widgets/data_grid/data_grid_logic.hpp>
+
+namespace ktui {
+
+InputMessageResult RenderDataGrid::handle_input_message(const InputMessage& msg) {
+    switch (msg.kind) {
+        case InputMessageKind::Pointer:    return route_pointer_input(msg);
+        case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+        case InputMessageKind::TextInput:  return route_text_input(msg);
+        case InputMessageKind::Focus:      return route_focus_input(msg);
+        case InputMessageKind::Semantics:  return route_semantics_input(msg);
+        case InputMessageKind::SystemBack: return route_system_back_input(msg);
+        case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+    }
+    return InputMessageResult::Ignored;
+}
+
+void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
+                        std::vector<std::vector<std::string>> rows,
+                        float row_height,
+                        float width,
+                        float height,
+                        Fn<void(size_t)> on_row_selected,
+                        DataGridCellOverflow cell_overflow) {
+    m_columns = std::move(columns);
+    m_rows = std::move(rows);
+    m_row_height = std::max(26.0f, row_height);
+    m_width = width;
+    m_height = height;
+    m_on_row_selected = std::move(on_row_selected);
+    m_cell_overflow = cell_overflow;
+    m_sort_col = -1;
+    m_sort_dir = DataGridSortDirection::None;
+    m_selected_orig_row = -1;
+    m_selected_mask.assign(m_rows.size(), false);
+    m_user_resized = false;
+    m_sel_anim_init = false;
+    m_col_order.resize(m_columns.size());
+    std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
+    m_col_visible.assign(m_columns.size(), true);
+    m_drag_col_tracking = false;
+    m_dragging_col = -1;
+    m_drop_vis_slot = -1;
+    m_order.resize(m_rows.size());
+    std::iota(m_order.begin(), m_order.end(), size_t{0});
+    mark_needs_layout();
+}
+
+void RenderDataGrid::sort_by_column(size_t col_idx) {
+    if (col_idx >= m_columns.size() || !m_columns[col_idx].sortable) return;
+    if (m_sort_col == static_cast<int>(col_idx)) {
+        if (m_sort_dir == DataGridSortDirection::Ascending) m_sort_dir = DataGridSortDirection::Descending;
+        else if (m_sort_dir == DataGridSortDirection::Descending) {
+            m_sort_dir = DataGridSortDirection::None;
+            m_sort_col = -1;
+        } else {
+            m_sort_dir = DataGridSortDirection::Ascending;
+        }
+    } else {
+        m_sort_col = static_cast<int>(col_idx);
+        m_sort_dir = DataGridSortDirection::Ascending;
+    }
+
+    if (m_sort_dir == DataGridSortDirection::None || m_sort_col < 0) {
+        std::iota(m_order.begin(), m_order.end(), size_t{0});
+    } else {
+        bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
+        bool num = m_columns[col_idx].numeric;
+        std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
+            const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmpty;
+            const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmpty;
+            if (num) {
+                double da = std::strtod(sa.c_str(), nullptr);
+                double db = std::strtod(sb.c_str(), nullptr);
+                return asc ? (da < db) : (da > db);
+            }
+            return asc ? (sa < sb) : (sa > sb);
+        });
+    }
+    m_scroll.physics().scroll_to(0.0f);
+    mark_needs_paint();
+}
+
+void RenderDataGrid::perform_layout() {
+    float w = (m_width > 0.0f)
+        ? m_width
+        : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 640.0f);
+    float h = (m_height > 0.0f)
+        ? m_height
+        : (std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 360.0f);
+    set_size(m_constraints.constrain(Vec2{w, h}));
+    if (!m_user_resized) compute_column_widths();
+    float body_h = std::max(0.0f, size().y - kHeaderH);
+    float total_h = static_cast<float>(m_rows.size()) * m_row_height;
+    m_scroll.physics().set_viewport_extent(body_h);
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
+}
+
+void RenderDataGrid::paint(PaintContext& ctx) {
+    bool anim_scroll_or_bar = m_scroll.update_frame();
+
+    // 推进单选高亮指示条平滑滑动动画
+    bool anim_sel = false;
+    int primary_vis = find_visible_index(m_selected_orig_row);
+    if (primary_vis >= 0) {
+        float target_y = static_cast<float>(primary_vis) * m_row_height;
+        if (!m_sel_anim_init) {
+            m_sel_anim_y = target_y;
+            m_sel_anim_init = true;
+        } else if (std::abs(m_sel_anim_y - target_y) > 0.2f) {
+            auto now = std::chrono::steady_clock::now();
+            float dt = m_has_sel_time
+                ? std::clamp(std::chrono::duration<float>(now - m_last_sel_time).count(), 0.001f, 0.05f)
+                : (1.0f / 60.0f);
+            m_last_sel_time = now;
+            m_has_sel_time = true;
+            m_sel_anim_y += (target_y - m_sel_anim_y) * (1.0f - std::exp(-dt * 24.0f));
+            anim_sel = true;
+        } else {
+            m_sel_anim_y = target_y;
+            m_has_sel_time = false;
+        }
+    }
+    if (anim_scroll_or_bar || anim_sel) mark_needs_paint();
+
+    const Theme& theme = ThemeContext::current();
+    const auto resolved_style = DataGridStyleResolver::resolve(theme);
+    const float w = size().x;
+    const float h = size().y;
+
+    Rect panel = Rect::from_xywh(0.0f, 0.0f, w, h);
+    ctx.draw_rect(panel, theme.colors.card_surface, 6.0f, 0.0f);
+    ctx.draw_rect(panel, theme.colors.card_stroke, 6.0f, 1.0f);
+
+    Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.94f} : Color{0.0f, 0.0f, 0.0f, 0.90f};
+    Color head_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.78f} : Color{0.0f, 0.0f, 0.0f, 0.72f};
+    Color stripe = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.022f} : Color{0.0f, 0.0f, 0.0f, 0.020f};
+    Color head_bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{0.0f, 0.0f, 0.0f, 0.035f};
+
+    // 1. 固定表头 (支持列宽分隔线悬停/拖拽调宽、表头拖拽调序、右键菜单选择显示列)
+    const auto vis_cols = visible_col_indices();
+    ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), 5.0f);
+    ctx.draw_rect(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), head_bg, 0.0f, 0.0f);
+
+    float cx = 1.0f;
+    for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
+        size_t c = vis_cols[vc];
+        float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+        Rect hr = Rect::from_xywh(cx, 1.0f, cw, kHeaderH - 1.0f);
+        bool is_drag_src = (m_dragging_col == static_cast<int>(c));
+        if (is_drag_src) {
+            Color drag_dim = resolved_style.accent;
+            drag_dim.a = theme.is_dark ? 0.14f : 0.10f;
+            ctx.draw_rect(hr, drag_dim, 0.0f, 0.0f);
+        } else if (static_cast<int>(c) == m_hovered_col && m_hover_divider < 0 && m_resizing_col < 0 && m_dragging_col < 0 && m_columns[c].sortable) {
+            ctx.draw_rect(hr, theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
+        }
+        bool has_sort_icon = (m_sort_col == static_cast<int>(c) && m_sort_dir != DataGridSortDirection::None);
+        float title_max_w = std::max(0.0f, hr.width() - (has_sort_icon ? 34.0f : 20.0f));
+        ctx.push_clip(Rect::from_xywh(hr.min_x + 8.0f, hr.min_y, std::max(0.0f, hr.width() - 16.0f), hr.height()));
+        std::string htext = (m_cell_overflow == DataGridCellOverflow::Ellipsis)
+            ? truncate_with_ellipsis(m_columns[c].title, title_max_w, 12.5f)
+            : m_columns[c].title;
+        Vec2 ts = TextMeasure::measure(htext, 12.5f);
+        Color hc_col = (m_sort_col == static_cast<int>(c)) ? resolved_style.accent : head_c;
+        if (is_drag_src) hc_col.a *= 0.45f;
+        ctx.draw_text(htext,
+                      PointF{hr.min_x + 12.0f, std::round(hr.min_y + (hr.height() - ts.y) * 0.5f)},
+                      12.5f, hc_col);
+        ctx.pop_clip();
+
+        if (has_sort_icon) {
+            Rect sr = Rect::from_xywh(hr.max_x - 22.0f, hr.min_y, 18.0f, hr.height());
+            const char* icon = (m_sort_dir == DataGridSortDirection::Ascending)
+                ? fluent_icons::kChevronUp : fluent_icons::kChevronDown;
+            fluent_icons::draw_centered(ctx, icon, sr, 10.0f, resolved_style.accent);
+        }
+
+        if (vc + 1 < vis_cols.size()) {
+            bool div_hot = (m_resizing_col == static_cast<int>(c) || m_hover_divider == static_cast<int>(c));
+            Color dc = div_hot ? resolved_style.accent : theme.colors.divider_stroke;
+            ctx.draw_rect(Rect::from_xywh(hr.max_x - 1.0f, hr.min_y + (div_hot ? 2.0f : 8.0f),
+                                          div_hot ? 2.0f : 1.0f, hr.height() - (div_hot ? 4.0f : 16.0f)),
+                          dc, 0.0f, 0.0f);
+        }
+        cx += cw;
+    }
+    // 表头拖拽重排时的 2px 强调色插入指示线 + 跟随鼠标的浮动幽灵表头
+    if (m_dragging_col >= 0 && m_dragging_col < static_cast<int>(m_columns.size())) {
+        if (m_drop_vis_slot >= 0 && m_drop_vis_slot <= static_cast<int>(vis_cols.size())) {
+            float ix = 1.0f;
+            for (int s = 0; s < m_drop_vis_slot && s < static_cast<int>(vis_cols.size()); ++s) {
+                size_t col_i = vis_cols[static_cast<size_t>(s)];
+                ix += (col_i < m_col_widths.size()) ? m_col_widths[col_i] : 120.0f;
+            }
+            ctx.draw_rect(Rect::from_xywh(std::clamp(ix - 1.0f, 1.0f, std::max(1.0f, w - 3.0f)), 2.0f, 2.5f, kHeaderH - 4.0f),
+                          resolved_style.accent, 1.0f, 0.0f);
+        }
+        float gw = (static_cast<size_t>(m_dragging_col) < m_col_widths.size()) ? m_col_widths[static_cast<size_t>(m_dragging_col)] : 120.0f;
+        float gx = std::clamp(m_drag_cur_x - gw * 0.5f, 2.0f, std::max(2.0f, w - gw - 2.0f));
+        Rect gr = Rect::from_xywh(gx, 3.0f, gw, kHeaderH - 6.0f);
+        Color gbg = theme.colors.flyout_surface;
+        gbg.a = 0.92f;
+        ctx.draw_rect(gr, gbg, 4.0f, 0.0f);
+        ctx.draw_rect(gr, resolved_style.accent, 4.0f, 1.0f);
+        Vec2 gts = TextMeasure::measure(m_columns[static_cast<size_t>(m_dragging_col)].title, 12.5f);
+        ctx.push_clip(Rect::from_xywh(gr.min_x + 6.0f, gr.min_y, std::max(0.0f, gr.width() - 12.0f), gr.height()));
+        ctx.draw_text(m_columns[static_cast<size_t>(m_dragging_col)].title,
+                      PointF{gr.min_x + 10.0f, std::round(gr.min_y + (gr.height() - gts.y) * 0.5f)},
+                      12.5f, text_c);
+        ctx.pop_clip();
+    }
+    ctx.pop_clip();
+    ctx.draw_rect(Rect::from_xywh(1.0f, kHeaderH, std::max(0.0f, w - 2.0f), 1.0f),
+                  theme.colors.divider_stroke, 0.0f, 0.0f);
+
+    // 2. O(1) 视口虚拟化数据行绘制 (支持默认列表边缘渐隐羽化与表头接触分隔线)
+    Rect body_vp = Rect::from_xywh(1.0f, kHeaderH + 1.0f, std::max(0.0f, w - 2.0f), std::max(0.0f, h - kHeaderH - 2.0f));
+    float scroll_y = std::round(m_scroll.offset());
+    ScrollableController::push_feathered_clip(ctx, body_vp, 4.0f, m_scroll.physics(), m_edge_feather, m_feather_size);
+
+    size_t first = static_cast<size_t>(std::max(0.0f, std::floor(scroll_y / m_row_height)));
+    size_t vis = static_cast<size_t>(std::ceil(body_vp.height() / m_row_height)) + 2;
+    size_t end = std::min(m_order.size(), first + vis);
+    m_last_visible_count = (end > first) ? (end - first) : 0;
+
+    Color multi_sel_bg = resolved_style.accent;
+    multi_sel_bg.a = theme.is_dark ? 0.18f : 0.13f;
+
+    for (size_t vi = first; vi < end; ++vi) {
+        size_t orig = m_order[vi];
+        float ry = body_vp.min_y + static_cast<float>(vi) * m_row_height - scroll_y;
+        Rect rr = Rect::from_xywh(body_vp.min_x, ry, body_vp.width(), m_row_height);
+
+        bool is_sel = (orig < m_selected_mask.size() && m_selected_mask[orig]);
+        bool is_hov = (!m_marquee_active && static_cast<int>(vi) == m_hovered_vis_row);
+        if (is_sel) {
+            ctx.draw_rect(rr, (selected_count() > 1) ? multi_sel_bg : theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
+            if (selected_count() > 1) {
+                ctx.draw_rect(Rect::from_xywh(rr.min_x + 2.0f, rr.min_y + 6.0f, 3.0f, rr.height() - 12.0f),
+                              resolved_style.accent, 1.5f, 0.0f);
+            }
+        } else if (is_hov) {
+            ctx.draw_rect(rr, theme.colors.subtle_fill_tertiary, 0.0f, 0.0f);
+        } else if (vi % 2 == 1) {
+            ctx.draw_rect(rr, stripe, 0.0f, 0.0f);
+        }
+
+        float cell_x = body_vp.min_x;
+        const auto& row_data = m_rows[orig];
+        for (size_t c : vis_cols) {
+            float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+            if (c < row_data.size() && !row_data[c].empty()) {
+                float avail_w = std::max(0.0f, cw - 20.0f);
+                Rect cell_clip = Rect::from_xywh(cell_x + 8.0f, ry, std::max(0.0f, cw - 16.0f), m_row_height);
+                ctx.push_clip(cell_clip);
+                std::string ctext = (m_cell_overflow == DataGridCellOverflow::Ellipsis)
+                    ? truncate_with_ellipsis(row_data[c], avail_w, 13.0f)
+                    : row_data[c];
+                Vec2 ts = TextMeasure::measure(ctext, 13.0f, FontWeight::Regular, false, "", m_tabular_nums);
+                ctx.draw_text(ctext,
+                              PointF{cell_x + 12.0f, std::round(ry + (m_row_height - ts.y) * 0.5f)},
+                              13.0f, text_c, FontWeight::Regular, false, "", m_tabular_nums);
+                ctx.pop_clip();
+            }
+            cell_x += cw;
+        }
+        ctx.draw_rect(Rect::from_xywh(rr.min_x, rr.max_y - 1.0f, rr.width(), 1.0f),
+                      Color{theme.colors.divider_stroke.r, theme.colors.divider_stroke.g, theme.colors.divider_stroke.b,
+                            theme.colors.divider_stroke.a * 0.5f},
+                      0.0f, 0.0f);
+    }
+
+    // 单选态平滑滑动的 Fluent 2 左侧主题色指示条
+    if (m_sel_anim_init && primary_vis >= 0 && selected_count() <= 1) {
+        float ay = body_vp.min_y + m_sel_anim_y - scroll_y;
+        if (ay + m_row_height >= body_vp.min_y && ay <= body_vp.max_y) {
+            ctx.draw_rect(Rect::from_xywh(body_vp.min_x + 2.0f, ay + 6.0f, 3.0f, m_row_height - 12.0f),
+                          resolved_style.accent, 1.5f, 0.0f);
+        }
+    }
+
+    // 3. Win32 ListView 风格拉框多选橡皮筋矩形 (Rubber-band Marquee Selection)
+    if (m_marquee_active) {
+        float x0 = std::min(m_marquee_start_x, m_marquee_cur_x);
+        float x1 = std::max(m_marquee_start_x, m_marquee_cur_x);
+        float y0 = body_vp.min_y + std::min(m_marquee_start_cy, m_marquee_cur_cy) - scroll_y;
+        float y1 = body_vp.min_y + std::max(m_marquee_start_cy, m_marquee_cur_cy) - scroll_y;
+        Rect mr = Rect::from_xywh(x0, y0, std::max(1.0f, x1 - x0), std::max(1.0f, y1 - y0));
+        Color mfill = resolved_style.accent;
+        mfill.a = theme.is_dark ? 0.22f : 0.16f;
+        Color mstroke = resolved_style.accent;
+        mstroke.a = 0.85f;
+        ctx.draw_rect(mr, mfill, 2.0f, 0.0f);
+        ctx.draw_rect(mr, mstroke, 2.0f, 1.0f);
+    }
+
+    ctx.pop_clip();
+
+    if (m_scroll_hairline && scroll_y > 0.25f) {
+        const float t = std::clamp(scroll_y / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
+        const Color hl = theme.is_dark
+            ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
+            : Color{0.0f, 0.0f, 0.0f, 0.12f * t};
+        ctx.draw_rect(Rect::from_xywh(body_vp.min_x, body_vp.min_y, body_vp.width(), 1.0f), hl, 0.0f, 0.0f);
+    }
+
+    ctx.push_clip(body_vp, 4.0f);
+    float total_h = static_cast<float>(m_rows.size()) * m_row_height;
+    m_scroll.paint_scrollbar(ctx, body_vp, total_h, theme);
+    ctx.pop_clip();
+}
+
+std::string RenderDataGrid::truncate_with_ellipsis(const std::string& text, float max_w, float font_size) {
+    if (text.empty() || max_w <= 4.0f) return {};
+    if (TextMeasure::measure_width(text, font_size) <= max_w) return text;
+    static constexpr const char* kEllipsis = "...";
+    float ell_w = TextMeasure::measure_width(kEllipsis, font_size);
+    if (max_w <= ell_w) return ".";
+    float target_w = max_w - ell_w;
+
+    // 收集 UTF-8 字符边界偏移量并二分查找最大可容纳前缀
+    std::vector<size_t> bounds;
+    bounds.reserve(text.size() + 1);
+    for (size_t i = 0; i < text.size(); ) {
+        bounds.push_back(i);
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t step = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+        i = std::min(text.size(), i + step);
+    }
+    bounds.push_back(text.size());
+
+    size_t lo = 0, hi = bounds.size() - 1;
+    while (lo < hi) {
+        size_t mid = (lo + hi + 1) / 2;
+        std::string_view sv(text.data(), bounds[mid]);
+        if (TextMeasure::measure_width(sv, font_size) <= target_w) lo = mid;
+        else hi = mid - 1;
+    }
+    std::string out(text.data(), bounds[lo]);
+    out += kEllipsis;
+    return out;
+}
+
+std::vector<size_t> RenderDataGrid::visible_col_indices() const {
+    std::vector<size_t> out;
+    out.reserve(m_columns.size());
+    if (m_col_order.size() != m_columns.size()) {
+        for (size_t i = 0; i < m_columns.size(); ++i) {
+            if (i >= m_col_visible.size() || m_col_visible[i]) out.push_back(i);
+        }
+        return out;
+    }
+    for (size_t orig : m_col_order) {
+        if (orig < m_columns.size() && (orig >= m_col_visible.size() || m_col_visible[orig])) {
+            out.push_back(orig);
+        }
+    }
+    return out;
+}
+
+int RenderDataGrid::hit_header_divider(Vec2 local) const noexcept {
+    if (local.y < 1.0f || local.y > kHeaderH + 2.0f) return -1;
+    auto vis_cols = visible_col_indices();
+    float x = 1.0f;
+    for (size_t vc = 0; vc + 1 < vis_cols.size(); ++vc) {
+        size_t c = vis_cols[vc];
+        x += (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+        if (std::abs(local.x - x) <= 4.5f) return static_cast<int>(c);
+    }
+    return -1;
+}
+
+void RenderDataGrid::update_marquee_selection() {
+    float y0 = std::min(m_marquee_start_cy, m_marquee_cur_cy);
+    float y1 = std::max(m_marquee_start_cy, m_marquee_cur_cy);
+    std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+    int last_orig = -1;
+    for (size_t vi = 0; vi < m_order.size(); ++vi) {
+        float ry0 = static_cast<float>(vi) * m_row_height;
+        float ry1 = ry0 + m_row_height;
+        if (ry1 >= y0 && ry0 <= y1) {
+            size_t orig = m_order[vi];
+            if (orig < m_selected_mask.size()) {
+                m_selected_mask[orig] = true;
+                last_orig = static_cast<int>(orig);
+            }
+        }
+    }
+    if (last_orig >= 0) m_selected_orig_row = last_orig;
+}
+
+void RenderDataGrid::compute_column_widths() {
+    m_col_widths.assign(m_columns.size(), 120.0f);
+    auto vis_cols = visible_col_indices();
+    float avail = std::max(40.0f, size().x - 14.0f);
+    float fixed_sum = 0.0f;
+    int flex_cnt = 0;
+    for (size_t i : vis_cols) {
+        if (m_columns[i].width > 0.0f) {
+            m_col_widths[i] = m_columns[i].width;
+            fixed_sum += m_columns[i].width;
+        } else {
+            ++flex_cnt;
+        }
+    }
+    if (flex_cnt > 0) {
+        float flex_w = std::max(80.0f, (avail - fixed_sum) / static_cast<float>(flex_cnt));
+        for (size_t i : vis_cols) {
+            if (m_columns[i].width <= 0.0f) m_col_widths[i] = flex_w;
+        }
+    }
+}
+
+int RenderDataGrid::hit_header_col(Vec2 local) const noexcept {
+    if (local.y < 1.0f || local.y > kHeaderH) return -1;
+    auto vis_cols = visible_col_indices();
+    float x = 1.0f;
+    for (size_t c : vis_cols) {
+        float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+        if (local.x >= x && local.x < x + cw) return static_cast<int>(c);
+        x += cw;
+    }
+    return -1;
+}
+
+int RenderDataGrid::compute_drop_vis_slot(float local_x) const noexcept {
+    auto vis_cols = visible_col_indices();
+    float x = 1.0f;
+    for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
+        size_t c = vis_cols[vc];
+        float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+        if (local_x < x + cw * 0.5f) return static_cast<int>(vc);
+        x += cw;
+    }
+    return static_cast<int>(vis_cols.size());
+}
+
+void RenderDataGrid::reorder_column(size_t orig_col, int target_vis_slot) {
+    auto vis_cols = visible_col_indices();
+    if (vis_cols.size() < 2) return;
+    // 确保 m_col_order 完整初始化
+    if (m_col_order.size() != m_columns.size()) {
+        m_col_order.resize(m_columns.size());
+        std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
+    }
+    int clamped_slot = std::clamp(target_vis_slot, 0, static_cast<int>(vis_cols.size()));
+    size_t insert_before_orig = (clamped_slot < static_cast<int>(vis_cols.size()))
+        ? vis_cols[static_cast<size_t>(clamped_slot)]
+        : m_columns.size();
+    if (insert_before_orig == orig_col) return;
+
+    auto src_it = std::find(m_col_order.begin(), m_col_order.end(), orig_col);
+    if (src_it == m_col_order.end()) return;
+    m_col_order.erase(src_it);
+
+    if (insert_before_orig >= m_columns.size()) {
+        m_col_order.push_back(orig_col);
+    } else {
+        auto dst_it = std::find(m_col_order.begin(), m_col_order.end(), insert_before_orig);
+        m_col_order.insert(dst_it, orig_col);
+    }
+    mark_needs_paint();
+}
+
+void RenderDataGrid::show_header_column_menu(PointF global_pos) {
+    if (m_columns.empty()) return;
+    if (m_col_visible.size() != m_columns.size()) {
+        m_col_visible.assign(m_columns.size(), true);
+    }
+    size_t vis_cnt = 0;
+    for (bool v : m_col_visible) if (v) ++vis_cnt;
+
+    std::vector<MenuFlyoutItem> items;
+    items.reserve(m_columns.size() + 2);
+    for (size_t i = 0; i < m_columns.size(); ++i) {
+        bool is_vis = m_col_visible[i];
+        items.push_back(MenuFlyoutItem{
+            .label = m_columns[i].title,
+            .is_checkable = true,
+            .checked = is_vis,
+            .disabled = (is_vis && vis_cnt <= 1),
+            .on_click = [this, i]() {
+                if (i >= m_col_visible.size()) return;
+                size_t cur_vis = 0;
+                for (bool v : m_col_visible) if (v) ++cur_vis;
+                if (m_col_visible[i] && cur_vis <= 1) return;
+                m_col_visible[i] = !m_col_visible[i];
+                if (!m_user_resized) compute_column_widths();
+                mark_needs_paint();
+            }
+        });
+    }
+    items.push_back(MenuFlyoutItem::separator());
+    items.push_back(MenuFlyoutItem{
+        .label = "重置列顺序与显隐",
+        .on_click = [this]() {
+            m_col_order.resize(m_columns.size());
+            std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
+            m_col_visible.assign(m_columns.size(), true);
+            m_user_resized = false;
+            compute_column_widths();
+            mark_needs_paint();
+        }
+    });
+    MenuFlyout::show_at(std::move(items), global_pos);
+}
+
+void RenderDataGrid::setup_behavior() {
+    m_scroll.attach(*this, ScrollableController::Config{
+        .get_viewport = [this]() { return body_rect(); },
+        .get_content_height = [this]() { return static_cast<float>(m_rows.size()) * m_row_height; },
+        .on_scroll_changed = nullptr,
+        .can_start_touch_drag = [](const PointerEvent& e) { return e.local_position.y > kHeaderH; },
+        .line_step = 32.0f,
+        .enable_touch_drag = true
+    });
+
+    auto select_body_row = [this](int hr, const KeyModifiers& mods) {
+        if (hr < 0 || hr >= static_cast<int>(m_order.size())) return;
+        size_t orig = m_order[static_cast<size_t>(hr)];
+        if (mods.primary_shortcut()) {
+            if (orig < m_selected_mask.size()) m_selected_mask[orig] = !m_selected_mask[orig];
+            m_selected_orig_row = static_cast<int>(orig);
+        } else if (mods.shift && m_anchor_vis_row >= 0) {
+            int lo = std::min(m_anchor_vis_row, hr);
+            int hi = std::max(m_anchor_vis_row, hr);
+            std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+            for (int vi = lo; vi <= hi && vi < static_cast<int>(m_order.size()); ++vi) {
+                size_t o = m_order[static_cast<size_t>(vi)];
+                if (o < m_selected_mask.size()) m_selected_mask[o] = true;
+            }
+            m_selected_orig_row = static_cast<int>(orig);
+        } else {
+            std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+            if (orig < m_selected_mask.size()) m_selected_mask[orig] = true;
+            m_selected_orig_row = static_cast<int>(orig);
+            m_anchor_vis_row = hr;
+        }
+        m_last_sel_time = std::chrono::steady_clock::now();
+        m_has_sel_time = true;
+        mark_needs_paint();
+        if (m_on_row_selected) m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
+    };
+
+    m_col_resize_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
+        if (e.button != PointerButton::Primary) return false;
+        int hdiv = hit_header_divider(e.local_position);
+        return hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size());
+    };
+    m_col_resize_drag.should_eager_accept_on_down = [this](const PointerEvent& e) {
+        return !e.is_touch();
+    };
+    m_col_resize_drag.on_start = [this](const DragStartDetails& d) {
+        m_arena_resize_active = true;
+        int hdiv = hit_header_divider(d.local_position);
+        if (hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
+            m_resizing_col = hdiv;
+            m_resize_start_x = d.local_position.x;
+            m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
+            mark_needs_paint();
+        }
+    };
+    m_col_resize_drag.on_update = [this](const DragUpdateDetails& d) {
+        if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
+            float dx = d.local_position.x - m_resize_start_x;
+            m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(56.0f, m_resize_start_w + dx);
+            m_user_resized = true;
+            mark_needs_paint();
+        }
+    };
+    m_col_resize_drag.on_end = [this](const DragEndDetails&) {
+        m_arena_resize_active = false;
+        m_resizing_col = -1;
+        mark_needs_paint();
+    };
+    m_col_resize_drag.on_cancel = [this]() {
+        m_arena_resize_active = false;
+        m_resizing_col = -1;
+        mark_needs_paint();
+    };
+    add_recognizer(&m_col_resize_drag);
+
+    m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
+        if (e.button != PointerButton::Primary) return false;
+        if (hit_header_divider(e.local_position) >= 0) return false;
+        if (e.local_position.y > kHeaderH && m_scroll.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
+        return hit_header_col(e.local_position) >= 0 || hit_body_row(e.local_position) >= 0;
+    };
+    m_tap.on_tap_down = [this](const PointerEvent&) {
+        m_arena_tap_active = true;
+    };
+    m_tap.on_tap = [this, select_body_row](const PointerEvent& e) {
+        m_arena_tap_active = false;
+        if (e.is_touch()) {
+            m_hovered_col = -1;
+            m_hovered_vis_row = -1;
+        }
+        int hc = hit_header_col(e.local_position);
+        if (hc >= 0) {
+            sort_by_column(static_cast<size_t>(hc));
+            mark_needs_paint();
+            return;
+        }
+        int hr = hit_body_row(e.local_position);
+        if (hr >= 0) {
+            select_body_row(hr, e.modifiers);
+        }
+    };
+    m_tap.on_tap_cancel = [this]() {
+        m_arena_tap_active = false;
+    };
+    add_recognizer(&m_tap);
+
+    on_pointer_enter = [this](PointerEvent&) {
+        m_scroll.handle_pointer_enter(false);
+    };
+
+    on_pointer_exit = [this](PointerEvent&) {
+        m_hovered_col = -1;
+        m_hover_divider = -1;
+        m_hovered_vis_row = -1;
+        m_scroll.handle_pointer_exit();
+    };
+
+    on_pointer_scroll = [this](PointerEvent& e) {
+        m_scroll.handle_pointer_wheel(e);
+    };
+
+    on_pointer_hover = [this](PointerEvent& e) {
+        bool consumed = false;
+        m_scroll.handle_pointer_hover(e, &consumed);
+        if (consumed) return;
+        int hdiv = hit_header_divider(e.local_position);
+        int hc = (hdiv >= 0) ? -1 : hit_header_col(e.local_position);
+        int hr = (hdiv >= 0) ? -1 : hit_body_row(e.local_position);
+        cursor_shape = (hdiv >= 0) ? CursorShape::ResizeEW : CursorShape::Arrow;
+        if (hdiv != m_hover_divider || hc != m_hovered_col || hr != m_hovered_vis_row) {
+            m_hover_divider = hdiv;
+            m_hovered_col = hc;
+            m_hovered_vis_row = hr;
+            mark_needs_paint();
+        }
+    };
+
+    on_pointer_move = [this](PointerEvent& e) {
+        if (m_arena_resize_active) return;
+        if (m_scroll.is_touch_dragging() && e.device_kind == PointerDeviceKind::Touch) return;
+        if (m_resizing_col >= 0 && m_resizing_col < static_cast<int>(m_col_widths.size())) {
+            float dx = e.local_position.x - m_resize_start_x;
+            m_col_widths[static_cast<size_t>(m_resizing_col)] = std::max(56.0f, m_resize_start_w + dx);
+            m_user_resized = true;
+            mark_needs_paint();
+            return;
+        }
+        if (m_drag_col_tracking) {
+            m_drag_cur_x = e.local_position.x;
+            if (m_dragging_col < 0 && std::abs(m_drag_cur_x - m_drag_start_x) >= 6.0f) {
+                m_dragging_col = m_drag_col_candidate;
+            }
+            if (m_dragging_col >= 0) {
+                m_drop_vis_slot = compute_drop_vis_slot(m_drag_cur_x);
+                cursor_shape = CursorShape::PointingHand;
+                mark_needs_paint();
+                return;
+            }
+        }
+        if (m_marquee_tracking) {
+            Rect vp = body_rect();
+            float cur_x = std::clamp(e.local_position.x, vp.min_x, vp.max_x);
+            float cur_cy = std::max(0.0f, e.local_position.y - vp.min_y + m_scroll.offset());
+            if (!m_marquee_active) {
+                float dist = std::hypot(cur_x - m_marquee_start_x, cur_cy - m_marquee_start_cy);
+                if (dist >= 5.0f) m_marquee_active = true;
+            }
+            if (m_marquee_active) {
+                m_marquee_cur_x = cur_x;
+                m_marquee_cur_cy = cur_cy;
+                update_marquee_selection();
+                mark_needs_paint();
+                return;
+            }
+        }
+        m_scroll.handle_pointer_move(e);
+    };
+
+    on_pointer_down = [this, select_body_row](PointerEvent& e) {
+        if (e.button == PointerButton::Secondary) {
+            if (e.local_position.y >= 1.0f && e.local_position.y <= kHeaderH) {
+                show_header_column_menu(e.position);
+                e.stop_propagation();
+            }
+            return;
+        }
+        if (e.button != PointerButton::Primary) return;
+        if (m_arena_resize_active) return;
+
+        Rect vp = body_rect();
+        if (e.local_position.y > kHeaderH && m_scroll.handle_pointer_down(e)) {
+            return;
+        }
+
+        if (e.is_touch()) {
+            // 触控模式：列排序与行选中由 m_tap / m_col_resize_drag / m_scroll 经 GestureArena 公平仲裁
+            return;
+        }
+
+        int hdiv = hit_header_divider(e.local_position);
+        if (!m_arena_tap_active && hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size())) {
+            m_resizing_col = hdiv;
+            m_resize_start_x = e.local_position.x;
+            m_resize_start_w = m_col_widths[static_cast<size_t>(hdiv)];
+            mark_needs_paint();
+            return;
+        }
+        int hc = hit_header_col(e.local_position);
+        if (hc >= 0) {
+            m_drag_col_tracking = true;
+            m_drag_col_candidate = hc;
+            m_dragging_col = -1;
+            m_drop_vis_slot = -1;
+            m_drag_start_x = m_drag_cur_x = e.local_position.x;
+            return;
+        }
+        if (e.local_position.y > kHeaderH) {
+            m_marquee_tracking = true;
+            m_marquee_active = false;
+            m_marquee_start_x = m_marquee_cur_x = std::clamp(e.local_position.x, vp.min_x, vp.max_x);
+            m_marquee_start_cy = m_marquee_cur_cy = std::max(0.0f, e.local_position.y - vp.min_y + m_scroll.offset());
+        }
+        if (!m_arena_tap_active) {
+            int hr = hit_body_row(e.local_position);
+            if (hr >= 0) select_body_row(hr, e.modifiers);
+        }
+    };
+
+    on_pointer_up = [this](PointerEvent& e) {
+        if (m_arena_resize_active) return;
+        if (m_resizing_col >= 0) { m_resizing_col = -1; mark_needs_paint(); return; }
+        if (m_drag_col_tracking) {
+            int dragged = m_dragging_col;
+            int cand = m_drag_col_candidate;
+            int slot = m_drop_vis_slot;
+            m_drag_col_tracking = false;
+            m_dragging_col = -1;
+            m_drag_col_candidate = -1;
+            m_drop_vis_slot = -1;
+            if (dragged >= 0 && slot >= 0) {
+                reorder_column(static_cast<size_t>(dragged), slot);
+            } else if (!m_arena_tap_active && cand >= 0) {
+                sort_by_column(static_cast<size_t>(cand));
+            }
+            mark_needs_paint();
+            return;
+        }
+        if (m_marquee_tracking || m_marquee_active) {
+            bool was_marquee = m_marquee_active;
+            m_marquee_tracking = false;
+            m_marquee_active = false;
+            if (was_marquee && m_selected_orig_row >= 0 && m_on_row_selected) {
+                m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
+            }
+            mark_needs_paint();
+            return;
+        }
+        m_scroll.handle_pointer_up(e);
+    };
+
+    on_pointer_cancel = [this](PointerEvent&) {
+        m_arena_tap_active = false;
+        m_arena_resize_active = false;
+        m_hovered_col = -1;
+        m_hover_divider = -1;
+        m_hovered_vis_row = -1;
+        m_resizing_col = -1;
+        m_drag_col_tracking = false;
+        m_dragging_col = -1;
+        m_drag_col_candidate = -1;
+        m_drop_vis_slot = -1;
+        m_marquee_tracking = false;
+        m_marquee_active = false;
+        m_scroll.handle_pointer_cancel();
+    };
+}
+
+} // namespace ktui

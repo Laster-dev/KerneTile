@@ -12,6 +12,8 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+#include "macos_backend.hpp"
 #endif
 
 namespace ktui {
@@ -182,6 +184,58 @@ void SystemTray::show_notification(const std::string& title, const std::string& 
     wcsncpy_s(m_impl->nid.szInfo, wmsg.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &m_impl->nid);
 }
+
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+
+struct SystemTray::Impl {
+    void* handle{nullptr};
+};
+
+SystemTray::SystemTray() : m_impl(std::make_unique<Impl>()) {}
+SystemTray::~SystemTray() { destroy(); }
+
+bool SystemTray::create(const TrayIconDesc& desc) {
+    destroy();
+    m_tooltip = desc.tooltip;
+    m_menu = desc.menu;
+    m_impl->handle = macos_tray_create(desc.tooltip, desc.icon_path);
+    if (!m_impl->handle) return false;
+    m_active = true;
+    set_menu(m_menu);
+    return true;
+}
+
+void SystemTray::destroy() {
+    if (m_impl && m_impl->handle) {
+        macos_tray_destroy(m_impl->handle);
+        m_impl->handle = nullptr;
+    }
+    m_active = false;
+}
+
+void SystemTray::set_tooltip(const std::string& tooltip) {
+    m_tooltip = tooltip;
+    if (m_impl && m_impl->handle) {
+        macos_tray_set_tooltip(m_impl->handle, tooltip);
+    }
+}
+
+void SystemTray::set_menu(std::vector<TrayMenuItem> items) {
+    m_menu = std::move(items);
+    if (!m_impl || !m_impl->handle) return;
+    std::vector<std::pair<std::string, bool>> flat;
+    flat.reserve(m_menu.size());
+    for (const auto& it : m_menu) {
+        flat.emplace_back(it.label, it.separator);
+    }
+    macos_tray_set_menu(m_impl->handle, flat, [this](size_t idx) {
+        if (idx < m_menu.size() && m_menu[idx].on_click) {
+            m_menu[idx].on_click();
+        }
+    });
+}
+
+void SystemTray::show_notification(const std::string&, const std::string&) {}
 
 #else
 

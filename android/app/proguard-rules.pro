@@ -1,6 +1,6 @@
--keep class com.kernetile.studio.KerneTileBridge {
+-keep class com.kernetile.gallery.KerneTileBridge {
     *;
 }
--keep class com.kernetile.studio.MainActivity {
+-keep class com.kernetile.gallery.MainActivity {
     *;
 }

@@ -90,6 +90,11 @@ public:
     void set_ime_cursor_rect(Rect cursor_rect) override { m_ime_cursor_rect = cursor_rect; }
     void set_cursor(CursorShape) override {}
 
+    void set_a11y_bridge(IA11yBridge* bridge) override { m_a11y_bridge = bridge; }
+    bool is_a11y_active() const noexcept override { return m_a11y_bridge != nullptr; }
+    void notify_a11y_focus_changed(uint32_t node_id) override;
+    void notify_a11y_announcement(std::string_view text) override;
+
     void on_close_requested(Fn<bool()> handler) override { m_on_close = std::move(handler); }
     void on_resized(Fn<void(Vec2)> handler) override { m_on_resized = std::move(handler); }
     void on_moved(Fn<void(Vec2)> handler) override { m_on_moved = std::move(handler); }
@@ -130,6 +135,7 @@ private:
     Fn<void(Vec2)> m_on_moved;
     Fn<void(float)> m_on_dpi_changed;
     Fn<void(bool)> m_on_focus_changed;
+    IA11yBridge* m_a11y_bridge{nullptr};
 };
 
 class AndroidBackend : public IPlatformBackend {

@@ -35,6 +35,49 @@
         "KERNETILE_WINDOWS_PURE_GDI": "ON",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux (Wayland/X11 + Vulkan/CPU)",
+      "description": "Linux Ninja Release build with unit tests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-linux",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS (Cocoa + Metal/CPU)",
+      "description": "macOS Ninja Release build with unit tests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-macos",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "web-release",
+      "displayName": "WebAssembly (Emscripten)",
+      "description": "WebAssembly Release build (invoke via emcmake cmake --preset web-release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-web",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -43,6 +86,12 @@
       "displayName": "Windows D3D12 + CPU (Release)",
       "configurePreset": "win-default",
       "configuration": "Release"
+    },
+    {
+      "name": "win-default-debug",
+      "displayName": "Windows D3D12 + CPU (Debug)",
+      "configurePreset": "win-default",
+      "configuration": "Debug"
     },
     {
       "name": "win-pure-gdi-release",
@@ -55,6 +104,21 @@
       "displayName": "Windows Pure-GDI (Debug)",
       "configurePreset": "win-pure-gdi",
       "configuration": "Debug"
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux (Release)",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS (Release)",
+      "configurePreset": "macos-release"
+    },
+    {
+      "name": "web-release",
+      "displayName": "WebAssembly (Release)",
+      "configurePreset": "web-release"
     }
   ]
 }

@@ -3123,6 +3123,183 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
     std::cout << "  -> Flutter 全输入体系对标及全控件 7 通道契约验证 100% 通过！" << std::endl;
 }
 
+// 回归测试：点击 ScrollView 内按钮触发 NavigationView 同步切页并销毁旧子树（防止 GestureRecognizer / EventDispatcher UAF）
+// 同时验证 Tab / Shift+Tab 键盘焦点遍历闭环
+static void test_navigation_self_destruction_and_focus_traversal() {
+    std::cout << "[Test] NavigationView 切页自毁 UAF 回归与 Tab 焦点遍历..." << std::endl;
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << std::endl;
+            std::exit(1);
+        }
+    };
+    Application app(create_platform_backend(true));
+    WindowDesc desc;
+    desc.title = "NavUAFRegression";
+    desc.size = Vec2{900.0f, 640.0f};
+    desc.custom_titlebar = false;
+    auto win = app.create_window(desc);
+    require(win != nullptr, "create_window succeeded");
+
+    Property<std::string> nav_selected{"home"};
+    int target_a_renders = 0;
+    int target_b_renders = 0;
+
+    auto find_first_button = [](auto&& self, RenderNode* node) -> RenderBox* {
+        if (!node) return nullptr;
+        if (auto* rb = node->as_render_box()) {
+            if (rb->is_focusable && rb->cursor_shape == CursorShape::PointingHand && rb->as_text_input_client() == nullptr) {
+                return rb;
+            }
+        }
+        for (RenderNode* c = node->first_child(); c != nullptr; c = c->next_sibling()) {
+            if (auto* found = self(self, c)) return found;
+        }
+        return nullptr;
+    };
+
+    win->set_content(NavigationView {
+        .menu_items = {
+            NavigationViewItem{ .id = "home",     .label = "Home",     .icon = NavigationIcon::Home },
+            NavigationViewItem{ .id = "target_a", .label = "Target A", .icon = NavigationIcon::BasicInput },
+            NavigationViewItem{ .id = "target_b", .label = "Target B", .icon = NavigationIcon::LayoutPanel }
+        },
+        .pane_title = "NavUAF",
+        .is_pane_open = true,
+        .open_pane_length = 200.0f,
+        .page_builder = [&](const std::string& id) -> WidgetPtr {
+            if (id == "target_a") {
+                ++target_a_renders;
+                return ScrollView {
+                    .child = VStack {
+                        .spacing = 12.0f,
+                        .padding = EdgeInsets{20.0f},
+                        .children = {
+                            Button {
+                                .text = "Go Target B",
+                                .variant = ButtonVariant::Accent,
+                                .on_click = [&]() { nav_selected.set("target_b"); }
+                            },
+                            TextBox { .placeholder = "Focus input 1" },
+                            TextBox { .placeholder = "Focus input 2" }
+                        }
+                    }
+                };
+            }
+            if (id == "target_b") {
+                ++target_b_renders;
+                return ScrollView {
+                    .child = VStack {
+                        .spacing = 12.0f,
+                        .padding = EdgeInsets{20.0f},
+                        .children = {
+                            Button {
+                                .text = "Back Home",
+                                .variant = ButtonVariant::Standard,
+                                .on_click = [&]() { nav_selected.set("home"); }
+                            }
+                        }
+                    }
+                };
+            }
+            return ScrollView {
+                .child = VStack {
+                    .spacing = 12.0f,
+                    .padding = EdgeInsets{20.0f},
+                    .children = {
+                        Button {
+                            .text = "Go Target A",
+                            .variant = ButtonVariant::Accent,
+                            .on_click = [&]() { nav_selected.set("target_a"); }
+                        }
+                    }
+                }
+            };
+        }
+    }.bind_two_way(nav_selected));
+
+    win->show();
+    win->render_frame();
+
+    // 1. 鼠标点击 Home 页内按钮 -> 同步销毁 Home 页并切换到 target_a（不得触发 UAF）
+    RenderBox* btn_home = find_first_button(find_first_button, win->root_render_box());
+    require(btn_home != nullptr, "Found button on home page");
+    const Vec2 home_pt{btn_home->global_offset().x + btn_home->size().x * 0.5f,
+                       btn_home->global_offset().y + btn_home->size().y * 0.5f};
+    PlatformEvent md{};
+    md.type = PlatformEventType::PointerDown;
+    md.button = PointerButton::Primary;
+    md.device_kind = PointerDeviceKind::Mouse;
+    md.pointer_id = 1;
+    md.position = home_pt;
+    PlatformEvent mu = md;
+    mu.type = PlatformEventType::PointerUp;
+    win->handle_platform_event(md);
+    win->handle_platform_event(mu);
+    win->render_frame();
+    require(nav_selected.get() == "target_a" && target_a_renders == 1,
+            "Mouse click on ScrollView button switches NavigationView page without UAF");
+
+    // 2. 在 target_a 内容区验证 Tab / Shift+Tab 焦点遍历 (Button -> TextBox 1 -> TextBox 2 -> TextBox 1)
+    RenderBox* btn_a_focus = find_first_button(find_first_button, win->root_render_box());
+    require(btn_a_focus != nullptr, "Found button on target_a for Tab traversal");
+    win->focus_manager().request_focus(btn_a_focus);
+    auto send_key = [&](LogicalKeyboardKey lk, PhysicalKeyboardKey pk, bool shift = false) {
+        PlatformEvent kd{};
+        kd.type = PlatformEventType::KeyDown;
+        kd.logical_key = lk;
+        kd.physical_key = pk;
+        kd.modifiers.shift = shift;
+        PlatformEvent ku = kd;
+        ku.type = PlatformEventType::KeyUp;
+        win->handle_platform_event(kd);
+        win->handle_platform_event(ku);
+    };
+    send_key(LogicalKey::tab, PhysicalKey::tab, false);
+    RenderBox* f1 = win->focus_manager().focused_node();
+    send_key(LogicalKey::tab, PhysicalKey::tab, false);
+    RenderBox* f2 = win->focus_manager().focused_node();
+    require(f1 != nullptr && f2 != nullptr && f1 != btn_a_focus && f1 != f2,
+            "Tab advances keyboard focus across distinct focusable controls");
+    send_key(LogicalKey::tab, PhysicalKey::tab, true);
+    require(win->focus_manager().focused_node() == f1,
+            "Shift+Tab moves keyboard focus back to previous control");
+
+    // 3. 触控点击 target_a 按钮 -> 同步销毁 target_a 并切换到 target_b
+    RenderBox* btn_a = find_first_button(find_first_button, win->root_render_box());
+    require(btn_a != nullptr, "Found button on target_a page");
+    const Vec2 a_pt{btn_a->global_offset().x + btn_a->size().x * 0.5f,
+                    btn_a->global_offset().y + btn_a->size().y * 0.5f};
+    PlatformEvent td{};
+    td.type = PlatformEventType::PointerDown;
+    td.button = PointerButton::Primary;
+    td.device_kind = PointerDeviceKind::Touch;
+    td.pointer_id = 55;
+    td.position = a_pt;
+    PlatformEvent tu = td;
+    tu.type = PlatformEventType::PointerUp;
+    win->handle_platform_event(td);
+    win->handle_platform_event(tu);
+    win->render_frame();
+    require(nav_selected.get() == "target_b" && target_b_renders == 1,
+            "Touch tap on ScrollView button switches NavigationView page without UAF");
+
+    // 4. 键盘 Enter 激活 target_b 按钮 -> 同步销毁 target_b 并返回 home
+    RenderBox* btn_b = find_first_button(find_first_button, win->root_render_box());
+    require(btn_b != nullptr, "Found button on target_b page");
+    win->focus_manager().request_focus(btn_b);
+    PlatformEvent enter_ev{};
+    enter_ev.type = PlatformEventType::KeyDown;
+    enter_ev.logical_key = LogicalKey::enter;
+    enter_ev.physical_key = PhysicalKey::enter;
+    win->handle_platform_event(enter_ev);
+    win->render_frame();
+    require(nav_selected.get() == "home",
+            "Keyboard Enter on button switches NavigationView page without UAF");
+
+    std::cout << "  -> NavigationView 切页自毁 UAF 回归与 Tab 焦点遍历 100% 通过！" << std::endl;
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "==================================================" << std::endl;
@@ -3148,6 +3325,7 @@ int main() {
     test_scrollbar_direct_drag_all_containers();
     test_flutter_touch_gesture_arena_and_widgets();
     test_flutter_full_input_parity_and_mandatory_contract();
+    test_navigation_self_destruction_and_focus_traversal();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 7 核心控件库与全栈端到端验证 100% 通过! " << std::endl;

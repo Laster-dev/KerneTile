@@ -30,11 +30,7 @@ struct CommandBarItem {
     Fn<void()> on_click{nullptr};
     Fn<void(bool)> on_toggle{nullptr};
 
-    static CommandBarItem separator() {
-        CommandBarItem it;
-        it.is_separator = true;
-        return it;
-    }
+    static CommandBarItem separator();
 };
 
 } // namespace ktui

@@ -1,6 +1,6 @@
-# KerneTile & KTUI 代码审计与重构清单
+# KerneTile & KTUI 代码审计与重构清单（历史归档）
 
-> 本文档基于对 KerneTile 核心引擎（`include/`、`src/`、`CMakeLists.txt`）、KTUI 核心框架与平台层（`KTUI/include/`、`KTUI/src/`、`KTUI/CMakeLists.txt`）及全部 70+ 控件与 Gallery 示例的源码级排查整理而成，按「开发体验与 API 歧义」「体积与编译膨胀」「逻辑缺陷与内存/并发隐患」「工程与代码规范」「优先改造路线」五个维度归类，供后续重构逐项推进。
+> **[已归档]** 本清单形成于单仓拆分前，文中所列 P0–P3 整改项已全部落地完成；原 `include/kernetile/`、`src/` 及重型扩展控件已分别拆分至 `KerneTile-Core` 与 `KTUI-Extras` 仓库。本文档仅作历史重构记录留存。
 
 ---
 

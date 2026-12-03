@@ -1,4 +1,4 @@
-package com.kernetile.studio
+package com.kernetile.gallery
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -144,6 +144,26 @@ object KerneTileBridge {
         }
     }
 
+    @JvmStatic
+    fun showFileDialog(kind: Int, title: String, defaultName: String, allowMultiple: Boolean) {
+        val activity = activityRef?.get()
+        if (activity == null) {
+            nativeOnFileDialogResult(emptyArray())
+            return
+        }
+        activity.runOnUiThread {
+            activity.launchFileDialog(kind, title, defaultName, allowMultiple)
+        }
+    }
+
+    @JvmStatic
+    fun announceForAccessibility(text: String) {
+        val activity = activityRef?.get() ?: return
+        activity.runOnUiThread {
+            activity.announceA11y(text)
+        }
+    }
+
     @JvmStatic external fun nativeInit()
     @JvmStatic external fun nativeSurfaceChanged(surface: Surface?, width: Int, height: Int, density: Float)
     @JvmStatic external fun nativeSurfaceDestroyed()
@@ -159,5 +179,6 @@ object KerneTileBridge {
     @JvmStatic external fun nativeOnImeEditingValue(text: String, selBaseUtf8: Int, selExtentUtf8: Int)
     @JvmStatic external fun nativeOnViewInsetsChanged(left: Float, top: Float, right: Float, bottom: Float)
     @JvmStatic external fun nativeOnSystemBack(phase: Int, progress: Float, edge: Int)
+    @JvmStatic external fun nativeOnFileDialogResult(paths: Array<String>)
     @JvmStatic external fun nativeShutdown()
 }

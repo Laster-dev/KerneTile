@@ -139,7 +139,11 @@ public:
         RenderBox* effective_scope = active_scope_root(scope_root);
         RenderBox* current = m_focused_node ? m_focused_node : effective_scope;
         const InputMessage msg = InputMessage::make_keyboard(&event);
+        m_tree_mutated = false;
         while (current) {
+            RenderBox* next_parent = (current == effective_scope || current == scope_root)
+                ? nullptr
+                : (current->parent() ? current->parent()->as_render_box() : nullptr);
             const InputMessageResult res = current->handle_input_message(msg);
             if (res == InputMessageResult::Handled) {
                 return KeyEventResult::Handled;
@@ -147,10 +151,10 @@ public:
             if (res == InputMessageResult::ConsumedAndStop) {
                 return KeyEventResult::SkipRemainingHandlers;
             }
-            if (current == effective_scope || current == scope_root) {
+            if (m_tree_mutated) {
                 break;
             }
-            current = current->parent() ? current->parent()->as_render_box() : nullptr;
+            current = next_parent;
         }
         if (event.is_down_or_repeat()) {
             for (const auto& sc : m_shortcuts) {
@@ -281,6 +285,7 @@ public:
     }
 
     void forget_node(RenderBox* node) noexcept {
+        m_tree_mutated = true;
         for (size_t i = m_focus_scopes.size(); i > 0; --i) {
             if (m_focus_scopes[i - 1].root == node) {
                 m_focus_scopes.erase(m_focus_scopes.begin() + static_cast<ptrdiff_t>(i - 1));
@@ -340,6 +345,7 @@ private:
 
     RenderBox* m_focused_node{nullptr};
     bool m_focus_visible{false};
+    bool m_tree_mutated{false};
     Fn<void(RenderBox*, RenderBox*)> m_on_focus_changed;
     std::vector<ScopeEntry> m_focus_scopes;
     std::vector<ShortcutEntry> m_shortcuts;

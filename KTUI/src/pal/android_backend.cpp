@@ -1,6 +1,8 @@
 #if defined(__ANDROID__)
 
 #include "android_backend.hpp"
+#include <ktui/pal/android_bridge.hpp>
+#include <ktui/pal/file_dialog.hpp>
 #include <ktui/event/keyboard_keys.hpp>
 #include <android/keycodes.h>
 #include <android/log.h>
@@ -177,6 +179,36 @@ void AndroidWindow::update_ime_editing_value(std::string_view text,
         m_backend->update_ime_editing_value_jni(
             std::string(text), static_cast<int>(selection_base), static_cast<int>(selection_extent));
     }
+}
+
+void AndroidWindow::notify_a11y_focus_changed(uint32_t node_id) {
+    if (!m_a11y_bridge) return;
+    m_a11y_bridge->ensure_a11y_tree_synced();
+    if (const SemanticNode* sn = m_a11y_bridge->find_semantic_node(node_id)) {
+        if (!sn->info.label.empty()) {
+            notify_a11y_announcement(sn->info.label);
+        }
+    }
+}
+
+void AndroidWindow::notify_a11y_announcement(std::string_view text) {
+    if (text.empty()) return;
+    bool attached = false;
+    JNIEnv* env = get_pal_env(attached);
+    if (env && g_pal_bridge_class) {
+        jmethodID mid = env->GetStaticMethodID(
+            g_pal_bridge_class, "announceForAccessibility", "(Ljava/lang/String;)V");
+        if (mid && !env->ExceptionCheck()) {
+            std::string utf8(text);
+            jstring jstr = env->NewStringUTF(utf8.c_str());
+            if (jstr) {
+                env->CallStaticVoidMethod(g_pal_bridge_class, mid, jstr);
+                env->DeleteLocalRef(jstr);
+            }
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    release_pal_env(attached);
 }
 
 void AndroidWindow::close() {
@@ -493,6 +525,105 @@ void AndroidBackend::dispatch_event(const PlatformEvent& pe) {
     if (m_event_callback) {
         m_event_callback(pe);
     }
+}
+
+namespace android {
+
+void set_jni_bridge(JNIEnv* env, jclass bridge_class) {
+    AndroidBackend::set_jni_bridge(env, bridge_class);
+}
+
+void on_surface_changed(ANativeWindow* window, int phys_w, int phys_h, float density) {
+    if (auto* b = AndroidBackend::instance()) b->on_surface_changed(window, phys_w, phys_h, density);
+}
+
+void on_surface_destroyed() {
+    if (auto* b = AndroidBackend::instance()) b->on_surface_destroyed();
+}
+
+void on_touch(int action, float phys_x, float phys_y) {
+    if (auto* b = AndroidBackend::instance()) b->on_touch(action, phys_x, phys_y);
+}
+
+void on_touch_pointer(int action, uint32_t pointer_id, float phys_x, float phys_y,
+                      float pressure, float touch_major) {
+    if (auto* b = AndroidBackend::instance()) {
+        b->on_touch_pointer(action, pointer_id, phys_x, phys_y, pressure, touch_major);
+    }
+}
+
+void on_key(int action, int android_key_code, bool shift, bool ctrl, bool alt,
+            int scancode, int repeat_count) {
+    if (auto* b = AndroidBackend::instance()) {
+        b->on_key(action, android_key_code, shift, ctrl, alt, scancode, repeat_count);
+    }
+}
+
+void on_ime_composition(const std::string& text, size_t cursor_byte) {
+    if (auto* b = AndroidBackend::instance()) b->on_ime_composition(text, cursor_byte);
+}
+
+void on_ime_commit(const std::string& text) {
+    if (auto* b = AndroidBackend::instance()) b->on_ime_commit(text);
+}
+
+void on_ime_action(uint8_t action) {
+    if (auto* b = AndroidBackend::instance()) b->on_ime_action(action);
+}
+
+void on_ime_editing_value(const std::string& text, size_t sel_base, size_t sel_extent) {
+    if (auto* b = AndroidBackend::instance()) b->on_ime_editing_value(text, sel_base, sel_extent);
+}
+
+void on_view_insets_changed(float left, float top, float right, float bottom) {
+    if (auto* b = AndroidBackend::instance()) b->on_view_insets_changed(left, top, right, bottom);
+}
+
+void on_system_back(int phase, float progress, int edge) {
+    if (auto* b = AndroidBackend::instance()) b->on_system_back(phase, progress, edge);
+}
+
+static FileDialog::Callback& android_file_dialog_cb() {
+    static FileDialog::Callback cb;
+    return cb;
+}
+
+void on_file_dialog_result(std::vector<std::string> paths) {
+    FileDialogResult res;
+    res.accepted = !paths.empty();
+    res.paths = std::move(paths);
+    if (auto cb = std::move(android_file_dialog_cb())) {
+        cb(res);
+    }
+}
+
+} // namespace android
+
+void android_show_file_dialog_async(const FileDialogOptions& options, FileDialog::Callback on_complete) {
+    android::android_file_dialog_cb() = std::move(on_complete);
+    bool attached = false;
+    JNIEnv* env = get_pal_env(attached);
+    if (env && g_pal_bridge_class) {
+        jmethodID mid = env->GetStaticMethodID(
+            g_pal_bridge_class, "showFileDialog", "(ILjava/lang/String;Ljava/lang/String;Z)V");
+        if (mid && !env->ExceptionCheck()) {
+            jstring jtitle = env->NewStringUTF(options.title.c_str());
+            jstring jdef = env->NewStringUTF(options.default_name.c_str());
+            const bool multi = (options.kind == FileDialogKind::OpenMultiple);
+            env->CallStaticVoidMethod(g_pal_bridge_class, mid,
+                                      static_cast<jint>(options.kind), jtitle, jdef,
+                                      multi ? JNI_TRUE : JNI_FALSE);
+            if (jtitle) env->DeleteLocalRef(jtitle);
+            if (jdef) env->DeleteLocalRef(jdef);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            release_pal_env(attached);
+            return;
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    release_pal_env(attached);
+    // 无 SAF 宿主回调时安全返回取消
+    android::on_file_dialog_result({});
 }
 
 } // namespace ktui

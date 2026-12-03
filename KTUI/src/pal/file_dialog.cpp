@@ -422,6 +422,9 @@ void FileDialog::show(const FileDialogOptions& options, Callback on_complete) {
         }
     }
     ktui_js_open_file_dialog(static_cast<int>(options.kind), accept.c_str());
+#elif defined(__ANDROID__)
+    extern void android_show_file_dialog_async(const FileDialogOptions& options, FileDialog::Callback on_complete);
+    android_show_file_dialog_async(options, std::move(on_complete));
 #else
     FileDialogResult res = show_sync(options);
     if (on_complete) on_complete(res);

@@ -139,6 +139,155 @@ const wl_keyboard_listener kKeyboardListener = {
     keyboard_repeat_info
 };
 
+void output_geometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
+void output_mode(void* data, wl_output*, uint32_t flags, int32_t, int32_t, int32_t refresh) {
+    static_cast<WaylandBackend*>(data)->on_output_mode(flags, refresh);
+}
+void output_done(void*, wl_output*) {}
+void output_scale(void*, wl_output*, int32_t) {}
+const wl_output_listener kOutputListener = {
+    output_geometry,
+    output_mode,
+    output_done,
+    output_scale
+};
+
+void touch_down(void* data, wl_touch*, uint32_t, uint32_t, wl_surface* surface, int32_t id, wl_fixed_t sx, wl_fixed_t sy) {
+    static_cast<WaylandBackend*>(data)->on_touch_down(surface, id, sx, sy);
+}
+void touch_up(void* data, wl_touch*, uint32_t, uint32_t, int32_t id) {
+    static_cast<WaylandBackend*>(data)->on_touch_up(id);
+}
+void touch_motion(void* data, wl_touch*, uint32_t, int32_t id, wl_fixed_t sx, wl_fixed_t sy) {
+    static_cast<WaylandBackend*>(data)->on_touch_motion(id, sx, sy);
+}
+void touch_frame(void*, wl_touch*) {}
+void touch_cancel(void* data, wl_touch*) {
+    static_cast<WaylandBackend*>(data)->on_touch_cancel();
+}
+const wl_touch_listener kTouchListener = {
+    touch_down,
+    touch_up,
+    touch_motion,
+    touch_frame,
+    touch_cancel
+};
+
+void data_offer_offer(void*, wl_data_offer*, const char*) {}
+void data_offer_source_actions(void*, wl_data_offer*, uint32_t) {}
+void data_offer_action(void*, wl_data_offer*, uint32_t) {}
+const wl_data_offer_listener kDataOfferListener = {
+    data_offer_offer,
+    data_offer_source_actions,
+    data_offer_action
+};
+
+void data_device_data_offer(void* data, wl_data_device*, wl_data_offer* id) {
+    static_cast<WaylandBackend*>(data)->on_data_offer(id);
+}
+void data_device_enter(void* data, wl_data_device*, uint32_t, wl_surface* surface, wl_fixed_t sx, wl_fixed_t sy, wl_data_offer* id) {
+    static_cast<WaylandBackend*>(data)->on_dnd_enter(surface, sx, sy, id);
+}
+void data_device_leave(void* data, wl_data_device*) {
+    static_cast<WaylandBackend*>(data)->on_dnd_leave();
+}
+void data_device_motion(void* data, wl_data_device*, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
+    static_cast<WaylandBackend*>(data)->on_dnd_motion(sx, sy);
+}
+void data_device_drop(void* data, wl_data_device*) {
+    static_cast<WaylandBackend*>(data)->on_dnd_drop();
+}
+void data_device_selection(void* data, wl_data_device*, wl_data_offer* id) {
+    static_cast<WaylandBackend*>(data)->on_data_selection(id);
+}
+const wl_data_device_listener kDataDeviceListener = {
+    data_device_data_offer,
+    data_device_enter,
+    data_device_leave,
+    data_device_motion,
+    data_device_drop,
+    data_device_selection
+};
+
+void data_source_target(void*, wl_data_source*, const char*) {}
+void data_source_send(void* data, wl_data_source*, const char* mime_type, int32_t fd) {
+    static_cast<WaylandBackend*>(data)->on_data_source_send(mime_type, fd);
+}
+void data_source_cancelled(void* data, wl_data_source* source) {
+    static_cast<WaylandBackend*>(data)->on_data_source_cancelled(source);
+}
+void data_source_dnd_drop_performed(void*, wl_data_source*) {}
+void data_source_dnd_finished(void*, wl_data_source*) {}
+void data_source_action(void*, wl_data_source*, uint32_t) {}
+const wl_data_source_listener kDataSourceListener = {
+    data_source_target,
+    data_source_send,
+    data_source_cancelled,
+    data_source_dnd_drop_performed,
+    data_source_dnd_finished,
+    data_source_action
+};
+
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+void ti_enter(void*, zwp_text_input_v3*, wl_surface*) {}
+void ti_leave(void*, zwp_text_input_v3*, wl_surface*) {}
+void ti_preedit_string(void* data, zwp_text_input_v3*, const char* text, int32_t cursor_begin, int32_t) {
+    static_cast<WaylandBackend*>(data)->on_text_input_preedit(text, cursor_begin);
+}
+void ti_commit_string(void* data, zwp_text_input_v3*, const char* text) {
+    static_cast<WaylandBackend*>(data)->on_text_input_commit(text);
+}
+void ti_delete_surrounding_text(void*, zwp_text_input_v3*, uint32_t, uint32_t) {}
+void ti_done(void* data, zwp_text_input_v3*, uint32_t) {
+    static_cast<WaylandBackend*>(data)->on_text_input_done();
+}
+const zwp_text_input_v3_listener kTextInputListener = {
+    ti_enter,
+    ti_leave,
+    ti_preedit_string,
+    ti_commit_string,
+    ti_delete_surrounding_text,
+    ti_done
+};
+#endif
+
+std::vector<std::string> parse_uri_list(const std::string& raw) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t end = raw.find('\n', pos);
+        if (end == std::string::npos) end = raw.size();
+        std::string line = raw.substr(pos, end - pos);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.rfind("file://", 0) == 0) {
+            std::string path = line.substr(7);
+            std::string decoded;
+            decoded.reserve(path.size());
+            for (size_t i = 0; i < path.size(); ++i) {
+                if (path[i] == '%' && i + 2 < path.size()) {
+                    auto hex = [](char c) -> int {
+                        if (c >= '0' && c <= '9') return c - '0';
+                        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                        return -1;
+                    };
+                    int hi = hex(path[i + 1]);
+                    int lo = hex(path[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        decoded.push_back(static_cast<char>((hi << 4) | lo));
+                        i += 2;
+                        continue;
+                    }
+                }
+                decoded.push_back(path[i]);
+            }
+            if (!decoded.empty()) out.push_back(std::move(decoded));
+        }
+        pos = end + 1;
+    }
+    return out;
+}
+
 } // namespace
 
 // ==================== WaylandWindow ====================
@@ -454,6 +603,17 @@ void WaylandBackend::shutdown() {
     if (m_xkb_state)  { xkb_state_unref(m_xkb_state);   m_xkb_state = nullptr; }
     if (m_xkb_keymap) { xkb_keymap_unref(m_xkb_keymap); m_xkb_keymap = nullptr; }
     if (m_xkb_ctx)    { xkb_context_unref(m_xkb_ctx);   m_xkb_ctx = nullptr; }
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    if (m_text_input)     { zwp_text_input_v3_destroy(m_text_input); m_text_input = nullptr; }
+    if (m_text_input_mgr) { zwp_text_input_manager_v3_destroy(m_text_input_mgr); m_text_input_mgr = nullptr; }
+#endif
+    if (m_clipboard_source) { wl_data_source_destroy(m_clipboard_source); m_clipboard_source = nullptr; }
+    if (m_selection_offer)  { wl_data_offer_destroy(m_selection_offer);   m_selection_offer = nullptr; }
+    if (m_dnd_offer)        { wl_data_offer_destroy(m_dnd_offer);         m_dnd_offer = nullptr; }
+    if (m_data_device)      { wl_data_device_destroy(m_data_device);      m_data_device = nullptr; }
+    if (m_data_device_mgr)  { wl_data_device_manager_destroy(m_data_device_mgr); m_data_device_mgr = nullptr; }
+    if (m_output)     { wl_output_destroy(m_output);     m_output = nullptr; }
+    if (m_touch)      { wl_touch_destroy(m_touch);       m_touch = nullptr; }
     if (m_keyboard)   { wl_keyboard_destroy(m_keyboard); m_keyboard = nullptr; }
     if (m_pointer)    { wl_pointer_destroy(m_pointer);   m_pointer = nullptr; }
     if (m_seat)       { wl_seat_destroy(m_seat);         m_seat = nullptr; }
@@ -582,6 +742,26 @@ void WaylandBackend::on_registry_global(wl_registry* reg, uint32_t name, const c
     } else if (std::strcmp(iface, wl_seat_interface.name) == 0) {
         m_seat = static_cast<wl_seat*>(wl_registry_bind(reg, name, &wl_seat_interface, std::min(version, 5u)));
         wl_seat_add_listener(m_seat, &kSeatListener, this);
+        if (m_data_device_mgr && !m_data_device) {
+            m_data_device = wl_data_device_manager_get_data_device(m_data_device_mgr, m_seat);
+            wl_data_device_add_listener(m_data_device, &kDataDeviceListener, this);
+        }
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+        if (m_text_input_mgr && !m_text_input) {
+            m_text_input = zwp_text_input_manager_v3_get_text_input(m_text_input_mgr, m_seat);
+            zwp_text_input_v3_add_listener(m_text_input, &kTextInputListener, this);
+        }
+#endif
+    } else if (std::strcmp(iface, wl_output_interface.name) == 0 && !m_output) {
+        m_output = static_cast<wl_output*>(wl_registry_bind(reg, name, &wl_output_interface, std::min(version, 2u)));
+        wl_output_add_listener(m_output, &kOutputListener, this);
+    } else if (std::strcmp(iface, wl_data_device_manager_interface.name) == 0 && !m_data_device_mgr) {
+        m_data_device_mgr = static_cast<wl_data_device_manager*>(
+            wl_registry_bind(reg, name, &wl_data_device_manager_interface, std::min(version, 3u)));
+        if (m_seat && !m_data_device) {
+            m_data_device = wl_data_device_manager_get_data_device(m_data_device_mgr, m_seat);
+            wl_data_device_add_listener(m_data_device, &kDataDeviceListener, this);
+        }
     }
 #if defined(KTUI_HAS_WAYLAND_FRACTIONAL_SCALE)
     else if (std::strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
@@ -589,6 +769,22 @@ void WaylandBackend::on_registry_global(wl_registry* reg, uint32_t name, const c
             wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1));
     }
 #endif
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    else if (std::strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !m_text_input_mgr) {
+        m_text_input_mgr = static_cast<zwp_text_input_manager_v3*>(
+            wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1));
+        if (m_seat && !m_text_input) {
+            m_text_input = zwp_text_input_manager_v3_get_text_input(m_text_input_mgr, m_seat);
+            zwp_text_input_v3_add_listener(m_text_input, &kTextInputListener, this);
+        }
+    }
+#endif
+}
+
+void WaylandBackend::on_output_mode(uint32_t flags, int32_t refresh_mhz) {
+    if ((flags & WL_OUTPUT_MODE_CURRENT) && refresh_mhz >= 24000 && refresh_mhz <= 360000) {
+        m_refresh_rate = static_cast<uint32_t>((refresh_mhz + 500) / 1000);
+    }
 }
 
 void WaylandBackend::on_seat_capabilities(uint32_t caps) {
@@ -605,6 +801,13 @@ void WaylandBackend::on_seat_capabilities(uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && m_keyboard) {
         wl_keyboard_destroy(m_keyboard);
         m_keyboard = nullptr;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !m_touch) {
+        m_touch = wl_seat_get_touch(m_seat);
+        wl_touch_add_listener(m_touch, &kTouchListener, this);
+    } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && m_touch) {
+        wl_touch_destroy(m_touch);
+        m_touch = nullptr;
     }
 }
 
@@ -653,6 +856,7 @@ void WaylandBackend::on_pointer_motion(wl_fixed_t sx, wl_fixed_t sy) {
 }
 
 void WaylandBackend::on_pointer_button(uint32_t serial, uint32_t button, uint32_t state) {
+    m_last_serial = serial;
     if (!m_pointer_window) return;
     PointerButton btn = PointerButton::None;
     if (button == BTN_LEFT) btn = PointerButton::Primary;
@@ -782,6 +986,272 @@ std::unique_ptr<IPlatformBackend> create_wayland_platform_backend() {
     if (!backend->init()) return nullptr;
     return backend;
 }
+
+uint32_t WaylandWindow::refresh_rate() const {
+    return m_backend ? m_backend->refresh_rate() : 60u;
+}
+
+void WaylandWindow::set_ime_enabled(bool enabled) {
+    if (m_backend) m_backend->set_ime_enabled(enabled);
+}
+
+void WaylandWindow::set_ime_cursor_rect(Rect cursor_rect) {
+    if (m_backend) m_backend->set_ime_cursor_rect(cursor_rect);
+}
+
+void WaylandBackend::set_ime_enabled(bool enabled) {
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    if (!m_text_input) return;
+    if (enabled) {
+        zwp_text_input_v3_enable(m_text_input);
+    } else {
+        zwp_text_input_v3_disable(m_text_input);
+    }
+    zwp_text_input_v3_commit(m_text_input);
+    if (m_display) wl_display_flush(m_display);
+#else
+    (void)enabled;
+#endif
+}
+
+void WaylandBackend::set_ime_cursor_rect(Rect cursor_rect) {
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    if (!m_text_input) return;
+    zwp_text_input_v3_set_cursor_rectangle(
+        m_text_input,
+        static_cast<int32_t>(std::round(cursor_rect.min_x)),
+        static_cast<int32_t>(std::round(cursor_rect.min_y)),
+        std::max<int32_t>(1, static_cast<int32_t>(std::round(cursor_rect.width()))),
+        std::max<int32_t>(1, static_cast<int32_t>(std::round(cursor_rect.height()))));
+    zwp_text_input_v3_commit(m_text_input);
+    if (m_display) wl_display_flush(m_display);
+#else
+    (void)cursor_rect;
+#endif
+}
+
+std::string WaylandBackend::read_offer_mime(wl_data_offer* offer, const char* mime) const {
+    if (!offer || !m_display) return {};
+    int fds[2]{-1, -1};
+    if (pipe(fds) != 0) return {};
+    wl_data_offer_receive(offer, mime, fds[1]);
+    ::close(fds[1]);
+    wl_display_flush(m_display);
+
+    std::string result;
+    struct pollfd pfd{fds[0], POLLIN, 0};
+    char buf[4096];
+    while (poll(&pfd, 1, 200) > 0 && (pfd.revents & POLLIN)) {
+        ssize_t n = ::read(fds[0], buf, sizeof(buf));
+        if (n <= 0) break;
+        result.append(buf, static_cast<size_t>(n));
+        if (result.size() > 4u * 1024u * 1024u) break;
+    }
+    ::close(fds[0]);
+    return result;
+}
+
+std::string WaylandBackend::get_clipboard_text() const {
+    if (m_selection_offer) {
+        std::string txt = read_offer_mime(m_selection_offer, "text/plain;charset=utf-8");
+        if (!txt.empty()) return txt;
+        txt = read_offer_mime(m_selection_offer, "text/plain");
+        if (!txt.empty()) return txt;
+    }
+    return m_clipboard_fallback;
+}
+
+void WaylandBackend::set_clipboard_text(const std::string& utf8_text) {
+    m_clipboard_fallback = utf8_text;
+    if (!m_data_device_mgr || !m_data_device) return;
+    if (m_clipboard_source) {
+        wl_data_source_destroy(m_clipboard_source);
+        m_clipboard_source = nullptr;
+    }
+    m_clipboard_source = wl_data_device_manager_create_data_source(m_data_device_mgr);
+    if (!m_clipboard_source) return;
+    wl_data_source_add_listener(m_clipboard_source, &kDataSourceListener, this);
+    wl_data_source_offer(m_clipboard_source, "text/plain;charset=utf-8");
+    wl_data_source_offer(m_clipboard_source, "text/plain");
+    wl_data_source_offer(m_clipboard_source, "UTF8_STRING");
+    wl_data_device_set_selection(m_data_device, m_clipboard_source, m_last_serial);
+    if (m_display) wl_display_flush(m_display);
+}
+
+void WaylandBackend::on_data_offer(wl_data_offer* offer) {
+    if (offer) wl_data_offer_add_listener(offer, &kDataOfferListener, this);
+}
+
+void WaylandBackend::on_data_selection(wl_data_offer* offer) {
+    if (m_selection_offer && m_selection_offer != offer) {
+        wl_data_offer_destroy(m_selection_offer);
+    }
+    m_selection_offer = offer;
+}
+
+void WaylandBackend::on_dnd_enter(wl_surface* surface, wl_fixed_t sx, wl_fixed_t sy, wl_data_offer* offer) {
+    m_dnd_window = find_window_by_surface(surface);
+    m_dnd_pos = PointF{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
+    if (m_dnd_offer && m_dnd_offer != offer) {
+        wl_data_offer_destroy(m_dnd_offer);
+    }
+    m_dnd_offer = offer;
+    if (m_dnd_offer) {
+        wl_data_offer_accept(m_dnd_offer, m_last_serial, "text/uri-list");
+    }
+}
+
+void WaylandBackend::on_dnd_motion(wl_fixed_t sx, wl_fixed_t sy) {
+    m_dnd_pos = PointF{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
+}
+
+void WaylandBackend::on_dnd_leave() {
+    m_dnd_window = nullptr;
+    if (m_dnd_offer) {
+        wl_data_offer_destroy(m_dnd_offer);
+        m_dnd_offer = nullptr;
+    }
+}
+
+void WaylandBackend::on_dnd_drop() {
+    if (m_dnd_offer && m_dnd_window) {
+        std::string uri_raw = read_offer_mime(m_dnd_offer, "text/uri-list");
+        auto files = parse_uri_list(uri_raw);
+        if (!files.empty()) {
+            PlatformEvent ev;
+            ev.type = PlatformEventType::FileDrop;
+            ev.window_handle = m_dnd_window->surface();
+            ev.position = m_dnd_pos;
+            ev.dropped_files = std::move(files);
+            emit_event(ev);
+        }
+        wl_data_offer_finish(m_dnd_offer);
+    }
+    on_dnd_leave();
+}
+
+void WaylandBackend::on_data_source_send(const char* /*mime_type*/, int32_t fd) {
+    if (fd >= 0) {
+        if (!m_clipboard_fallback.empty()) {
+            ssize_t ignored = ::write(fd, m_clipboard_fallback.data(), m_clipboard_fallback.size());
+            (void)ignored;
+        }
+        ::close(fd);
+    }
+}
+
+void WaylandBackend::on_data_source_cancelled(wl_data_source* source) {
+    if (source == m_clipboard_source) {
+        wl_data_source_destroy(m_clipboard_source);
+        m_clipboard_source = nullptr;
+    }
+}
+
+void WaylandBackend::on_touch_down(wl_surface* surface, int32_t id, wl_fixed_t sx, wl_fixed_t sy) {
+    WaylandWindow* win = find_window_by_surface(surface);
+    PointF pos{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
+    m_touch_points[id] = TouchPoint{win, pos};
+    if (win) {
+        PlatformEvent ev;
+        ev.type = PlatformEventType::PointerDown;
+        ev.window_handle = surface;
+        ev.device_kind = PointerDeviceKind::Touch;
+        ev.pointer_id = static_cast<uint32_t>(id + 100);
+        ev.button = PointerButton::Primary;
+        ev.buttons = PointerButtons::kPrimary;
+        ev.position = pos;
+        ev.modifiers = m_modifiers;
+        emit_event(ev);
+    }
+}
+
+void WaylandBackend::on_touch_motion(int32_t id, wl_fixed_t sx, wl_fixed_t sy) {
+    auto it = m_touch_points.find(id);
+    if (it == m_touch_points.end() || !it->second.win) return;
+    PointF pos{static_cast<float>(wl_fixed_to_double(sx)), static_cast<float>(wl_fixed_to_double(sy))};
+    it->second.pos = pos;
+    PlatformEvent ev;
+    ev.type = PlatformEventType::PointerMove;
+    ev.window_handle = it->second.win->surface();
+    ev.device_kind = PointerDeviceKind::Touch;
+    ev.pointer_id = static_cast<uint32_t>(id + 100);
+    ev.buttons = PointerButtons::kPrimary;
+    ev.position = pos;
+    ev.modifiers = m_modifiers;
+    emit_event(ev);
+}
+
+void WaylandBackend::on_touch_up(int32_t id) {
+    auto it = m_touch_points.find(id);
+    if (it == m_touch_points.end()) return;
+    WaylandWindow* win = it->second.win;
+    PointF pos = it->second.pos;
+    m_touch_points.erase(it);
+    if (win) {
+        PlatformEvent ev;
+        ev.type = PlatformEventType::PointerUp;
+        ev.window_handle = win->surface();
+        ev.device_kind = PointerDeviceKind::Touch;
+        ev.pointer_id = static_cast<uint32_t>(id + 100);
+        ev.button = PointerButton::Primary;
+        ev.buttons = PointerButtons::kNone;
+        ev.position = pos;
+        ev.modifiers = m_modifiers;
+        emit_event(ev);
+    }
+}
+
+void WaylandBackend::on_touch_cancel() {
+    for (const auto& kv : m_touch_points) {
+        if (kv.second.win) {
+            PlatformEvent ev;
+            ev.type = PlatformEventType::PointerCancel;
+            ev.window_handle = kv.second.win->surface();
+            ev.device_kind = PointerDeviceKind::Touch;
+            ev.pointer_id = static_cast<uint32_t>(kv.first + 100);
+            ev.position = kv.second.pos;
+            emit_event(ev);
+        }
+    }
+    m_touch_points.clear();
+}
+
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+void WaylandBackend::on_text_input_preedit(const char* text, int32_t cursor_begin) {
+    m_ime_pending_preedit = text ? text : "";
+    m_ime_pending_cursor = std::max<int32_t>(0, cursor_begin);
+    m_ime_has_preedit = true;
+}
+
+void WaylandBackend::on_text_input_commit(const char* text) {
+    m_ime_pending_commit = text ? text : "";
+    m_ime_has_commit = true;
+}
+
+void WaylandBackend::on_text_input_done() {
+    if (m_keyboard_window) {
+        if (m_ime_has_preedit) {
+            PlatformEvent ev;
+            ev.type = PlatformEventType::ImeComposition;
+            ev.window_handle = m_keyboard_window->surface();
+            ev.text = m_ime_pending_preedit;
+            ev.ime_cursor_byte = static_cast<size_t>(m_ime_pending_cursor);
+            emit_event(ev);
+        }
+        if (m_ime_has_commit && !m_ime_pending_commit.empty()) {
+            PlatformEvent ev;
+            ev.type = PlatformEventType::ImeCommit;
+            ev.window_handle = m_keyboard_window->surface();
+            ev.text = m_ime_pending_commit;
+            emit_event(ev);
+        }
+    }
+    m_ime_has_preedit = false;
+    m_ime_has_commit = false;
+    m_ime_pending_preedit.clear();
+    m_ime_pending_commit.clear();
+}
+#endif
 
 } // namespace ktui
 

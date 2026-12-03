@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.kernetile.studio"
+    namespace = "com.kernetile.gallery"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.kernetile.studio"
+        applicationId = "com.kernetile.gallery"
         minSdk = 24
         targetSdk = 34
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "0.01"
+        versionName = (project.findProperty("versionName") as String?) ?: "1.4.0"
 
         externalNativeBuild {
             cmake {
@@ -66,6 +66,7 @@ android {
             signingConfig = if (!releaseKs.isNullOrBlank() && file(releaseKs).exists()) {
                 signingConfigs.getByName("release")
             } else {
+                logger.warn("ANDROID_KEYSTORE_FILE not set or missing; falling back to debug signingConfig for release build.")
                 signingConfigs.getByName("debug")
             }
         }
@@ -78,7 +79,8 @@ android {
     }
 
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
+        abortOnError = false
     }
 
     externalNativeBuild {

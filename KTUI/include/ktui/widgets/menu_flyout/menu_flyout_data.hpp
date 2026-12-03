@@ -31,18 +31,9 @@ struct MenuFlyoutItem {
     WidgetPtr custom_widget{nullptr};        // 整行任意嵌套真实控件树 (如 Slider / SegmentedControl / HStack 等)
     float custom_height{0.0f};               // 自定义控件行高 (0 = 自动测量)
 
-    static MenuFlyoutItem separator() {
-        MenuFlyoutItem it;
-        it.is_separator = true;
-        return it;
-    }
+    static MenuFlyoutItem separator();
 
-    static MenuFlyoutItem widget(WidgetPtr w, float height = 0.0f) {
-        MenuFlyoutItem it;
-        it.custom_widget = std::move(w);
-        it.custom_height = height;
-        return it;
-    }
+    static MenuFlyoutItem widget(WidgetPtr w, float height = 0.0f);
 };
 
 } // namespace ktui

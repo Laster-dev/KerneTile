@@ -18,18 +18,7 @@ public:
     RenderSvg() noexcept = default;
     ~RenderSvg() override = default;
 
-    InputMessageResult handle_input_message(const InputMessage& msg) override {
-        switch (msg.kind) {
-            case InputMessageKind::Pointer:    return route_pointer_input(msg);
-            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
-            case InputMessageKind::TextInput:  return route_text_input(msg);
-            case InputMessageKind::Focus:      return route_focus_input(msg);
-            case InputMessageKind::Semantics:  return route_semantics_input(msg);
-            case InputMessageKind::SystemBack: return route_system_back_input(msg);
-            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
-        }
-        return InputMessageResult::Ignored;
-    }
+    InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_source(std::string src_file, std::string xml_data, std::string path_data,
                     float viewbox_size, float stroke_width, bool fill) {
@@ -68,19 +57,7 @@ public:
         m_size = m_constraints.constrain(Vec2{m_width, m_height});
     }
 
-    void paint(PaintContext& ctx) override {
-        const Color draw_col = (m_tint.a < 0.0f) ? ThemeContext::current().colors.text_primary : m_tint;
-        if (draw_col.a <= 0.001f) return;
-
-        Rect r = bounds();
-        if (!m_xml.empty()) {
-            SvgEngine::draw_svg_xml(ctx, m_xml, r, draw_col, m_rotation);
-        } else if (!m_path.empty()) {
-            SvgEngine::draw_svg_path(ctx, m_path, m_viewbox, m_viewbox, r, draw_col, m_stroke_width, m_fill, m_rotation);
-        } else if (!m_src.empty()) {
-            SvgEngine::draw_svg_file(ctx, m_src, r, draw_col, m_rotation);
-        }
-    }
+    void paint(PaintContext& ctx) override;
 
 private:
     std::string m_src;

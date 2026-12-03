@@ -183,6 +183,11 @@ set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.
 set(KERNETILE_CORE_GIT_TAG "v1.3.2" CACHE STRING "KerneTile-Core Git tag or commit")
 set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
+if (NOT KERNETILE_CORE_LOCAL_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core/CMakeLists.txt")
+    set(KERNETILE_CORE_LOCAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core")
+    message(STATUS "KerneTile: using sibling KerneTile-Core at ${KERNETILE_CORE_LOCAL_DIR}")
+endif()
+
 if (KERNETILE_CORE_LOCAL_DIR)
     FetchContent_Declare(
         kernetile_core_dep
@@ -220,10 +225,6 @@ if (ANDROID)
 else()
     add_executable(ktui_gallery ${KTUI_GALLERY_SOURCES})
 endif()
-target_include_directories(ktui_gallery PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
-)
 option(KTUI_GALLERY_PCH "Enable precompiled header for ktui_gallery" OFF)
 if (KTUI_GALLERY_PCH AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_gallery PRIVATE <ktui/ktui.hpp>)
@@ -278,7 +279,6 @@ if (BUILD_TESTING)
         add_executable(${test_name} ${source_file})
         target_include_directories(${test_name} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/src
         )
         target_link_libraries(${test_name} PRIVATE ${ARGN})
         add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -287,7 +287,40 @@ if (BUILD_TESTING)
     # KTUI 核心自动化守护测试套件
     add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   kernetile_core)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
+    add_ktui_test(test_ktui_widgets_unit     tests/test_ktui_widgets_unit.cpp     ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
+endif()
+
+# ==================== 标准安装规则 (可选开启) ====================
+option(KERNETILE_INSTALL "Generate CMake install rules for KerneTile / KTUI" OFF)
+if (KERNETILE_INSTALL AND KERNETILE_BUILD_KTUI)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+
+    install(TARGETS ktui_pal
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/KerneTileConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/KerneTileConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/KerneTile"
+        PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR
+    )
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/KerneTileConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/KerneTileConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/KerneTileConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/KerneTile"
+    )
 endif()
 
 

@@ -55,74 +55,7 @@ public:
         return true;
     }
 
-    InputMessageResult handle_input_message(const InputMessage& msg) override {
-        switch (msg.kind) {
-            case InputMessageKind::Pointer:    return route_pointer_input(msg);
-            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
-            case InputMessageKind::TextInput: {
-                if (msg.text_input_kind == TextInputMessageKind::ViewInsetsChanged) {
-                    if (m_state.is_focused) {
-                        ensure_cursor_visible();
-                        for (RenderNode* p = parent(); p != nullptr; p = p->parent()) {
-                            if (auto* pbox = p->as_render_box()) pbox->scroll_child_into_view(this);
-                        }
-                        return InputMessageResult::Handled;
-                    }
-                    return InputMessageResult::Ignored;
-                }
-                return route_text_input(msg);
-            }
-            case InputMessageKind::Focus:      return route_focus_input(msg);
-            case InputMessageKind::Semantics:  return route_semantics_input(msg);
-            case InputMessageKind::SystemBack: {
-                if (on_system_back) {
-                    const InputMessageResult custom = on_system_back(msg);
-                    if (custom != InputMessageResult::Ignored) return custom;
-                }
-                if (msg.back_phase == SystemBackPhase::Commit) {
-                    if (has_selection() || m_show_touch_handles) {
-                        m_selection_anchor = m_cursor_index;
-                        m_show_touch_handles = false;
-                        m_touch_handles.hide();
-                        mark_needs_paint();
-                        return InputMessageResult::Handled;
-                    }
-                    if (m_state.is_focused) {
-                        if (Window* win = Window::active_window()) {
-                            win->focus_manager().clear_focus();
-                        }
-                        return InputMessageResult::Handled;
-                    }
-                }
-                return InputMessageResult::Ignored;
-            }
-            case InputMessageKind::DragDrop: {
-                const InputMessageResult base = route_drag_drop_input(msg);
-                if (base != InputMessageResult::Ignored) return base;
-                if (msg.drag_event && msg.drag_event->type == DragEventType::Drop &&
-                    !m_state.is_read_only && !m_state.is_disabled) {
-                    std::string to_insert = msg.drag_event->payload.data;
-                    if (to_insert.empty() && !msg.drag_event->payload.files.empty()) {
-                        for (size_t i = 0; i < msg.drag_event->payload.files.size(); ++i) {
-                            if (i > 0) to_insert += ' ';
-                            to_insert += msg.drag_event->payload.files[i];
-                        }
-                    }
-                    std::string filtered;
-                    for (char c : to_insert) {
-                        if (c != '\r' && c != '\n') filtered += c;
-                    }
-                    if (!filtered.empty()) {
-                        insert_text_internal(filtered);
-                        msg.drag_event->accepted = true;
-                        return InputMessageResult::Handled;
-                    }
-                }
-                return InputMessageResult::Ignored;
-            }
-        }
-        return InputMessageResult::Ignored;
-    }
+    InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     // 向后兼容历史接口 (Legacy Setter)
     void set_properties(std::string text, std::string placeholder,
@@ -130,27 +63,7 @@ public:
                         Color bg, Color border_normal, Color border_focus,
                         Color txt_col, Color ph_col, float font_sz,
                         Fn<void(const std::string&)> on_ch,
-                        Fn<void(const std::string&)> on_sub) {
-        if (m_data.text != text) {
-            m_data.text = std::move(text);
-            m_cursor_index = std::min(m_cursor_index, m_data.text.length());
-            m_selection_anchor = std::min(m_selection_anchor, m_data.text.length());
-        }
-        m_data.placeholder = std::move(placeholder);
-        m_custom_height = (h > 0.0f) ? std::optional<float>(h) : std::nullopt;
-        m_custom_radius = (radius > 0.0f) ? std::optional<float>(radius) : std::nullopt;
-        m_custom_padding = (pad.left >= 0.0f) ? std::optional<EdgeInsets>(pad) : std::nullopt;
-        m_custom_bg = (bg.r >= 0.0f) ? std::optional<Color>(bg) : std::nullopt;
-        m_custom_border = (border_normal.r >= 0.0f) ? std::optional<Color>(border_normal) : std::nullopt;
-        m_custom_focused_border = (border_focus.r >= 0.0f) ? std::optional<Color>(border_focus) : std::nullopt;
-        m_custom_text = (txt_col.r >= 0.0f) ? std::optional<Color>(txt_col) : std::nullopt;
-        m_custom_placeholder = (ph_col.r >= 0.0f) ? std::optional<Color>(ph_col) : std::nullopt;
-        m_custom_font_size = (font_sz > 0.0f) ? std::optional<float>(font_sz) : std::nullopt;
-        m_data.on_change = std::move(on_ch);
-        m_data.on_submit = std::move(on_sub);
-
-        mark_needs_layout();
-    }
+                        Fn<void(const std::string&)> on_sub);
 
     // ==================== 数据与状态读写 ====================
 
@@ -164,49 +77,10 @@ public:
         return m_state.is_disabled;
     }
 
-    void describe_semantics(SemanticInfo& out) const override {
-        out.role = m_data.is_password ? A11yRole::PasswordField : A11yRole::TextField;
-        out.name = m_data.placeholder;
-        out.value = (m_data.is_password && !m_data.is_password_revealed) ? "" : m_data.text;
-        if (m_state.is_disabled) out.state |= A11yState_Disabled;
-        if (m_state.is_read_only) out.state |= A11yState_ReadOnly;
-        if (m_data.is_password) out.state |= A11yState_Password;
-        out.selection_start = selection_start();
-        out.selection_end = selection_end();
-    }
+    void describe_semantics(SemanticInfo& out) const override;
 
-    bool perform_a11y_action(const A11yAction& action) override {
-        if (m_state.is_disabled) return false;
-        if (action.kind == A11yActionKind::SetValue && !m_state.is_read_only) {
-            set_text(action.text_value, true);
-            return true;
-        }
-        if (action.kind == A11yActionKind::SetSelection) {
-            m_selection_anchor = std::min(action.selection_start, m_data.text.size());
-            m_cursor_index = std::min(action.selection_end, m_data.text.size());
-            ensure_cursor_visible();
-            mark_needs_paint();
-            return true;
-        }
-        return false;
-    }
-    void set_text(std::string text, bool notify = false) {
-        if (m_data.text != text) {
-            m_data.text = std::move(text);
-            m_cursor_index = std::min(m_cursor_index, m_data.text.length());
-            m_selection_anchor = m_cursor_index;
-            ensure_cursor_visible();
-            if (m_show_touch_handles) sync_touch_handles();
-            if (!m_ghost_suggestions.empty() || m_ghost_predictor) {
-                m_ghost_dismissed = false;
-                recompute_ghost();
-            }
-            mark_needs_paint();
-            if (notify && m_data.on_change) {
-                m_data.on_change(m_data.text);
-            }
-        }
-    }
+    bool perform_a11y_action(const A11yAction& action) override;
+    void set_text(std::string text, bool notify = false);
 
     void set_input_focused(bool focused) {
         if (m_state.is_focused != focused) {
@@ -235,32 +109,7 @@ public:
         return m_state.is_focused && m_blink_visible;
     }
 
-    [[nodiscard]] std::pair<size_t, size_t> find_word_boundaries(size_t index) const {
-        const std::string& str = m_data.text;
-        if (str.empty()) return {0, 0};
-        if (index >= str.length()) index = str.length() - 1;
-
-        char target = str[index];
-        if (target == ' ' || target == '\t') {
-            size_t s = index;
-            while (s > 0 && (str[s - 1] == ' ' || str[s - 1] == '\t')) s--;
-            size_t e = index;
-            while (e < str.length() && (str[e] == ' ' || str[e] == '\t')) e++;
-            return {s, e};
-        }
-
-        if (is_word_char(target)) {
-            size_t s = index;
-            while (s > 0 && is_word_char(str[s - 1])) s--;
-            size_t e = index;
-            while (e < str.length() && is_word_char(str[e])) e++;
-            return {s, e};
-        }
-
-        size_t s = prev_utf8_char_index(str, index + 1);
-        size_t e = next_utf8_char_index(str, index);
-        return {s, e};
-    }
+    [[nodiscard]] std::pair<size_t, size_t> find_word_boundaries(size_t index) const;
 
     [[nodiscard]] const std::string& placeholder() const noexcept { return m_data.placeholder; }
     void set_placeholder(std::string ph) {
@@ -279,19 +128,7 @@ public:
     }
 
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
-    void set_disabled(bool disabled) {
-        if (m_state.is_disabled != disabled) {
-            m_state.is_disabled = disabled;
-            m_data.disabled = disabled;
-            is_focusable = !m_state.is_disabled;
-            cursor_shape = m_state.is_disabled ? CursorShape::Forbidden : CursorShape::IBeam;
-            if (m_state.is_disabled) {
-                m_state.is_focused = false;
-                trigger_focus_animations(false);
-            }
-            mark_needs_paint();
-        }
-    }
+    void set_disabled(bool disabled);
 
     [[nodiscard]] bool is_read_only() const noexcept { return m_state.is_read_only; }
     void set_read_only(bool ro) noexcept {
@@ -347,41 +184,9 @@ public:
 
     // ==================== 撤销 / 重做 (Undo / Redo) 栈 ====================
 
-    void undo() {
-        if (m_undo_stack.empty() || m_state.is_read_only || m_state.is_disabled) return;
-        m_is_undoing = true;
-        m_redo_stack.push_back({m_data.text, m_cursor_index, m_selection_anchor});
-        auto state = m_undo_stack.back();
-        m_undo_stack.pop_back();
+    void undo();
 
-        m_data.text = state.text;
-        m_cursor_index = std::min(state.cursor_pos, m_data.text.length());
-        m_selection_anchor = std::min(state.selection_anchor, m_data.text.length());
-        m_is_undoing = false;
-
-        notify_changed();
-        ensure_cursor_visible();
-        if (m_show_touch_handles) sync_touch_handles();
-        mark_needs_paint();
-    }
-
-    void redo() {
-        if (m_redo_stack.empty() || m_state.is_read_only || m_state.is_disabled) return;
-        m_is_undoing = true;
-        m_undo_stack.push_back({m_data.text, m_cursor_index, m_selection_anchor});
-        auto state = m_redo_stack.back();
-        m_redo_stack.pop_back();
-
-        m_data.text = state.text;
-        m_cursor_index = std::min(state.cursor_pos, m_data.text.length());
-        m_selection_anchor = std::min(state.selection_anchor, m_data.text.length());
-        m_is_undoing = false;
-
-        notify_changed();
-        ensure_cursor_visible();
-        if (m_show_touch_handles) sync_touch_handles();
-        mark_needs_paint();
-    }
+    void redo();
 
     // ==================== 样式解析辅助 ====================
 
@@ -411,69 +216,17 @@ public:
 
     // ==================== ITextInputClient 接口实现 (IME 支持) ====================
 
-    [[nodiscard]] TextInputConfiguration get_text_input_configuration() const noexcept override {
-        TextInputConfiguration cfg = m_input_config;
-        if (m_data.is_password) {
-            cfg.input_type = TextInputType::VisiblePassword;
-            cfg.obscure_text = !m_data.is_password_revealed;
-            cfg.autocorrect = false;
-            cfg.enable_suggestions = false;
-        }
-        return cfg;
-    }
+    [[nodiscard]] TextInputConfiguration get_text_input_configuration() const noexcept override;
 
     void set_text_input_configuration(TextInputConfiguration cfg) noexcept {
         m_input_config = cfg;
     }
 
-    [[nodiscard]] TextEditingValue current_editing_value() const override {
-        TextEditingValue v;
-        v.text = m_data.text;
-        v.selection = TextSelection{static_cast<int32_t>(m_selection_anchor),
-                                    static_cast<int32_t>(m_cursor_index)};
-        if (!m_ime_preedit.empty()) {
-            v.composing = TextRange{static_cast<int32_t>(m_cursor_index),
-                                    static_cast<int32_t>(m_cursor_index + m_ime_preedit.size())};
-        }
-        return v;
-    }
+    [[nodiscard]] TextEditingValue current_editing_value() const override;
 
-    void update_editing_value(const TextEditingValue& value) override {
-        if (m_state.is_read_only || m_state.is_disabled) return;
-        const bool text_changed = (m_data.text != value.text);
-        if (text_changed) push_undo_snapshot();
-        m_data.text = value.text;
-        const size_t n = m_data.text.size();
-        m_selection_anchor = value.selection.is_valid()
-            ? std::min(static_cast<size_t>(value.selection.base_offset), n) : n;
-        m_cursor_index = value.selection.is_valid()
-            ? std::min(static_cast<size_t>(value.selection.extent_offset), n) : n;
-        m_blink_visible = true;
-        m_last_blink_time = std::chrono::steady_clock::now();
-        m_spring_caret.notify_activity();
-        if (text_changed) notify_changed();
-        if (m_show_touch_handles) sync_touch_handles();
-        ensure_cursor_visible();
-        mark_needs_paint();
-    }
+    void update_editing_value(const TextEditingValue& value) override;
 
-    void on_text_input_action(TextInputAction action) override {
-        if (m_state.is_disabled) return;
-        if (action == TextInputAction::Next || action == TextInputAction::Previous) {
-            if (Window* win = Window::active_window()) {
-                win->focus_manager().focus_next(win->root_render_box(), action == TextInputAction::Previous);
-            }
-            return;
-        }
-        if (action == TextInputAction::Done || action == TextInputAction::Search ||
-            action == TextInputAction::Send || action == TextInputAction::Go) {
-            if (m_show_touch_handles) {
-                m_show_touch_handles = false;
-                m_touch_handles.hide();
-            }
-            if (m_data.on_submit) m_data.on_submit(m_data.text);
-        }
-    }
+    void on_text_input_action(TextInputAction action) override;
 
     [[nodiscard]] float scroll_offset_x() const noexcept { return m_scroll_offset_x; }
 
@@ -486,29 +239,9 @@ public:
         return std::max(0.0f, TextMeasure::measure_width(display_text, style.font_size) - avail_w + 12.0f);
     }
 
-    [[nodiscard]] Rect get_ime_cursor_rect() const override {
-        auto style = resolve_current_style();
-        const std::string display_text = composed_display_text();
-        float font_sz = style.font_size;
-        float start_x = bounds().min_x + style.padding.left - m_scroll_offset_x;
-        const size_t cursor = to_display_offset(m_cursor_index) + std::min(m_ime_preedit_cursor, m_ime_preedit.size());
-        float cursor_x = start_x + TextMeasure::cursor_x(display_text, font_sz, cursor);
-        float caret_h = font_sz + 2.0f;
-        float caret_y = bounds().min_y + (bounds().height() - caret_h) * 0.5f;
-        return Rect::from_xywh(cursor_x, caret_y, style.caret_width, caret_h);
-    }
+    [[nodiscard]] Rect get_ime_cursor_rect() const override;
 
-    void on_ime_preedit(const std::string& text, size_t cursor_byte_pos) override {
-        if (m_state.is_read_only || m_state.is_disabled) return;
-        m_ime_preedit = text;
-        m_ime_preedit_cursor = cursor_byte_pos;
-        if (!m_ime_preedit.empty() && m_show_touch_handles) {
-            m_show_touch_handles = false;
-            m_touch_handles.hide();
-        }
-        ensure_cursor_visible();
-        mark_needs_paint();
-    }
+    void on_ime_preedit(const std::string& text, size_t cursor_byte_pos) override;
 
     void on_ime_commit(const std::string& utf8_text) override {
         if (m_state.is_read_only || m_state.is_disabled || utf8_text.empty()) return;
@@ -528,45 +261,12 @@ public:
                                 std::optional<float> h,
                                 std::optional<float> radius,
                                 std::optional<EdgeInsets> pad,
-                                std::optional<float> font_sz) {
-        m_custom_bg = bg;
-        m_custom_border = border;
-        m_custom_focused_border = focus_border;
-        m_custom_text = txt;
-        m_custom_placeholder = ph;
-        m_custom_height = h;
-        m_custom_radius = radius;
-        m_custom_padding = pad;
-        m_custom_font_size = font_sz;
-    }
+                                std::optional<float> font_sz);
 
 private:
     void setup_behavior();
 
-    bool tick_cursor_blink() override {
-        if (!m_state.is_focused) {
-            if (m_blink_visible) {
-                m_blink_visible = false;
-                mark_needs_paint();
-                return true;
-            }
-            return false;
-        }
-        auto style = resolve_current_style();
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_blink_time).count();
-        if (elapsed >= style.caret_blink_ms) {
-            m_blink_visible = !m_blink_visible;
-            m_last_blink_time = now;
-            mark_needs_paint();
-            return true;
-        }
-        if (m_smooth_caret && !m_state.is_disabled) {
-            mark_needs_paint();
-            return true;
-        }
-        return false;
-    }
+    bool tick_cursor_blink() override;
 
     [[nodiscard]] uint32_t time_until_next_blink_ms() const noexcept override {
         if (!m_state.is_focused) return 0;
@@ -602,31 +302,9 @@ private:
         return result;
     }
 
-    void update_password_mask_cache() const {
-        size_t count = kernetile::text::grapheme_boundaries(m_data.text).size() - 1;
-        if (m_cached_password_mask.size() != count * 3) {
-            m_cached_password_mask.clear();
-            m_cached_password_mask.reserve(count * 3);
-            for (size_t i = 0; i < count; ++i) {
-                m_cached_password_mask += "\xE2\x80\xA2";
-            }
-        }
-    }
+    void update_password_mask_cache() const;
 
-    void insert_text_internal(const std::string& str) {
-        push_undo_snapshot();
-        delete_selection_internal();
-        m_data.text.insert(m_cursor_index, str);
-        m_cursor_index += str.length();
-        m_selection_anchor = m_cursor_index;
-        if (m_show_touch_handles) {
-            m_show_touch_handles = false;
-            m_touch_handles.hide();
-        }
-        notify_changed();
-        ensure_cursor_visible();
-        mark_needs_paint();
-    }
+    void insert_text_internal(const std::string& str);
 
     void delete_selection_internal() {
         if (!has_selection()) return;
@@ -656,47 +334,9 @@ private:
         }
     }
 
-    void ensure_cursor_visible() {
-        auto style = resolve_current_style();
-        if (m_size.x <= 1.0f) { m_scroll_offset_x = 0.0f; return; }
-        float font_sz = style.font_size;
-        float reveal_btn_w = (m_data.is_password && m_data.show_reveal_button) ? 22.0f : 0.0f;
-        float avail_w = std::max(10.0f, m_size.x - style.padding.horizontal() - reveal_btn_w);
+    void ensure_cursor_visible();
 
-        const auto display_text = composed_display_text();
-        const size_t cursor = to_display_offset(m_cursor_index) + std::min(m_ime_preedit_cursor, m_ime_preedit.size());
-        const float max_scroll = std::max(0.0f, TextMeasure::measure_width(display_text, font_sz) - avail_w + 12.0f);
-        m_scroll_offset_x = std::clamp(m_scroll_offset_x, 0.0f, max_scroll);
-        float cursor_rel_x = TextMeasure::cursor_x(display_text, font_sz, cursor);
-        if (cursor_rel_x - m_scroll_offset_x > avail_w - 4.0f) {
-            m_scroll_offset_x = cursor_rel_x - avail_w + 12.0f;
-        } else if (cursor_rel_x - m_scroll_offset_x < 0.0f) {
-            m_scroll_offset_x = std::max(0.0f, cursor_rel_x - 12.0f);
-        }
-    }
-
-    void select_word_at(float click_x, std::string_view str, float font_sz) {
-        size_t idx = get_char_index_at(click_x, str, font_sz);
-        str = m_data.text;
-        if (str.empty()) return;
-        if (idx >= str.length() && idx > 0) {
-            idx = prev_utf8_char_index(str, idx);
-        }
-
-        size_t start = idx;
-        while (start > 0 && is_word_char(str[start - 1])) {
-            start--;
-        }
-        size_t end = idx;
-        while (end < str.length() && is_word_char(str[end])) {
-            end++;
-        }
-        if (start == end && idx < str.length()) {
-            end = next_utf8_char_index(str, idx);
-        }
-        m_selection_anchor = start;
-        m_cursor_index = end;
-    }
+    void select_word_at(float click_x, std::string_view str, float font_sz);
 
     [[nodiscard]] size_t get_char_index_at(float x, std::string_view str, float font_sz) const {
         const auto offset = TextMeasure::hit_test_cursor(str, font_sz, x);
@@ -755,43 +395,7 @@ private:
         };
     }
 
-    void trigger_focus_animations(bool focused) {
-        if (focused) {
-            m_blink_visible = true;
-            m_last_blink_time = std::chrono::steady_clock::now();
-            m_focus_line_tween.start(m_focus_line_tween.current_value(), 1.0f, kAfterDurationSec, Easing::EaseOutCubic);
-            m_before_from = m_before_progress;
-            m_before_to = 1.0f;
-            m_before_elapsed = 0.0f;
-            m_after_from = m_after_scale;
-            m_after_to = 1.0f;
-            m_after_elapsed = 0.0f;
-            m_placeholder_from = m_placeholder_opacity;
-            m_placeholder_to = 0.0f;
-            m_placeholder_elapsed = 0.0f;
-        } else {
-            m_blink_visible = false;
-            m_ime_preedit.clear();
-            m_show_touch_handles = false;
-            m_touch_handles.hide();
-            m_state.is_dragging_selection = false;
-            m_drag_threshold_passed = false;
-            m_pending_touch_collapse = false;
-            m_click_count = 0;
-            m_last_click_time = {};
-            m_focus_line_tween.start(m_focus_line_tween.current_value(), 0.0f, kBeforeDurationSec, Easing::EaseOutCubic);
-            m_before_from = m_before_progress;
-            m_before_to = 0.0f;
-            m_before_elapsed = 0.0f;
-            m_after_from = m_after_scale;
-            m_after_to = 0.0f;
-            m_after_elapsed = 0.0f;
-            m_placeholder_from = m_placeholder_opacity;
-            m_placeholder_to = 1.0f;
-            m_placeholder_elapsed = 0.0f;
-        }
-        m_last_tick_time = std::chrono::steady_clock::now();
-    }
+    void trigger_focus_animations(bool focused);
 
     // Uiverse (WhiteNervosa/bad-mole-33) 动画曲线与时长常量
     static constexpr float kBeforeDurationSec = 0.20f;      // 200ms
@@ -836,177 +440,11 @@ private:
     std::optional<float> m_custom_height;
     std::optional<float> m_custom_radius;
 
-    [[nodiscard]] TouchSelectionHandlesState query_touch_handles_state() const {
-        TouchSelectionHandlesState st;
-        if (!m_show_touch_handles || !m_state.is_focused || m_state.is_disabled ||
-            !m_ime_preedit.empty() || m_data.text.empty()) {
-            return st;
-        }
-        Window* win = Window::active_window();
-        if (!win) return st;
+    [[nodiscard]] TouchSelectionHandlesState query_touch_handles_state() const;
 
-        auto style = resolve_current_style();
-        float reveal_btn_w = (m_data.is_password && m_data.show_reveal_button) ? 22.0f : 0.0f;
-        Rect content_rect = Rect::from_xywh(
-            bounds().min_x + style.padding.left,
-            bounds().min_y + style.padding.top,
-            std::max(0.0f, bounds().width() - style.padding.horizontal() - reveal_btn_w),
-            std::max(0.0f, bounds().height() - style.padding.vertical())
-        );
-        const std::string_view display_text = get_display_text();
-        const float font_sz = style.font_size;
-        const float line_h = TextMeasure::measure(display_text, font_sz).y;
-        const float sel_h = std::min(content_rect.height(), std::max(line_h + 2.0f, font_sz + 4.0f));
-        const float sel_y = content_rect.min_y + (content_rect.height() - sel_h) * 0.5f;
-        const float start_x = content_rect.min_x - m_scroll_offset_x;
+    void sync_touch_handles();
 
-        const Vec2 g = global_offset();
-        const float tb = win->titlebar_height();
-        auto to_win = [&](PointF lp) -> PointF {
-            return PointF{g.x + lp.x, g.y + lp.y + tb};
-        };
-        auto in_view = [&](float lx, float ly) -> bool {
-            return lx >= content_rect.min_x - 2.0f && lx <= content_rect.max_x + 2.0f &&
-                   is_local_point_visible_in_ancestors(this, PointF{lx, ly});
-        };
-
-        st.active = true;
-        st.has_selection = has_selection();
-        if (st.has_selection) {
-            const float x1 = start_x + TextMeasure::cursor_x(display_text, font_sz, to_display_offset(selection_start()));
-            const float x2 = start_x + TextMeasure::cursor_x(display_text, font_sz, to_display_offset(selection_end()));
-            const float bot_y = std::max(sel_y + sel_h, bounds().max_y - 2.0f);
-            st.start_top = to_win(PointF{x1, sel_y});
-            st.start_bottom = to_win(PointF{x1, bot_y});
-            st.end_top = to_win(PointF{x2, sel_y});
-            st.end_bottom = to_win(PointF{x2, bot_y});
-            st.show_start = in_view(x1, bot_y);
-            st.show_end = in_view(x2, bot_y);
-        } else {
-            const float cx = start_x + TextMeasure::cursor_x(display_text, font_sz, to_display_offset(m_cursor_index));
-            const float bot_y = std::max(sel_y + sel_h, bounds().max_y - 2.0f);
-            st.caret_top = to_win(PointF{cx, sel_y});
-            st.caret_bottom = to_win(PointF{cx, bot_y});
-            st.show_caret = in_view(cx, bot_y);
-        }
-        return st;
-    }
-
-    void sync_touch_handles() {
-        const bool should_show = m_show_touch_handles && m_state.is_focused && !m_state.is_disabled &&
-                                 m_ime_preedit.empty() && !m_data.text.empty();
-        if (!should_show) {
-            m_touch_handles.hide();
-            return;
-        }
-        m_touch_handles.ensure_shown(
-            [this]() { return query_touch_handles_state(); },
-            [this](TouchHandleKind kind, PointF) {
-                m_pending_touch_collapse = false;
-                m_state.is_dragging_selection = false;
-                m_click_count = 0;
-                if (kind == TouchHandleKind::Start) {
-                    m_handle_fixed_index = selection_end();
-                } else if (kind == TouchHandleKind::End) {
-                    m_handle_fixed_index = selection_start();
-                } else {
-                    m_handle_fixed_index = m_cursor_index;
-                }
-            },
-            [this](TouchHandleKind kind, PointF win_pos) {
-                if (m_state.is_disabled) return;
-                auto style = resolve_current_style();
-                const Vec2 g = global_offset();
-                const float local_x = win_pos.x - g.x;
-                const float start_x = style.padding.left - m_scroll_offset_x;
-                const float click_x = local_x - start_x;
-                const size_t idx = get_char_index_at(click_x, get_display_text(), style.font_size);
-                if (kind == TouchHandleKind::Caret) {
-                    m_cursor_index = idx;
-                    m_selection_anchor = idx;
-                } else if (idx != m_handle_fixed_index) {
-                    m_selection_anchor = m_handle_fixed_index;
-                    m_cursor_index = idx;
-                }
-                m_blink_visible = true;
-                m_last_blink_time = std::chrono::steady_clock::now();
-                ensure_cursor_visible();
-                mark_needs_paint();
-            },
-            [this](TouchHandleKind) {
-                mark_needs_paint();
-            });
-    }
-
-    void open_context_menu(Vec2 client_pos, bool is_touch) {
-        m_click_count = 0;
-        m_last_click_time = {};
-        if (is_touch && has_selection()) {
-            m_show_touch_handles = true;
-            sync_touch_handles();
-        }
-        const bool allow_copy_secret = (!m_data.is_password || m_data.is_password_revealed);
-        TextContextMenuActions actions;
-        actions.can_undo = can_undo() && !m_state.is_read_only;
-        actions.can_redo = can_redo() && !m_state.is_read_only;
-        actions.can_cut = has_selection() && !m_state.is_read_only && allow_copy_secret;
-        actions.can_copy = has_selection() && allow_copy_secret;
-        actions.can_paste = !m_state.is_read_only && !Clipboard::get_text().empty();
-        actions.can_delete = has_selection() && !m_state.is_read_only;
-        actions.can_select_all = !m_data.text.empty();
-        actions.on_undo = [this]() { undo(); };
-        actions.on_redo = [this]() { redo(); };
-        actions.on_cut = [this]() {
-            if (has_selection() && !m_state.is_read_only) {
-                push_undo_snapshot();
-                Clipboard::set_text(selected_text());
-                delete_selection_internal();
-                notify_changed();
-                ensure_cursor_visible();
-                sync_touch_handles();
-                mark_needs_paint();
-            }
-        };
-        actions.on_copy = [this]() {
-            if (has_selection()) Clipboard::set_text(selected_text());
-        };
-        actions.on_paste = [this]() {
-            if (!m_state.is_read_only) {
-                std::string clip = Clipboard::get_text();
-                std::string filtered;
-                for (char c : clip) {
-                    if (c != '\r' && c != '\n') filtered += c;
-                }
-                if (!filtered.empty()) insert_text_internal(filtered);
-            }
-        };
-        actions.on_delete = [this]() {
-            if (has_selection() && !m_state.is_read_only) {
-                push_undo_snapshot();
-                delete_selection_internal();
-                notify_changed();
-                ensure_cursor_visible();
-                sync_touch_handles();
-                mark_needs_paint();
-            }
-        };
-        actions.on_select_all = [this, client_pos, is_touch]() {
-            select_all();
-            // Telegram 风格：移动端点击“全选”后直接刷新弹出菜单（此时剪切/复制/删除全部可用），无需再次长按
-            if (is_touch && has_selection()) {
-                m_show_touch_handles = true;
-                sync_touch_handles();
-                open_context_menu(client_pos, true);
-            }
-        };
-        Vec2 menu_pos = client_pos;
-        if (is_touch) {
-            const Vec2 g = global_offset();
-            const float handles_clear_y = g.y + bounds().max_y + 26.0f;
-            menu_pos.y = std::max(menu_pos.y, handles_clear_y);
-        }
-        show_winui_text_context_menu(menu_pos, actions);
-    }
+    void open_context_menu(Vec2 client_pos, bool is_touch);
 
     bool m_pending_touch_collapse{false};
     size_t m_pending_touch_collapse_index{0};
@@ -1051,34 +489,9 @@ public:
     }
     void set_on_ghost_accepted(Fn<void(const std::string&)> cb) { m_on_ghost_accepted = std::move(cb); }
 
-    bool accept_next_word() {
-        if (m_ghost_suffix.empty()) return false;
-        size_t pos = 0;
-        const size_t n = m_ghost_suffix.size();
-        while (pos < n && m_ghost_suffix[pos] == ' ') ++pos;
-        while (pos < n && m_ghost_suffix[pos] != ' ') ++pos;
-        if (pos < n && m_ghost_suffix[pos] == ' ') ++pos;
-        std::string next_text = m_data.text + m_ghost_suffix.substr(0, pos);
-        set_text(next_text);
-        set_cursor_index(next_text.size());
-        m_ghost_dismissed = false;
-        recompute_ghost();
-        if (m_data.on_change) m_data.on_change(next_text);
-        if (m_on_ghost_accepted) m_on_ghost_accepted(next_text);
-        return true;
-    }
+    bool accept_next_word();
 
-    bool accept_ghost() {
-        if (m_ghost_suffix.empty()) return false;
-        std::string next_text = m_data.text + m_ghost_suffix;
-        set_text(next_text);
-        set_cursor_index(next_text.size());
-        m_ghost_dismissed = false;
-        recompute_ghost();
-        if (m_data.on_change) m_data.on_change(next_text);
-        if (m_on_ghost_accepted) m_on_ghost_accepted(next_text);
-        return true;
-    }
+    bool accept_ghost();
 
     void dismiss_ghost() {
         if (!m_ghost_suffix.empty()) {
@@ -1087,40 +500,7 @@ public:
         }
     }
 
-    void recompute_ghost() {
-        if (m_ghost_suggestions.empty() && !m_ghost_predictor) return;
-        auto starts_with_icase = [](const std::string& full, const std::string& prefix) -> bool {
-            if (prefix.empty() || full.size() <= prefix.size()) return false;
-            for (size_t i = 0; i < prefix.size(); ++i) {
-                unsigned char a = static_cast<unsigned char>(full[i]);
-                unsigned char b = static_cast<unsigned char>(prefix[i]);
-                if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
-                if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
-                if (a != b) return false;
-            }
-            return true;
-        };
-        std::string next_ghost;
-        if (!m_ghost_dismissed && !m_data.text.empty()) {
-            if (m_ghost_predictor) {
-                std::string pred = m_ghost_predictor(m_data.text);
-                if (starts_with_icase(pred, m_data.text)) {
-                    next_ghost = pred.substr(m_data.text.size());
-                } else if (!pred.empty() && pred != m_data.text) {
-                    next_ghost = std::move(pred);
-                }
-            }
-            if (next_ghost.empty()) {
-                for (const auto& s : m_ghost_suggestions) {
-                    if (starts_with_icase(s, m_data.text)) {
-                        next_ghost = s.substr(m_data.text.size());
-                        break;
-                    }
-                }
-            }
-        }
-        set_ghost_suffix(std::move(next_ghost));
-    }
+    void recompute_ghost();
     void set_status_dot(bool show, Color color = Color{0.10f, 0.72f, 0.45f, 1.0f}) {
         m_show_status_dot = show;
         m_status_dot_color = color;
@@ -1187,6 +567,164 @@ private:
 
 } // namespace ktui
 
-#include "textbox_paint.hpp"
-#include "textbox_behavior.hpp"
-#include "textbox_widget.hpp"
+namespace ktui {
+
+class TextBoxWidget;
+
+// C++20 指定初始化器声明式单行文本框 (TextBox DSL Wrapper - 零开销原生字段 + 链式 .bind/.bind_two_way)
+struct TextBox : BindableMixin<TextBox, RenderTextBox> {
+    std::string text{""};
+    std::string placeholder{""};
+
+    float height{0.0f};           // 0 表示按主题解析默认值 28px
+    float corner_radius{-1.0f};   // 负值表示按主题解析默认值，0.0f 表示显式直角
+    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)}; // 负值代表采用主题解析默认值
+    Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
+    Color border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
+    Color focused_border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
+    Color text_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
+    Color placeholder_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
+    float font_size{0.0f};
+
+    bool is_password{false};
+    bool is_read_only{false};
+    bool disabled{false};
+    bool show_reveal_button{false};
+    bool smooth_caret{true};   // 默认启用平滑弹簧光标 + 呼吸渐变闪烁，可手动关闭
+    bool inset_shadow{false};  // 可选内凹微阴影质感
+
+    Fn<void(const std::string&)> on_change{nullptr};
+    Fn<void(const std::string&)> on_submit{nullptr};
+
+    // 内建幽灵文本补全参数（替代独立 GhostTextBox 控件）
+    std::vector<std::string> ghost_suggestions{};
+    Fn<std::string(const std::string&)> ghost_predictor{nullptr};
+    Fn<void(const std::string&)> on_ghost_accepted{nullptr};
+
+    operator WidgetPtr() const&;
+
+    operator WidgetPtr() &&;
+};
+
+inline void ktui_bind_two_way(const std::shared_ptr<RenderTextBox>& node, Property<std::string>& prop, BindingGroup& bg) {
+    auto guard = std::make_shared<bool>(false);
+    node->set_text(prop.get());
+    std::weak_ptr<RenderTextBox> weak = node;
+    bg.subscribe(prop, [weak, guard](const std::string& v) {
+        if (!*guard) {
+            if (auto n = weak.lock()) n->set_text(v);
+        }
+    });
+    auto prev = node->data().on_change;
+    Property<std::string>* p = &prop;
+    auto alive = prop.alive_token();
+    node->set_on_change([prev = std::move(prev), p, guard, alive](const std::string& val) {
+        *guard = true;
+        if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
+        if (prev) prev(val);
+        *guard = false;
+    });
+}
+
+// TextBoxWidget 声明式包装组件
+class TextBoxWidget : public Widget {
+public:
+    explicit TextBoxWidget(const TextBox& desc) : m_desc(desc) {}
+    explicit TextBoxWidget(TextBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    ~TextBoxWidget() override = default;
+
+    std::shared_ptr<RenderBox> create_render_node() override {
+        auto node = make_render_node<RenderTextBox>();
+        apply_desc_to_node(node);
+        return node;
+    }
+
+    void update_render_node(std::shared_ptr<RenderBox> node) override {
+        if (auto box = std::static_pointer_cast<RenderTextBox>(node)) {
+            apply_desc_to_node(box);
+        }
+    }
+
+    [[nodiscard]] const TextBox& desc() const noexcept { return m_desc; }
+
+private:
+    void apply_desc_to_node(const std::shared_ptr<RenderTextBox>& node) {
+        node->set_is_password(m_desc.is_password);
+        node->set_read_only(m_desc.is_read_only);
+        node->set_disabled(m_desc.disabled);
+        node->set_show_reveal_button(m_desc.show_reveal_button);
+        node->set_smooth_caret(m_desc.smooth_caret);
+        node->set_inset_shadow(m_desc.inset_shadow);
+
+        std::optional<Color> bg = (m_desc.background_color.r >= 0.0f) ? std::optional<Color>(m_desc.background_color) : std::nullopt;
+        std::optional<Color> border = (m_desc.border_color.r >= 0.0f) ? std::optional<Color>(m_desc.border_color) : std::nullopt;
+        std::optional<Color> focus_border = (m_desc.focused_border_color.r >= 0.0f) ? std::optional<Color>(m_desc.focused_border_color) : std::nullopt;
+        std::optional<Color> txt = (m_desc.text_color.r >= 0.0f) ? std::optional<Color>(m_desc.text_color) : std::nullopt;
+        std::optional<Color> ph = (m_desc.placeholder_color.r >= 0.0f) ? std::optional<Color>(m_desc.placeholder_color) : std::nullopt;
+        std::optional<float> h = (m_desc.height > 0.0f) ? std::optional<float>(m_desc.height) : std::nullopt;
+        std::optional<float> radius = (m_desc.corner_radius >= 0.0f) ? std::optional<float>(m_desc.corner_radius) : std::nullopt;
+        std::optional<EdgeInsets> pad = (m_desc.padding.left >= 0.0f) ? std::optional<EdgeInsets>(m_desc.padding) : std::nullopt;
+        std::optional<float> font_sz = (m_desc.font_size > 0.0f) ? std::optional<float>(m_desc.font_size) : std::nullopt;
+
+        node->apply_custom_overrides(bg, border, focus_border, txt, ph, h, radius, pad, font_sz);
+
+        node->set_properties(m_desc.text, m_desc.placeholder,
+                             h.value_or(28.0f), radius.value_or(5.0f),
+                             pad.value_or(EdgeInsets(4.0f, 8.0f)),
+                             m_desc.background_color, m_desc.border_color, m_desc.focused_border_color,
+                             m_desc.text_color, m_desc.placeholder_color,
+                             font_sz.value_or(13.0f), m_desc.on_change, m_desc.on_submit);
+        if (!m_desc.ghost_suggestions.empty() || m_desc.ghost_predictor) {
+            node->set_ghost_suggestions(m_desc.ghost_suggestions);
+            node->set_ghost_predictor(m_desc.ghost_predictor);
+            node->set_on_ghost_accepted(m_desc.on_ghost_accepted);
+        }
+    }
+
+    TextBox m_desc;
+};
+
+inline TextBox::operator WidgetPtr() const& {
+    return make_widget<TextBoxWidget>(*this);
+}
+inline TextBox::operator WidgetPtr() && {
+    return make_widget<TextBoxWidget>(std::move(*this));
+}
+
+// ==================== 100% 向后兼容别名 & 轻量语法糖 ====================
+using TextInput = TextBox;
+using RenderTextInput = RenderTextBox;
+using TextInputWidget = TextBoxWidget;
+using RenderGhostTextBox = RenderTextBox;
+
+struct GhostTextBox : BindableMixin<GhostTextBox, RenderTextBox> {
+    std::string text{""};
+    std::string placeholder{FrameworkStrings::current().ghost_placeholder};
+    std::vector<std::string> suggestions{};
+    Fn<std::string(const std::string&)> predictor{nullptr};
+    Fn<void(const std::string&)> on_change{nullptr};
+    Fn<void(const std::string&)> on_accepted{nullptr};
+
+    operator WidgetPtr() const& {
+        TextBox tb;
+        tb.text = text;
+        tb.placeholder = placeholder;
+        tb.on_change = on_change;
+        tb.ghost_suggestions = suggestions;
+        tb.ghost_predictor = predictor;
+        tb.on_ghost_accepted = on_accepted;
+        return static_cast<WidgetPtr>(std::move(tb));
+    }
+    operator WidgetPtr() && {
+        TextBox tb;
+        tb.text = std::move(text);
+        tb.placeholder = std::move(placeholder);
+        tb.on_change = std::move(on_change);
+        tb.ghost_suggestions = std::move(suggestions);
+        tb.ghost_predictor = std::move(predictor);
+        tb.on_ghost_accepted = std::move(on_accepted);
+        return static_cast<WidgetPtr>(std::move(tb));
+    }
+};
+
+} // namespace ktui

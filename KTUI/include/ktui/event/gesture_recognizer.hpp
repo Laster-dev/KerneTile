@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -126,6 +127,7 @@ public:
         if (m_context) m_context->register_recognizer(this);
     }
     ~GestureRecognizer() override {
+        if (m_alive) *m_alive = false;
         if (m_context) {
             m_context->unregister_timer_recognizer(this);
             m_context->gesture_arena.forget_member(this);
@@ -183,6 +185,7 @@ protected:
     virtual void handle_non_allowed_pointer(const PointerEvent& event) { (void)event; }
 
     GestureBindingContext* m_context{nullptr};
+    std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
 };
 
 // 单指针流追踪识别器 (对齐 Flutter OneSequenceGestureRecognizer)
@@ -320,12 +323,16 @@ protected:
             const float dy = event.position.y - m_initial_position.y;
             const float tol = effective_slop_tolerance(event.device_kind);
             if (tol >= 0.0f && (dx * dx + dy * dy) > (tol * tol)) {
+                auto alive = m_alive;
                 resolve(GestureDisposition::Rejected);
+                if (!*alive) return;
                 stop_tracking_pointer(m_primary_pointer);
                 return;
             }
         }
+        auto alive = m_alive;
         handle_primary_pointer(event);
+        if (!*alive) return;
         stop_tracking_if_pointer_no_longer_down(event);
     }
 
@@ -444,9 +451,12 @@ protected:
             m_has_up = true;
             check_up();
         } else if (event.is_cancel()) {
+            auto alive = m_alive;
             resolve(GestureDisposition::Rejected);
+            if (!*alive) return;
             if (m_sent_tap_down) {
                 fire_cancel();
+                if (!*alive) return;
             }
             reset_tap_state();
         }
@@ -470,11 +480,14 @@ private:
         const PointerEvent up = m_up_event;
         const PointerButton btn = m_has_down ? m_down_event.button : up.button;
         reset_tap_state();
+        auto alive = m_alive;
         if (btn == PointerButton::Primary) {
             if (on_tap_up) on_tap_up(up);
+            if (!*alive) return;
             if (on_tap) on_tap(up);
         } else if (btn == PointerButton::Secondary) {
             if (on_secondary_tap_up) on_secondary_tap_up(up);
+            if (!*alive) return;
             if (on_secondary_tap) on_secondary_tap(up);
         }
     }
@@ -771,8 +784,10 @@ protected:
             const Vec2 vel = m_velocity.estimate_velocity();
             const bool accepted = (m_drag_state == DragState::Accepted);
             const PointerDeviceKind dk = m_device_kind;
+            auto alive = m_alive;
             if (!accepted) {
                 resolve_pointer(event.pointer, GestureDisposition::Rejected);
+                if (!*alive) return;
             }
             stop_tracking_pointer(event.pointer);
             reset_drag();
@@ -786,7 +801,9 @@ protected:
             }
         } else if (event.is_cancel()) {
             const bool accepted = (m_drag_state == DragState::Accepted);
+            auto alive = m_alive;
             resolve_pointer(event.pointer, GestureDisposition::Rejected);
+            if (!*alive) return;
             stop_tracking_pointer(event.pointer);
             reset_drag();
             if (accepted && on_cancel) {

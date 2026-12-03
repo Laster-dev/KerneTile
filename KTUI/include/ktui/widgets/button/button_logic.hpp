@@ -39,41 +39,13 @@ public:
 
     ~RenderButton() override = default;
 
-    InputMessageResult handle_input_message(const InputMessage& msg) override {
-        switch (msg.kind) {
-            case InputMessageKind::Pointer:    return route_pointer_input(msg);
-            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
-            case InputMessageKind::TextInput:  return route_text_input(msg);
-            case InputMessageKind::Focus:      return route_focus_input(msg);
-            case InputMessageKind::Semantics:  return route_semantics_input(msg);
-            case InputMessageKind::SystemBack: return route_system_back_input(msg);
-            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
-        }
-        return InputMessageResult::Ignored;
-    }
+    InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     // 向后兼容历史接口 (Legacy Setter)
     void set_properties(std::string text, float h, float radius, EdgeInsets pad,
                         Color bg, Color hover, Color active, Color txt_col,
                         Color border_col, float border_w, float font_sz,
-                        Fn<void()> click_cb, bool is_disabled) {
-        m_data.text = std::move(text);
-        m_custom_height = (h > 0.0f) ? std::optional<float>(h) : std::nullopt;
-        m_custom_radius = (radius > 0.0f) ? std::optional<float>(radius) : std::nullopt;
-        m_custom_padding = (pad.left >= 0.0f) ? std::optional<EdgeInsets>(pad) : std::nullopt;
-        m_custom_bg = (bg.r >= 0.0f) ? std::optional<Color>(bg) : std::nullopt;
-        m_custom_hover = (hover.r >= 0.0f) ? std::optional<Color>(hover) : std::nullopt;
-        m_custom_active = (active.r >= 0.0f) ? std::optional<Color>(active) : std::nullopt;
-        m_custom_text = (txt_col.r >= 0.0f) ? std::optional<Color>(txt_col) : std::nullopt;
-        m_custom_border = (border_col.r >= 0.0f) ? std::optional<Color>(border_col) : std::nullopt;
-        m_border_width = border_w;
-        m_border_width_explicit = (border_w >= 0.0f);
-        m_custom_font_size = (font_sz > 0.0f) ? std::optional<float>(font_sz) : std::nullopt;
-        m_data.on_click = std::move(click_cb);
-
-        set_disabled(is_disabled);
-        mark_needs_layout();
-    }
+                        Fn<void()> click_cb, bool is_disabled);
 
     // ==================== 数据与状态读写 ====================
 
@@ -139,35 +111,10 @@ public:
     }
 
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
-    void set_disabled(bool disabled) {
-        if (m_state.is_disabled != disabled) {
-            m_state.is_disabled = disabled;
-            cursor_shape = (m_state.is_disabled || m_state.is_loading) ? CursorShape::Forbidden : CursorShape::PointingHand;
-            if (m_state.is_disabled) {
-                m_state.is_hovered = false;
-                m_state.is_pressed = false;
-                is_hovered = false;
-                is_active = false;
-                m_ripple_active = false;
-                m_reveal_active = false;
-                m_ripple_radius_tween.stop();
-                m_ripple_opacity_tween.stop();
-            }
-            mark_needs_paint();
-        }
-    }
+    void set_disabled(bool disabled);
 
     [[nodiscard]] bool loading() const noexcept { return m_state.is_loading; }
-    void set_loading(bool loading) {
-        if (m_state.is_loading != loading) {
-            m_state.is_loading = loading;
-            cursor_shape = (m_state.is_disabled || m_state.is_loading) ? CursorShape::Forbidden : CursorShape::PointingHand;
-            if (m_state.is_loading) {
-                m_reveal_active = false;
-            }
-            mark_needs_paint();
-        }
-    }
+    void set_loading(bool loading);
 
     [[nodiscard]] bool pointer_reveal_enabled() const noexcept {
         return ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal);
@@ -193,45 +140,9 @@ public:
     // ==================== Fluent 水波纹 (Ripple) 动效控制 ====================
     // 完全委托给 MotionTween 与 Motion 管理器，无任何私有数学曲线
 
-    void begin_ripple(Vec2 local_pt) {
-        if (!m_data.enable_ripple || m_state.is_disabled || m_state.is_loading) {
-            m_ripple_active = false;
-            return;
-        }
-        m_ripple_center = local_pt;
+    void begin_ripple(Vec2 local_pt);
 
-        float corner_x = (local_pt.x > m_size.x * 0.5f) ? 0.0f : m_size.x;
-        float corner_y = (local_pt.y > m_size.y * 0.5f) ? 0.0f : m_size.y;
-        float dx = local_pt.x - corner_x;
-        float dy = local_pt.y - corner_y;
-        float max_radius = std::sqrt(dx * dx + dy * dy);
-
-        auto style = resolve_current_style();
-        float duration = style.ripple_duration > 0.0f ? style.ripple_duration : 0.65f;
-
-        // 委托动效管理器：半径使用 EaseOutCubic 快速膨胀，透明度从 style.ripple.a 平滑淡出至 0.0 (绝对半透明，杜绝纯白)
-        m_ripple_radius_tween.start(4.0f, max_radius, duration, Easing::EaseOutCubic);
-        m_ripple_opacity_tween.start(style.ripple.a, 0.0f, duration, Easing::Linear);
-        m_ripple_radius = 4.0f;
-        m_ripple_opacity = style.ripple.a;
-        m_ripple_active = true;
-        m_last_tick_time = std::chrono::steady_clock::now();
-        mark_needs_paint();
-    }
-
-    bool tick_ripple(float dt) {
-        if (!m_ripple_active) return false;
-
-        bool r_active = m_ripple_radius_tween.tick(dt);
-        bool o_active = m_ripple_opacity_tween.tick(dt);
-
-        m_ripple_radius = m_ripple_radius_tween.current_value();
-        m_ripple_opacity = m_ripple_opacity_tween.current_value();
-        m_ripple_active = r_active || o_active;
-
-        mark_needs_paint();
-        return m_ripple_active;
-    }
+    bool tick_ripple(float dt);
 
     [[nodiscard]] bool has_active_ripple() const noexcept { return m_ripple_active; }
     [[nodiscard]] float ripple_radius() const noexcept { return m_ripple_radius; }
@@ -239,45 +150,11 @@ public:
 
     // ==================== 样式解析辅助 ====================
 
-    [[nodiscard]] ResolvedButtonStyle resolve_current_style() const {
-        const Theme& theme = ThemeContext::current();
-        ButtonInteractiveState eff_state = m_state;
-        if (m_forced_pressed) eff_state.is_pressed = true;
-        auto resolved = ButtonStyleResolver::resolve(
-            m_data, eff_state, theme,
-            m_custom_bg, m_custom_hover, m_custom_active, m_custom_text, m_custom_border,
-            m_custom_height, m_custom_radius, m_custom_padding, m_custom_font_size
-        );
-        if (m_border_width_explicit) {
-            resolved.border_width = m_border_width;
-        }
-        return resolved;
-    }
+    [[nodiscard]] ResolvedButtonStyle resolve_current_style() const;
 
     // ==================== 布局度量 (Layout & Measure) ====================
 
-    void perform_layout() override {
-        auto style = resolve_current_style();
-
-        float content_w = 0.0f;
-        if (!m_svg_path.empty()) {
-            content_w += 15.0f;
-        } else if (!m_data.icon.empty()) {
-            content_w += style.font_size + 2.0f;
-        }
-        if (!m_data.text.empty()) {
-            float text_w = TextMeasure::measure_width(m_data.text, style.font_size);
-            if (content_w > 0.0f) {
-                content_w += style.icon_gap;
-            }
-            content_w += text_w;
-        }
-
-        float desired_w = content_w + style.padding.horizontal() + style.border_width * 2.0f;
-        float desired_h = style.height;
-
-        m_size = m_constraints.constrain(Vec2{desired_w, desired_h});
-    }
+    void perform_layout() override;
 
     // ==================== 表面圆角推导 ====================
     [[nodiscard]] float surface_corner_radius() const noexcept override {
@@ -294,7 +171,7 @@ public:
 
     // ==================== 绘制管线 (Painting Pipeline -> button_paint.hpp) ====================
 
-    inline void paint(PaintContext& context) override;
+    void paint(PaintContext& context) override;
 
     void apply_custom_overrides(std::optional<Color> bg,
                                 std::optional<Color> hover,
@@ -306,19 +183,7 @@ public:
                                 std::optional<EdgeInsets> pad,
                                 std::optional<float> font_sz,
                                 float border_w,
-                                bool border_w_explicit) {
-        m_custom_bg = bg;
-        m_custom_hover = hover;
-        m_custom_active = active;
-        m_custom_text = txt;
-        m_custom_border = border;
-        m_custom_height = h;
-        m_custom_radius = radius;
-        m_custom_padding = pad;
-        m_custom_font_size = font_sz;
-        m_border_width = border_w;
-        m_border_width_explicit = border_w_explicit;
-    }
+                                bool border_w_explicit);
 
     void set_custom_height(float h) { m_custom_height = (h > 0.0f) ? std::optional<float>(h) : std::nullopt; mark_needs_layout(); }
     void set_custom_corner_radius(float r) { m_custom_radius = (r > 0.0f) ? std::optional<float>(r) : std::nullopt; mark_needs_paint(); }
@@ -377,17 +242,7 @@ public:
         };
     }
 
-    void toggle() {
-        if (m_state.is_disabled || m_state.is_loading) return;
-        m_data.checked = !m_data.checked;
-        if (m_data.toggleable) {
-            m_data.variant = m_data.checked ? ButtonVariant::Accent : ButtonVariant::Standard;
-        }
-        mark_needs_paint();
-        if (m_data.on_checked_change) {
-            m_data.on_checked_change(m_data.checked);
-        }
-    }
+    void toggle();
 
     void trigger_activate() {
         if (m_state.is_disabled || m_state.is_loading) return;
@@ -420,159 +275,7 @@ public:
     }
 
 private:
-    void setup_behavior() {
-        m_tap_recognizer.allow_pointer_predicate = [this](const PointerEvent& ev) {
-            return !m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary;
-        };
-        m_tap_recognizer.on_tap_down = [this](const PointerEvent& ev) {
-            m_arena_tap_active = true;
-            m_state.is_pressed = true;
-            is_active = true;
-            m_tactile_press.on_down(ev.local_position, m_size);
-            if (m_data.enable_ripple) {
-                begin_ripple(ev.local_position);
-            }
-            mark_needs_paint();
-        };
-        m_tap_recognizer.on_tap = [this](const PointerEvent& ev) {
-            m_arena_tap_active = false;
-            const bool inside = ev.is_touch()
-                ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
-                : bounds().contains(ev.local_position);
-            m_state.is_pressed = false;
-            is_active = false;
-            if (ev.is_touch()) {
-                m_state.is_hovered = false;
-                is_hovered = false;
-            }
-            m_tactile_press.on_up();
-            mark_needs_paint();
-            if (inside && !m_state.is_disabled && !m_state.is_loading) {
-                trigger_activate();
-            }
-        };
-        m_tap_recognizer.on_tap_cancel = [this]() {
-            m_arena_tap_active = false;
-            bool need_paint = m_state.is_pressed || is_active || m_tactile_press.is_active();
-            m_state.is_pressed = false;
-            is_active = false;
-            m_tactile_press.on_exit();
-            if (need_paint) mark_needs_paint();
-        };
-        add_recognizer(&m_tap_recognizer);
-
-        on_pointer_enter = [this](PointerEvent&) {
-            if (!m_state.is_disabled && !m_state.is_loading) {
-                m_state.is_hovered = true;
-                is_hovered = true;
-                m_tactile_press.on_enter();
-                mark_needs_paint();
-            }
-        };
-
-        on_pointer_hover = [this](PointerEvent& ev) {
-            if (ev.device_kind != PointerDeviceKind::Touch &&
-                !m_state.is_disabled && !m_state.is_loading) {
-                bool need_paint = false;
-                if (m_tactile_press.enabled()) {
-                    m_tactile_press.on_move(ev.local_position, m_size);
-                    need_paint = true;
-                }
-                if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) &&
-                    (!m_reveal_active ||
-                     std::abs(m_reveal_pos.x - ev.local_position.x) > 0.01f ||
-                     std::abs(m_reveal_pos.y - ev.local_position.y) > 0.01f)) {
-                    m_reveal_active = true;
-                    m_reveal_pos = ev.local_position;
-                    need_paint = true;
-                }
-                if (need_paint) {
-                    mark_needs_paint();
-                }
-            }
-        };
-
-        on_pointer_exit = [this](PointerEvent&) {
-            bool need_paint = m_reveal_active || m_tactile_press.is_active();
-            m_reveal_active = false;
-            m_tactile_press.on_exit();
-            if (!m_state.is_disabled && !m_state.is_loading) {
-                if (m_state.is_hovered || m_state.is_pressed || is_hovered || is_active) {
-                    need_paint = true;
-                }
-                m_state.is_hovered = false;
-                m_state.is_pressed = false;
-                is_hovered = false;
-                is_active = false;
-            }
-            if (need_paint) {
-                mark_needs_paint();
-            }
-        };
-
-        on_pointer_cancel = [this](PointerEvent&) {
-            m_arena_tap_active = false;
-            bool need_paint = m_state.is_pressed || m_state.is_hovered || m_reveal_active || m_tactile_press.is_active();
-            m_state.is_pressed = false;
-            m_state.is_hovered = false;
-            is_hovered = false;
-            is_active = false;
-            m_reveal_active = false;
-            m_tactile_press.on_exit();
-            if (need_paint) mark_needs_paint();
-        };
-
-        on_pointer_down = [this](PointerEvent& ev) {
-            if (m_arena_tap_active) return; // 已由 TapGestureRecognizer + GestureArena 接管
-            if (!m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary) {
-                m_state.is_pressed = true;
-                is_active = true;
-                m_tactile_press.on_down(ev.local_position, m_size);
-                if (m_data.enable_ripple) {
-                    begin_ripple(ev.local_position);
-                }
-                mark_needs_paint();
-            }
-        };
-
-        on_pointer_up = [this](PointerEvent& ev) {
-            if (m_arena_tap_active) return; // 交由 GestureArena::sweep() 裁决后在 on_tap 触发
-            if (!m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary) {
-                bool inside = ev.is_touch()
-                    ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
-                    : m_state.is_hovered;
-                bool should_click = (m_state.is_pressed && inside);
-                m_state.is_pressed = false;
-                is_active = false;
-                m_tactile_press.on_up();
-                mark_needs_paint();
-                if (should_click && (m_data.toggleable || m_data.on_click)) {
-                    trigger_activate();
-                }
-            }
-        };
-
-        on_focus = [this](FocusEvent& ev) {
-            m_state.is_focused = ev.gained_focus;
-            mark_needs_paint();
-        };
-
-        on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
-            if (!m_state.is_disabled && !m_state.is_loading && ev.is_down()) {
-                if (ev.logical_key == LogicalKey::space ||
-                    ev.logical_key == LogicalKey::enter ||
-                    ev.logical_key == LogicalKey::numpad_enter) {
-                    if (m_data.enable_ripple) {
-                        begin_ripple(Vec2{m_size.x * 0.5f, m_size.y * 0.5f});
-                    }
-                    trigger_activate();
-                    mark_needs_paint();
-                    return KeyEventResult::Handled;
-                }
-            }
-            return KeyEventResult::Ignored;
-        };
-    }
+    void setup_behavior();
 
     TapGestureRecognizer m_tap_recognizer{nullptr};
     bool m_arena_tap_active{false};
@@ -614,7 +317,6 @@ class ButtonWidget;
 // 零开销原生字段 + 链式 .bind(...) 按需绑定任意属性
 } // namespace ktui
 
-#include "button_paint.hpp"
 
 namespace ktui {
 

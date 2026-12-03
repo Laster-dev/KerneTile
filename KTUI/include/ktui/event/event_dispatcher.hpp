@@ -233,21 +233,23 @@ public:
                 }
 
                 // 2. 通过 PointerRouter 直接通知竞争中的 GestureRecognizer（零 HitTest）
+                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
 
-                // 3. 沿 PointerDown 缓存路径派发 raw Move（实时根据每个节点全局偏移换算 local_position）
-                if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
-                    const HitTestResult cached = hit_it->second;
-                    m_tree_mutated = false;
-                    for (const auto& entry : cached.path()) {
-                        RenderBox* target = entry.target;
-                        if (!target) continue;
-                        PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
-                        HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
-                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                        const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
-                        if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
-                            break;
+                // 3. 沿 PointerDown 缓存路径派发 raw Move（若路由期间触发了节点销毁则跳过悬空路径）
+                if (!m_tree_mutated) {
+                    if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
+                        const HitTestResult cached = hit_it->second;
+                        for (const auto& entry : cached.path()) {
+                            RenderBox* target = entry.target;
+                            if (!target) continue;
+                            PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
+                            HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
+                            InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                            const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                            if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -295,19 +297,21 @@ public:
                 }
 
                 // 先路由给 PointerRouter（使 Tap/Drag 在 sweep 前拿到 Up 事件）
+                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
 
-                // 沿缓存路径派发 raw Up
-                m_tree_mutated = false;
-                for (const auto& entry : cached.path()) {
-                    RenderBox* target = entry.target;
-                    if (!target) continue;
-                    PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
-                    HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
-                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                    const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
-                    if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
-                        break;
+                // 沿缓存路径派发 raw Up（若路由回调已销毁子树则禁止访问栈上旧 cached 路径）
+                if (!m_tree_mutated) {
+                    for (const auto& entry : cached.path()) {
+                        RenderBox* target = entry.target;
+                        if (!target) continue;
+                        PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
+                        HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
+                        if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                            break;
+                        }
                     }
                 }
 
@@ -333,16 +337,18 @@ public:
                     cached = std::move(hit_it->second);
                     m_hit_tests.erase(hit_it);
                 }
-                m_binding_ctx.pointer_router.route(event);
                 m_tree_mutated = false;
-                for (const auto& entry : cached.path()) {
-                    RenderBox* target = entry.target;
-                    if (!target) continue;
-                    PointerEvent local_ev = event.transformed(Vec2{-10000.0f, -10000.0f});
-                    HitTestEntry dyn_entry{target, local_ev.local_position};
-                    InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
-                    target->handle_input_message(ptr_msg);
-                    if (m_tree_mutated) break;
+                m_binding_ctx.pointer_router.route(event);
+                if (!m_tree_mutated) {
+                    for (const auto& entry : cached.path()) {
+                        RenderBox* target = entry.target;
+                        if (!target) continue;
+                        PointerEvent local_ev = event.transformed(Vec2{-10000.0f, -10000.0f});
+                        HitTestEntry dyn_entry{target, local_ev.local_position};
+                        InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
+                        target->handle_input_message(ptr_msg);
+                        if (m_tree_mutated) break;
+                    }
                 }
                 clear_active_for_pointer(event.pointer);
                 m_binding_ctx.pointer_router.clear_pointer(event.pointer);

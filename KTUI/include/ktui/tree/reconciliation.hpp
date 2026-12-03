@@ -1,9 +1,11 @@
 #pragma once
 
 #include "render_box.hpp"
+#include <algorithm>
 #include <memory>
-#include <vector>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace ktui {
 
@@ -14,7 +16,7 @@ struct WidgetKey {
     bool operator==(const WidgetKey&) const noexcept = default;
 };
 
-// 增量调和器 (Reconciler - 支持按位置与按 Key 稳定复用，兼容原始指针与 shared_ptr 所有权)
+// 增量调和器 (Reconciler - O(N) Keyed Diff 与原地零重挂快路径，兼容原始指针与 shared_ptr 所有权)
 class Reconciler {
 public:
     struct DefaultRawDeleter {
@@ -56,7 +58,9 @@ public:
         }
     }
 
-    // 基于 WidgetKey 的稳定增量调和 (支持中间插入、删除、重排时保留节点状态，且安全管理 shared_ptr 所有权)
+    // 基于 WidgetKey 的 O(N) 稳定增量调和：
+    // - 快路径：若新旧 Key 序列完全一致，则 100% 原地更新，零 remove_child / append_child，绝不误触 on_unmounted / on_mounted
+    // - 通用路径：O(N) 哈希索引复用既有节点并保持状态，仅重排变化区间，未复用节点自动安全释放
     template <typename ItemSpec, typename KeyFn, typename FactoryFn, typename UpdaterFn>
     static void sync_owned_children_keyed(RenderNode* parent,
                                           std::vector<std::shared_ptr<RenderBox>>& owned_storage,
@@ -67,50 +71,62 @@ public:
                                           UpdaterFn&& update_fn) {
         if (!parent) return;
 
-        std::vector<std::pair<std::string, std::shared_ptr<RenderBox>>> old_map;
-        old_map.reserve(owned_storage.size());
         const size_t old_count = std::min(owned_storage.size(), owned_keys.size());
-        for (size_t i = 0; i < old_count; ++i) {
-            if (owned_storage[i]) {
-                old_map.emplace_back(std::move(owned_keys[i]), std::move(owned_storage[i]));
+        const size_t new_count = new_specs.size();
+
+        // 1. 先计算新 Key 列表，检查是否命中 O(N) 原地零重挂快路径
+        std::vector<std::string> next_keys;
+        next_keys.reserve(new_count);
+        bool same_order = (old_count == new_count);
+        for (size_t i = 0; i < new_count; ++i) {
+            next_keys.push_back(key_fn(new_specs[i]));
+            if (same_order && (next_keys[i] != owned_keys[i] || !owned_storage[i])) {
+                same_order = false;
             }
         }
 
-        // 先从父节点摘除全部旧子节点以便按新顺序精确挂接 (不触发析构)
+        if (same_order) {
+            for (size_t i = 0; i < new_count; ++i) {
+                update_fn(owned_storage[i].get(), new_specs[i]);
+            }
+            return;
+        }
+
+        // 2. O(N) 哈希表索引旧节点
+        std::unordered_map<std::string, std::shared_ptr<RenderBox>> old_index;
+        old_index.reserve(old_count);
+        for (size_t i = 0; i < old_count; ++i) {
+            if (owned_storage[i]) {
+                old_index.emplace(std::move(owned_keys[i]), std::move(owned_storage[i]));
+            }
+        }
+
+        // 摘除旧子节点以便按新序挂接（shared_ptr 仍由 old_index 持有，不触发析构）
         while (RenderNode* c = parent->first_child()) {
             parent->remove_child(c);
         }
 
         std::vector<std::shared_ptr<RenderBox>> next_storage;
-        std::vector<std::string> next_keys;
-        next_storage.reserve(new_specs.size());
-        next_keys.reserve(new_specs.size());
+        next_storage.reserve(new_count);
 
-        for (const auto& spec : new_specs) {
-            std::string key = key_fn(spec);
+        for (size_t i = 0; i < new_count; ++i) {
             std::shared_ptr<RenderBox> node;
-            for (size_t i = 0; i < old_map.size(); ++i) {
-                if (old_map[i].first == key) {
-                    node = std::move(old_map[i].second);
-                    old_map[i] = std::move(old_map.back());
-                    old_map.pop_back();
-                    update_fn(node.get(), spec);
-                    break;
-                }
-            }
-            if (!node) {
-                node = create_fn(spec);
+            if (auto it = old_index.find(next_keys[i]); it != old_index.end()) {
+                node = std::move(it->second);
+                old_index.erase(it);
+                update_fn(node.get(), new_specs[i]);
+            } else {
+                node = create_fn(new_specs[i]);
             }
             if (node) {
                 parent->append_child(node.get());
                 next_storage.push_back(std::move(node));
-                next_keys.push_back(std::move(key));
             }
         }
 
         owned_storage = std::move(next_storage);
         owned_keys = std::move(next_keys);
-        // old_map 中剩余未复用的 shared_ptr 在作用域结束时自动安全释放
+        // old_index 中剩余未复用的 shared_ptr 在作用域结束时自动释放
     }
 };
 

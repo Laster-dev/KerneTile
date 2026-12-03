@@ -1,0 +1,19 @@
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-branch-clone,
+  performance-*,
+  -performance-no-int-to-ptr,
+  readability-redundant-control-flow,
+  readability-redundant-member-init,
+  readability-delete-null-pointer,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-equals-default
+
+WarningsAsErrors: ''
+HeaderFilterRegex: '^KTUI/include/ktui/.*'
+FormatStyle: file

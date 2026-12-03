@@ -160,6 +160,7 @@ private:
     bool m_mouse_leave_tracked = false;
     wchar_t m_pending_high_surrogate = 0;
     CursorShape m_cursor_shape = CursorShape::Arrow;
+    HICON m_custom_icon = nullptr;
     Win32UiaHost m_uia_host;
 
 public:

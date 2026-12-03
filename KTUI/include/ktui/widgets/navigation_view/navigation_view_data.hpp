@@ -74,18 +74,9 @@ struct NavigationViewItem {
     std::vector<NavigationViewItem> children; // 层级子导航项
     Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
 
-    static NavigationViewItem header(std::string title) {
-        NavigationViewItem it;
-        it.kind = NavigationItemKind::Header;
-        it.label = std::move(title);
-        return it;
-    }
+    static NavigationViewItem header(std::string title);
 
-    static NavigationViewItem separator() {
-        NavigationViewItem it;
-        it.kind = NavigationItemKind::Separator;
-        return it;
-    }
+    static NavigationViewItem separator();
 
     [[nodiscard]] const std::string& effective_id() const noexcept {
         return id.empty() ? label : id;

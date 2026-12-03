@@ -2,6 +2,7 @@
 
 #include "win32_backend.hpp"
 #include <ktui/event/keyboard_keys.hpp>
+#include <ktui/presentation/image_buffer.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
 #include <imm.h>
 #include <algorithm>
@@ -226,6 +227,10 @@ void Win32Window::release_gdi_surface() {
         DeleteObject(m_dib_bitmap);
         m_dib_bitmap = nullptr;
     }
+    if (m_custom_icon) {
+        DestroyIcon(m_custom_icon);
+        m_custom_icon = nullptr;
+    }
     m_dib_bits = nullptr;
     m_dib_w = 0;
     m_dib_h = 0;
@@ -403,8 +408,77 @@ void Win32Window::set_title(const std::string& title) {
     SetWindowTextW(m_hwnd, wtitle.c_str());
 }
 
-void Win32Window::set_icon(const std::string& /*icon_path*/) {
-    // 可选实现图标加载
+void Win32Window::set_icon(const std::string& icon_path) {
+    if (!m_hwnd || icon_path.empty()) return;
+    HICON new_icon = nullptr;
+
+    auto has_ico_ext = [](const std::string& p) {
+        if (p.size() < 4) return false;
+        std::string ext = p.substr(p.size() - 4);
+        for (char& c : ext) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return ext == ".ico";
+    };
+
+    if (has_ico_ext(icon_path)) {
+        std::wstring wpath = utf8_to_wstring(icon_path);
+        new_icon = static_cast<HICON>(LoadImageW(
+            nullptr, wpath.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
+    } else if (auto img = ImageBuffer::load_file(icon_path, 256); img && img->valid()) {
+        const uint32_t w = img->width;
+        const uint32_t h = img->height;
+        BITMAPV5HEADER bi{};
+        bi.bV5Size = sizeof(BITMAPV5HEADER);
+        bi.bV5Width = static_cast<LONG>(w);
+        bi.bV5Height = -static_cast<LONG>(h); // top-down
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask   = 0x00FF0000u;
+        bi.bV5GreenMask = 0x0000FF00u;
+        bi.bV5BlueMask  = 0x000000FFu;
+        bi.bV5AlphaMask = 0xFF000000u;
+
+        void* bits = nullptr;
+        HDC hdc = GetDC(nullptr);
+        HBITMAP color_bmp = CreateDIBSection(
+            hdc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, hdc);
+
+        if (color_bmp && bits) {
+            const uint8_t* src = img->frames.empty() ? img->pixels.data() : img->frames.front().pixels.data();
+            auto* dst = static_cast<uint8_t*>(bits);
+            const size_t px_count = static_cast<size_t>(w) * h;
+            for (size_t i = 0; i < px_count; ++i) {
+                dst[i * 4 + 0] = src[i * 4 + 2]; // B
+                dst[i * 4 + 1] = src[i * 4 + 1]; // G
+                dst[i * 4 + 2] = src[i * 4 + 0]; // R
+                dst[i * 4 + 3] = src[i * 4 + 3]; // A
+            }
+            HBITMAP mask_bmp = CreateBitmap(static_cast<int>(w), static_cast<int>(h), 1, 1, nullptr);
+            if (mask_bmp) {
+                ICONINFO ii{};
+                ii.fIcon = TRUE;
+                ii.hbmMask = mask_bmp;
+                ii.hbmColor = color_bmp;
+                new_icon = CreateIconIndirect(&ii);
+                DeleteObject(mask_bmp);
+            }
+            DeleteObject(color_bmp);
+        } else if (color_bmp) {
+            DeleteObject(color_bmp);
+        }
+    }
+
+    if (new_icon) {
+        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(new_icon));
+        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(new_icon));
+        if (m_custom_icon) {
+            DestroyIcon(m_custom_icon);
+        }
+        m_custom_icon = new_icon;
+    }
 }
 
 void Win32Window::set_resizable(bool resizable) {

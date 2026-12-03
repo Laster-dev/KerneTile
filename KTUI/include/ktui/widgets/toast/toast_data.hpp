@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ktui/core/fn.hpp>
+
 #include <ktui/pal/platform_types.hpp>
 #include <memory>
 #include <string>

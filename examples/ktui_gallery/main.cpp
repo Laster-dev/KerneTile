@@ -13,7 +13,7 @@
 #include <vector>
 
 #if defined(__ANDROID__)
-#include <pal/android_backend.hpp>
+#include <ktui/pal/android_bridge.hpp>
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -67,9 +67,9 @@ std::string jstring_to_utf8(JNIEnv* env, jstring jstr) {
 extern "C" {
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeInit(JNIEnv* env, jclass clazz) {
+Java_com_kernetile_gallery_KerneTileBridge_nativeInit(JNIEnv* env, jclass clazz) {
     kernetile::text::android_init_text_bridge(env, clazz);
-    ktui::AndroidBackend::set_jni_bridge(env, clazz);
+    ktui::android::set_jni_bridge(env, clazz);
     if (!g_gallery) {
         g_gallery = std::make_unique<AndroidGalleryState>();
         g_gallery->init_ui();
@@ -77,100 +77,95 @@ Java_com_kernetile_studio_KerneTileBridge_nativeInit(JNIEnv* env, jclass clazz) 
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeSurfaceChanged(JNIEnv* env, jclass, jobject surface, jint width, jint height, jfloat density) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        ANativeWindow* native_window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-        backend->on_surface_changed(native_window, width, height, density);
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeSurfaceChanged(JNIEnv* env, jclass, jobject surface, jint width, jint height, jfloat density) {
+    ANativeWindow* native_window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    ktui::android::on_surface_changed(native_window, width, height, density);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeSurfaceDestroyed(JNIEnv*, jclass) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_surface_destroyed();
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeSurfaceDestroyed(JNIEnv*, jclass) {
+    ktui::android::on_surface_destroyed();
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeStepFrame(JNIEnv*, jclass) {
+Java_com_kernetile_gallery_KerneTileBridge_nativeStepFrame(JNIEnv*, jclass) {
     if (g_gallery && g_gallery->app) {
         g_gallery->app->step_frame();
     }
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnTouch(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_touch(action, x, y);
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnTouch(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
+    ktui::android::on_touch(action, x, y);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnTouchPointer(
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnTouchPointer(
     JNIEnv*, jclass, jint action, jint pointer_id, jfloat x, jfloat y, jfloat pressure, jfloat touch_major) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_touch_pointer(action, static_cast<uint32_t>(std::max(0, pointer_id)),
-                                  x, y, pressure, touch_major);
-    }
+    ktui::android::on_touch_pointer(action, static_cast<uint32_t>(std::max(0, pointer_id)),
+                                    x, y, pressure, touch_major);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnKey(JNIEnv*, jclass, jint action, jint key_code, jboolean shift, jboolean ctrl, jboolean alt) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_key(action, key_code, shift == JNI_TRUE, ctrl == JNI_TRUE, alt == JNI_TRUE);
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnKey(JNIEnv*, jclass, jint action, jint key_code, jboolean shift, jboolean ctrl, jboolean alt) {
+    ktui::android::on_key(action, key_code, shift == JNI_TRUE, ctrl == JNI_TRUE, alt == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnImeComposition(JNIEnv* env, jclass, jstring text, jint cursor_byte) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_ime_composition(jstring_to_utf8(env, text), static_cast<size_t>(cursor_byte));
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnImeComposition(JNIEnv* env, jclass, jstring text, jint cursor_byte) {
+    ktui::android::on_ime_composition(jstring_to_utf8(env, text), static_cast<size_t>(cursor_byte));
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnImeCommit(JNIEnv* env, jclass, jstring text) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_ime_commit(jstring_to_utf8(env, text));
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnImeCommit(JNIEnv* env, jclass, jstring text) {
+    ktui::android::on_ime_commit(jstring_to_utf8(env, text));
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnImeAction(JNIEnv*, jclass, jint action) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_ime_action(static_cast<uint8_t>(std::max(0, action)));
-    }
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnImeAction(JNIEnv*, jclass, jint action) {
+    ktui::android::on_ime_action(static_cast<uint8_t>(std::max(0, action)));
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnImeEditingValue(
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnImeEditingValue(
     JNIEnv* env, jclass, jstring text, jint sel_base, jint sel_extent) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_ime_editing_value(
-            jstring_to_utf8(env, text),
-            static_cast<size_t>(std::max(0, sel_base)),
-            static_cast<size_t>(std::max(0, sel_extent)));
-    }
+    ktui::android::on_ime_editing_value(
+        jstring_to_utf8(env, text),
+        static_cast<size_t>(std::max(0, sel_base)),
+        static_cast<size_t>(std::max(0, sel_extent)));
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnViewInsetsChanged(
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnViewInsetsChanged(
     JNIEnv*, jclass, jfloat left, jfloat top, jfloat right, jfloat bottom) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_view_insets_changed(left, top, right, bottom);
-    }
+    ktui::android::on_view_insets_changed(left, top, right, bottom);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeOnSystemBack(
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnSystemBack(
     JNIEnv*, jclass, jint phase, jfloat progress, jint edge) {
-    if (auto* backend = ktui::AndroidBackend::instance()) {
-        backend->on_system_back(phase, progress, edge);
-    }
+    ktui::android::on_system_back(phase, progress, edge);
 }
 
 JNIEXPORT void JNICALL
-Java_com_kernetile_studio_KerneTileBridge_nativeShutdown(JNIEnv*, jclass) {
+Java_com_kernetile_gallery_KerneTileBridge_nativeOnFileDialogResult(JNIEnv* env, jclass, jobjectArray jpaths) {
+    std::vector<std::string> paths;
+    if (env && jpaths) {
+        const jsize n = env->GetArrayLength(jpaths);
+        paths.reserve(static_cast<size_t>(std::max<jsize>(0, n)));
+        for (jsize i = 0; i < n; ++i) {
+            auto js = static_cast<jstring>(env->GetObjectArrayElement(jpaths, i));
+            if (js) {
+                paths.push_back(jstring_to_utf8(env, js));
+                env->DeleteLocalRef(js);
+            }
+        }
+    }
+    ktui::android::on_file_dialog_result(std::move(paths));
+}
+
+JNIEXPORT void JNICALL
+Java_com_kernetile_gallery_KerneTileBridge_nativeShutdown(JNIEnv*, jclass) {
     g_gallery.reset();
 }
 

@@ -1,7 +1,8 @@
-package com.kernetile.studio
+package com.kernetile.gallery
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -152,6 +153,62 @@ class MainActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCall
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         KerneTileBridge.nativeOnSystemBack(2, 1.0f, 0)
+    }
+    @Suppress("DEPRECATION")
+    fun launchFileDialog(kind: Int, title: String, defaultName: String, allowMultiple: Boolean) {
+        try {
+            val intent = when (kind) {
+                2 -> Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (defaultName.isNotEmpty()) putExtra(Intent.EXTRA_TITLE, defaultName)
+                }
+                3 -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                else -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+            }
+            if (title.isNotEmpty()) {
+                intent.putExtra(Intent.EXTRA_TITLE, title)
+            }
+            startActivityForResult(intent, REQ_CODE_FILE_DIALOG)
+        } catch (_: Throwable) {
+            KerneTileBridge.nativeOnFileDialogResult(emptyArray())
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CODE_FILE_DIALOG) {
+            if (resultCode != RESULT_OK || data == null) {
+                KerneTileBridge.nativeOnFileDialogResult(emptyArray())
+                return
+            }
+            val uris = mutableListOf<String>()
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i).uri?.toString()?.let { uris.add(it) }
+                }
+            }
+            if (uris.isEmpty()) {
+                data.data?.toString()?.let { uris.add(it) }
+            }
+            KerneTileBridge.nativeOnFileDialogResult(uris.toTypedArray())
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun announceA11y(text: String) {
+        if (text.isNotEmpty()) {
+            surfaceView.announceForAccessibility(text)
+        }
+    }
+
+    companion object {
+        private const val REQ_CODE_FILE_DIALOG = 49102
     }
 }
 

@@ -32,6 +32,10 @@
 #if defined(KTUI_HAS_WAYLAND_FRACTIONAL_SCALE)
 #include "fractional-scale-v1-client-protocol.h"
 #endif
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+#include "text-input-unstable-v3-client-protocol.h"
+#endif
+#include <unordered_map>
 
 namespace ktui {
 
@@ -199,7 +203,7 @@ public:
 
     float dpi_scale() const override { return m_dpi_scale; }
     float render_scale() const override { return m_dpi_scale; }
-    uint32_t refresh_rate() const override { return 60; }
+    uint32_t refresh_rate() const override;
 
     void* get_native_handle() const override { return m_surface; }
     void* get_compute_display() const override { return nullptr; }
@@ -210,8 +214,8 @@ public:
     void invalidate() override { m_needs_paint = true; }
     void on_paint_requested(Fn<void()> handler) override { m_paint_handler = std::move(handler); }
 
-    void set_ime_enabled(bool enabled) override { (void)enabled; }
-    void set_ime_cursor_rect(Rect cursor_rect) override { (void)cursor_rect; }
+    void set_ime_enabled(bool enabled) override;
+    void set_ime_cursor_rect(Rect cursor_rect) override;
     void set_cursor(CursorShape cursor) override { (void)cursor; }
 
     void on_close_requested(Fn<bool()> handler) override { m_close_handler = std::move(handler); }
@@ -299,8 +303,8 @@ public:
     IVSyncSource& get_vsync_source() override { return m_vsync; }
     IFontResolver& get_font_resolver() override { return m_font_resolver; }
 
-    std::string get_clipboard_text() const override { return m_clipboard_fallback; }
-    void set_clipboard_text(const std::string& utf8_text) override { m_clipboard_fallback = utf8_text; }
+    std::string get_clipboard_text() const override;
+    void set_clipboard_text(const std::string& utf8_text) override;
 
     void set_event_callback(Fn<void(const PlatformEvent&)> callback) override {
         m_event_callback = std::move(callback);
@@ -314,6 +318,9 @@ public:
     wl_shm* shm() const noexcept { return m_shm; }
     xdg_wm_base* xdg_wm() const noexcept { return m_xdg_wm_base; }
     wl_seat* seat() const noexcept { return m_seat; }
+    uint32_t refresh_rate() const noexcept { return m_refresh_rate; }
+    void set_ime_enabled(bool enabled);
+    void set_ime_cursor_rect(Rect cursor_rect);
 #if defined(KTUI_HAS_WAYLAND_FRACTIONAL_SCALE)
     wp_fractional_scale_manager_v1* fractional_scale_mgr() const noexcept { return m_fractional_scale_mgr; }
 #endif
@@ -324,21 +331,40 @@ public:
 
     // 协议回调转发
     void on_registry_global(wl_registry* reg, uint32_t name, const char* iface, uint32_t version);
+    void on_output_mode(uint32_t flags, int32_t refresh_mhz);
     void on_seat_capabilities(uint32_t caps);
     void on_pointer_enter(wl_surface* surface, wl_fixed_t sx, wl_fixed_t sy);
     void on_pointer_leave(wl_surface* surface);
     void on_pointer_motion(wl_fixed_t sx, wl_fixed_t sy);
     void on_pointer_button(uint32_t serial, uint32_t button, uint32_t state);
     void on_pointer_axis(uint32_t axis, wl_fixed_t value);
+    void on_touch_down(wl_surface* surface, int32_t id, wl_fixed_t sx, wl_fixed_t sy);
+    void on_touch_up(int32_t id);
+    void on_touch_motion(int32_t id, wl_fixed_t sx, wl_fixed_t sy);
+    void on_touch_cancel();
     void on_keyboard_keymap(uint32_t format, int32_t fd, uint32_t size);
     void on_keyboard_enter(wl_surface* surface);
     void on_keyboard_leave(wl_surface* surface);
     void on_keyboard_key(uint32_t key, uint32_t state);
     void on_keyboard_modifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+    void on_data_offer(wl_data_offer* offer);
+    void on_data_selection(wl_data_offer* offer);
+    void on_dnd_enter(wl_surface* surface, wl_fixed_t sx, wl_fixed_t sy, wl_data_offer* offer);
+    void on_dnd_motion(wl_fixed_t sx, wl_fixed_t sy);
+    void on_dnd_leave();
+    void on_dnd_drop();
+    void on_data_source_send(const char* mime_type, int32_t fd);
+    void on_data_source_cancelled(wl_data_source* source);
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    void on_text_input_preedit(const char* text, int32_t cursor_begin);
+    void on_text_input_commit(const char* text);
+    void on_text_input_done();
+#endif
 
 private:
     void drain_wake_pipe();
     void pump_windows_and_vsync();
+    std::string read_offer_mime(wl_data_offer* offer, const char* mime) const;
 
     wl_display* m_display{nullptr};
     wl_registry* m_registry{nullptr};
@@ -348,9 +374,35 @@ private:
     wl_seat* m_seat{nullptr};
     wl_pointer* m_pointer{nullptr};
     wl_keyboard* m_keyboard{nullptr};
+    wl_touch* m_touch{nullptr};
+    wl_output* m_output{nullptr};
+    wl_data_device_manager* m_data_device_mgr{nullptr};
+    wl_data_device* m_data_device{nullptr};
+    wl_data_source* m_clipboard_source{nullptr};
+    wl_data_offer* m_selection_offer{nullptr};
+    wl_data_offer* m_dnd_offer{nullptr};
+    WaylandWindow* m_dnd_window{nullptr};
+    PointF m_dnd_pos{0.0f, 0.0f};
+    uint32_t m_last_serial{0};
+    uint32_t m_refresh_rate{60};
 #if defined(KTUI_HAS_WAYLAND_FRACTIONAL_SCALE)
     wp_fractional_scale_manager_v1* m_fractional_scale_mgr{nullptr};
 #endif
+#if defined(KTUI_HAS_WAYLAND_TEXT_INPUT)
+    zwp_text_input_manager_v3* m_text_input_mgr{nullptr};
+    zwp_text_input_v3* m_text_input{nullptr};
+    std::string m_ime_pending_preedit;
+    int32_t m_ime_pending_cursor{0};
+    bool m_ime_has_preedit{false};
+    std::string m_ime_pending_commit;
+    bool m_ime_has_commit{false};
+#endif
+
+    struct TouchPoint {
+        WaylandWindow* win{nullptr};
+        PointF pos{0.0f, 0.0f};
+    };
+    std::unordered_map<int32_t, TouchPoint> m_touch_points;
 
     xkb_context* m_xkb_ctx{nullptr};
     xkb_keymap* m_xkb_keymap{nullptr};

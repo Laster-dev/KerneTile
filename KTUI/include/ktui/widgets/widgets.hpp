@@ -1,7 +1,7 @@
 #pragma once
 
 // ==============================================================================
-// KTUI Widgets Master Header (widgets.h)
+// KTUI Widgets Master Header (widgets.hpp)
 // 统一导出所有声明式桌面控件；每个控件位于独立子目录 <name>/ 下，
 // 严格遵循三层分离架构：<name>_data.hpp / <name>_style.hpp / <name>_logic.hpp
 // ==============================================================================

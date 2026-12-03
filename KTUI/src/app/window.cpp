@@ -397,10 +397,12 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
 }
 
 void Window::record_scene_primitives(Vec2 sz, float scale) {
+    const auto t_frame_start = std::chrono::steady_clock::now();
     // 1. 布局
     const float tb_h = titlebar_height();
     const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+    const auto t_after_layout = std::chrono::steady_clock::now();
     if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
         m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
     }
@@ -524,6 +526,12 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         request_redraw();
         if (m_platform_window) m_platform_window->invalidate();
     }
+
+    const auto t_frame_end = std::chrono::steady_clock::now();
+    const float layout_ms = std::chrono::duration<float, std::milli>(t_after_layout - t_frame_start).count();
+    const float paint_ms  = std::chrono::duration<float, std::milli>(t_frame_end - t_after_layout).count();
+    const float total_ms  = std::chrono::duration<float, std::milli>(t_frame_end - t_frame_start).count();
+    m_telemetry.record(layout_ms, paint_ms, total_ms);
 }
 
 void Window::set_external_d3d12_target(const kernetile::ExternalD3D12Target& target) {

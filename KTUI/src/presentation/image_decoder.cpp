@@ -1,4 +1,4 @@
-#include <ktui/widgets/image/image_logic.hpp>
+#include <ktui/presentation/image_buffer.hpp>
 
 #include <algorithm>
 #include <cmath>
