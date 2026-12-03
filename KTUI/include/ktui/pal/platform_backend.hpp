@@ -138,6 +138,23 @@ public:
     // 创建顶层窗口
     virtual std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) = 0;
 
+    // 创建可突破宿主窗口边界的 OS 级无边框顶层浮窗 (不抢占主窗口激活状态)
+    virtual std::unique_ptr<IPlatformWindow> create_popup_window(
+        void* owner_native_handle, Rect screen_rect, bool transparent = false) {
+        WindowDesc desc{};
+        desc.title = "KTUI Popup";
+        desc.type = WindowType::Popup;
+        desc.parent_handle = owner_native_handle;
+        desc.position = {screen_rect.min_x, screen_rect.min_y};
+        desc.size = {std::max(1.0f, screen_rect.width()), std::max(1.0f, screen_rect.height())};
+        desc.resizable = false;
+        desc.decorated = false;
+        desc.custom_titlebar = false;
+        desc.always_on_top = true;
+        desc.transparent = transparent;
+        return create_window(desc);
+    }
+
     // 获取核心子系统抽象引用
     virtual IPlatformDispatcher& get_dispatcher() = 0;
     virtual IVSyncSource& get_vsync_source() = 0;

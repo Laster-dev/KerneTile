@@ -21,8 +21,77 @@
 
 namespace ktui {
 
+// 2D 仿射变换矩阵 (x' = a*x + c*y + tx, y' = b*x + d*y + ty)
+struct Mat2D {
+    float a{1.0f}, b{0.0f};
+    float c{0.0f}, d{1.0f};
+    float tx{0.0f}, ty{0.0f};
+
+    [[nodiscard]] static constexpr Mat2D identity() noexcept { return {}; }
+
+    [[nodiscard]] static constexpr Mat2D translation(float x, float y) noexcept {
+        return {1.0f, 0.0f, 0.0f, 1.0f, x, y};
+    }
+
+    [[nodiscard]] static constexpr Mat2D scaling(float sx, float sy) noexcept {
+        return {sx, 0.0f, 0.0f, sy, 0.0f, 0.0f};
+    }
+
+    [[nodiscard]] static Mat2D rotation(float radians) noexcept {
+        const float cs = std::cos(radians);
+        const float sn = std::sin(radians);
+        return {cs, sn, -sn, cs, 0.0f, 0.0f};
+    }
+
+    [[nodiscard]] static Mat2D scaling_around(float sx, float sy, PointF pivot) noexcept {
+        return translation(pivot.x, pivot.y) * scaling(sx, sy) * translation(-pivot.x, -pivot.y);
+    }
+
+    [[nodiscard]] static Mat2D rotation_around(float radians, PointF pivot) noexcept {
+        return translation(pivot.x, pivot.y) * rotation(radians) * translation(-pivot.x, -pivot.y);
+    }
+
+    [[nodiscard]] constexpr Mat2D operator*(const Mat2D& rhs) const noexcept {
+        return {
+            a * rhs.a + c * rhs.b,
+            b * rhs.a + d * rhs.b,
+            a * rhs.c + c * rhs.d,
+            b * rhs.c + d * rhs.d,
+            a * rhs.tx + c * rhs.ty + tx,
+            b * rhs.tx + d * rhs.ty + ty
+        };
+    }
+
+    [[nodiscard]] constexpr PointF map_point(PointF p) const noexcept {
+        return {a * p.x + c * p.y + tx, b * p.x + d * p.y + ty};
+    }
+
+    [[nodiscard]] Rect map_rect_aabb(const Rect& r) const noexcept {
+        const PointF p0 = map_point({r.min_x, r.min_y});
+        const PointF p1 = map_point({r.max_x, r.min_y});
+        const PointF p2 = map_point({r.max_x, r.max_y});
+        const PointF p3 = map_point({r.min_x, r.max_y});
+        return {
+            std::min({p0.x, p1.x, p2.x, p3.x}),
+            std::min({p0.y, p1.y, p2.y, p3.y}),
+            std::max({p0.x, p1.x, p2.x, p3.x}),
+            std::max({p0.y, p1.y, p2.y, p3.y})
+        };
+    }
+
+    [[nodiscard]] bool is_identity() const noexcept {
+        return a == 1.0f && b == 0.0f && c == 0.0f && d == 1.0f && tx == 0.0f && ty == 0.0f;
+    }
+
+    [[nodiscard]] float approx_scale() const noexcept {
+        const float sx = std::hypot(a, b);
+        const float sy = std::hypot(c, d);
+        return (sx + sy) * 0.5f;
+    }
+};
+
 // UI 绘制上下文 (PaintContext)
-// 负责在场景树遍历过程中累加坐标变换、级联裁剪栈，并向底层 KerneTile 引擎发射 80B 紧致图元
+// 负责在场景树遍历过程中累加坐标变换、级联裁剪栈与组透明度，并向底层 KerneTile 引擎发射 80B 紧致图元
 class PaintContext {
 public:
     explicit PaintContext(kernetile::KerneTileRenderer* renderer = nullptr,
@@ -32,6 +101,56 @@ public:
 
     void set_pixel_snapping(bool enabled) noexcept { m_pixel_snapping = enabled; }
     [[nodiscard]] bool pixel_snapping() const noexcept { return m_pixel_snapping; }
+
+    // 2D 仿射变换作用域守卫 (支持 Scale / Rotate / Translate 级联)
+    class TransformScope {
+    public:
+        TransformScope(PaintContext& ctx, const Mat2D& local_transform) noexcept
+            : m_ctx(ctx), m_prev_transform(ctx.m_transform), m_prev_has_transform(ctx.m_has_transform) {
+            const Mat2D lifted = Mat2D::translation(ctx.m_current_offset.x, ctx.m_current_offset.y)
+                               * local_transform
+                               * Mat2D::translation(-ctx.m_current_offset.x, -ctx.m_current_offset.y);
+            m_ctx.m_transform = m_prev_transform * lifted;
+            m_ctx.m_has_transform = !m_ctx.m_transform.is_identity();
+        }
+
+        ~TransformScope() noexcept {
+            m_ctx.m_transform = m_prev_transform;
+            m_ctx.m_has_transform = m_prev_has_transform;
+        }
+
+        TransformScope(const TransformScope&) = delete;
+        TransformScope& operator=(const TransformScope&) = delete;
+
+    private:
+        PaintContext& m_ctx;
+        Mat2D m_prev_transform;
+        bool m_prev_has_transform;
+    };
+
+    // 组透明度作用域守卫 (OpacityLayer: 自动衰减并支持 alpha <= 0.001 整子树零开销剔除)
+    class OpacityScope {
+    public:
+        OpacityScope(PaintContext& ctx, float alpha) noexcept
+            : m_ctx(ctx), m_prev_opacity(ctx.m_opacity) {
+            m_ctx.m_opacity = m_prev_opacity * std::clamp(alpha, 0.0f, 1.0f);
+        }
+
+        ~OpacityScope() noexcept {
+            m_ctx.m_opacity = m_prev_opacity;
+        }
+
+        OpacityScope(const OpacityScope&) = delete;
+        OpacityScope& operator=(const OpacityScope&) = delete;
+
+    private:
+        PaintContext& m_ctx;
+        float m_prev_opacity;
+    };
+
+    [[nodiscard]] const Mat2D& current_transform() const noexcept { return m_transform; }
+    [[nodiscard]] float current_opacity() const noexcept { return m_opacity; }
+    [[nodiscard]] bool is_invisible() const noexcept { return m_opacity <= 0.0005f; }
 
     // 平移作用域守卫
     class OffsetScope {
@@ -55,13 +174,16 @@ public:
 
     // 绘制实心或带边框矩形
     KTUI_NOINLINE void draw_rect(Rect rect, Color color, float corner_radius = 0.0f, float border_width = 0.0f) {
+        if (m_opacity <= 0.0005f) return;
+        color.a *= m_opacity;
         Rect abs_rect = to_absolute_rect(rect);
         if (!is_abs_rect_visible(abs_rect, border_width + 2.0f)) return;
         if (m_renderer) {
+            const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
             Rect px = to_pixels(abs_rect);
-            const float cr_px = corner_radius * m_render_scale;
-            const float bw_px = snap_stroke_px(border_width);
-            if (m_pixel_snapping) {
+            const float cr_px = corner_radius * eff_scale;
+            const float bw_px = m_has_transform ? (border_width * eff_scale) : snap_stroke_px(border_width);
+            if (m_pixel_snapping && !m_has_transform) {
                 px = snap_rect_px(px, bw_px, cr_px);
             }
             m_renderer->draw_rect(px, color, cr_px, bw_px);
@@ -82,6 +204,8 @@ public:
                            float shadow_blur = 0.0f,
                            Vec2 shadow_offset = Vec2{0.0f, 0.0f},
                            float border_width = 0.0f) {
+        if (m_opacity <= 0.0005f) return;
+        color.a *= m_opacity;
         Rect abs_rect = to_absolute_rect(rect);
         const float cull_pad = border_width + shadow_blur * 3.0f + std::max(std::abs(shadow_offset.x), std::abs(shadow_offset.y)) + 2.0f;
         if (!is_abs_rect_visible(abs_rect, cull_pad)) return;
@@ -377,8 +501,10 @@ public:
                    FontWeight weight = FontWeight::Regular, bool italic = false,
                    std::string_view font_family = "", bool tabular_nums = false,
                    bool font_gamma = true) {
-        if (text.empty()) return;
-        PointF abs_pos = pos + m_current_offset;
+        if (text.empty() || m_opacity <= 0.0005f) return;
+        color.a *= m_opacity;
+        PointF abs_pos = to_absolute_point(pos);
+        const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
         if (!m_clip_stack.empty()) {
             const Rect& clip = m_clip_stack.back();
             if (clip.is_empty() ||
@@ -390,7 +516,7 @@ public:
         }
         if (m_renderer) {
             m_renderer->draw_text_scaled(text, abs_pos.x, abs_pos.y, font_size, color,
-                                         m_render_scale, static_cast<uint16_t>(weight), italic,
+                                         eff_scale, static_cast<uint16_t>(weight), italic,
                                          font_family, tabular_nums, font_gamma);
         }
         m_primitive_count++;
@@ -405,6 +531,8 @@ public:
     // 绘制 R8 Alpha 蒙版 (供 NanoSVG 矢量图标与路径渲染使用)
     KTUI_NOINLINE void draw_alpha_mask(uint64_t cache_key, Rect dst_rect, uint32_t mask_w, uint32_t mask_h,
                          const uint8_t* alpha_pixels, Color tint) {
+        if (m_opacity <= 0.0005f) return;
+        tint.a *= m_opacity;
         Rect abs_rect = to_absolute_rect(dst_rect);
         if (!is_abs_rect_visible(abs_rect, 2.0f)) return;
         if (m_renderer) {
@@ -429,6 +557,8 @@ public:
                     Color tint = Color{1.0f, 1.0f, 1.0f, 1.0f},
                     Rect uv_rect = Rect{0.0f, 0.0f, 1.0f, 1.0f},
                     uint32_t frame_revision = 0) {
+        if (m_opacity <= 0.0005f) return;
+        tint.a *= m_opacity;
         Rect abs_rect = to_absolute_rect(dst_rect);
         if (!is_abs_rect_visible(abs_rect, 2.0f)) return;
         if (m_renderer) {
@@ -440,7 +570,13 @@ public:
 
     // 绘制线段 (支持水平/垂直轴对齐极速路径与斜向高品质圆角端点胶囊步进插值)
     KTUI_NOINLINE void draw_line(PointF p1, PointF p2, Color color, float stroke_width = 1.0f) {
-        if (color.a <= 0.001f || stroke_width <= 0.0f) return;
+        if (m_opacity <= 0.0005f || color.a <= 0.001f || stroke_width <= 0.0f) return;
+        if (m_has_transform) {
+            PointF tp1 = m_transform.map_point(p1 + m_current_offset) - m_current_offset;
+            PointF tp2 = m_transform.map_point(p2 + m_current_offset) - m_current_offset;
+            p1 = tp1;
+            p2 = tp2;
+        }
         float dx = p2.x - p1.x;
         float dy = p2.y - p1.y;
         float len = std::sqrt(dx * dx + dy * dy);
@@ -590,8 +726,14 @@ public:
     [[nodiscard]] kernetile::KerneTileRenderer* renderer() const noexcept { return m_renderer; }
 
 private:
+    [[nodiscard]] PointF to_absolute_point(PointF p) const noexcept {
+        PointF abs_p = p + m_current_offset;
+        return m_has_transform ? m_transform.map_point(abs_p) : abs_p;
+    }
+
     [[nodiscard]] Rect to_absolute_rect(const Rect& r) const noexcept {
-        return Rect::from_xywh(r.min_x + m_current_offset.x, r.min_y + m_current_offset.y, r.width(), r.height());
+        Rect abs_r = Rect::from_xywh(r.min_x + m_current_offset.x, r.min_y + m_current_offset.y, r.width(), r.height());
+        return m_has_transform ? m_transform.map_rect_aabb(abs_r) : abs_r;
     }
 
     [[nodiscard]] Rect to_pixels(const Rect& rect) const noexcept {
@@ -639,6 +781,9 @@ private:
     float m_render_scale{1.0f};
     bool m_pixel_snapping{false};
     Vec2 m_current_offset{0.0f, 0.0f};
+    Mat2D m_transform{};
+    bool m_has_transform{false};
+    float m_opacity{1.0f};
     std::vector<Rect> m_clip_stack;
     size_t m_primitive_count{0};
 };

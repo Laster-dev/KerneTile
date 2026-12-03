@@ -903,6 +903,36 @@ public:
         }
     }
 
+    // ==================== Linux AT-SPI2 无障碍桥接 (惰性探测，零强制编译依赖) ====================
+    void set_a11y_bridge(IA11yBridge* bridge) override {
+        m_a11y_bridge = bridge;
+    }
+
+    bool is_a11y_active() const noexcept override {
+        if (!m_a11y_bridge) return false;
+        const char* no_bridge = std::getenv("NO_AT_BRIDGE");
+        if (no_bridge && no_bridge[0] == '1') return false;
+        const char* qt_a11y = std::getenv("QT_ACCESSIBILITY");
+        const char* gtk_a11y = std::getenv("GTK_MODULES");
+        return (qt_a11y && qt_a11y[0] == '1') ||
+               (gtk_a11y && std::strstr(gtk_a11y, "atk-bridge") != nullptr);
+    }
+
+    void notify_a11y_tree_updated() override {
+        if (!m_a11y_bridge || !is_a11y_active()) return;
+        m_a11y_tree_revision++;
+    }
+
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        if (!m_a11y_bridge || !is_a11y_active()) return;
+        m_a11y_last_focused_id = node_id;
+    }
+
+    void notify_a11y_announcement(std::string_view text) override {
+        if (!is_a11y_active() || text.empty()) return;
+        m_a11y_last_announcement.assign(text.data(), text.size());
+    }
+
     // 主动请求关闭窗口 (触发应用层 on_close 回调保护)
     bool request_close() {
         if (m_closed) return true;
@@ -1067,6 +1097,10 @@ private:
     Fn<void(Vec2)> m_move_handler{nullptr};
     Fn<void(float)> m_dpi_handler{nullptr};
     Fn<void(bool)> m_focus_handler{nullptr};
+    IA11yBridge* m_a11y_bridge{nullptr};
+    uint64_t m_a11y_tree_revision{0};
+    uint32_t m_a11y_last_focused_id{0};
+    std::string m_a11y_last_announcement;
 };
 
 // Linux 统一后端实现

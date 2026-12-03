@@ -7,6 +7,7 @@
 #include "hit_test_tree.hpp"
 #include "mouse_tracker.hpp"
 #include "pointer_signal_resolver.hpp"
+#include <ktui/tree/deferred_unmount.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
 #include <chrono>
@@ -67,6 +68,7 @@ public:
     // 分发指针事件（同时兼容直接构造 PointerEvent 的单测与 PAL 转换事件）
     void dispatch_pointer_event(RenderBox* root, PointerEvent& event) {
         if (!root && !m_hit_test_override) return;
+        DeferredUnmountQueue::DispatchScope unmount_guard;
 
         // 0. 兼容单测中构造 PointerEvent(PointerMove) 且无按键时自动归一化 Hover（桌面鼠标非拖拽态）
         PointerEventKind eff_kind = event.kind_tag;

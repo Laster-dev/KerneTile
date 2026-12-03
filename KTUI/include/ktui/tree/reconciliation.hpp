@@ -1,5 +1,6 @@
 #pragma once
 
+#include "deferred_unmount.hpp"
 #include "render_box.hpp"
 #include <algorithm>
 #include <memory>
@@ -20,7 +21,9 @@ struct WidgetKey {
 class Reconciler {
 public:
     struct DefaultRawDeleter {
-        void operator()(RenderNode* node) const noexcept { delete node; }
+        void operator()(RenderNode* node) const noexcept {
+            DeferredUnmountQueue::global().defer_raw(node);
+        }
     };
 
     // 按位置索引同步子节点列表 (可选自定义 destroy_fn，托管所有权时可传入空操作避免 Double Free)
@@ -124,9 +127,15 @@ public:
             }
         }
 
+        if (DeferredUnmountQueue::global().is_dispatching()) {
+            for (auto& [k, unused_node] : old_index) {
+                if (unused_node) {
+                    DeferredUnmountQueue::global().defer(std::move(unused_node));
+                }
+            }
+        }
         owned_storage = std::move(next_storage);
         owned_keys = std::move(next_keys);
-        // old_index 中剩余未复用的 shared_ptr 在作用域结束时自动释放
     }
 };
 

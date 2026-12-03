@@ -232,6 +232,82 @@ void test_frame_telemetry_ring_buffer() {
           "P95 frame time and FPS computed accurately");
 }
 
+void test_uax14_word_wrap_and_kinsoku() {
+    std::cout << "[Test] UAX #14 word wrap & CJK kinsoku..." << std::endl;
+    // 英文按词折行：避免把 "Gallery" 劈成两半
+    const float w_hello_ktui = TextMeasure::measure_width("Hello KTUI ", 14.0f);
+    const auto en_lines = TextMeasure::wrap_lines("Hello KTUI Gallery", 14.0f, w_hello_ktui + 2.0f);
+    check(en_lines.size() == 2, "English sentence wraps at word boundary into 2 lines");
+    if (en_lines.size() == 2) {
+        check(en_lines[0] == "Hello KTUI" && en_lines[1] == "Gallery",
+              "Word wrap preserves whole words without splitting 'Gallery'");
+    }
+
+    // 中文避头标点：句号不允许出现在第二行行首
+    const std::string cjk = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C\xE3\x80\x82\xE6\xB5\x8B\xE8\xAF\x95"; // 你好世界。测试
+    const float w_4chars = TextMeasure::measure_width("\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C", 14.0f);
+    const auto zh_lines = TextMeasure::wrap_lines(cjk, 14.0f, w_4chars + 0.5f);
+    check(zh_lines.size() >= 2, "CJK text wraps into multiple lines");
+    if (zh_lines.size() >= 2) {
+        const bool starts_with_period = zh_lines[1].rfind("\xE3\x80\x82", 0) == 0;
+        check(!starts_with_period, "CJK kinsoku forbids '。' at start of wrapped line");
+    }
+}
+
+void test_deferred_unmount_and_repaint_boundary() {
+    std::cout << "[Test] DeferredUnmountQueue & RepaintBoundary..." << std::endl;
+    bool destroyed = false;
+    struct WatchNode : public RenderNode {
+        bool* flag;
+        explicit WatchNode(bool* f) : flag(f) {}
+        ~WatchNode() override { *flag = true; }
+    };
+
+    {
+        DeferredUnmountQueue::DispatchScope scope;
+        auto node = std::make_shared<WatchNode>(&destroyed);
+        DeferredUnmountQueue::global().defer(std::move(node));
+        check(!destroyed && DeferredUnmountQueue::global().pending_count() >= 1,
+              "Deferred node stays alive during active dispatch scope");
+    }
+    check(destroyed && DeferredUnmountQueue::global().pending_count() == 0,
+          "Deferred node destroyed immediately when dispatch scope ends");
+
+    // RepaintBoundary 阻断向上标脏 m_needs_paint
+    RenderNode root, boundary, leaf;
+    root.append_child(&boundary);
+    boundary.append_child(&leaf);
+    boundary.set_repaint_boundary(true);
+    root.clear_dirty_recursive();
+    leaf.mark_needs_paint();
+    check(leaf.needs_paint() && boundary.needs_paint(),
+          "Leaf and its RepaintBoundary marked needs_paint");
+    check(!root.needs_paint() && root.child_needs_paint(),
+          "RepaintBoundary blocks ancestor needs_paint while flagging child_needs_paint");
+}
+
+void test_transform_and_opacity_scopes() {
+    std::cout << "[Test] PaintContext TransformScope & OpacityScope..." << std::endl;
+    PaintContext ctx(nullptr, 1.0f, true);
+    check(ctx.current_opacity() == 1.0f && !ctx.is_invisible(), "Initial opacity is 1.0");
+    {
+        PaintContext::OpacityScope op1(ctx, 0.5f);
+        check(std::abs(ctx.current_opacity() - 0.5f) < 1e-4f, "Outer opacity 0.5");
+        {
+            PaintContext::OpacityScope op2(ctx, 0.0f);
+            check(ctx.is_invisible(), "Zero opacity marks context invisible");
+            ctx.draw_rect(Rect::from_xywh(0, 0, 10, 10), Color{1, 1, 1, 1});
+            check(ctx.primitive_count() == 0, "Invisible opacity culls draw_rect");
+        }
+        check(std::abs(ctx.current_opacity() - 0.5f) < 1e-4f, "Opacity restored after scope exit");
+    }
+    {
+        PaintContext::TransformScope tr(ctx, Mat2D::scaling(2.0f, 2.0f));
+        check(std::abs(ctx.current_transform().approx_scale() - 2.0f) < 1e-4f, "TransformScope applies scale");
+    }
+    check(ctx.current_transform().is_identity(), "TransformScope restores identity on exit");
+}
+
 } // namespace
 
 int main() {
@@ -247,6 +323,9 @@ int main() {
     test_reactive_derived_computed();
     test_reconciler_keyed_in_place_fast_path();
     test_frame_telemetry_ring_buffer();
+    test_uax14_word_wrap_and_kinsoku();
+    test_deferred_unmount_and_repaint_boundary();
+    test_transform_and_opacity_scopes();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

@@ -486,6 +486,59 @@ public:
         [nsc set];
     }
 
+    // ==================== macOS NSAccessibility 桥接 ====================
+    void set_a11y_bridge(IA11yBridge* bridge) override {
+        m_a11y_bridge = bridge;
+    }
+
+    bool is_a11y_active() const noexcept override {
+        if (!m_a11y_bridge) return false;
+        @autoreleasepool {
+            return [[NSWorkspace sharedWorkspace] isVoiceOverEnabled] ? true : false;
+        }
+    }
+
+    void notify_a11y_tree_updated() override {
+        if (!m_view || !is_a11y_active()) return;
+        @autoreleasepool {
+            NSAccessibilityPostNotification(m_view, NSAccessibilityLayoutChangedNotification);
+        }
+    }
+
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        if (!m_view || !m_a11y_bridge || !is_a11y_active()) return;
+        @autoreleasepool {
+            if (const A11yNode* node = m_a11y_bridge->a11y_tree().find_node(node_id)) {
+                std::string spoken = node->name;
+                if (!node->value.empty()) {
+                    if (!spoken.empty()) spoken += ", ";
+                    spoken += node->value;
+                }
+                if (!spoken.empty()) {
+                    notify_a11y_announcement(spoken);
+                }
+            }
+            NSAccessibilityPostNotification(m_view, NSAccessibilityFocusedUIElementChangedNotification);
+        }
+    }
+
+    void notify_a11y_announcement(std::string_view text) override {
+        if (!m_window || text.empty()) return;
+        @autoreleasepool {
+            NSString* msg = [[NSString alloc] initWithBytes:text.data()
+                                                     length:text.size()
+                                                   encoding:NSUTF8StringEncoding];
+            if (msg) {
+                NSDictionary* info = @{
+                    NSAccessibilityAnnouncementKey: msg,
+                    NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh)
+                };
+                NSAccessibilityPostNotificationWithUserInfo(
+                    m_window, NSAccessibilityAnnouncementRequestedNotification, info);
+            }
+        }
+    }
+
     void on_close_requested(Fn<bool()> handler) override { m_close_handler = std::move(handler); }
     void on_resized(Fn<void(Vec2)> handler) override { m_resize_handler = std::move(handler); }
     void on_moved(Fn<void(Vec2)> handler) override { m_move_handler = std::move(handler); }
@@ -672,6 +725,7 @@ private:
     Fn<void(Vec2)> m_move_handler;
     Fn<void(float)> m_dpi_handler;
     Fn<void(bool)> m_focus_handler;
+    IA11yBridge* m_a11y_bridge{nullptr};
 };
 
 // ==================== MacOSBackend ====================

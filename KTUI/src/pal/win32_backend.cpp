@@ -113,7 +113,8 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
       m_position(desc.position),
       m_always_on_top(desc.always_on_top),
       m_resizable(desc.resizable),
-      m_decorated(desc.decorated) {
+      m_decorated(desc.decorated),
+      m_is_popup(desc.type == WindowType::Popup) {
 
     // 对齐 CUI.Core 窗口原理：保留 WS_OVERLAPPEDWINDOW (含 WS_CAPTION)，让 DWM 识别为标准顶层应用窗口，
     // 从而原生拥有系统最小化/最大化/还原过渡动画与 Win11 Snap Layout；非客户区由 WM_NCCALCSIZE 返回 0 接管。
@@ -130,7 +131,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
         ex_style = WS_EX_TOOLWINDOW;
     } else if (desc.type == WindowType::Popup) {
         style = WS_POPUP;
-        ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
     }
 
     int x = (m_position.x < 0.0f) ? CW_USEDEFAULT : static_cast<int>(m_position.x);
@@ -308,7 +309,7 @@ Rect Win32Window::monitor_uv_rect() const {
 
 void Win32Window::show() {
     if (m_hwnd) {
-        ShowWindow(m_hwnd, SW_SHOW);
+        ShowWindow(m_hwnd, m_is_popup ? SW_SHOWNOACTIVATE : SW_SHOW);
         UpdateWindow(m_hwnd);
     }
 }

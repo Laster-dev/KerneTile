@@ -368,6 +368,47 @@ EM_JS(void, ktui_js_set_cursor, (int win_id, const char* cursor_style), {
     }
 });
 
+EM_JS(void, ktui_js_a11y_announce, (const char* text_ptr), {
+    if (typeof document === 'undefined') return;
+    var live = document.getElementById('ktui-a11y-live');
+    if (!live) {
+        live = document.createElement('div');
+        live.id = 'ktui-a11y-live';
+        live.setAttribute('role', 'status');
+        live.setAttribute('aria-live', 'polite');
+        live.setAttribute('aria-atomic', 'true');
+        live.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+        document.body.appendChild(live);
+    }
+    live.textContent = '';
+    var msg = UTF8ToString(text_ptr);
+    requestAnimationFrame(function() { live.textContent = msg; });
+});
+
+EM_JS(void, ktui_js_a11y_focus_node, (int node_id, const char* role_ptr, const char* label_ptr, const char* value_ptr), {
+    if (typeof document === 'undefined') return;
+    var root = document.getElementById('ktui-a11y-root');
+    if (!root) {
+        root = document.createElement('div');
+        root.id = 'ktui-a11y-root';
+        root.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);border:0;';
+        document.body.appendChild(root);
+    }
+    var idStr = 'ktui-a11y-node-' + node_id;
+    var el = document.getElementById(idStr);
+    if (!el) {
+        el = document.createElement('div');
+        el.id = idStr;
+        el.tabIndex = -1;
+        root.appendChild(el);
+    }
+    el.setAttribute('role', UTF8ToString(role_ptr));
+    el.setAttribute('aria-label', UTF8ToString(label_ptr));
+    var val = UTF8ToString(value_ptr);
+    if (val.length > 0) el.setAttribute('aria-valuetext', val);
+    else el.removeAttribute('aria-valuetext');
+});
+
 EM_JS(void, ktui_js_set_ime_enabled, (int win_id, bool enabled), {
     var input = document.getElementById('ktui_ime_input');
     if (!input) return;
@@ -819,6 +860,38 @@ public:
         ktui_js_set_cursor(m_win_id, css_cursor);
     }
 
+    // ==================== Web ARIA DOM 无障碍镜像桥接 ====================
+    void set_a11y_bridge(IA11yBridge* bridge) override { m_a11y_bridge = bridge; }
+    bool is_a11y_active() const noexcept override { return m_a11y_bridge != nullptr; }
+
+    void notify_a11y_focus_changed(uint32_t node_id) override {
+        if (!m_a11y_bridge) return;
+        if (const A11yNode* node = m_a11y_bridge->a11y_tree().find_node(node_id)) {
+            const char* aria_role = "generic";
+            switch (node->role) {
+                case A11yRole::Button:   aria_role = "button"; break;
+                case A11yRole::CheckBox: aria_role = "checkbox"; break;
+                case A11yRole::Radio:    aria_role = "radio"; break;
+                case A11yRole::Switch:   aria_role = "switch"; break;
+                case A11yRole::Slider:   aria_role = "slider"; break;
+                case A11yRole::TextBox:  aria_role = "textbox"; break;
+                case A11yRole::ComboBox: aria_role = "combobox"; break;
+                case A11yRole::Tab:      aria_role = "tab"; break;
+                case A11yRole::MenuItem: aria_role = "menuitem"; break;
+                case A11yRole::Link:     aria_role = "link"; break;
+                case A11yRole::Heading:  aria_role = "heading"; break;
+                default: break;
+            }
+            ktui_js_a11y_focus_node(static_cast<int>(node_id), aria_role, node->name.c_str(), node->value.c_str());
+        }
+    }
+
+    void notify_a11y_announcement(std::string_view text) override {
+        if (text.empty()) return;
+        std::string msg(text);
+        ktui_js_a11y_announce(msg.c_str());
+    }
+
     // ==================== 回调与销毁 ====================
     void on_close_requested(Fn<bool()> handler) override { m_close_handler = std::move(handler); }
     void on_resized(Fn<void(Vec2)> handler) override { m_resize_handler = std::move(handler); }
@@ -888,6 +961,7 @@ private:
     Fn<void(Vec2)> m_move_handler;
     Fn<void(float)> m_dpi_handler;
     Fn<void(bool)> m_focus_handler;
+    IA11yBridge* m_a11y_bridge{nullptr};
 };
 
 // ==================== Web 平台抽象层统一后端 (全屏单画板) ====================

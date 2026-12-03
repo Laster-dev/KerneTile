@@ -145,10 +145,17 @@ public:
     }
 
     // 标记当前节点视觉绘制已脏 (不引发重新布局排版)
+    // RepaintBoundary 阻断机制：抵达重绘边界时停止标脏祖先 m_needs_paint，仅向上设置轻量级 m_child_needs_paint
     virtual void mark_needs_paint() {
         if (m_needs_paint) return;
         m_needs_paint = true;
-        if (m_parent) {
+        if (m_is_repaint_boundary || m_parent == nullptr) {
+            RenderNode* ancestor = m_parent;
+            while (ancestor && !ancestor->m_child_needs_paint) {
+                ancestor->m_child_needs_paint = true;
+                ancestor = ancestor->m_parent;
+            }
+        } else {
             m_parent->mark_needs_paint();
         }
     }
@@ -156,11 +163,17 @@ public:
     [[nodiscard]] bool needs_layout() const noexcept { return m_needs_layout; }
     [[nodiscard]] bool child_needs_layout() const noexcept { return m_child_needs_layout; }
     [[nodiscard]] bool needs_paint() const noexcept { return m_needs_paint; }
+    [[nodiscard]] bool child_needs_paint() const noexcept { return m_child_needs_paint; }
     [[nodiscard]] bool is_relayout_boundary() const noexcept { return m_is_relayout_boundary; }
+    [[nodiscard]] bool is_repaint_boundary() const noexcept { return m_is_repaint_boundary; }
 
     void set_relayout_boundary(bool boundary) noexcept {
         m_is_relayout_boundary = boundary;
         m_force_relayout_boundary = boundary;
+    }
+
+    void set_repaint_boundary(bool boundary) noexcept {
+        m_is_repaint_boundary = boundary;
     }
 
     [[nodiscard]] bool force_relayout_boundary() const noexcept { return m_force_relayout_boundary; }
@@ -173,6 +186,7 @@ public:
         m_needs_layout = false;
         m_child_needs_layout = false;
         m_needs_paint = false;
+        m_child_needs_paint = false;
         for (RenderNode* child = m_first_child; child != nullptr; child = child->m_next_sibling) {
             child->clear_dirty_recursive();
         }
@@ -191,7 +205,9 @@ protected:
     bool m_needs_layout{true};
     bool m_child_needs_layout{false};
     bool m_needs_paint{true};
+    bool m_child_needs_paint{false};
     bool m_is_relayout_boundary{false};
+    bool m_is_repaint_boundary{false};
     bool m_force_relayout_boundary{false};
     bool m_destroying{false};
     bool m_sized_by_parent{false};
