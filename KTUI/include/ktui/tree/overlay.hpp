@@ -14,6 +14,16 @@ namespace ktui {
 
 class Window;
 
+// 弹出层呈现模式 (Popup Presentation Mode)
+// - Auto: 跟随宿主窗口默认策略（默认窗口内部绘制 InWindow，不自动创建系统浮窗）
+// - OsWindow: 显式指定系统级独立浮窗（可突破宿主窗口边界；单窗口平台如 Web/Android/Headless 自动回退内部绘制）
+// - InWindow: 显式指定窗口内部绘制（受限于宿主窗口边界）
+enum class PopupPresentationMode : uint8_t {
+    Auto = 0,
+    OsWindow = 1,
+    InWindow = 2
+};
+
 // 浮层条目 (Overlay Entry)
 // 脱离父级容器 hardware clip 限制，在最顶层独立布局、渲染与捕获交互
 struct OverlayEntry {
@@ -25,7 +35,9 @@ struct OverlayEntry {
     bool is_modal{false};
     bool center_in_viewport{false};    // true 时每帧随 window_size 自动重新居中（如 ContentDialog 在窗口最大化/缩放时）
     bool allow_hit_passthrough{false}; // true 时若 content->hit_test 返回 false，则放行事件穿透到底层真实控件（如聚光灯镂空区）
-    bool allow_os_popup{false};        // true 时若浮层超出主窗口边界，自动升级为独立 OS 顶层无边框 Popup 浮窗
+    bool allow_os_popup{false};        // true 时允许升级为独立 OS 顶层无边框 Popup 浮窗
+    bool force_os_popup{false};        // true 时（搭配 allow_os_popup）在桌面端始终以独立 OS 浮窗弹出
+    PopupPresentationMode presentation_mode{PopupPresentationMode::Auto}; // 可选：指定 Auto / OsWindow / InWindow
     Color barrier_color{Color{0.0f, 0.0f, 0.0f, 0.50f}};
     Fn<void()> on_dismiss{nullptr};
     Fn<bool()> on_request_dismiss{nullptr}; // 可选：返回 true 表示浮层自行播放退场动画并在结束后调用 hide_overlay
@@ -57,6 +69,16 @@ public:
                 if (e.content) {
                     e.content->set_offset(global_pos);
                 }
+                return;
+            }
+        }
+    }
+
+    // 动态更新指定浮层的逻辑尺寸（供 AutoSuggestBox 等动态内容浮层同步尺寸）
+    void update_size(uint64_t id, Vec2 new_size) noexcept {
+        for (auto& e : m_entries) {
+            if (e.id == id) {
+                e.size = new_size;
                 return;
             }
         }

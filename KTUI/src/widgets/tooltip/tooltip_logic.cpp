@@ -85,16 +85,19 @@ void RenderTooltipArea::show_tooltip() {
     Vec2 sz = popup->compute_ideal_size();
     Vec2 g = global_offset();
     float th = win->titlebar_height();
-    Vec2 win_sz = win->size();
+    const bool use_os = win->should_use_os_popup(m_popup_mode);
+    const Rect bounds = use_os
+        ? win->monitor_work_area_in_window_coords()
+        : Rect::from_xywh(0.0f, th, win->size().x, std::max(0.0f, win->size().y - th));
 
     // 默认居中显示在目标控件正上方，顶部空间不足时自动翻转至正下方
     float gx = g.x + (size().x - sz.x) * 0.5f;
-    gx = std::clamp(gx, 6.0f, std::max(6.0f, win_sz.x - sz.x - 6.0f));
+    gx = std::clamp(gx, bounds.min_x + 6.0f, std::max(bounds.min_x + 6.0f, bounds.max_x - sz.x - 6.0f));
     float gy = g.y + th - sz.y - 6.0f;
-    if (gy < th + 6.0f) {
+    if (gy < bounds.min_y + 6.0f) {
         gy = g.y + th + size().y + 6.0f;
     }
-    gy = std::clamp(gy, th + 6.0f, std::max(th + 6.0f, win_sz.y - sz.y - 6.0f));
+    gy = std::clamp(gy, bounds.min_y + 6.0f, std::max(bounds.min_y + 6.0f, bounds.max_y - sz.y - 6.0f));
 
     OverlayEntry entry;
     entry.content = popup;
@@ -103,6 +106,7 @@ void RenderTooltipArea::show_tooltip() {
     entry.dismiss_on_outside_click = false;
     entry.is_modal = false;
     entry.allow_os_popup = true;
+    entry.presentation_mode = m_popup_mode;
 
     m_popup_handle.open(*win, std::move(entry));
 }

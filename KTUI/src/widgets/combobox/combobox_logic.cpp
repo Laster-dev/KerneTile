@@ -396,21 +396,24 @@ void RenderComboBox::open_popup() {
 
         Vec2 anchor = global_offset();
         anchor.y += win->titlebar_height();
-        Vec2 win_sz = win->size();
+        const bool use_os = win->should_use_os_popup(m_data.popup_mode);
+        const Rect bounds = use_os
+            ? win->monitor_work_area_in_window_coords()
+            : Rect::from_xywh(0.0f, win->titlebar_height(), win->size().x, std::max(0.0f, win->size().y - win->titlebar_height()));
 
-        float space_below = std::max(0.0f, win_sz.y - (anchor.y + size().y + 4.0f) - 8.0f);
-        float space_above = std::max(0.0f, anchor.y - 4.0f - win->titlebar_height() - 8.0f);
+        float space_below = std::max(0.0f, bounds.max_y - (anchor.y + size().y + 4.0f) - 4.0f);
+        float space_above = std::max(0.0f, anchor.y - 4.0f - bounds.min_y - 4.0f);
         bool open_upward = (space_below < popup_h && space_above > space_below);
         float avail_space = open_upward ? space_above : space_below;
-        // 严格限制弹出面板高度绝不超过窗口可用空间，超出自动启用 WinUI 3 滚动条
         if (avail_space >= m_data.item_height + 8.0f) {
             popup_h = std::min(popup_h, avail_space);
         }
 
         float popup_y = open_upward
-            ? std::max(win->titlebar_height() + 4.0f, anchor.y - popup_h - 4.0f)
+            ? std::max(bounds.min_y + 4.0f, anchor.y - popup_h - 4.0f)
             : (anchor.y + size().y + 4.0f);
-        float popup_x = std::clamp(anchor.x, 4.0f, std::max(4.0f, win_sz.x - popup_w - 4.0f));
+        float popup_x = std::clamp(anchor.x, bounds.min_x + 4.0f,
+                                   std::max(bounds.min_x + 4.0f, bounds.max_x - popup_w - 4.0f));
 
         auto popup = make_render_node<RenderComboBoxPopup>(
             m_data.items,
@@ -434,6 +437,7 @@ void RenderComboBox::open_popup() {
         entry.dismiss_on_outside_click = true;
         entry.is_modal = false;
         entry.allow_os_popup = true;
+        entry.presentation_mode = m_data.popup_mode;
         entry.on_request_dismiss = [this, entry_id_box]() -> bool {
             if (m_overlay_id == *entry_id_box && m_overlay_id != 0) {
                 m_last_dismiss_time = std::chrono::steady_clock::now();

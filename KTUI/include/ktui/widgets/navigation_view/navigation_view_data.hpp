@@ -4,6 +4,7 @@
 
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/tree/overlay.hpp>
 #include <ktui/widgets/widget.hpp>
 
 #include <cstdint>
@@ -112,6 +113,7 @@ struct NavigationViewData {
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };
 
 } // namespace ktui

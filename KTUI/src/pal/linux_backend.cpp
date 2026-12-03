@@ -1111,6 +1111,14 @@ public:
         shutdown();
     }
 
+    bool supports_os_popup() const noexcept override {
+#if defined(KTUI_HAS_X11)
+        return m_display != nullptr;
+#else
+        return false;
+#endif
+    }
+
     bool init() override {
         if (m_wake_pipe[0] < 0 && ::pipe(m_wake_pipe) == 0) {
             for (int fd : m_wake_pipe) {

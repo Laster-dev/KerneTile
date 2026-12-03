@@ -153,6 +153,11 @@ private:
         Toggle
     };
 
+public:
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_data.popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_data.popup_mode; }
+
+private:
     [[nodiscard]] NavigationPaneDisplayMode compute_effective_mode(float total_w) const noexcept;
 
     [[nodiscard]] bool is_overlay_pane(NavigationPaneDisplayMode eff) const noexcept {
@@ -390,6 +395,7 @@ struct NavigationView : BindableMixin<NavigationView, RenderNavigationView> {
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     NavigationView& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
     NavigationView&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
@@ -479,6 +485,7 @@ private:
         node->set_footer_items(m_desc.footer_items);
         node->set_search_options(m_desc.is_search_box_visible, m_desc.search_placeholder);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+        node->set_popup_mode(m_desc.popup_mode);
 
         node->set_callbacks(m_desc.on_change, m_desc.on_back_requested, m_desc.on_pane_toggled);
 

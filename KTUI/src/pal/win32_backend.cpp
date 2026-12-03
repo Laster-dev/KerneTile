@@ -134,8 +134,9 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
         ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
     }
 
-    int x = (m_position.x < 0.0f) ? CW_USEDEFAULT : static_cast<int>(m_position.x);
-    int y = (m_position.y < 0.0f) ? CW_USEDEFAULT : static_cast<int>(m_position.y);
+    const bool auto_center = !m_is_popup && (m_position.x < 0.0f && m_position.y < 0.0f);
+    int x = (!m_is_popup && m_position.x < 0.0f) ? CW_USEDEFAULT : static_cast<int>(std::lround(m_position.x));
+    int y = (!m_is_popup && m_position.y < 0.0f) ? CW_USEDEFAULT : static_cast<int>(std::lround(m_position.y));
     int w = static_cast<int>(m_size.x);
     int h = static_cast<int>(m_size.y);
     if (m_decorated) {
@@ -179,7 +180,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
 
         int pos_x = x;
         int pos_y = y;
-        if (m_position.x < 0.0f && m_position.y < 0.0f) {
+        if (auto_center) {
             HMONITOR hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{sizeof(mi)};
             if (GetMonitorInfoW(hmon, &mi)) {
@@ -188,7 +189,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
             }
         }
         const UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
-            ((m_position.x < 0.0f && m_position.y < 0.0f && m_decorated) ? SWP_NOMOVE : 0) |
+            ((auto_center && m_decorated) ? SWP_NOMOVE : 0) |
             (!m_decorated ? SWP_FRAMECHANGED : 0);
         SetWindowPos(m_hwnd, nullptr, pos_x, pos_y, phys_w, phys_h, swp_flags);
         if (!m_decorated) {
@@ -210,8 +211,13 @@ Win32Window::~Win32Window() {
     m_uia_host.detach();
     release_gdi_surface();
     if (m_hwnd) {
-        DestroyWindow(m_hwnd);
+        HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (auto* backend = Win32Backend::instance()) {
+            backend->unregister_window(hwnd);
+        }
+        DestroyWindow(hwnd);
     }
 }
 
@@ -282,8 +288,36 @@ Rect Win32Window::screen_bounds() const {
     if (!m_hwnd) return Rect{0, 0, 0, 0};
     RECT r;
     GetWindowRect(m_hwnd, &r);
-    return Rect{static_cast<float>(r.left), static_cast<float>(r.top),
-                static_cast<float>(r.right - r.left), static_cast<float>(r.bottom - r.top)};
+    return Rect::from_xywh(static_cast<float>(r.left), static_cast<float>(r.top),
+                           static_cast<float>(r.right - r.left), static_cast<float>(r.bottom - r.top));
+}
+
+Vec2 Win32Window::client_to_screen_pos(Vec2 local_dip) const {
+    if (!m_hwnd) return Vec2{m_position.x + local_dip.x, m_position.y + local_dip.y};
+    POINT pt{0, 0};
+    ClientToScreen(m_hwnd, &pt);
+    const float scale = (m_dpi_scale > 0.0f) ? m_dpi_scale : 1.0f;
+    return Vec2{
+        static_cast<float>(pt.x) + std::round(local_dip.x * scale),
+        static_cast<float>(pt.y) + std::round(local_dip.y * scale)
+    };
+}
+
+Rect Win32Window::monitor_work_area_in_client_dip() const {
+    if (!m_hwnd) return Rect::from_xywh(0.0f, 0.0f, m_size.x, m_size.y);
+    POINT pt{0, 0};
+    ClientToScreen(m_hwnd, &pt);
+    HMONITOR hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(hmon, &mi)) {
+        return Rect::from_xywh(0.0f, 0.0f, m_size.x, m_size.y);
+    }
+    const float inv_scale = (m_dpi_scale > 0.0f) ? (1.0f / m_dpi_scale) : 1.0f;
+    const float left   = static_cast<float>(mi.rcWork.left   - pt.x) * inv_scale;
+    const float top    = static_cast<float>(mi.rcWork.top    - pt.y) * inv_scale;
+    const float right  = static_cast<float>(mi.rcWork.right  - pt.x) * inv_scale;
+    const float bottom = static_cast<float>(mi.rcWork.bottom - pt.y) * inv_scale;
+    return Rect{left, top, right, bottom};
 }
 
 Rect Win32Window::monitor_uv_rect() const {
@@ -309,7 +343,12 @@ Rect Win32Window::monitor_uv_rect() const {
 
 void Win32Window::show() {
     if (m_hwnd) {
-        ShowWindow(m_hwnd, m_is_popup ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (m_is_popup) {
+            SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        } else {
+            ShowWindow(m_hwnd, SW_SHOW);
+        }
         UpdateWindow(m_hwnd);
     }
 }
@@ -490,13 +529,17 @@ void Win32Window::set_resizable(bool resizable) {
 
 void Win32Window::set_opacity(float opacity) {
     if (!m_hwnd) return;
-    m_opacity = std::clamp(opacity, 0.0f, 1.0f);
+    const float clamped = std::clamp(opacity, 0.0f, 1.0f);
+    if (std::abs(m_opacity - clamped) < 0.002f) return;
+    m_opacity = clamped;
     DWORD ex_style = GetWindowLongW(m_hwnd, GWL_EXSTYLE);
     if (m_opacity < 1.0f) {
-        SetWindowLongW(m_hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
+        if ((ex_style & WS_EX_LAYERED) == 0) {
+            SetWindowLongW(m_hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
+        }
         BYTE alpha = static_cast<BYTE>(m_opacity * 255.0f);
         SetLayeredWindowAttributes(m_hwnd, 0, alpha, LWA_ALPHA);
-    } else {
+    } else if ((ex_style & WS_EX_LAYERED) != 0) {
         SetWindowLongW(m_hwnd, GWL_EXSTYLE, ex_style & ~WS_EX_LAYERED);
     }
 }
@@ -675,6 +718,12 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
     switch (msg) {
         case WM_ERASEBKGND:
             return 1; // 禁止 GDI 擦除背景防止闪烁
+
+        case WM_MOUSEACTIVATE:
+            if (m_is_popup) {
+                return MA_NOACTIVATE; // 独立弹出浮窗点击时绝不抢占宿主窗口焦点，避免触发宿主失焦自动关闭
+            }
+            break;
 
         case WM_NCACTIVATE:
             if (!m_decorated) {

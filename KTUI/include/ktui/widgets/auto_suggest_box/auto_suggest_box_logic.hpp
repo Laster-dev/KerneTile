@@ -239,12 +239,16 @@ private:
 
     PopupHandle m_popup_handle;
     std::shared_ptr<RenderAutoSuggestPopup> m_popup;
+    PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 
     Fn<void(const std::string&)> m_on_text_changed;
     Fn<void(const std::string&)> m_on_suggestion_chosen;
     Fn<void(const std::string&)> m_on_query_submitted;
 
 public:
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
+
     void wrap_on_text_changed(Fn<void(const std::string&)> extra) {
         auto prev = std::move(m_on_text_changed);
         m_on_text_changed = [prev = std::move(prev), extra = std::move(extra)](const std::string& v) {
@@ -266,6 +270,7 @@ struct AutoSuggestBox : BindableMixin<AutoSuggestBox, RenderAutoSuggestBox> {
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_suggestion_chosen{nullptr};
     Fn<void(const std::string&)> on_query_submitted{nullptr};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     operator WidgetPtr() const&;
 
@@ -314,6 +319,7 @@ private:
             m_desc.text, m_desc.placeholder, m_desc.header, m_desc.items,
             m_desc.width, m_desc.disabled,
             m_desc.on_change, m_desc.on_suggestion_chosen, m_desc.on_query_submitted);
+        node->set_popup_mode(m_desc.popup_mode);
         if (node->input_box()) node->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 

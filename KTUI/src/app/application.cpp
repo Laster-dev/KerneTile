@@ -39,21 +39,32 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
         m_backend->init();
         Clipboard::bind_backend(m_backend.get());
         m_backend->set_event_callback([this](const PlatformEvent& pe) {
-            std::shared_ptr<Window> target;
+            Window* target_raw = nullptr;
+            std::shared_ptr<Window> owner_guard;
             if (pe.window_handle != nullptr) {
                 for (auto& win : m_windows) {
-                    if (win && !win->is_closed() && win->platform_window() &&
+                    if (!win || win->is_closed()) continue;
+                    if (win->platform_window() &&
                         win->platform_window()->get_native_handle() == pe.window_handle) {
-                        target = win;
+                        owner_guard = win;
+                        target_raw = win.get();
+                        break;
+                    }
+                    if (Window* popup = win->find_os_popup_by_native_handle(pe.window_handle)) {
+                        owner_guard = win;
+                        target_raw = popup;
                         break;
                     }
                 }
+                if (!target_raw) {
+                    return; // 已关闭/待销毁窗口的迟到消息直接丢弃，避免误发给主窗口
+                }
+            } else if (!m_windows.empty()) {
+                owner_guard = m_windows.front();
+                target_raw = owner_guard.get();
             }
-            if (!target && !m_windows.empty()) {
-                target = m_windows.front();
-            }
-            if (target && !target->is_closed()) {
-                target->handle_platform_event(pe);
+            if (target_raw && !target_raw->is_closed()) {
+                target_raw->handle_platform_event(pe);
             }
         });
     }
@@ -66,7 +77,7 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
         });
     }
 
-    // 主题切换时自动刷新全部窗口
+    // 主题切换时自动刷新全部窗口及其独立 OS 浮窗
     theme.subscribe([this](const Theme&) {
         for (auto& win : m_windows) {
             if (win && !win->is_closed()) {
@@ -74,6 +85,7 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
                 if (win->platform_window()) {
                     win->platform_window()->invalidate();
                 }
+                win->request_redraw_os_popups();
             }
         }
     });
@@ -106,6 +118,7 @@ void Application::step_frame() {
             if (win->has_blinking_cursor()) {
                 win->tick_blinking_cursor();
             }
+            win->tick_os_popups();
         }
     }
 
@@ -117,6 +130,7 @@ void Application::step_frame() {
             if (needs_paint) {
                 win->render_frame();
             }
+            win->render_dirty_os_popups();
         }
     }
 
@@ -175,7 +189,8 @@ int Application::run() {
             if (win && !win->is_closed() && win->root_render_box()) {
                 if (win->needs_redraw() ||
                     win->root_render_box()->needs_paint() ||
-                    win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout()) {
+                    win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout() ||
+                    win->has_dirty_os_popups()) {
                     has_pending_render = true;
                     break;
                 }
@@ -195,6 +210,7 @@ int Application::run() {
                         if (needs_paint) {
                             win->render_frame();
                         }
+                        win->render_dirty_os_popups();
                     }
                 }
             }
@@ -235,6 +251,7 @@ int Application::run() {
                 if (win->has_blinking_cursor()) {
                     win->tick_blinking_cursor();
                 }
+                win->tick_os_popups();
             }
         }
 
@@ -319,6 +336,7 @@ void Application::step(float dt) {
             if (needs_paint) {
                 win->render_frame();
             }
+            win->render_dirty_os_popups();
         }
     }
     cleanup_closed_windows();
@@ -362,6 +380,9 @@ std::shared_ptr<Window> Application::main_window() const {
 }
 
 void Application::cleanup_closed_windows() {
+    for (auto& win : m_windows) {
+        if (win) win->flush_closing_os_popups();
+    }
     std::erase_if(m_windows, [](const std::shared_ptr<Window>& win) {
         return !win || win->is_closed();
     });

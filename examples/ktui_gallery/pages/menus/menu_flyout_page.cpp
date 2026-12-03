@@ -275,6 +275,46 @@ WidgetPtr build_menu_flyout_page(GalleryApp& app) {
                     Text { .font_size = 12.5f }.bind(&RenderText::set_text, *rich_status).bind(&RenderText::set_color, app.accent_text),
                     app.make_accent(app.menu_status, 12.0f)
                 }
+            }),
+            // 4. 弹出层呈现模式对比：系统级独立浮窗 vs 窗口内部绘制
+            app.make_card(VStack {
+                .align_items = AlignItems::Stretch,
+                .spacing = 10.0f,
+                .children = {
+                    Text { .text = "弹出层呈现模式对比 (默认窗口内绘制 InWindow vs 显式系统级独立浮窗 OsWindow)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
+                    HStack {
+                        .align_items = AlignItems::Stretch,
+                        .spacing = 12.0f,
+                        .children = {
+                            Expanded {
+                                .child = ContextMenuArea {
+                                    .child = Box {
+                                        .border_width = 1.0f,
+                                        .corner_radius = 6.0f,
+                                        .padding = EdgeInsets(18.0f, 14.0f),
+                                        .theme_card = true,
+                                        .child = app.make_muted("右键点击此处：窗口内部绘制 (默认 / InWindow)\n始终在宿主窗口画布内部渲染，所有控件默认采用此模式", 12.5f)
+                                    },
+                                    .items_builder = make_cascading_menu,
+                                    .popup_mode = PopupPresentationMode::InWindow
+                                }
+                            },
+                            Expanded {
+                                .child = ContextMenuArea {
+                                    .child = Box {
+                                        .border_width = 1.0f,
+                                        .corner_radius = 6.0f,
+                                        .padding = EdgeInsets(18.0f, 14.0f),
+                                        .theme_card = true,
+                                        .child = app.make_muted("右键点击此处：系统级独立浮窗 (显式 OsWindow)\n可自由突破主窗口边缘，在多屏与窗口边缘自动按屏幕工作区翻转", 12.5f)
+                                    },
+                                    .items_builder = make_cascading_menu,
+                                    .popup_mode = PopupPresentationMode::OsWindow
+                                }
+                            }
+                        }
+                    }
+                }
             })
         }
     });

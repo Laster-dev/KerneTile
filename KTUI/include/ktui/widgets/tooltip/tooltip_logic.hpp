@@ -116,6 +116,9 @@ public:
         m_popup_handle.close();
     }
 
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
+
 private:
     void show_tooltip();
 
@@ -130,6 +133,7 @@ private:
     double m_hover_start_sec{0.0};
     LongPressGestureRecognizer m_touch_long_press;
     PopupHandle m_popup_handle;
+    PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
 // C++20 指定初始化器声明式 WinUI 3 Tooltip 包装器
@@ -137,6 +141,7 @@ struct Tooltip : BindableMixin<Tooltip, RenderTooltipArea> {
     std::string text{""};
     float delay_sec{0.40f};
     WidgetPtr child{nullptr};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     operator WidgetPtr() const&;
 
@@ -152,6 +157,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTooltipArea>();
         node->set_properties(m_desc.text, m_desc.delay_sec);
+        node->set_popup_mode(m_desc.popup_mode);
         if (m_desc.child) node->set_child_box(m_desc.child->create_render_node());
         return node;
     }
@@ -159,6 +165,7 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderTooltipArea>(node)) {
             n->set_properties(m_desc.text, m_desc.delay_sec);
+            n->set_popup_mode(m_desc.popup_mode);
         }
     }
 

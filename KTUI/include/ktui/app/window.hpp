@@ -184,10 +184,28 @@ public:
     uint64_t show_overlay(OverlayEntry entry);
     void hide_overlay(uint64_t id);
     void set_overlay_position(uint64_t id, Vec2 global_pos);
+    void set_overlay_size(uint64_t id, Vec2 new_size);
+    void set_overlay_opacity(uint64_t id, float opacity);
     void dismiss_all_overlays();
     [[nodiscard]] bool has_active_overlay() const noexcept {
         return m_overlay_manager.has_active_overlay() || !m_os_popups.empty();
     }
+
+    // 弹出层呈现模式控制：默认 InWindow (窗口内部绘制)；显式设为 OsWindow 时启用系统级独立浮窗
+    void set_popup_presentation_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_presentation_mode() const noexcept { return m_popup_mode; }
+    [[nodiscard]] bool supports_os_popup() const noexcept;
+    [[nodiscard]] bool should_use_os_popup(PopupPresentationMode entry_mode = PopupPresentationMode::Auto) const noexcept;
+    [[nodiscard]] Rect monitor_work_area_in_window_coords() const;
+    [[nodiscard]] bool find_os_popup_host_offset(const RenderBox* content, Vec2& out_host_pos) const noexcept;
+    [[nodiscard]] bool has_dirty_os_popups() const noexcept;
+    void render_dirty_os_popups();
+    void tick_os_popups();
+    void flush_closing_os_popups();
+    [[nodiscard]] Window* find_os_popup_by_native_handle(void* native_handle) noexcept;
+    void request_redraw_os_popups();
+    [[nodiscard]] Window* owner_window() const noexcept { return m_owner_window; }
+    [[nodiscard]] bool is_os_popup() const noexcept { return m_owner_window != nullptr; }
 
     // 显式在屏幕绝对坐标弹出独立 OS 无边框顶层浮窗 (不抢占主窗口焦点，突破主窗口裁切边界)
     std::unique_ptr<Window> open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent = false);
@@ -322,6 +340,7 @@ private:
     uint32_t m_id{0};
     std::unique_ptr<IPlatformWindow> m_platform_window;
     bool m_is_closed{false};
+    bool m_pending_close{false};
     bool m_needs_redraw{true};
     bool m_compute_was_ready{false};
     bool m_external_d3d12_mode{false};
@@ -356,11 +375,17 @@ private:
         uint64_t id{0};
         std::unique_ptr<Window> popup_window;
         Fn<void()> on_dismiss;
+        Fn<bool()> on_request_dismiss;
+        Vec2 host_local_pos{0.0f, 0.0f};
         bool dismiss_on_outside_click{true};
     };
     bool dismiss_auto_os_popups();
+    void enqueue_closing_os_popup(std::unique_ptr<Window> popup);
     std::vector<ManagedOsPopup> m_os_popups;
+    std::vector<std::unique_ptr<Window>> m_closing_os_popups;
     uint64_t m_next_os_popup_id{1000000ULL};
+    PopupPresentationMode m_popup_mode{PopupPresentationMode::InWindow};
+    Window* m_owner_window{nullptr};
     A11yTree m_a11y_tree;
     EdgeInsets m_view_insets{};
     bool m_ime_active{false};

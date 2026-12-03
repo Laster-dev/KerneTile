@@ -224,6 +224,9 @@ public:
 
     void paint(PaintContext& ctx) override;
 
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_data.popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_data.popup_mode; }
+
 private:
     void step_selection(int delta);
 
@@ -262,6 +265,7 @@ struct ComboBox : BindableMixin<ComboBox, RenderComboBox> {
     std::optional<bool> enable_pointer_reveal{std::nullopt};
 
     Fn<void(int, const std::string&)> on_change{nullptr};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     operator WidgetPtr() const&;
 
@@ -316,6 +320,7 @@ private:
                              m_desc.max_visible_items, m_desc.max_dropdown_height);
         node->set_disabled(m_desc.disabled);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+        node->set_popup_mode(m_desc.popup_mode);
         node->set_on_change(m_desc.on_change);
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/core/strings.hpp>
+#include <ktui/tree/overlay.hpp>
 
 #include <ktui/core/fn.hpp>
 #include <string>
@@ -32,6 +33,7 @@ struct ComboBoxData {
     int max_visible_items{8};          // 下拉面板最大可见条数 (默认 8 项)
     float max_dropdown_height{280.0f}; // WinUI 3 下拉最大高度上限 (并自动受窗口可用空间约束，绝不溢出窗口)
     bool disabled{false};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     Fn<void(int, const std::string&)> on_change{nullptr};
 };

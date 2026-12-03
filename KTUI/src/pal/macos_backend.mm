@@ -697,6 +697,8 @@ public:
     MacOSBackend() = default;
     ~MacOSBackend() override { shutdown(); }
 
+    bool supports_os_popup() const noexcept override { return true; }
+
     bool init() override {
         @autoreleasepool {
             [NSApplication sharedApplication];

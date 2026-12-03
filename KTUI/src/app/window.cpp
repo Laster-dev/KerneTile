@@ -76,8 +76,136 @@ Window::~Window() {
     if (s_active_window == this) {
         s_active_window = s_live_windows.empty() ? nullptr : s_live_windows.back();
     }
+    for (auto& p : m_os_popups) {
+        if (p.popup_window) p.popup_window->close();
+    }
     m_os_popups.clear();
+    flush_closing_os_popups();
     close();
+}
+
+bool Window::supports_os_popup() const noexcept {
+    if (!m_platform_window || m_platform_window->get_native_handle() == nullptr) return false;
+    Application* app = Application::current();
+    return app != nullptr && app->backend().supports_os_popup();
+}
+
+bool Window::should_use_os_popup(PopupPresentationMode entry_mode) const noexcept {
+    if (entry_mode == PopupPresentationMode::InWindow) return false;
+    if (!supports_os_popup()) return false;
+    if (entry_mode == PopupPresentationMode::OsWindow) return true;
+    return m_popup_mode == PopupPresentationMode::OsWindow;
+}
+
+Rect Window::monitor_work_area_in_window_coords() const {
+    if (m_platform_window) {
+        return m_platform_window->monitor_work_area_in_client_dip();
+    }
+    const Vec2 sz = size();
+    return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
+}
+
+bool Window::find_os_popup_host_offset(const RenderBox* content, Vec2& out_host_pos) const noexcept {
+    if (!content) return false;
+    for (const auto& p : m_os_popups) {
+        if (p.popup_window && p.popup_window->root_render_box() == content) {
+            out_host_pos = p.host_local_pos;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Window::enqueue_closing_os_popup(std::unique_ptr<Window> popup) {
+    if (!popup) return;
+    popup->m_pending_close = true;
+    popup->hide();
+    m_closing_os_popups.push_back(std::move(popup));
+}
+
+bool Window::has_dirty_os_popups() const noexcept {
+    for (const auto& p : m_os_popups) {
+        if (p.popup_window && !p.popup_window->is_closed() && !p.popup_window->m_pending_close && p.popup_window->root_render_box()) {
+            auto* root = p.popup_window->root_render_box();
+            if (p.popup_window->needs_redraw() ||
+                root->needs_paint() ||
+                root->needs_layout() ||
+                root->child_needs_layout()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void Window::render_dirty_os_popups() {
+    if (m_os_popups.empty()) return;
+    std::vector<uint64_t> ids;
+    ids.reserve(m_os_popups.size());
+    for (const auto& p : m_os_popups) {
+        ids.push_back(p.id);
+    }
+    for (uint64_t id : ids) {
+        auto it = std::find_if(m_os_popups.begin(), m_os_popups.end(),
+                               [id](const ManagedOsPopup& p) { return p.id == id; });
+        if (it == m_os_popups.end()) continue;
+        auto* pw = it->popup_window.get();
+        if (pw && !pw->is_closed() && !pw->m_pending_close && pw->root_render_box()) {
+            auto* root = pw->root_render_box();
+            if (pw->needs_redraw() ||
+                root->needs_paint() ||
+                root->needs_layout() ||
+                root->child_needs_layout()) {
+                pw->render_frame();
+            }
+        }
+    }
+}
+
+void Window::tick_os_popups() {
+    for (size_t i = 0; i < m_os_popups.size(); ++i) {
+        auto* pw = m_os_popups[i].popup_window.get();
+        if (pw && !pw->is_closed() && !pw->m_pending_close) {
+            if (pw->has_pending_gesture_timers()) pw->tick_gestures();
+            if (pw->has_blinking_cursor()) pw->tick_blinking_cursor();
+        }
+    }
+}
+
+void Window::flush_closing_os_popups() {
+    if (m_closing_os_popups.empty()) return;
+    auto closing = std::move(m_closing_os_popups);
+    m_closing_os_popups.clear();
+    for (auto& pw : closing) {
+        if (pw) pw->close();
+    }
+}
+
+Window* Window::find_os_popup_by_native_handle(void* native_handle) noexcept {
+    if (!native_handle) return nullptr;
+    for (auto& p : m_os_popups) {
+        auto* pw = p.popup_window.get();
+        if (!pw || pw->is_closed() || pw->m_pending_close) continue;
+        if (pw->platform_window() && pw->platform_window()->get_native_handle() == native_handle) {
+            return pw;
+        }
+        if (Window* nested = pw->find_os_popup_by_native_handle(native_handle)) {
+            return nested;
+        }
+    }
+    return nullptr;
+}
+
+void Window::request_redraw_os_popups() {
+    for (auto& p : m_os_popups) {
+        auto* pw = p.popup_window.get();
+        if (!pw || pw->is_closed() || pw->m_pending_close) continue;
+        pw->request_redraw();
+        if (pw->platform_window()) {
+            pw->platform_window()->invalidate();
+        }
+        pw->request_redraw_os_popups();
+    }
 }
 
 std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent) {
@@ -85,11 +213,12 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     void* owner_handle = m_platform_window->get_native_handle();
     if (!owner_handle) return nullptr; // 无头模式自动回退主窗口内 Overlay
     auto& backend = Application::instance().backend();
+    if (!backend.supports_os_popup()) return nullptr;
 
-    const Vec2 win_pos = m_platform_window->position();
+    const Vec2 screen_origin = m_platform_window->client_to_screen_pos(Vec2{local_rect.min_x, local_rect.min_y});
     const Rect screen_rect = Rect::from_xywh(
-        win_pos.x + local_rect.min_x,
-        win_pos.y + local_rect.min_y,
+        screen_origin.x,
+        screen_origin.y,
         std::max(1.0f, local_rect.width()),
         std::max(1.0f, local_rect.height()));
 
@@ -98,30 +227,43 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
 
     static uint32_t s_popup_window_id = 0x80000000u;
     auto popup = std::make_unique<Window>(s_popup_window_id++, std::move(plat_popup), false);
+    popup->m_owner_window = this;
+    popup->m_backdrop = WindowBackdrop::None;
+    popup->set_dithering_enabled(m_dithering_enabled);
+    popup->set_pixel_snapping_enabled(m_pixel_snapping_enabled);
+    popup->set_font_gamma_enabled(m_font_gamma_enabled);
+    popup->set_acrylic_grain_enabled(m_acrylic_grain_enabled);
     popup->m_root_render_box = std::move(content);
+    popup->render_frame(true);
     popup->show();
-    popup->request_redraw();
     return popup;
 }
 
 uint64_t Window::show_overlay(OverlayEntry entry) {
-    if (entry.allow_os_popup && !entry.is_modal && entry.content && m_platform_window &&
-        m_platform_window->get_native_handle() != nullptr) {
-        const Vec2 win_sz = size();
-        const bool overflows_window =
-            entry.global_pos.x < 0.0f ||
-            entry.global_pos.y < 0.0f ||
-            (entry.size.x > 0.0f && entry.global_pos.x + entry.size.x > win_sz.x) ||
-            (entry.size.y > 0.0f && entry.global_pos.y + entry.size.y > win_sz.y);
-        if (overflows_window && entry.size.x > 0.0f && entry.size.y > 0.0f) {
-            const Rect local_rect = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y, entry.size.x, entry.size.y);
-            if (auto popup = open_os_popup(local_rect, entry.content, false)) {
-                const uint64_t id = (entry.id != 0) ? entry.id : m_next_os_popup_id++;
-                m_os_popups.push_back(ManagedOsPopup{
-                    id, std::move(popup), std::move(entry.on_dismiss), entry.dismiss_on_outside_click
-                });
-                return id;
-            }
+    const PopupPresentationMode effective_mode =
+        (entry.presentation_mode == PopupPresentationMode::Auto && entry.force_os_popup)
+            ? PopupPresentationMode::OsWindow
+            : entry.presentation_mode;
+    const bool want_os_popup =
+        !entry.is_modal &&
+        entry.content != nullptr &&
+        entry.size.x > 0.0f &&
+        entry.size.y > 0.0f &&
+        should_use_os_popup(effective_mode);
+
+    if (want_os_popup) {
+        const Rect local_rect = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y, entry.size.x, entry.size.y);
+        if (auto popup = open_os_popup(local_rect, entry.content, false)) {
+            const uint64_t id = (entry.id != 0) ? entry.id : m_next_os_popup_id++;
+            m_os_popups.push_back(ManagedOsPopup{
+                id,
+                std::move(popup),
+                std::move(entry.on_dismiss),
+                std::move(entry.on_request_dismiss),
+                entry.global_pos,
+                entry.dismiss_on_outside_click
+            });
+            return id;
         }
     }
     uint64_t id = m_overlay_manager.show(std::move(entry));
@@ -135,8 +277,9 @@ void Window::hide_overlay(uint64_t id) {
                             [id](const ManagedOsPopup& p) { return p.id == id; });
     if (pit != m_os_popups.end()) {
         auto cb = std::move(pit->on_dismiss);
-        if (pit->popup_window) pit->popup_window->close();
+        auto pw = std::move(pit->popup_window);
         m_os_popups.erase(pit);
+        enqueue_closing_os_popup(std::move(pw));
         if (cb) cb();
         return;
     }
@@ -147,9 +290,10 @@ void Window::hide_overlay(uint64_t id) {
 
 void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
     for (auto& p : m_os_popups) {
-        if (p.id == id && p.popup_window && m_platform_window) {
-            const Vec2 win_pos = m_platform_window->position();
-            p.popup_window->set_position(Vec2{win_pos.x + global_pos.x, win_pos.y + global_pos.y});
+        if (p.id == id && p.popup_window && !p.popup_window->m_pending_close && m_platform_window) {
+            p.host_local_pos = global_pos;
+            const Vec2 screen_origin = m_platform_window->client_to_screen_pos(global_pos);
+            p.popup_window->set_position(screen_origin);
             return;
         }
     }
@@ -157,8 +301,36 @@ void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
     request_redraw();
 }
 
+void Window::set_overlay_size(uint64_t id, Vec2 new_size) {
+    Vec2 clamped{std::max(1.0f, std::round(new_size.x)), std::max(1.0f, std::round(new_size.y))};
+    for (auto& p : m_os_popups) {
+        if (p.id == id && p.popup_window && !p.popup_window->m_pending_close) {
+            p.popup_window->set_size(clamped);
+            p.popup_window->request_redraw();
+            if (p.popup_window->platform_window()) {
+                p.popup_window->platform_window()->invalidate();
+            }
+            return;
+        }
+    }
+    m_overlay_manager.update_size(id, clamped);
+    request_redraw();
+}
+
+void Window::set_overlay_opacity(uint64_t id, float opacity) {
+    for (auto& p : m_os_popups) {
+        if (p.id == id && p.popup_window && !p.popup_window->m_pending_close) {
+            p.popup_window->set_opacity(std::clamp(opacity, 0.0f, 1.0f));
+            return;
+        }
+    }
+}
+
 bool Window::dismiss_auto_os_popups() {
     if (m_os_popups.empty()) return false;
+    const bool any_auto = std::any_of(m_os_popups.begin(), m_os_popups.end(),
+                                      [](const ManagedOsPopup& p) { return p.dismiss_on_outside_click; });
+    if (!any_auto) return false;
     std::vector<ManagedOsPopup> to_close;
     std::vector<ManagedOsPopup> remaining;
     for (auto& p : m_os_popups) {
@@ -168,10 +340,9 @@ bool Window::dismiss_auto_os_popups() {
             remaining.push_back(std::move(p));
         }
     }
-    if (to_close.empty()) return false;
     m_os_popups = std::move(remaining);
     for (auto& p : to_close) {
-        if (p.popup_window) p.popup_window->close();
+        enqueue_closing_os_popup(std::move(p.popup_window));
         if (p.on_dismiss) p.on_dismiss();
     }
     request_redraw();
@@ -183,7 +354,7 @@ void Window::dismiss_all_overlays() {
     auto popups = std::move(m_os_popups);
     m_os_popups.clear();
     for (auto& p : popups) {
-        if (p.popup_window) p.popup_window->close();
+        enqueue_closing_os_popup(std::move(p.popup_window));
         if (p.on_dismiss) p.on_dismiss();
     }
     m_overlay_manager.dismiss_all();
@@ -293,9 +464,20 @@ void Window::set_content(WidgetPtr content) {
 void Window::close() {
     if (!m_is_closed) {
         m_is_closed = true;
+        m_pending_close = true;
 #if KTUI_INSPECTOR_ACTIVE
         UiInspector::close_devtools_window(this);
 #endif
+        if (m_platform_window) {
+            m_platform_window->on_paint_requested(nullptr);
+            m_platform_window->on_resized(nullptr);
+            m_platform_window->on_moved(nullptr);
+            m_platform_window->on_dpi_changed(nullptr);
+            m_platform_window->on_focus_changed(nullptr);
+            m_platform_window->on_close_requested(nullptr);
+            m_platform_window->set_titlebar_hit_test_callback(nullptr);
+            m_platform_window->set_a11y_bridge(nullptr);
+        }
         m_renderer.reset();
         std::vector<uint8_t>().swap(m_framebuffer);
         m_overlay_manager.dismiss_all();
@@ -440,9 +622,11 @@ void Window::trigger_haptic_global(HapticFeedbackKind kind) noexcept {
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
     if (!mica_flag && !m_transparent_background) {
         const Theme& t = ThemeContext::current();
-        const Color base_bg = t.is_dark
-            ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
-            : Color{0xF3 / 255.0f, 0xF3 / 255.0f, 0xF3 / 255.0f, 1.0f};
+        const Color base_bg = m_owner_window
+            ? Color{t.colors.flyout_surface.r, t.colors.flyout_surface.g, t.colors.flyout_surface.b, 1.0f}
+            : (t.is_dark
+                ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
+                : Color{0xF3 / 255.0f, 0xF3 / 255.0f, 0xF3 / 255.0f, 1.0f});
         ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y), base_bg, 0.0f, 0.0f);
     }
     if (tb_h > 0.0f) {
@@ -496,7 +680,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         }
     }
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-    if (!is_decorated() && !m_transparent_background) {
+    if (!is_decorated() && !m_transparent_background && !m_owner_window) {
         m_titlebar.paint_outer_border(ctx, sz, m_window_focused, is_maximized());
     }
 #endif
@@ -514,6 +698,14 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const float tb_h = titlebar_height();
     const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+    if (m_owner_window && m_platform_window && !m_pending_close && !m_is_closed) {
+        const Vec2 content_sz = m_root_render_box->size();
+        if (content_sz.x >= 1.0f && content_sz.y >= 1.0f &&
+            (std::abs(content_sz.x - sz.x) > 0.5f || std::abs(content_sz.y - sz.y) > 0.5f)) {
+            m_platform_window->set_size(content_sz);
+            request_redraw();
+        }
+    }
     const auto t_after_layout = std::chrono::steady_clock::now();
     if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
         m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
@@ -797,6 +989,9 @@ void Window::render_frame(bool force_full_present) {
     }
 
     record_scene_primitives(sz, scale);
+    if (m_is_closed || m_pending_close || !m_renderer || !m_platform_window) {
+        return;
+    }
 
     // 5. GPU 计算呈现或 CPU 软件回退呈现
     if (m_renderer->present_computed_frame(force_full_present)) {
@@ -914,7 +1109,11 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
 }
 
 void Window::handle_platform_event(const PlatformEvent& pe) {
-    s_active_window = this;
+    if (m_owner_window) {
+        s_active_window = m_owner_window;
+    } else {
+        s_active_window = this;
+    }
     if (!m_root_render_box) return;
 
     // 保活当前活跃浮层的 shared_ptr，避免在回调内 close/dismiss 导致渲染节点在派发途中析构

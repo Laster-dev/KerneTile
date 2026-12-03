@@ -32,6 +32,8 @@ public:
     void set_position(Vec2 pos) override;
     void center_on_screen() override;
     Rect screen_bounds() const override;
+    Vec2 client_to_screen_pos(Vec2 local_dip) const override;
+    Rect monitor_work_area_in_client_dip() const override;
     Rect monitor_uv_rect() const override;
 
     void show() override;
@@ -184,6 +186,7 @@ public:
 
     void unregister_window(HWND hwnd);
 
+    bool supports_os_popup() const noexcept override { return true; }
     std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) override;
 
     IPlatformDispatcher& get_dispatcher() override { return m_dispatcher; }

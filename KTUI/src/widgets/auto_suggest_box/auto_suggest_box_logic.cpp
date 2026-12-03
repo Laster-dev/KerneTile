@@ -298,6 +298,11 @@ void RenderAutoSuggestBox::open_or_update_popup() {
 
     if (m_popup_handle.is_open() && m_popup) {
         m_popup->set_suggestions(m_filtered);
+        Vec2 new_sz = m_popup->compute_ideal_size();
+        win->set_overlay_size(m_popup_handle.id(), new_sz);
+        win->set_overlay_position(
+            m_popup_handle.id(),
+            FluentPopupSurface::compute_anchored_pos(*win, global_offset(), box_rect(), new_sz, 4.0f, m_popup_mode));
         return;
     }
 
@@ -311,10 +316,12 @@ void RenderAutoSuggestBox::open_or_update_popup() {
     Vec2 sz = popup->compute_ideal_size();
     OverlayEntry entry;
     entry.content = popup;
-    entry.global_pos = FluentPopupSurface::compute_anchored_pos(*win, global_offset(), box_rect(), sz);
+    entry.global_pos = FluentPopupSurface::compute_anchored_pos(*win, global_offset(), box_rect(), sz, 4.0f, m_popup_mode);
     entry.size = sz;
     entry.dismiss_on_outside_click = true;
     entry.is_modal = false;
+    entry.allow_os_popup = true;
+    entry.presentation_mode = m_popup_mode;
 
     m_popup = popup;
     m_popup_handle.open(*win, std::move(entry), [this, token]() {

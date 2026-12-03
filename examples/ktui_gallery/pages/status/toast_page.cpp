@@ -30,7 +30,7 @@ WidgetPtr build_toast_page(GalleryApp& app) {
                 .align_items = AlignItems::Stretch,
                 .spacing = 12.0f,
                 .children = {
-                    Text { .text = "触发不同语义与方位的 Toast 通知", .font_size = 14.0f },
+                    Text { .text = "窗口内部绘制 Toast (默认模式，限定在当前应用窗口内)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
                     HStack {
                         .align_items = AlignItems::Center,
                         .spacing = 8.0f,
@@ -48,7 +48,7 @@ WidgetPtr build_toast_page(GalleryApp& app) {
                                         .action_text = "查看",
                                         .on_action = [&app]() { app.toast_status.set("已点击 Toast 操作按钮: 查看"); }
                                     });
-                                    app.toast_status.set("已弹出 Informational Toast (右下角)");
+                                    app.toast_status.set("已弹出默认窗口内 Informational Toast (右下角)");
                                 }
                             },
                             Button {
@@ -62,7 +62,7 @@ WidgetPtr build_toast_page(GalleryApp& app) {
                                         .placement = ToastPlacement::BottomRight,
                                         .duration_sec = 3.5f
                                     });
-                                    app.toast_status.set("已弹出 Success Toast");
+                                    app.toast_status.set("已弹出默认窗口内 Success Toast");
                                 }
                             },
                             Button {
@@ -76,7 +76,7 @@ WidgetPtr build_toast_page(GalleryApp& app) {
                                         .placement = ToastPlacement::TopRight,
                                         .duration_sec = 4.0f
                                     });
-                                    app.toast_status.set("已弹出 Warning Toast (右上角)");
+                                    app.toast_status.set("已弹出默认窗口内 Warning Toast (右上角)");
                                 }
                             },
                             Button {
@@ -92,12 +92,72 @@ WidgetPtr build_toast_page(GalleryApp& app) {
                                         .action_text = "重试",
                                         .on_action = [&app]() { app.toast_status.set("已点击 Toast 操作按钮: 重试"); }
                                     });
-                                    app.toast_status.set("已弹出 Error Toast (底部居中)");
+                                    app.toast_status.set("已弹出默认窗口内 Error Toast (底部居中)");
                                 }
                             }
                         }
                     },
                     app.make_accent(app.toast_status, 12.0f)
+                }
+            }),
+            app.make_card(VStack {
+                .align_items = AlignItems::Stretch,
+                .spacing = 12.0f,
+                .children = {
+                    Text { .text = "系统级桌面角落 Toast (显式指定 PopupPresentationMode::OsWindow)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
+                    HStack {
+                        .align_items = AlignItems::Center,
+                        .spacing = 8.0f,
+                        .children = {
+                            Button {
+                                .text = "桌面右下角 (信息)",
+                                .variant = ButtonVariant::Standard,
+                                .on_click = [&app]() {
+                                    Toast::show(ToastDesc{
+                                        .title = "系统桌面通知",
+                                        .message = "此 Toast 显式指定 OsWindow，直接弹在桌面右下角。",
+                                        .severity = ToastSeverity::Informational,
+                                        .placement = ToastPlacement::BottomRight,
+                                        .duration_sec = 4.0f,
+                                        .action_text = "查看",
+                                        .on_action = [&app]() { app.toast_status.set("已点击桌面级 Toast 操作按钮: 查看"); },
+                                        .popup_mode = PopupPresentationMode::OsWindow
+                                    });
+                                    app.toast_status.set("已弹出系统级 Toast (桌面右下角)");
+                                }
+                            },
+                            Button {
+                                .text = "桌面右上角 (警告)",
+                                .variant = ButtonVariant::Standard,
+                                .on_click = [&app]() {
+                                    Toast::show(ToastDesc{
+                                        .title = "桌面右上角通知",
+                                        .message = "独立 OS 浮窗，可突破主窗口边界并多条堆叠。",
+                                        .severity = ToastSeverity::Warning,
+                                        .placement = ToastPlacement::TopRight,
+                                        .duration_sec = 4.0f,
+                                        .popup_mode = PopupPresentationMode::OsWindow
+                                    });
+                                    app.toast_status.set("已弹出系统级 Toast (桌面右上角)");
+                                }
+                            },
+                            Button {
+                                .text = "桌面底部居中 (成功)",
+                                .variant = ButtonVariant::Standard,
+                                .on_click = [&app]() {
+                                    Toast::show(ToastDesc{
+                                        .title = "桌面底部居中",
+                                        .message = "多条通知自动堆叠，底层消失后上层平滑回落。",
+                                        .severity = ToastSeverity::Success,
+                                        .placement = ToastPlacement::BottomCenter,
+                                        .duration_sec = 4.0f,
+                                        .popup_mode = PopupPresentationMode::OsWindow
+                                    });
+                                    app.toast_status.set("已弹出系统级 Toast (桌面底部居中)");
+                                }
+                            }
+                        }
+                    }
                 }
             })
         }

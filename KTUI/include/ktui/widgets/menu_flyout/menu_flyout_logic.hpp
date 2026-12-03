@@ -133,7 +133,13 @@ private:
     bool m_aim_active{false};
     int m_pending_hover_idx{-1};
     std::chrono::steady_clock::time_point m_aim_last_move{};
+public:
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
+
+private:
     FluentPopupSurface m_surface;
+    PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
 // 静态便捷菜单弹出器 (MenuFlyout::show_at)
@@ -142,25 +148,43 @@ struct MenuFlyout {
                             Vec2 window_pos,
                             Fn<void()> on_dismiss = nullptr,
                             Fn<void()> on_pointer_activity = nullptr,
-                            Rect* out_client_rect = nullptr) {
+                            Rect* out_client_rect = nullptr,
+                            PopupPresentationMode popup_mode = PopupPresentationMode::Auto) {
         Window* win = Window::active_window();
         if (!win || items.empty()) return 0;
 
         auto overlay_id = std::make_shared<uint64_t>(0);
-        auto close_fn = [overlay_id]() {
-            if (Window* w = Window::active_window(); w && *overlay_id != 0) {
+        auto close_fn = [win, overlay_id]() {
+            if (*overlay_id != 0) {
                 uint64_t id = *overlay_id;
                 *overlay_id = 0;
-                w->hide_overlay(id);
+                if (win && !win->is_closed()) {
+                    win->hide_overlay(id);
+                } else if (Window* w = Window::active_window()) {
+                    w->hide_overlay(id);
+                }
             }
         };
         auto menu = make_render_node<RenderMenuFlyout>(
             std::move(items), close_fn, close_fn, std::move(on_pointer_activity));
+        menu->set_popup_mode(popup_mode);
 
         Vec2 sz = menu->compute_ideal_size();
-        Vec2 win_sz = win->size();
-        float gx = (window_pos.x + sz.x > win_sz.x - 6.0f) ? std::max(6.0f, window_pos.x - sz.x) : std::max(6.0f, window_pos.x);
-        float gy = (window_pos.y + sz.y > win_sz.y - 6.0f) ? std::max(win->titlebar_height() + 6.0f, window_pos.y - sz.y) : std::max(win->titlebar_height() + 6.0f, window_pos.y);
+        const bool use_os = win->should_use_os_popup(popup_mode);
+        float gx = window_pos.x;
+        float gy = window_pos.y;
+        if (use_os) {
+            // 系统级弹出菜单按显示器工作区边界翻转，允许自由突破宿主窗口边界
+            const Rect sb = win->monitor_work_area_in_window_coords();
+            gx = (window_pos.x + sz.x > sb.max_x - 4.0f) ? (window_pos.x - sz.x) : window_pos.x;
+            gy = (window_pos.y + sz.y > sb.max_y - 4.0f) ? (window_pos.y - sz.y) : window_pos.y;
+            gx = std::clamp(gx, sb.min_x + 4.0f, std::max(sb.min_x + 4.0f, sb.max_x - sz.x - 4.0f));
+            gy = std::clamp(gy, sb.min_y + 4.0f, std::max(sb.min_y + 4.0f, sb.max_y - sz.y - 4.0f));
+        } else {
+            Vec2 win_sz = win->size();
+            gx = (window_pos.x + sz.x > win_sz.x - 6.0f) ? std::max(6.0f, window_pos.x - sz.x) : std::max(6.0f, window_pos.x);
+            gy = (window_pos.y + sz.y > win_sz.y - 6.0f) ? std::max(win->titlebar_height() + 6.0f, window_pos.y - sz.y) : std::max(win->titlebar_height() + 6.0f, window_pos.y);
+        }
 
         if (out_client_rect) {
             *out_client_rect = Rect::from_xywh(std::round(gx), std::round(gy) - win->titlebar_height(), sz.x, sz.y);
@@ -172,6 +196,8 @@ struct MenuFlyout {
         entry.size = sz;
         entry.dismiss_on_outside_click = true;
         entry.is_modal = false;
+        entry.allow_os_popup = true;
+        entry.presentation_mode = popup_mode;
         entry.on_dismiss = std::move(on_dismiss);
 
         *overlay_id = win->show_overlay(std::move(entry));
@@ -190,7 +216,7 @@ public:
                     Window* win = Window::active_window();
                     Vec2 win_pos = e.position;
                     if (win) win_pos.y += win->titlebar_height();
-                    MenuFlyout::show_at(std::move(resolved), win_pos);
+                    MenuFlyout::show_at(std::move(resolved), win_pos, nullptr, nullptr, nullptr, m_popup_mode);
                     e.stop_propagation();
                 }
             }
@@ -205,6 +231,8 @@ public:
         m_items = std::move(items);
         m_items_builder = std::move(builder);
     }
+
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
         if (m_child_box == child) return;
@@ -234,12 +262,14 @@ private:
     std::vector<MenuFlyoutItem> m_items;
     Fn<std::vector<MenuFlyoutItem>()> m_items_builder;
     std::shared_ptr<RenderBox> m_child_box;
+    PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
 struct ContextMenuArea {
     std::vector<MenuFlyoutItem> items;
     WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     operator WidgetPtr() const&;
 
@@ -255,6 +285,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderContextMenuArea>();
         node->set_items(m_desc.items, m_desc.items_builder);
+        node->set_popup_mode(m_desc.popup_mode);
         if (m_desc.child) node->set_child_box(m_desc.child->create_render_node());
         return node;
     }
@@ -262,6 +293,7 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto area = std::static_pointer_cast<RenderContextMenuArea>(node)) {
             area->set_items(m_desc.items, m_desc.items_builder);
+            area->set_popup_mode(m_desc.popup_mode);
             if (m_desc.child) {
                 if (area->child_box()) m_desc.child->update_render_node(area->child_box());
                 else area->set_child_box(m_desc.child->create_render_node());

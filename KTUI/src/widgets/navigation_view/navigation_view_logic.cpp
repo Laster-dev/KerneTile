@@ -1762,26 +1762,31 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     Vec2 fsz = flyout->compute_ideal_size();
     Vec2 base = global_offset();
     base.y += win->titlebar_height();
-    Vec2 win_sz = win->size();
+    const bool use_os = win->should_use_os_popup(m_data.popup_mode);
+    const Rect bounds = use_os
+        ? win->monitor_work_area_in_window_coords()
+        : Rect::from_xywh(0.0f, win->titlebar_height(), win->size().x, std::max(0.0f, win->size().y - win->titlebar_height()));
 
     float gx = base.x + anchor_local.x;
     float gy = base.y + anchor_local.y;
     if (!below_anchor) {
         // Compact 模式: 弹在 48px 图标栏右侧
-        gx = std::clamp(gx, 4.0f, std::max(4.0f, win_sz.x - fsz.x - 4.0f));
-        gy = std::clamp(gy, win->titlebar_height() + 4.0f, std::max(win->titlebar_height() + 4.0f, win_sz.y - fsz.y - 4.0f));
+        gx = std::clamp(gx, bounds.min_x + 4.0f, std::max(bounds.min_x + 4.0f, bounds.max_x - fsz.x - 4.0f));
+        gy = std::clamp(gy, bounds.min_y + 4.0f, std::max(bounds.min_y + 4.0f, bounds.max_y - fsz.y - 4.0f));
     } else {
         // Top 模式: 弹在顶部导航项正下方
-        gx = std::clamp(gx, 4.0f, std::max(4.0f, win_sz.x - fsz.x - 4.0f));
-        gy = std::clamp(gy, win->titlebar_height() + 4.0f, std::max(win->titlebar_height() + 4.0f, win_sz.y - fsz.y - 4.0f));
+        gx = std::clamp(gx, bounds.min_x + 4.0f, std::max(bounds.min_x + 4.0f, bounds.max_x - fsz.x - 4.0f));
+        gy = std::clamp(gy, bounds.min_y + 4.0f, std::max(bounds.min_y + 4.0f, bounds.max_y - fsz.y - 4.0f));
     }
 
     OverlayEntry entry;
     entry.content = flyout;
-    entry.global_pos = Vec2{gx, gy};
+    entry.global_pos = Vec2{std::round(gx), std::round(gy)};
     entry.size = fsz;
     entry.dismiss_on_outside_click = true;
     entry.is_modal = false;
+    entry.allow_os_popup = true;
+    entry.presentation_mode = m_data.popup_mode;
     entry.on_dismiss = [this]() {
         m_submenu_overlay_id = 0;
         m_submenu_parent_id.clear();

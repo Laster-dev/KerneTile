@@ -3,6 +3,7 @@
 #include <ktui/core/fn.hpp>
 
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/tree/overlay.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +36,7 @@ struct ToastDesc {
     std::string action_text{""};
     Fn<void()> on_action{nullptr};
     Fn<void()> on_close{nullptr};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };
 
 } // namespace ktui

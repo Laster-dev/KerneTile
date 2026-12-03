@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
 
     WindowDesc desc;
     desc.title = "KTUI Gallery";
-    desc.size = Vec2{960.0f, 640.0f};
+    desc.size = Vec2{1320.0f, 780.0f};
     desc.min_size = Vec2{460.0f, 400.0f};
     desc.resizable = true;
 

@@ -336,18 +336,32 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
         close_all,
         std::move(notify_parent));
 
+    sub->set_popup_mode(m_popup_mode);
+
     Vec2 sub_sz = sub->compute_ideal_size();
-    Vec2 win_sz = win->size();
+    const bool use_os = win->should_use_os_popup(m_popup_mode);
     Vec2 my_pos = global_offset();
+    bool in_os_popup = win->find_os_popup_host_offset(this, my_pos);
     float row_y = (static_cast<size_t>(idx) < m_row_rects.size()) ? m_row_rects[static_cast<size_t>(idx)].min_y : 4.0f;
 
     float gx = my_pos.x + size().x - 4.0f;
-    if (gx + sub_sz.x > win_sz.x - 6.0f) {
-        gx = std::max(6.0f, my_pos.x - sub_sz.x + 4.0f);
-    }
-    float gy = my_pos.y + win->titlebar_height() + row_y - 4.0f;
-    if (gy + sub_sz.y > win_sz.y - 6.0f) {
-        gy = std::max(win->titlebar_height() + 6.0f, win_sz.y - sub_sz.y - 6.0f);
+    float gy = my_pos.y + (in_os_popup ? 0.0f : win->titlebar_height()) + row_y - 4.0f;
+    if (use_os) {
+        const Rect bounds = win->monitor_work_area_in_window_coords();
+        if (gx + sub_sz.x > bounds.max_x - 4.0f) {
+            gx = std::max(bounds.min_x + 4.0f, my_pos.x - sub_sz.x + 4.0f);
+        }
+        if (gy + sub_sz.y > bounds.max_y - 4.0f) {
+            gy = std::max(bounds.min_y + 4.0f, bounds.max_y - sub_sz.y - 4.0f);
+        }
+    } else {
+        Vec2 win_sz = win->size();
+        if (gx + sub_sz.x > win_sz.x - 6.0f) {
+            gx = std::max(6.0f, my_pos.x - sub_sz.x + 4.0f);
+        }
+        if (gy + sub_sz.y > win_sz.y - 6.0f) {
+            gy = std::max(win->titlebar_height() + 6.0f, win_sz.y - sub_sz.y - 6.0f);
+        }
     }
 
     OverlayEntry entry;
@@ -357,6 +371,7 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     entry.dismiss_on_outside_click = false;
     entry.is_modal = false;
     entry.allow_os_popup = true;
+    entry.presentation_mode = m_popup_mode;
 
     m_sub_client_rect = Rect::from_xywh(std::round(gx), std::round(gy) - win->titlebar_height(), sub_sz.x, sub_sz.y);
     m_sub_overlay_id = win->show_overlay(std::move(entry));

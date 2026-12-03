@@ -65,6 +65,8 @@ public:
         mark_needs_paint();
     }
 
+    void set_os_popup_mode(bool is_os) noexcept { m_is_os_popup = is_os; }
+
     void perform_layout() override {
         set_size(compute_size());
     }
@@ -102,6 +104,10 @@ private:
     bool m_action_hovered{false};
     bool m_closing{false};
     bool m_close_dispatched{false};
+    bool m_is_os_popup{false};
+    bool m_has_pushed_pos{false};
+    float m_last_pushed_x{0.0f};
+    float m_last_pushed_y{0.0f};
     float m_elapsed_life{0.0f};
     std::chrono::steady_clock::time_point m_open_start{};
     std::chrono::steady_clock::time_point m_close_start{};
@@ -110,20 +116,22 @@ private:
 
 // 静态便捷弹出器 (Toast::show)，支持多条通知自动垂直错位堆叠与关闭后平滑沉降补位动画
 struct Toast {
-    static void reflow_placement(ToastPlacement placement) {
+    static void reflow_placement(ToastPlacement placement, bool is_os_popup = false) {
         Window* win = Window::active_window();
         if (!win) return;
-        const Vec2 win_sz = win->size();
         const float margin = 16.0f;
-        const float tb = win->titlebar_height();
-        float accumulated_h = 0.0f;
+        const Rect bounds = is_os_popup
+            ? win->monitor_work_area_in_window_coords()
+            : Rect::from_xywh(0.0f, win->titlebar_height(), win->size().x, std::max(0.0f, win->size().y - win->titlebar_height()));
         auto& slots = live_slots();
+        std::erase_if(slots, [](const Slot& s) { return s.node.expired(); });
+        float accumulated_h = 0.0f;
         for (const auto& s : slots) {
-            if (s.placement != placement || s.closing) continue;
+            if (s.placement != placement || s.is_os_popup != is_os_popup || s.closing) continue;
             if (auto node = s.node.lock()) {
                 float target_y = (placement == ToastPlacement::TopRight)
-                    ? (tb + margin + accumulated_h)
-                    : std::max(tb + margin, win_sz.y - s.height - margin - accumulated_h);
+                    ? (bounds.min_y + margin + accumulated_h)
+                    : std::max(bounds.min_y + margin, bounds.max_y - s.height - margin - accumulated_h);
                 node->set_target_y(std::round(target_y));
                 accumulated_h += s.height + 10.0f;
             }
@@ -137,13 +145,15 @@ struct Toast {
         auto overlay_id = std::make_shared<uint64_t>(0);
         auto on_close = desc.on_close;
         const ToastPlacement placement = desc.placement;
+        const bool use_os = win->should_use_os_popup(desc.popup_mode);
         auto& active_slots = live_slots();
+        std::erase_if(active_slots, [](const Slot& s) { return s.node.expired(); });
 
-        // 按同方位未关闭 Toast 的实际高度逐条累加偏移，彻底避免不同高度堆叠重叠
+        // 按同方位且同呈现模式未关闭 Toast 的实际高度逐条累加偏移，彻底避免不同高度堆叠重叠
         float accumulated_h = 0.0f;
         int same_place_cnt = 0;
         for (const auto& s : active_slots) {
-            if (s.placement == placement && !s.closing) {
+            if (s.placement == placement && s.is_os_popup == use_os && !s.closing) {
                 accumulated_h += s.height + 10.0f;
                 ++same_place_cnt;
             }
@@ -154,7 +164,7 @@ struct Toast {
 
         auto toast = make_render_node<RenderToast>(
             desc,
-            [overlay_id, on_close, placement]() {
+            [overlay_id, on_close, placement, use_os]() {
                 uint64_t id = *overlay_id;
                 *overlay_id = 0;
                 auto user_cb = on_close; // 先拷贝至栈上，防止 hide_overlay 销毁 RenderToast 与当前 lambda 后悬空
@@ -164,44 +174,59 @@ struct Toast {
                 if (Window* w = Window::active_window(); w && id != 0) {
                     w->hide_overlay(id);
                 }
-                reflow_placement(placement);
+                reflow_placement(placement, use_os);
                 if (user_cb) user_cb();
             });
+        toast->set_os_popup_mode(use_os);
 
         Vec2 sz = toast->compute_size();
-        Vec2 win_sz = win->size();
         const float margin = 16.0f;
-        float gx = margin;
-        float gy = margin;
+        // 系统级 Toast 直接定位在桌面显示器工作区四角；窗口内绘制 Toast 定位在宿主窗口四角
+        const Rect bounds = use_os
+            ? win->monitor_work_area_in_window_coords()
+            : Rect::from_xywh(0.0f, win->titlebar_height(), win->size().x, std::max(0.0f, win->size().y - win->titlebar_height()));
+        float gx = bounds.min_x + margin;
+        float gy = bounds.min_y + margin;
 
         switch (placement) {
             case ToastPlacement::TopRight:
-                gx = std::max(margin, win_sz.x - sz.x - margin);
-                gy = win->titlebar_height() + margin + accumulated_h;
+                gx = std::max(bounds.min_x + margin, bounds.max_x - sz.x - margin);
+                gy = bounds.min_y + margin + accumulated_h;
                 break;
             case ToastPlacement::BottomCenter:
-                gx = std::max(margin, std::round((win_sz.x - sz.x) * 0.5f));
-                gy = std::max(win->titlebar_height() + margin, win_sz.y - sz.y - margin - accumulated_h);
+                gx = std::max(bounds.min_x + margin, bounds.min_x + std::round((bounds.width() - sz.x) * 0.5f));
+                gy = std::max(bounds.min_y + margin, bounds.max_y - sz.y - margin - accumulated_h);
                 break;
             case ToastPlacement::BottomRight:
             default:
-                gx = std::max(margin, win_sz.x - sz.x - margin);
-                gy = std::max(win->titlebar_height() + margin, win_sz.y - sz.y - margin - accumulated_h);
+                gx = std::max(bounds.min_x + margin, bounds.max_x - sz.x - margin);
+                gy = std::max(bounds.min_y + margin, bounds.max_y - sz.y - margin - accumulated_h);
                 break;
         }
 
         Vec2 init_pos{std::round(gx), std::round(gy)};
+        // 系统级 Toast 初始位置从屏幕边缘外滑入，不操作 WS_EX_LAYERED 以完全兼容 D3D12 Flip-Model 交换链
+        Vec2 spawn_pos = init_pos;
+        if (use_os) {
+            if (placement == ToastPlacement::BottomCenter) {
+                spawn_pos.y += sz.y + 24.0f;
+            } else {
+                spawn_pos.x += sz.x + 24.0f;
+            }
+        }
         OverlayEntry entry;
         entry.content = toast;
-        entry.global_pos = init_pos;
+        entry.global_pos = spawn_pos;
         entry.size = sz;
         entry.dismiss_on_outside_click = false;
         entry.is_modal = false;
+        entry.allow_os_popup = true;
+        entry.presentation_mode = desc.popup_mode;
 
         uint64_t id = win->show_overlay(std::move(entry));
         *overlay_id = id;
-        active_slots.push_back(Slot{id, placement, sz.y, toast, false});
-        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement]() {
+        active_slots.push_back(Slot{id, placement, sz.y, toast, false, use_os});
+        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement, use_os]() {
             uint64_t id_now = *overlay_id;
             for (auto& s : live_slots()) {
                 if (s.overlay_id == id_now) {
@@ -209,7 +234,7 @@ struct Toast {
                     break;
                 }
             }
-            reflow_placement(placement);
+            reflow_placement(placement, use_os);
         });
         return id;
     }
@@ -221,6 +246,7 @@ private:
         float height{72.0f};
         std::weak_ptr<RenderToast> node;
         bool closing{false};
+        bool is_os_popup{false};
     };
     static std::vector<Slot>& live_slots() {
         static std::vector<Slot> s;

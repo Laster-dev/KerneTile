@@ -114,9 +114,26 @@ public:
                                                    Vec2 anchor_global,
                                                    Rect anchor_box,
                                                    Vec2 popup_size,
-                                                   float gap = 4.0f) noexcept {
+                                                   float gap = 4.0f,
+                                                   PopupPresentationMode popup_mode = PopupPresentationMode::Auto) noexcept {
+        const float tb = win.titlebar_height();
+        if (win.should_use_os_popup(popup_mode)) {
+            const Rect bounds = win.monitor_work_area_in_window_coords();
+            float gx = std::clamp(anchor_global.x, bounds.min_x + 4.0f,
+                                  std::max(bounds.min_x + 4.0f, bounds.max_x - popup_size.x - 4.0f));
+            float gy = anchor_global.y + anchor_box.max_y + tb + gap;
+            if (gy + popup_size.y > bounds.max_y - 4.0f) {
+                float above_y = anchor_global.y + anchor_box.min_y + tb - popup_size.y - gap;
+                if (above_y >= bounds.min_y + 4.0f) {
+                    gy = above_y;
+                } else {
+                    gy = std::clamp(gy, bounds.min_y + 4.0f,
+                                    std::max(bounds.min_y + 4.0f, bounds.max_y - popup_size.y - 4.0f));
+                }
+            }
+            return Vec2{std::round(gx), std::round(gy)};
+        }
         Vec2 win_sz = win.size();
-        float tb = win.titlebar_height();
         float gx = std::clamp(anchor_global.x, 6.0f, std::max(6.0f, win_sz.x - popup_size.x - 8.0f));
         float gy = anchor_global.y + anchor_box.max_y + tb + gap;
         if (gy + popup_size.y > win_sz.y - 8.0f) {

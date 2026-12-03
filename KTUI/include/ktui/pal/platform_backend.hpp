@@ -29,6 +29,23 @@ public:
     virtual void center_on_screen() = 0;
     virtual Rect screen_bounds() const = 0;
 
+    // 将本窗口客户区内的逻辑 DIP 坐标转换为操作系统屏幕坐标（供独立 OS 浮窗定位）
+    virtual Vec2 client_to_screen_pos(Vec2 local_dip) const {
+        Vec2 wp = position();
+        return Vec2{wp.x + local_dip.x, wp.y + local_dip.y};
+    }
+
+    // 当前窗口所在显示器的可用工作区边界，映射至本窗口客户区逻辑 DIP 坐标系中（用于独立 OS 浮窗翻转与防裁切）
+    virtual Rect monitor_work_area_in_client_dip() const {
+        Rect sb = screen_bounds();
+        Vec2 wp = position();
+        if (sb.width() > 0.0f && sb.height() > 0.0f) {
+            return Rect::from_xywh(sb.min_x - wp.x, sb.min_y - wp.y, sb.width(), sb.height());
+        }
+        Vec2 sz = size();
+        return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
+    }
+
     // 窗口客户区在当前显示器上的归一化坐标 [0..1]，用于自算云母 (Mica) 屏幕空间壁纸采样
     virtual Rect monitor_uv_rect() const {
         Rect sb = screen_bounds();
@@ -138,15 +155,20 @@ public:
     // 创建顶层窗口
     virtual std::unique_ptr<IPlatformWindow> create_window(const WindowDesc& desc) = 0;
 
+    // 当前平台是否支持创建独立系统级顶层浮窗 (Windows/macOS/Linux X11 为 true; Web/Android/Headless 单窗口平台为 false)
+    virtual bool supports_os_popup() const noexcept { return false; }
+
     // 创建可突破宿主窗口边界的 OS 级无边框顶层浮窗 (不抢占主窗口激活状态)
     virtual std::unique_ptr<IPlatformWindow> create_popup_window(
         void* owner_native_handle, Rect screen_rect, bool transparent = false) {
+        if (!supports_os_popup()) return nullptr;
         WindowDesc desc{};
         desc.title = "KTUI Popup";
         desc.type = WindowType::Popup;
         desc.parent_handle = owner_native_handle;
         desc.position = {screen_rect.min_x, screen_rect.min_y};
         desc.size = {std::max(1.0f, screen_rect.width()), std::max(1.0f, screen_rect.height())};
+        desc.min_size = {1.0f, 1.0f};
         desc.resizable = false;
         desc.decorated = false;
         desc.custom_titlebar = false;

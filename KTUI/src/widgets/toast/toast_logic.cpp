@@ -30,12 +30,20 @@ void RenderToast::paint(PaintContext& ctx) {
     float slide_x = 0.0f;
     float slide_y = 0.0f;
 
+    const float w = size().x;
+    const float h = size().y;
+
     if (m_closing) {
-        float t = std::clamp(std::chrono::duration<float>(now - m_close_start).count() / 0.16f, 0.0f, 1.0f);
+        float t = std::clamp(std::chrono::duration<float>(now - m_close_start).count() / 0.18f, 0.0f, 1.0f);
         float accel = t * t;
         alpha = 1.0f - t;
-        if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = 16.0f * accel;
-        else slide_x = 28.0f * accel;
+        if (m_is_os_popup) {
+            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (h + 24.0f) * accel;
+            else slide_x = (w + 24.0f) * accel;
+        } else {
+            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = 16.0f * accel;
+            else slide_x = 28.0f * accel;
+        }
         if (t < 1.0f) {
             mark_needs_paint();
         } else if (!m_close_dispatched) {
@@ -47,8 +55,13 @@ void RenderToast::paint(PaintContext& ctx) {
         float t = std::clamp(std::chrono::duration<float>(now - m_open_start).count() / 0.22f, 0.0f, 1.0f);
         float ease = 1.0f - std::pow(1.0f - t, 3.0f);
         alpha = std::clamp(t * 1.4f, 0.0f, 1.0f);
-        if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * 18.0f;
-        else slide_x = (1.0f - ease) * 32.0f;
+        if (m_is_os_popup) {
+            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * (h + 24.0f);
+            else slide_x = (1.0f - ease) * (w + 24.0f);
+        } else {
+            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * 18.0f;
+            else slide_x = (1.0f - ease) * 32.0f;
+        }
         if (t < 1.0f) mark_needs_paint();
 
         // 自动倒计时 (悬停时暂停，鼠标离开继续)
@@ -73,14 +86,31 @@ void RenderToast::paint(PaintContext& ctx) {
             m_current_y += diff * k;
             mark_needs_paint();
         }
-        if (Window* w = Window::active_window(); w && m_overlay_id != 0) {
-            w->set_overlay_position(m_overlay_id, Vec2{std::round(m_current_x), std::round(m_current_y)});
+        if (!m_is_os_popup) {
+            if (Window* w_host = Window::active_window(); w_host && m_overlay_id != 0) {
+                w_host->set_overlay_position(m_overlay_id, Vec2{std::round(m_current_x), std::round(m_current_y)});
+            }
         }
     }
 
+    // 独立 OS 浮窗模式：直接由系统窗口自身驱动屏幕边缘滑入/滑出与补位下沉，不开关 WS_EX_LAYERED 避免与 D3D12 交换链冲突
+    if (m_is_os_popup) {
+        const float px = std::round(m_current_x + slide_x);
+        const float py = std::round(m_current_y + slide_y);
+        if (!m_has_pushed_pos || px != m_last_pushed_x || py != m_last_pushed_y) {
+            if (Window* w_host = Window::active_window(); w_host && m_overlay_id != 0) {
+                w_host->set_overlay_position(m_overlay_id, Vec2{px, py});
+                m_has_pushed_pos = true;
+                m_last_pushed_x = px;
+                m_last_pushed_y = py;
+            }
+        }
+        slide_x = 0.0f;
+        slide_y = 0.0f;
+        alpha = 1.0f;
+    }
+
     const Theme& theme = ThemeContext::current();
-    const float w = size().x;
-    const float h = size().y;
     Rect panel = Rect::from_xywh(slide_x, slide_y, w, h);
 
     // 超高模糊半透磨砂亚克力底板 (对齐 Fluent 2 Acrylic Flyout)
