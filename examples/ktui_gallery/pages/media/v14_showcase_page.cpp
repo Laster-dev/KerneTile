@@ -107,9 +107,7 @@ public:
             const float box_h = 26.0f;
             const float bx = x1 - box_w - 8.0f;
             const float by = 18.0f;
-            const Mat2D tr = Mat2D::translation(bx + box_w * 0.5f, by + box_h * 0.5f)
-                           * Mat2D::scale(m_scale, m_scale)
-                           * Mat2D::translation(-(bx + box_w * 0.5f), -(by + box_h * 0.5f));
+            const Mat2D tr = Mat2D::scaling_around(m_scale, m_scale, PointF{bx + box_w * 0.5f, by + box_h * 0.5f});
             PaintContext::TransformScope ts(ctx, tr);
             ctx.draw_box(Rect::from_xywh(bx, by, box_w, box_h),
                          Color{0.16f, 0.72f, 0.48f, 0.28f},
@@ -254,9 +252,9 @@ WidgetPtr build_v14_showcase_page(GalleryApp& app) {
                     },
                     Box {
                         .width = 360.0f,
-                        .padding = EdgeInsets(8.0f, 10.0f),
                         .border_width = 1.0f,
                         .corner_radius = 6.0f,
+                        .padding = EdgeInsets(8.0f, 10.0f),
                         .theme_card = true,
                         .child = Text {
                             .text = "KerneTile supports UAX #14 English word-boundary wrapping, while Chinese typography obeys Kinsoku punctuation rules: 避头标点（如“，”、“。”、“！”、“》”）绝不会孤立掉到行首，避尾标点（如“（”、“《”）不会留在行尾。",
@@ -285,9 +283,9 @@ WidgetPtr build_v14_showcase_page(GalleryApp& app) {
                                     if (!app.window) return;
                                     Vec2 ws = app.window->size();
                                     WidgetPtr pop_w = Box {
-                                        .padding = EdgeInsets(12.0f, 14.0f),
                                         .border_width = 1.0f,
                                         .corner_radius = 8.0f,
+                                        .padding = EdgeInsets(12.0f, 14.0f),
                                         .theme_card = true,
                                         .child = VStack {
                                             .spacing = 6.0f,
