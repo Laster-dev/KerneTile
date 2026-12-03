@@ -356,6 +356,7 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     entry.size = sub_sz;
     entry.dismiss_on_outside_click = false;
     entry.is_modal = false;
+    entry.allow_os_popup = true;
 
     m_sub_client_rect = Rect::from_xywh(std::round(gx), std::round(gy) - win->titlebar_height(), sub_sz.x, sub_sz.y);
     m_sub_overlay_id = win->show_overlay(std::move(entry));

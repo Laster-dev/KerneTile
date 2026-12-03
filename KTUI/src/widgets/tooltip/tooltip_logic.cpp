@@ -102,6 +102,7 @@ void RenderTooltipArea::show_tooltip() {
     entry.size = sz;
     entry.dismiss_on_outside_click = false;
     entry.is_modal = false;
+    entry.allow_os_popup = true;
 
     m_popup_handle.open(*win, std::move(entry));
 }

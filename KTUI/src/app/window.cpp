@@ -76,7 +76,95 @@ Window::~Window() {
     if (s_active_window == this) {
         s_active_window = s_live_windows.empty() ? nullptr : s_live_windows.back();
     }
+    m_os_popups.clear();
     close();
+}
+
+std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent) {
+    if (!m_platform_window || !content) return nullptr;
+    void* owner_handle = m_platform_window->get_native_handle();
+    if (!owner_handle) return nullptr; // 无头模式自动回退主窗口内 Overlay
+    auto& backend = Application::instance().backend();
+
+    const Vec2 win_pos = m_platform_window->position();
+    const Rect screen_rect = Rect::from_xywh(
+        win_pos.x + local_rect.min_x,
+        win_pos.y + local_rect.min_y,
+        std::max(1.0f, local_rect.width()),
+        std::max(1.0f, local_rect.height()));
+
+    auto plat_popup = backend.create_popup_window(owner_handle, screen_rect, transparent);
+    if (!plat_popup) return nullptr;
+
+    static uint32_t s_popup_window_id = 0x80000000u;
+    auto popup = std::make_unique<Window>(s_popup_window_id++, std::move(plat_popup), false);
+    popup->m_root_render_box = std::move(content);
+    popup->show();
+    popup->request_redraw();
+    return popup;
+}
+
+uint64_t Window::show_overlay(OverlayEntry entry) {
+    if (entry.allow_os_popup && !entry.is_modal && entry.content && m_platform_window &&
+        m_platform_window->get_native_handle() != nullptr) {
+        const Vec2 win_sz = size();
+        const bool overflows_window =
+            entry.global_pos.x < 0.0f ||
+            entry.global_pos.y < 0.0f ||
+            (entry.size.x > 0.0f && entry.global_pos.x + entry.size.x > win_sz.x) ||
+            (entry.size.y > 0.0f && entry.global_pos.y + entry.size.y > win_sz.y);
+        if (overflows_window && entry.size.x > 0.0f && entry.size.y > 0.0f) {
+            const Rect local_rect = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y, entry.size.x, entry.size.y);
+            if (auto popup = open_os_popup(local_rect, entry.content, false)) {
+                const uint64_t id = (entry.id != 0) ? entry.id : m_next_os_popup_id++;
+                m_os_popups.push_back(ManagedOsPopup{id, std::move(popup), std::move(entry.on_dismiss)});
+                return id;
+            }
+        }
+    }
+    uint64_t id = m_overlay_manager.show(std::move(entry));
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
+    return id;
+}
+
+void Window::hide_overlay(uint64_t id) {
+    auto pit = std::find_if(m_os_popups.begin(), m_os_popups.end(),
+                            [id](const ManagedOsPopup& p) { return p.id == id; });
+    if (pit != m_os_popups.end()) {
+        auto cb = std::move(pit->on_dismiss);
+        if (pit->popup_window) pit->popup_window->close();
+        m_os_popups.erase(pit);
+        if (cb) cb();
+        return;
+    }
+    m_overlay_manager.hide(id);
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
+}
+
+void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
+    for (auto& p : m_os_popups) {
+        if (p.id == id && p.popup_window && m_platform_window) {
+            const Vec2 win_pos = m_platform_window->position();
+            p.popup_window->set_position(Vec2{win_pos.x + global_pos.x, win_pos.y + global_pos.y});
+            return;
+        }
+    }
+    m_overlay_manager.update_position(id, global_pos);
+    request_redraw();
+}
+
+void Window::dismiss_all_overlays() {
+    auto popups = std::move(m_os_popups);
+    m_os_popups.clear();
+    for (auto& p : popups) {
+        if (p.popup_window) p.popup_window->close();
+        if (p.on_dismiss) p.on_dismiss();
+    }
+    m_overlay_manager.dismiss_all();
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
 }
 
 void Window::forget_subtree(RenderNode* root) noexcept {

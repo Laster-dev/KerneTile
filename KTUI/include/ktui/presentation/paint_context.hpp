@@ -3,6 +3,7 @@
 #include <ktui/animation/frame_clock.hpp>
 #include <ktui/pal/font_resolver.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <kernetile/fx/vector_path.hpp>
 #include <kernetile/renderer.hpp>
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,9 @@
 #endif
 
 namespace ktui {
+
+using Path = kernetile::fx::VectorPath;
+using PathFillRule = kernetile::fx::FillRule;
 
 // 2D 仿射变换矩阵 (x' = a*x + c*y + tx, y' = b*x + d*y + ty)
 struct Mat2D {
@@ -566,6 +570,41 @@ public:
                                    corner_radius * m_render_scale, tint, uv_rect, frame_revision);
         }
         m_primitive_count++;
+    }
+
+    // 绘制 2D 矢量路径填充 (支持二次/三次贝塞尔曲线、4x 超采样解析抗锯齿与 R8 图集哈希缓存)
+    KTUI_NOINLINE void draw_path_fill(const Path& path, Color color, PathFillRule rule = PathFillRule::NonZero) {
+        if (path.empty() || m_opacity <= 0.0005f || color.a <= 0.001f) return;
+        const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
+        auto mask = path.rasterize_fill(eff_scale, rule);
+        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
+        const uint64_t scale_q = static_cast<uint64_t>(std::max(1L, std::lround(eff_scale * 100.0f)));
+        const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (static_cast<uint64_t>(rule) << 1u) ^ 0x5041544846ULL;
+        const float inv_s = 1.0f / std::max(0.001f, eff_scale);
+        Rect dst = Rect::from_xywh(
+            static_cast<float>(mask.offset_x) * inv_s,
+            static_cast<float>(mask.offset_y) * inv_s,
+            static_cast<float>(mask.width) * inv_s,
+            static_cast<float>(mask.height) * inv_s);
+        draw_alpha_mask(cache_key, dst, mask.width, mask.height, mask.r8_alpha.data(), color);
+    }
+
+    // 绘制 2D 矢量路径描边 (基于解析胶囊距离场 SDF，支持任意贝塞尔曲线平滑抗锯齿描边)
+    KTUI_NOINLINE void draw_path_stroke(const Path& path, Color color, float stroke_width = 1.5f) {
+        if (path.empty() || m_opacity <= 0.0005f || color.a <= 0.001f || stroke_width <= 0.0f) return;
+        const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
+        auto mask = path.rasterize_stroke(stroke_width, eff_scale);
+        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
+        const uint64_t scale_q = static_cast<uint64_t>(std::max(1L, std::lround(eff_scale * 100.0f)));
+        const uint64_t sw_q = static_cast<uint64_t>(std::max(1L, std::lround(stroke_width * 100.0f)));
+        const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (sw_q << 33u) ^ 0x5041544853ULL;
+        const float inv_s = 1.0f / std::max(0.001f, eff_scale);
+        Rect dst = Rect::from_xywh(
+            static_cast<float>(mask.offset_x) * inv_s,
+            static_cast<float>(mask.offset_y) * inv_s,
+            static_cast<float>(mask.width) * inv_s,
+            static_cast<float>(mask.height) * inv_s);
+        draw_alpha_mask(cache_key, dst, mask.width, mask.height, mask.r8_alpha.data(), color);
     }
 
     // 绘制线段 (支持水平/垂直轴对齐极速路径与斜向高品质圆角端点胶囊步进插值)

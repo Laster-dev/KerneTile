@@ -181,27 +181,16 @@ public:
     [[nodiscard]] OverlayManager& overlay_manager() noexcept { return m_overlay_manager; }
     [[nodiscard]] const OverlayManager& overlay_manager() const noexcept { return m_overlay_manager; }
 
-    uint64_t show_overlay(OverlayEntry entry) {
-        uint64_t id = m_overlay_manager.show(std::move(entry));
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-        return id;
+    uint64_t show_overlay(OverlayEntry entry);
+    void hide_overlay(uint64_t id);
+    void set_overlay_position(uint64_t id, Vec2 global_pos);
+    void dismiss_all_overlays();
+    [[nodiscard]] bool has_active_overlay() const noexcept {
+        return m_overlay_manager.has_active_overlay() || !m_os_popups.empty();
     }
-    void hide_overlay(uint64_t id) {
-        m_overlay_manager.hide(id);
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-    }
-    void set_overlay_position(uint64_t id, Vec2 global_pos) {
-        m_overlay_manager.update_position(id, global_pos);
-        request_redraw();
-    }
-    void dismiss_all_overlays() {
-        m_overlay_manager.dismiss_all();
-        request_redraw();
-        if (m_platform_window) m_platform_window->invalidate();
-    }
-    [[nodiscard]] bool has_active_overlay() const noexcept { return m_overlay_manager.has_active_overlay(); }
+
+    // 显式在屏幕绝对坐标弹出独立 OS 无边框顶层浮窗 (不抢占主窗口焦点，突破主窗口裁切边界)
+    std::unique_ptr<Window> open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent = false);
 
     [[nodiscard]] bool has_blinking_cursor() const noexcept {
         if (auto* client = (m_focus_manager.focused_node() ? m_focus_manager.focused_node()->as_text_input_client() : nullptr)) {
@@ -363,6 +352,13 @@ private:
     FocusManager m_focus_manager;
     DragDropManager m_drag_drop;
     OverlayManager m_overlay_manager;
+    struct ManagedOsPopup {
+        uint64_t id{0};
+        std::unique_ptr<Window> popup_window;
+        Fn<void()> on_dismiss;
+    };
+    std::vector<ManagedOsPopup> m_os_popups;
+    uint64_t m_next_os_popup_id{1000000ULL};
     A11yTree m_a11y_tree;
     EdgeInsets m_view_insets{};
     bool m_ime_active{false};

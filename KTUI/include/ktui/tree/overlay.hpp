@@ -25,6 +25,7 @@ struct OverlayEntry {
     bool is_modal{false};
     bool center_in_viewport{false};    // true 时每帧随 window_size 自动重新居中（如 ContentDialog 在窗口最大化/缩放时）
     bool allow_hit_passthrough{false}; // true 时若 content->hit_test 返回 false，则放行事件穿透到底层真实控件（如聚光灯镂空区）
+    bool allow_os_popup{false};        // true 时若浮层超出主窗口边界，自动升级为独立 OS 顶层无边框 Popup 浮窗
     Color barrier_color{Color{0.0f, 0.0f, 0.0f, 0.50f}};
     Fn<void()> on_dismiss{nullptr};
     Fn<bool()> on_request_dismiss{nullptr}; // 可选：返回 true 表示浮层自行播放退场动画并在结束后调用 hide_overlay

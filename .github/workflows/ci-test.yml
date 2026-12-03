@@ -128,6 +128,45 @@ jobs:
           ls -lh smoke_linux
 
   # ============================================================================
+  # Linux 内存安全门禁 (ASan + UBSan 消毒器全套测试，严防 UAF/越界回归)
+  # ============================================================================
+  test-linux-sanitizers:
+    name: Sanitizers (Linux ASan + UBSan)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang lld pkg-config \
+            libpango1.0-dev libcairo2-dev libx11-dev libxi-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libvulkan-dev glslang-tools fonts-liberation
+
+      - name: Configure & Build with ASan + UBSan
+        run: |
+          cmake -B build-ci-asan -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_TESTING=ON \
+            -DKERNETILE_BUILD_EXAMPLES=OFF \
+            -DKERNETILE_GPU_COMPUTE=OFF \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-ci-asan --parallel
+
+      - name: Run CTest under ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ctest --test-dir build-ci-asan --output-on-failure
+
+  # ============================================================================
   # macOS 单元测试套件 & Metal/单文件 SDK 冒烟编译 (ARM64 & Intel x86_64)
   # ============================================================================
   test-macos-arm64:

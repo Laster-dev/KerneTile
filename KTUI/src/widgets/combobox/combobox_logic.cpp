@@ -433,6 +433,7 @@ void RenderComboBox::open_popup() {
         entry.size = Vec2{popup_w, popup_h};
         entry.dismiss_on_outside_click = true;
         entry.is_modal = false;
+        entry.allow_os_popup = true;
         entry.on_request_dismiss = [this, entry_id_box]() -> bool {
             if (m_overlay_id == *entry_id_box && m_overlay_id != 0) {
                 m_last_dismiss_time = std::chrono::steady_clock::now();
