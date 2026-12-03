@@ -579,6 +579,7 @@ module;
 #include <ctime>
 #include <cwctype>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
