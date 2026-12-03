@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -321,6 +322,34 @@ int main() {
         KT_CHECK(mid_gray_pixels > 0);
         bool phase_differs = (r0.width != r2.width || r0.height != r2.height || r0.bearing_x != r2.bearing_x || r0.r8_bitmap != r2.r8_bitmap);
         KT_CHECK(phase_differs);
+
+#ifdef _WIN32
+        // Verify in-memory TTF font registration via DirectWrite IDWriteInMemoryFontFileLoader
+        std::ifstream f("C:\\Windows\\Fonts\\arial.ttf", std::ios::binary | std::ios::ate);
+        if (f) {
+            const auto sz = f.tellg();
+            if (sz > 0) {
+                std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+                f.seekg(0, std::ios::beg);
+                if (f.read(reinterpret_cast<char*>(bytes.data()), sz)) {
+                    KT_CHECK(kernetile::text::register_font_memory("KTCustomMemFont", bytes));
+                    auto custom_layout = layout_text("Hello Custom Font", 16.0f, 400, false, "KTCustomMemFont", false);
+                    KT_CHECK(custom_layout && !custom_layout->glyphs.empty() && custom_layout->total_width > 20.0f);
+                }
+            }
+        }
+
+        // Verify Color Emoji (COLR/CPAL) rasterization via DirectWrite TranslateColorGlyphRun
+        {
+            const std::string rocket_utf8 = "\xF0\x9F\x9A\x80"; // U+1F680 🚀
+            auto emoji_layout = eng.shape_text(rocket_utf8, 24.0f, "Segoe UI Emoji", 400, false, false);
+            if (!emoji_layout.glyphs.empty()) {
+                auto er = eng.rasterize_glyph(emoji_layout.glyphs[0].glyph_id, 24.0f, true);
+                KT_CHECK(er.width > 0 && er.height > 0);
+                KT_CHECK(er.is_color && er.rgba8_bitmap.size() == size_t(er.width) * er.height * 4u);
+            }
+        }
+#endif
     }
 
     // Separate tabular streaming checks (executed after timed 10k benchmark)

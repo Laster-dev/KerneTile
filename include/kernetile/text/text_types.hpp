@@ -45,7 +45,9 @@ struct FontRasterResult {
     uint32_t height{0};          // 光栅化点阵高度
     int32_t bearing_x{0};        // 左侧偏移
     int32_t bearing_y{0};        // 顶部相对于基线的偏移 (向上为正)
-    std::vector<uint8_t> r8_bitmap; // 8-bit 单通道灰度覆盖率点阵 (0~255)
+    std::vector<uint8_t> r8_bitmap;    // 8-bit 单通道灰度覆盖率点阵 (0~255)
+    bool is_color{false};              // 是否为彩色字形 (如 COLR/CPAL / Apple Color Emoji)
+    std::vector<uint8_t> rgba8_bitmap; // 直通非预乘 RGBA8 彩色点阵 (仅当 is_color == true 时有效)
 };
 
 } // namespace kernetile::text

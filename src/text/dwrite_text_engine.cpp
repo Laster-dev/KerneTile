@@ -2,7 +2,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <dwrite_2.h>
+#include <dwrite_3.h>
 #include <wrl/client.h>
 
 #include "kernetile/text/font_engine.hpp"
@@ -67,8 +67,81 @@ public:
         if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
             reinterpret_cast<IUnknown**>(m_factory.GetAddressOf()))) && m_factory) {
             m_factory.As(&m_factory2);
+            m_factory.As(&m_factory5);
             m_factory->GetGdiInterop(&m_gdi);
         }
+    }
+
+    ~SystemTextEngine() override {
+        if (m_factory5 && m_mem_loader) {
+            (void)m_factory5->UnregisterFontFileLoader(m_mem_loader.Get());
+        }
+    }
+
+    bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
+        if (!m_factory5 || font_bytes.empty()) return false;
+        if (!m_mem_loader) {
+            if (FAILED(m_factory5->CreateInMemoryFontFileLoader(&m_mem_loader)) || !m_mem_loader) {
+                return false;
+            }
+            if (FAILED(m_factory5->RegisterFontFileLoader(m_mem_loader.Get()))) {
+                m_mem_loader.Reset();
+                return false;
+            }
+        }
+        auto buf = std::make_unique<std::vector<uint8_t>>(font_bytes.begin(), font_bytes.end());
+        ComPtr<IDWriteFontFile> font_file;
+        if (FAILED(m_mem_loader->CreateInMemoryFontFileReference(
+                m_factory5.Get(), buf->data(), static_cast<UINT32>(buf->size()), nullptr, &font_file)) || !font_file) {
+            return false;
+        }
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        if (FAILED(m_factory5->CreateFontSetBuilder(&builder)) || !builder) return false;
+        for (const auto& existing : m_custom_font_files) {
+            (void)builder->AddFontFile(existing.Get());
+        }
+        if (FAILED(builder->AddFontFile(font_file.Get()))) return false;
+        ComPtr<IDWriteFontSet> font_set;
+        if (FAILED(builder->CreateFontSet(&font_set)) || !font_set) return false;
+        ComPtr<IDWriteFontCollection1> collection;
+        if (FAILED(m_factory5->CreateFontCollectionFromFontSet(font_set.Get(), &collection)) || !collection) {
+            return false;
+        }
+
+        // 提取刚注册字体的真实族名 (用于 alias -> real_family 映射)
+        std::wstring real_family;
+        ComPtr<IDWriteFontSetBuilder1> probe_builder;
+        ComPtr<IDWriteFontSet> probe_set;
+        ComPtr<IDWriteFontCollection1> probe_coll;
+        if (SUCCEEDED(m_factory5->CreateFontSetBuilder(&probe_builder)) && probe_builder &&
+            SUCCEEDED(probe_builder->AddFontFile(font_file.Get())) &&
+            SUCCEEDED(probe_builder->CreateFontSet(&probe_set)) && probe_set &&
+            SUCCEEDED(m_factory5->CreateFontCollectionFromFontSet(probe_set.Get(), &probe_coll)) &&
+            probe_coll && probe_coll->GetFontFamilyCount() > 0) {
+            ComPtr<IDWriteFontFamily> ff;
+            ComPtr<IDWriteLocalizedStrings> names;
+            if (SUCCEEDED(probe_coll->GetFontFamily(0, &ff)) && ff &&
+                SUCCEEDED(ff->GetFamilyNames(&names)) && names && names->GetCount() > 0) {
+                UINT32 len = 0;
+                if (SUCCEEDED(names->GetStringLength(0, &len)) && len > 0) {
+                    real_family.resize(len + 1, L'\0');
+                    if (SUCCEEDED(names->GetString(0, real_family.data(), len + 1))) {
+                        real_family.resize(len);
+                    } else {
+                        real_family.clear();
+                    }
+                }
+            }
+        }
+
+        m_owned_font_buffers.push_back(std::move(buf));
+        m_custom_font_files.push_back(std::move(font_file));
+        m_custom_collection = std::move(collection);
+        if (!family_alias.empty() && !real_family.empty()) {
+            m_custom_family_aliases[std::string(family_alias)] = real_family;
+        }
+        m_metrics_cache.clear();
+        return true;
     }
 
     FontMetrics get_metrics(float size, std::string_view family, uint16_t font_weight, bool italic) override {
@@ -145,11 +218,110 @@ public:
         run.glyphCount = 1;
         run.glyphIndices = &glyph.index;
 
-        // 优先走 IDWriteFactory2 原生 8-bit 灰度抗锯齿 + 像素网格对齐 (DWRITE_GRID_FIT_MODE_ENABLED)：
-        // 彻底避免 ClearType 3x1 LCD 滤波器再做 (R+G+B)/3 平均导致的水平低通模糊，并精确支持 4 相位水平亚像素偏移
+        // 优先走 IDWriteFactory2：先检测 COLR/CPAL 彩色 Emoji 图层，再走原生 8-bit 灰度抗锯齿
         if (m_factory2) {
             const DWRITE_RENDERING_MODE render_mode =
                 (size <= 16.5f) ? DWRITE_RENDERING_MODE_NATURAL : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+
+            ComPtr<IDWriteColorGlyphRunEnumerator> color_enum;
+            if (SUCCEEDED(m_factory2->TranslateColorGlyphRun(
+                    subpixel_x, 0.0f, &run, nullptr, DWRITE_MEASURING_MODE_NATURAL,
+                    nullptr, 0, &color_enum)) && color_enum) {
+                struct ColorLayer {
+                    RECT box{};
+                    float r{1.0f}, g{1.0f}, b{1.0f}, a{1.0f};
+                    std::vector<uint8_t> alpha;
+                };
+                std::vector<ColorLayer> layers;
+                RECT union_box{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+                BOOL has_run = FALSE;
+                while (SUCCEEDED(color_enum->MoveNext(&has_run)) && has_run) {
+                    const DWRITE_COLOR_GLYPH_RUN* crun = nullptr;
+                    if (FAILED(color_enum->GetCurrentRun(&crun)) || !crun) continue;
+                    ComPtr<IDWriteGlyphRunAnalysis> layer_analysis;
+                    if (FAILED(m_factory2->CreateGlyphRunAnalysis(
+                            &crun->glyphRun, nullptr, render_mode, DWRITE_MEASURING_MODE_NATURAL,
+                            DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            crun->baselineOriginX, crun->baselineOriginY, &layer_analysis)) || !layer_analysis) {
+                        continue;
+                    }
+                    RECT lbox{};
+                    if (FAILED(layer_analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &lbox)) ||
+                        lbox.right <= lbox.left || lbox.bottom <= lbox.top) {
+                        continue;
+                    }
+                    const uint32_t lw = static_cast<uint32_t>(lbox.right - lbox.left);
+                    const uint32_t lh = static_cast<uint32_t>(lbox.bottom - lbox.top);
+                    ColorLayer layer{};
+                    layer.box = lbox;
+                    if (crun->paletteIndex == 0xFFFFu) {
+                        layer.r = 1.0f; layer.g = 1.0f; layer.b = 1.0f; layer.a = 1.0f;
+                    } else {
+                        layer.r = std::clamp(crun->runColor.r, 0.0f, 1.0f);
+                        layer.g = std::clamp(crun->runColor.g, 0.0f, 1.0f);
+                        layer.b = std::clamp(crun->runColor.b, 0.0f, 1.0f);
+                        layer.a = std::clamp(crun->runColor.a, 0.0f, 1.0f);
+                    }
+                    layer.alpha.resize(size_t(lw) * lh);
+                    if (SUCCEEDED(layer_analysis->CreateAlphaTexture(
+                            DWRITE_TEXTURE_ALIASED_1x1, &lbox,
+                            layer.alpha.data(), static_cast<UINT32>(layer.alpha.size())))) {
+                        union_box.left = std::min(union_box.left, lbox.left);
+                        union_box.top = std::min(union_box.top, lbox.top);
+                        union_box.right = std::max(union_box.right, lbox.right);
+                        union_box.bottom = std::max(union_box.bottom, lbox.bottom);
+                        layers.push_back(std::move(layer));
+                    }
+                }
+                if (!layers.empty() && union_box.right > union_box.left && union_box.bottom > union_box.top) {
+                    const uint32_t uw = static_cast<uint32_t>(union_box.right - union_box.left);
+                    const uint32_t uh = static_cast<uint32_t>(union_box.bottom - union_box.top);
+                    std::vector<float> acc_r(size_t(uw) * uh, 0.0f);
+                    std::vector<float> acc_g(size_t(uw) * uh, 0.0f);
+                    std::vector<float> acc_b(size_t(uw) * uh, 0.0f);
+                    std::vector<float> acc_a(size_t(uw) * uh, 0.0f);
+                    for (const auto& layer : layers) {
+                        const uint32_t lw = static_cast<uint32_t>(layer.box.right - layer.box.left);
+                        const uint32_t lh = static_cast<uint32_t>(layer.box.bottom - layer.box.top);
+                        const int32_t ox = layer.box.left - union_box.left;
+                        const int32_t oy = layer.box.top - union_box.top;
+                        for (uint32_t ly = 0; ly < lh; ++ly) {
+                            for (uint32_t lx = 0; lx < lw; ++lx) {
+                                const uint8_t cov_u8 = layer.alpha[size_t(ly) * lw + lx];
+                                if (cov_u8 == 0) continue;
+                                const float sa = layer.a * (static_cast<float>(cov_u8) * (1.0f / 255.0f));
+                                const float oma = 1.0f - sa;
+                                const size_t dst = size_t(oy + static_cast<int32_t>(ly)) * uw + size_t(ox + static_cast<int32_t>(lx));
+                                acc_r[dst] = layer.r * sa + acc_r[dst] * oma;
+                                acc_g[dst] = layer.g * sa + acc_g[dst] * oma;
+                                acc_b[dst] = layer.b * sa + acc_b[dst] * oma;
+                                acc_a[dst] = sa + acc_a[dst] * oma;
+                            }
+                        }
+                    }
+                    FontRasterResult result{};
+                    result.width = uw;
+                    result.height = uh;
+                    result.bearing_x = union_box.left;
+                    result.bearing_y = -union_box.top;
+                    result.is_color = true;
+                    result.rgba8_bitmap.resize(size_t(uw) * uh * 4u, 0);
+                    result.r8_bitmap.resize(size_t(uw) * uh, 0);
+                    for (size_t i = 0; i < size_t(uw) * uh; ++i) {
+                        const float a = std::clamp(acc_a[i], 0.0f, 1.0f);
+                        result.r8_bitmap[i] = static_cast<uint8_t>(a * 255.0f + 0.5f);
+                        if (a > 1e-4f) {
+                            const float inv_a = 1.0f / a;
+                            result.rgba8_bitmap[i * 4u + 0u] = static_cast<uint8_t>(std::clamp(acc_r[i] * inv_a, 0.0f, 1.0f) * 255.0f + 0.5f);
+                            result.rgba8_bitmap[i * 4u + 1u] = static_cast<uint8_t>(std::clamp(acc_g[i] * inv_a, 0.0f, 1.0f) * 255.0f + 0.5f);
+                            result.rgba8_bitmap[i * 4u + 2u] = static_cast<uint8_t>(std::clamp(acc_b[i] * inv_a, 0.0f, 1.0f) * 255.0f + 0.5f);
+                            result.rgba8_bitmap[i * 4u + 3u] = static_cast<uint8_t>(a * 255.0f + 0.5f);
+                        }
+                    }
+                    return result;
+                }
+            }
+
             ComPtr<IDWriteGlyphRunAnalysis> analysis;
             if (SUCCEEDED(m_factory2->CreateGlyphRunAnalysis(
                     &run, nullptr, render_mode, DWRITE_MEASURING_MODE_NATURAL,
@@ -290,14 +462,32 @@ private:
 
     ComPtr<IDWriteTextLayout> make_layout(std::wstring_view text, float size, std::string_view family, uint16_t font_weight, bool italic, bool tabular_nums = false) {
         if (!m_factory) return {};
-        const auto name = resolve_family(family);
+        std::wstring name;
+        IDWriteFontCollection* font_collection = nullptr;
+        if (m_custom_collection && !family.empty()) {
+            if (auto it = m_custom_family_aliases.find(std::string(family)); it != m_custom_family_aliases.end()) {
+                name = it->second;
+                font_collection = m_custom_collection.Get();
+            } else {
+                const auto wfam = utf16(family);
+                UINT32 idx = 0;
+                BOOL exists = FALSE;
+                if (SUCCEEDED(m_custom_collection->FindFamilyName(wfam.c_str(), &idx, &exists)) && exists) {
+                    name = wfam;
+                    font_collection = m_custom_collection.Get();
+                }
+            }
+        }
+        if (name.empty()) {
+            name = resolve_family(family);
+        }
         wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
         GetUserDefaultLocaleName(locale, static_cast<int>(std::size(locale)));
         ComPtr<IDWriteTextFormat> format;
         const auto weight = static_cast<DWRITE_FONT_WEIGHT>(
             font_weight > 0 ? std::clamp<uint16_t>(font_weight, 100, 950)
                             : (m_font.lfWeight ? m_font.lfWeight : FW_NORMAL));
-        if (FAILED(m_factory->CreateTextFormat(name.c_str(), nullptr,
+        if (FAILED(m_factory->CreateTextFormat(name.c_str(), font_collection,
             weight,
             (italic || m_font.lfItalic) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL, size, locale, &format))) return {};
@@ -477,6 +667,12 @@ private:
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
     ComPtr<IDWriteFactory> m_factory;
     ComPtr<IDWriteFactory2> m_factory2;
+    ComPtr<IDWriteFactory5> m_factory5;
+    ComPtr<IDWriteInMemoryFontFileLoader> m_mem_loader;
+    ComPtr<IDWriteFontCollection1> m_custom_collection;
+    std::vector<std::unique_ptr<std::vector<uint8_t>>> m_owned_font_buffers;
+    std::vector<ComPtr<IDWriteFontFile>> m_custom_font_files;
+    std::unordered_map<std::string, std::wstring> m_custom_family_aliases;
     ComPtr<IDWriteGdiInterop> m_gdi;
     std::vector<Glyph> m_glyphs;
     std::unordered_map<uint64_t, uint32_t> m_glyph_lookup;

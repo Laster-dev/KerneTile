@@ -1,6 +1,7 @@
 #include "kernetile/text/font_engine.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <list>
@@ -10,11 +11,14 @@ namespace kernetile::text {
 
 namespace {
 
+std::atomic<uint64_t> g_font_registry_epoch{1};
+
 constexpr size_t kTextLayoutCacheCapacity = 2048;
 constexpr size_t kTextLayoutCacheMaxBytes = 8 * 1024 * 1024; // 8 MB 总字节上限，防止长文本占满内存
 
 uint64_t hash_layout_key(std::string_view text, std::string_view family,
-                         float size, uint16_t weight, bool italic, bool tabular_nums) noexcept {
+                         float size, uint16_t weight, bool italic, bool tabular_nums,
+                         uint64_t epoch) noexcept {
     uint64_t h = 0xcbf29ce484222325ULL;
     auto mix_u64 = [&h](uint64_t v) noexcept {
         h ^= v;
@@ -26,6 +30,7 @@ uint64_t hash_layout_key(std::string_view text, std::string_view family,
             mix_u64(static_cast<uint64_t>(c));
         }
     };
+    mix_u64(epoch);
     uint32_t size_bits = 0;
     std::memcpy(&size_bits, &size, sizeof(size_bits));
     uint64_t meta = (static_cast<uint64_t>(size_bits) << 32u) |
@@ -45,12 +50,21 @@ ITextEngine& shared_text_engine() {
     return *engine;
 }
 
+bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) {
+    const bool ok = shared_text_engine().register_font_memory(family_alias, font_bytes);
+    if (ok) {
+        g_font_registry_epoch.fetch_add(1, std::memory_order_relaxed);
+    }
+    return ok;
+}
+
 std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float size,
                                                     uint16_t font_weight, bool italic,
                                                     std::string_view font_family,
                                                     bool tabular_nums) {
     struct Entry {
         uint64_t hash;
+        uint64_t epoch;
         std::string text;
         std::string family;
         float size;
@@ -68,11 +82,12 @@ std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float
     };
     static thread_local LayoutCache cache;
 
-    const uint64_t key_hash = hash_layout_key(text, font_family, size, font_weight, italic, tabular_nums);
+    const uint64_t epoch = g_font_registry_epoch.load(std::memory_order_relaxed);
+    const uint64_t key_hash = hash_layout_key(text, font_family, size, font_weight, italic, tabular_nums, epoch);
     auto range = cache.index.equal_range(key_hash);
     for (auto it = range.first; it != range.second; ++it) {
         const auto& entry = *(it->second);
-        if (entry.size == size && entry.weight == font_weight && entry.italic == italic &&
+        if (entry.epoch == epoch && entry.size == size && entry.weight == font_weight && entry.italic == italic &&
             entry.tabular_nums == tabular_nums && entry.family == font_family && entry.text == text) {
             cache.lru.splice(cache.lru.begin(), cache.lru, it->second);
             return entry.layout;
@@ -115,7 +130,7 @@ std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float
         const size_t entry_bytes = sizeof(Entry) + text.size() + font_family.size() +
             layout->glyphs.capacity() * sizeof(decltype(layout->glyphs)::value_type) +
             layout->carets.capacity() * sizeof(decltype(layout->carets)::value_type);
-        cache.lru.push_front(Entry{key_hash, std::string(text), std::string(font_family),
+        cache.lru.push_front(Entry{key_hash, epoch, std::string(text), std::string(font_family),
                                    size, font_weight, italic, tabular_nums, entry_bytes, layout});
         cache.index.emplace(key_hash, cache.lru.begin());
         cache.total_bytes += entry_bytes;

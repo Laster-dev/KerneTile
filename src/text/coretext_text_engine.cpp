@@ -561,12 +561,43 @@ private:
         return h;
     }
 
+    bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
+        if (font_bytes.empty()) return false;
+        CFRef<CFDataRef> data(CFDataCreate(kCFAllocatorDefault, font_bytes.data(), static_cast<CFIndex>(font_bytes.size())));
+        if (!data) return false;
+        CFRef<CGDataProviderRef> provider(CGDataProviderCreateWithCFData(data.get()));
+        if (!provider) return false;
+        CFRef<CGFontRef> cg_font(CGFontCreateWithDataProvider(provider.get()));
+        if (!cg_font) return false;
+        CFErrorRef err = nullptr;
+        const bool ok = CTFontManagerRegisterGraphicsFont(cg_font.get(), &err);
+        if (err) CFRelease(err);
+        if (!ok) return false;
+        CFRef<CTFontRef> probe(CTFontCreateWithGraphicsFont(cg_font.get(), 16.0, nullptr, nullptr));
+        if (probe && !family_alias.empty()) {
+            CFRef<CFStringRef> real_fam(CTFontCopyFamilyName(probe.get()));
+            std::string fam_utf8 = cfstring_to_utf8(real_fam.get());
+            if (!fam_utf8.empty()) {
+                m_custom_family_aliases[std::string(family_alias)] = std::move(fam_utf8);
+            }
+        }
+        m_font_cache.clear();
+        m_metrics_cache.clear();
+        return true;
+    }
+
     CTFontRef get_or_create_font(float size, std::string_view family, uint16_t weight, bool italic, bool tabular) {
-        const uint64_t key = hash_font_key(size, family, weight, italic, tabular);
+        std::string_view resolved_family = family;
+        if (!family.empty()) {
+            if (auto alias_it = m_custom_family_aliases.find(std::string(family)); alias_it != m_custom_family_aliases.end()) {
+                resolved_family = alias_it->second;
+            }
+        }
+        const uint64_t key = hash_font_key(size, resolved_family, weight, italic, tabular);
         if (auto it = m_font_cache.find(key); it != m_font_cache.end()) {
             return it->second.get();
         }
-        CFRef<CTFontRef> font = create_resolved_ct_font(size, family, weight, italic, tabular);
+        CFRef<CTFontRef> font = create_resolved_ct_font(size, resolved_family, weight, italic, tabular);
         if (m_font_cache.size() >= 256) {
             m_font_cache.clear();
         }
@@ -677,6 +708,7 @@ private:
     }
 
     std::unordered_map<uint64_t, CFRef<CTFontRef>> m_font_cache;
+    std::unordered_map<std::string, std::string> m_custom_family_aliases;
     std::unordered_map<std::string, uint32_t> m_canonical_font_ids;
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
     std::unordered_map<uint64_t, float> m_tab_advance_cache;

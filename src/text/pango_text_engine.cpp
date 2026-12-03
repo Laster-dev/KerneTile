@@ -1,8 +1,11 @@
 #include "kernetile/text/font_engine.hpp"
 #include <pango/pangocairo.h>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 namespace kernetile::text {
 namespace {
@@ -40,6 +43,37 @@ public:
             pango_context_set_font_description(m_context.get(), desc);
             pango_font_description_free(desc);
         }
+    }
+
+    ~SystemTextEngine() override {
+        for (const auto& path : m_temp_font_files) {
+            std::remove(path.c_str());
+        }
+    }
+
+    bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
+        (void)family_alias;
+        if (font_bytes.empty()) return false;
+        void* fc = dlopen("libfontconfig.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!fc) return false;
+        using FcAddFileFn = int (*)(void*, const unsigned char*);
+        auto add_file = reinterpret_cast<FcAddFileFn>(dlsym(fc, "FcConfigAppFontAddFile"));
+        if (!add_file) return false;
+        char tmpl[] = "/tmp/kernetile_font_XXXXXX.ttf";
+        int fd = mkstemps(tmpl, 4);
+        if (fd < 0) return false;
+        const ssize_t written = ::write(fd, font_bytes.data(), font_bytes.size());
+        ::close(fd);
+        if (written != static_cast<ssize_t>(font_bytes.size())) {
+            std::remove(tmpl);
+            return false;
+        }
+        if (!add_file(nullptr, reinterpret_cast<const unsigned char*>(tmpl))) {
+            std::remove(tmpl);
+            return false;
+        }
+        m_temp_font_files.emplace_back(tmpl);
+        return true;
     }
 
     FontMetrics get_metrics(float size, std::string_view family, uint16_t font_weight, bool italic) override {
@@ -183,6 +217,7 @@ private:
 
     GObjectPtr<PangoContext> m_context{pango_font_map_create_context(pango_cairo_font_map_get_default()), unref<PangoContext>};
     std::vector<Glyph> m_glyphs;
+    std::vector<std::string> m_temp_font_files;
 };
 } // namespace
 

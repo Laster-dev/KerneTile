@@ -92,8 +92,27 @@ EM_JS(int, raster, (const char* source, float size, float subpixel_x, int weight
     return width * height;
 });
 
+EM_JS(int, register_web_font, (const char* family_name, const uint8_t* ptr, size_t len), {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return 0;
+    try {
+        var fam = UTF8ToString(family_name);
+        var bytes = HEAPU8.slice(ptr, ptr + len);
+        var face = new FontFace(fam, bytes);
+        document.fonts.add(face);
+        face.load();
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+});
+
 class BrowserTextEngine final : public ITextEngine {
 public:
+    bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
+        if (family_alias.empty() || font_bytes.empty()) return false;
+        std::string alias(family_alias);
+        return register_web_font(alias.c_str(), font_bytes.data(), font_bytes.size()) != 0;
+    }
     FontMetrics get_metrics(float size, std::string_view family, uint16_t font_weight, bool italic) override {
         const int mono = (family == "monospace") ? 1 : 0;
         float values[3]{};

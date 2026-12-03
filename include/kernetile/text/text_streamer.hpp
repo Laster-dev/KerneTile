@@ -16,6 +16,7 @@ struct CachedGlyph {
     uint32_t height{0};
     int32_t bearing_x{0};
     int32_t bearing_y{0};
+    bool is_color{false};
 };
 
 struct TextStreamStats {
@@ -30,8 +31,16 @@ struct TextStreamStats {
 
 class TextStreamer {
 public:
-    TextStreamer(ITextEngine& engine, atlas::DynamicAtlas& atlas)
-        : m_engine(engine), m_atlas(atlas) {}
+    using ColorAtlasProvider = atlas::DynamicAtlas* (*)(void*);
+
+    TextStreamer(ITextEngine& engine, atlas::DynamicAtlas& atlas,
+                 ColorAtlasProvider color_provider = nullptr, void* color_ctx = nullptr)
+        : m_engine(engine), m_atlas(atlas), m_color_provider(color_provider), m_color_ctx(color_ctx) {}
+
+    void set_color_atlas_provider(ColorAtlasProvider provider, void* ctx) noexcept {
+        m_color_provider = provider;
+        m_color_ctx = ctx;
+    }
 
     ~TextStreamer() = default;
 
@@ -89,7 +98,26 @@ public:
                     ? m_engine.rasterize_glyph_subpixel(gp.glyph_id, raster_size, subpixel_x, true)
                     : m_engine.rasterize_glyph(gp.glyph_id, raster_size, true);
 
-                if (raster.width > 0 && raster.height > 0 && !raster.r8_bitmap.empty()) {
+                if (raster.is_color && raster.width > 0 && raster.height > 0 && !raster.rgba8_bitmap.empty() && m_color_provider) {
+                    if (auto* color_atlas = m_color_provider(m_color_ctx)) {
+                        auto region_opt = color_atlas->allocate_and_upload(
+                            raster.width,
+                            raster.height,
+                            raster.rgba8_bitmap.data()
+                        );
+                        if (region_opt.has_value()) {
+                            CachedGlyph cg{
+                                .region = *region_opt,
+                                .width = raster.width,
+                                .height = raster.height,
+                                .bearing_x = raster.bearing_x,
+                                .bearing_y = raster.bearing_y,
+                                .is_color = true
+                            };
+                            it = m_glyph_cache.emplace(key, cg).first;
+                        }
+                    }
+                } else if (raster.width > 0 && raster.height > 0 && !raster.r8_bitmap.empty()) {
                     auto region_opt = m_atlas.allocate_and_upload(
                         raster.width, 
                         raster.height, 
@@ -102,7 +130,8 @@ public:
                             .width = raster.width,
                             .height = raster.height,
                             .bearing_x = raster.bearing_x,
-                            .bearing_y = raster.bearing_y
+                            .bearing_y = raster.bearing_y,
+                            .is_color = false
                         };
                         it = m_glyph_cache.emplace(key, cg).first;
                     }
@@ -128,22 +157,30 @@ public:
                 prim.max_x = max_x;
                 prim.max_y = max_y;
 
-                // 注入预乘颜色
-                prim.color_r = color.r * color.a;
-                prim.color_g = color.g * color.a;
-                prim.color_b = color.b * color.a;
-                prim.color_a = color.a;
-
                 // 绑定图集定点化 UV
                 prim.atlas_u0 = cg.region.u0;
                 prim.atlas_v0 = cg.region.v0;
                 prim.atlas_u1 = cg.region.u1;
                 prim.atlas_v1 = cg.region.v1;
 
-                // 在未使用的 border_width 槽位传入物理字号 (供光栅器按字号自适应光渗补偿)
-                prim.border_width = raster_size;
-                prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
-                    (enable_stem_darkening ? static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening) : 0u);
+                if (cg.is_color) {
+                    // 彩色 Emoji 直通 RGBA8 彩色图集，仅继承外部透明度 color.a
+                    prim.color_r = color.a;
+                    prim.color_g = color.a;
+                    prim.color_b = color.a;
+                    prim.color_a = color.a;
+                    prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsIcon);
+                } else {
+                    // 注入预乘颜色
+                    prim.color_r = color.r * color.a;
+                    prim.color_g = color.g * color.a;
+                    prim.color_b = color.b * color.a;
+                    prim.color_a = color.a;
+                    // 在未使用的 border_width 槽位传入物理字号 (供光栅器按字号自适应光渗补偿)
+                    prim.border_width = raster_size;
+                    prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
+                        (enable_stem_darkening ? static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening) : 0u);
+                }
                 prim.clip_index = clip_index;
 
                 out_primitives.push_back(prim);
@@ -157,6 +194,16 @@ public:
         m_glyph_cache.clear();
     }
 
+    void clear_color_cache() noexcept {
+        for (auto it = m_glyph_cache.begin(); it != m_glyph_cache.end(); ) {
+            if (it->second.is_color) {
+                it = m_glyph_cache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     [[nodiscard]] size_t get_cached_glyph_count() const noexcept {
         return m_glyph_cache.size();
     }
@@ -164,6 +211,8 @@ public:
 private:
     ITextEngine& m_engine;
     atlas::DynamicAtlas& m_atlas;
+    ColorAtlasProvider m_color_provider{nullptr};
+    void* m_color_ctx{nullptr};
     std::unordered_map<uint64_t, CachedGlyph> m_glyph_cache;
 };
 

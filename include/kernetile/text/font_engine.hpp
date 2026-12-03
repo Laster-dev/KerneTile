@@ -1,6 +1,8 @@
 #pragma once
 
 #include "kernetile/text/text_types.hpp"
+#include <cstdint>
+#include <span>
 #include <string_view>
 #include <memory>
 
@@ -42,6 +44,16 @@ public:
         std::string_view font_family = "",
         uint16_t font_weight = 400,
         bool italic = false) = 0;
+
+    // 从内存字节注册自定义 .ttf/.otf 字体 (支持 family_alias 别名或字体内置族名)
+    virtual bool register_font_memory(
+        std::string_view family_alias,
+        std::span<const uint8_t> font_bytes)
+    {
+        (void)family_alias;
+        (void)font_bytes;
+        return false;
+    }
 };
 
 #if defined(_WIN32)
@@ -53,6 +65,7 @@ public:
 [[nodiscard]] std::unique_ptr<ITextEngine> create_text_engine();
 
 ITextEngine& shared_text_engine();
+bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes);
 std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float size,
                                                     uint16_t font_weight = 400, bool italic = false,
                                                     std::string_view font_family = "",

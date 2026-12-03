@@ -26,8 +26,9 @@ public:
         m_scene_dirty_tracker.reset();
 #endif
 
-        // 2. 初始化文本与字形图集流式通道
-        m_text_streamer = std::make_unique<text::TextStreamer>(text::shared_text_engine(), m_atlas);
+        // 2. 初始化文本与字形图集流式通道 (按需惰性绑定 RGBA8 彩色图集以支持彩色 Emoji)
+        m_text_streamer = std::make_unique<text::TextStreamer>(
+            text::shared_text_engine(), m_atlas, &KerneTileRendererImpl::provide_color_atlas, this);
     }
 
     void resize(uint32_t new_width, uint32_t new_height) override {
@@ -55,7 +56,8 @@ public:
             if (overflowed && cur_sz < 4096u) {
                 const uint32_t next_sz = std::min(4096u, cur_sz * 2u);
                 m_atlas = atlas::DynamicAtlas(next_sz, next_sz, atlas::AtlasFormat::R8_UNORM);
-                m_text_streamer = std::make_unique<text::TextStreamer>(text::shared_text_engine(), m_atlas);
+                m_text_streamer = std::make_unique<text::TextStreamer>(
+                    text::shared_text_engine(), m_atlas, &KerneTileRendererImpl::provide_color_atlas, this);
             } else {
                 m_atlas.reset();
                 if (m_text_streamer) {
@@ -69,6 +71,9 @@ public:
         if (m_color_atlas && (m_color_atlas->has_overflowed() || m_color_atlas->get_utilization() >= 0.92)) {
             m_color_atlas->reset();
             m_image_cache.clear();
+            if (m_text_streamer) {
+                m_text_streamer->clear_color_cache();
+            }
             m_dirty_tracker.reset();
             m_gpu_full_frame = true;
         }
@@ -1209,6 +1214,16 @@ public:
     }
 
 private:
+    static atlas::DynamicAtlas* provide_color_atlas(void* ctx) {
+        auto* self = static_cast<KerneTileRendererImpl*>(ctx);
+        if (!self) return nullptr;
+        if (!self->m_color_atlas) {
+            const uint32_t sz = std::clamp(self->m_config.color_atlas_size, 256u, 2048u);
+            self->m_color_atlas = std::make_unique<atlas::DynamicAtlas>(sz, sz, atlas::AtlasFormat::RGBA8_UNORM);
+        }
+        return self->m_color_atlas.get();
+    }
+
     static void snap_primitive_in_place(core::UiPrimitive& p) noexcept {
         constexpr uint16_t kSkipMask =
             static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
