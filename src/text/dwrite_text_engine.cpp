@@ -2,7 +2,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <dwrite_1.h>
+#include <dwrite_2.h>
 #include <wrl/client.h>
 
 #include "kernetile/text/font_engine.hpp"
@@ -66,6 +66,7 @@ public:
     SystemTextEngine() : m_font(system_font()) {
         if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
             reinterpret_cast<IUnknown**>(m_factory.GetAddressOf()))) && m_factory) {
+            m_factory.As(&m_factory2);
             m_factory->GetGdiInterop(&m_gdi);
         }
     }
@@ -122,7 +123,11 @@ public:
         return result;
     }
 
-    FontRasterResult rasterize_glyph(uint32_t id, float size, bool) override {
+    FontRasterResult rasterize_glyph(uint32_t id, float size, bool enable_stem_darkening) override {
+        return rasterize_glyph_subpixel(id, size, 0.0f, enable_stem_darkening);
+    }
+
+    FontRasterResult rasterize_glyph_subpixel(uint32_t id, float size, float subpixel_x, bool) override {
         Glyph glyph{};
         if (id >= glyph_marker) {
             if (id - glyph_marker >= m_glyphs.size()) return {};
@@ -139,9 +144,36 @@ public:
         run.fontEmSize = size;
         run.glyphCount = 1;
         run.glyphIndices = &glyph.index;
+
+        // 优先走 IDWriteFactory2 原生 8-bit 灰度抗锯齿 + 像素网格对齐 (DWRITE_GRID_FIT_MODE_ENABLED)：
+        // 彻底避免 ClearType 3x1 LCD 滤波器再做 (R+G+B)/3 平均导致的水平低通模糊，并精确支持 4 相位水平亚像素偏移
+        if (m_factory2) {
+            const DWRITE_RENDERING_MODE render_mode =
+                (size <= 16.5f) ? DWRITE_RENDERING_MODE_NATURAL : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            ComPtr<IDWriteGlyphRunAnalysis> analysis;
+            if (SUCCEEDED(m_factory2->CreateGlyphRunAnalysis(
+                    &run, nullptr, render_mode, DWRITE_MEASURING_MODE_NATURAL,
+                    DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                    subpixel_x, 0.0f, &analysis)) && analysis) {
+                RECT box{};
+                if (SUCCEEDED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &box)) &&
+                    box.right > box.left && box.bottom > box.top) {
+                    const auto width = static_cast<uint32_t>(box.right - box.left);
+                    const auto height = static_cast<uint32_t>(box.bottom - box.top);
+                    FontRasterResult result{width, height, box.left, -box.top, std::vector<uint8_t>(size_t(width) * height)};
+                    if (SUCCEEDED(analysis->CreateAlphaTexture(
+                            DWRITE_TEXTURE_ALIASED_1x1, &box,
+                            result.r8_bitmap.data(), static_cast<UINT32>(result.r8_bitmap.size())))) {
+                        return result;
+                    }
+                }
+            }
+        }
+
+        // 回退路径 (无 IDWriteFactory2): 使用中心子像素 G 通道，避免 (R+G+B)/3 盒式平均带来的额外水平模糊
         ComPtr<IDWriteGlyphRunAnalysis> analysis;
         if (FAILED(m_factory->CreateGlyphRunAnalysis(&run, 1.0f, nullptr,
-            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, 0, 0, &analysis))) return {};
+            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, subpixel_x, 0, &analysis))) return {};
         RECT box{};
         if (FAILED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &box)) ||
             box.right <= box.left || box.bottom <= box.top) return {};
@@ -152,7 +184,7 @@ public:
             coverage.data(), static_cast<UINT32>(coverage.size())))) return {};
         FontRasterResult result{width, height, box.left, -box.top, std::vector<uint8_t>(size_t(width) * height)};
         for (size_t i = 0; i < result.r8_bitmap.size(); ++i) {
-            result.r8_bitmap[i] = static_cast<uint8_t>((coverage[i * 3] + coverage[i * 3 + 1] + coverage[i * 3 + 2] + 1) / 3);
+            result.r8_bitmap[i] = coverage[i * 3 + 1];
         }
         return result;
     }
@@ -444,6 +476,7 @@ private:
     std::wstring m_mono_family;
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
     ComPtr<IDWriteFactory> m_factory;
+    ComPtr<IDWriteFactory2> m_factory2;
     ComPtr<IDWriteGdiInterop> m_gdi;
     std::vector<Glyph> m_glyphs;
     std::unordered_map<uint64_t, uint32_t> m_glyph_lookup;

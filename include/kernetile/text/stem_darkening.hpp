@@ -75,9 +75,9 @@ public:
         }
         const float polarity = std::clamp(fg_luma - bg_luma, -1.0f, 1.0f) * std::clamp(bg_alpha, 0.0f, 1.0f);
         if (polarity >= 0.0f) {
-            return 1.0f + 0.36f * size_weight * polarity;
+            return 1.0f + 0.12f * size_weight * polarity;
         }
-        return 1.0f / (1.0f + 0.48f * size_weight * (-polarity));
+        return 1.0f / (1.0f + 0.36f * size_weight * (-polarity));
     }
 
     [[nodiscard]] static inline float evaluate_irradiation_coverage(

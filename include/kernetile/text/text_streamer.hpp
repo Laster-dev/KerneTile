@@ -65,14 +65,29 @@ public:
                 continue;
             }
 
-            // 64 位复合缓存键: (高 32 位为缩放字号，低 32 位为字形 ID)
-            uint64_t key = (static_cast<uint64_t>(raster_size * 100.0f) << 32) | gp.glyph_id;
+            // 4 相位水平亚像素定位 (0.00 / 0.25 / 0.50 / 0.75px)，将字距量化误差从 ±0.5px 压缩至 ±0.125px
+            const float raw_x = (x + gp.x) * render_scale;
+            const float raw_y = (y + gp.y) * render_scale;
+            uint32_t sub_phase = 0;
+            float base_x = std::floor(raw_x + 0.5f);
+            if (raster_size <= 32.0f) {
+                const float shifted = raw_x + 0.125f;
+                base_x = std::floor(shifted);
+                sub_phase = static_cast<uint32_t>((shifted - base_x) * 4.0f) & 3u;
+            }
+            const float subpixel_x = static_cast<float>(sub_phase) * 0.25f;
+
+            // 64 位复合缓存键: (高 30 位为缩放字号，中 2 位为水平亚像素相位，低 32 位为字形 ID)
+            const uint64_t size_q = static_cast<uint64_t>(std::max(0L, std::lround(raster_size * 100.0f))) & 0x3FFFFFFFULL;
+            const uint64_t key = (size_q << 34) | (static_cast<uint64_t>(sub_phase) << 32) | gp.glyph_id;
 
             auto it = m_glyph_cache.find(key);
             if (it == m_glyph_cache.end()) {
                 // 缓存未命中：光栅化字形并灌入图集
                 stats.cache_misses++;
-                auto raster = m_engine.rasterize_glyph(gp.glyph_id, raster_size, true);
+                auto raster = (sub_phase != 0)
+                    ? m_engine.rasterize_glyph_subpixel(gp.glyph_id, raster_size, subpixel_x, true)
+                    : m_engine.rasterize_glyph(gp.glyph_id, raster_size, true);
 
                 if (raster.width > 0 && raster.height > 0 && !raster.r8_bitmap.empty()) {
                     auto region_opt = m_atlas.allocate_and_upload(
@@ -102,8 +117,8 @@ public:
             if (it != m_glyph_cache.end() && it->second.width > 0) {
                 const auto& cg = it->second;
 
-                float min_x = std::floor((x + gp.x) * render_scale + static_cast<float>(cg.bearing_x) + 0.5f);
-                float min_y = std::floor((y + gp.y) * render_scale - static_cast<float>(cg.bearing_y) + 0.5f);
+                float min_x = base_x + static_cast<float>(cg.bearing_x);
+                float min_y = std::floor(raw_y + 0.5f) - static_cast<float>(cg.bearing_y);
                 float max_x = min_x + static_cast<float>(cg.width);
                 float max_y = min_y + static_cast<float>(cg.height);
 

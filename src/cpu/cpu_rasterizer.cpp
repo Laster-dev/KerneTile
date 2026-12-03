@@ -814,6 +814,62 @@ void render_tile_range(
                                   std::abs(fx0_test - std::round(fx0_test)) < 0.03f &&
                                   std::abs(fy0_test - std::round(fy0_test)) < 0.03f);
 
+            const auto blend_glyph_px = [&](uint32_t idx, float raw_cov, float clip_a) noexcept {
+                if (prep.apply_font_gamma) {
+                    const float dst_a = std::clamp(tile_a[idx], 0.0f, 1.0f);
+                    float cov = raw_cov;
+                    if (cov > 0.0001f && cov < 0.9999f) {
+                        const float bg_luma = (dst_a > 1e-4f)
+                            ? std::clamp((0.2126f * tile_r[idx] + 0.7152f * tile_g[idx] + 0.0722f * tile_b[idx]) / dst_a, 0.0f, 1.0f)
+                            : 0.5f;
+                        cov = text::StemDarkener::evaluate_irradiation_coverage(cov, prep.font_px, prep.fg_luma, bg_luma, dst_a);
+                    }
+                    cov *= clip_a;
+                    const float sa = std::clamp(ca * cov, 0.0f, 1.0f);
+                    if (sa >= 0.9999f) {
+                        tile_r[idx] = cr;
+                        tile_g[idx] = cg;
+                        tile_b[idx] = cb;
+                        tile_a[idx] = 1.0f;
+                        return;
+                    }
+                    const float one_minus_sa = 1.0f - sa;
+                    const float out_a = sa + dst_a * one_minus_sa;
+                    if (out_a <= 1e-5f) {
+                        tile_r[idx] = 0.0f;
+                        tile_g[idx] = 0.0f;
+                        tile_b[idx] = 0.0f;
+                        tile_a[idx] = 0.0f;
+                        return;
+                    }
+                    const float inv_ca = (ca > 1e-4f) ? (1.0f / ca) : 0.0f;
+                    const float inv_da = (dst_a > 1e-4f) ? (1.0f / dst_a) : 0.0f;
+                    const float fg_lr = math::srgb_to_linear(cr * inv_ca);
+                    const float fg_lg = math::srgb_to_linear(cg * inv_ca);
+                    const float fg_lb = math::srgb_to_linear(cb * inv_ca);
+                    const float bg_lr = math::srgb_to_linear(tile_r[idx] * inv_da);
+                    const float bg_lg = math::srgb_to_linear(tile_g[idx] * inv_da);
+                    const float bg_lb = math::srgb_to_linear(tile_b[idx] * inv_da);
+                    const float inv_oa = 1.0f / out_a;
+                    const float dst_w = dst_a * one_minus_sa;
+                    const float out_lr = (fg_lr * sa + bg_lr * dst_w) * inv_oa;
+                    const float out_lg = (fg_lg * sa + bg_lg * dst_w) * inv_oa;
+                    const float out_lb = (fg_lb * sa + bg_lb * dst_w) * inv_oa;
+                    tile_r[idx] = math::linear_to_srgb(out_lr) * out_a;
+                    tile_g[idx] = math::linear_to_srgb(out_lg) * out_a;
+                    tile_b[idx] = math::linear_to_srgb(out_lb) * out_a;
+                    tile_a[idx] = out_a;
+                    return;
+                }
+                const float cov = raw_cov * clip_a;
+                const float sa = ca * cov;
+                const float one_minus_sa = 1.0f - sa;
+                tile_r[idx] = cr * cov + tile_r[idx] * one_minus_sa;
+                tile_g[idx] = cg * cov + tile_g[idx] * one_minus_sa;
+                tile_b[idx] = cb * cov + tile_b[idx] * one_minus_sa;
+                tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
+            };
+
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
                 const float p_y = tile_f_start_y + static_cast<float>(ly) + 0.5f;
                 if (p_y < prim.min_y || p_y > prim.max_y) continue;
@@ -831,22 +887,7 @@ void render_tile_range(
                         int32_t sx = std::clamp(sx_base + static_cast<int32_t>(lx), 0, aw_m1);
                         uint8_t cov_u8 = arow[sx];
                         if (cov_u8 == 0) continue;
-                        float cov = static_cast<float>(cov_u8) * (1.0f / 255.0f);
-                        const uint32_t idx = row_off + lx;
-                        if (prep.apply_font_gamma && cov_u8 < 255) {
-                            const float dst_a = tile_a[idx];
-                            const float bg_luma = (dst_a > 1e-4f)
-                                ? std::clamp((0.2126f * tile_r[idx] + 0.7152f * tile_g[idx] + 0.0722f * tile_b[idx]) / dst_a, 0.0f, 1.0f)
-                                : 0.5f;
-                            cov = text::StemDarkener::evaluate_irradiation_coverage(cov, prep.font_px, prep.fg_luma, bg_luma, dst_a);
-                        }
-                        cov *= clip_a;
-                        const float sa = ca * cov;
-                        const float one_minus_sa = 1.0f - sa;
-                        tile_r[idx] = cr * cov + tile_r[idx] * one_minus_sa;
-                        tile_g[idx] = cg * cov + tile_g[idx] * one_minus_sa;
-                        tile_b[idx] = cb * cov + tile_b[idx] * one_minus_sa;
-                        tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
+                        blend_glyph_px(row_off + lx, static_cast<float>(cov_u8) * (1.0f / 255.0f), clip_a);
                     }
                 } else {
                     const float fy = prep.ay0 + (p_y - prim.min_y) * step_y - 0.5f;
@@ -868,23 +909,9 @@ void render_tile_range(
                         const int32_t sx1 = std::clamp(ax0_i + 1, 0, aw_m1);
                         float c0 = static_cast<float>(arow0[sx0]) + tx * static_cast<float>(static_cast<int32_t>(arow0[sx1]) - static_cast<int32_t>(arow0[sx0]));
                         float c1 = static_cast<float>(arow1[sx0]) + tx * static_cast<float>(static_cast<int32_t>(arow1[sx1]) - static_cast<int32_t>(arow1[sx0]));
-                        float cov = (c0 + ty * (c1 - c0)) * (1.0f / 255.0f);
-                        if (cov <= 0.0001f) continue;
-                        const uint32_t idx = row_off + lx;
-                        if (prep.apply_font_gamma && cov < 0.9999f) {
-                            const float dst_a = tile_a[idx];
-                            const float bg_luma = (dst_a > 1e-4f)
-                                ? std::clamp((0.2126f * tile_r[idx] + 0.7152f * tile_g[idx] + 0.0722f * tile_b[idx]) / dst_a, 0.0f, 1.0f)
-                                : 0.5f;
-                            cov = text::StemDarkener::evaluate_irradiation_coverage(cov, prep.font_px, prep.fg_luma, bg_luma, dst_a);
-                        }
-                        cov *= clip_a;
-                        const float sa = ca * cov;
-                        const float one_minus_sa = 1.0f - sa;
-                        tile_r[idx] = cr * cov + tile_r[idx] * one_minus_sa;
-                        tile_g[idx] = cg * cov + tile_g[idx] * one_minus_sa;
-                        tile_b[idx] = cb * cov + tile_b[idx] * one_minus_sa;
-                        tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
+                        float raw_cov = (c0 + ty * (c1 - c0)) * (1.0f / 255.0f);
+                        if (raw_cov <= 0.0001f) continue;
+                        blend_glyph_px(row_off + lx, raw_cov, clip_a);
                     }
                 }
             }

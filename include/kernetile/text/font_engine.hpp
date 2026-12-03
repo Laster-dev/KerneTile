@@ -25,6 +25,17 @@ public:
         float font_size,
         bool enable_stem_darkening = true) = 0;
 
+    // 带水平亚像素相位偏移 [0, 1) 的单字形光栅化 (消除暴力整像素取整导致的字距不均)
+    [[nodiscard]] virtual FontRasterResult rasterize_glyph_subpixel(
+        uint32_t glyph_id,
+        float font_size,
+        float subpixel_x,
+        bool enable_stem_darkening = true)
+    {
+        (void)subpixel_x;
+        return rasterize_glyph(glyph_id, font_size, enable_stem_darkening);
+    }
+
     // 获取特定字号的基线与行度规参数
     [[nodiscard]] virtual FontMetrics get_metrics(
         float font_size, 

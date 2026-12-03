@@ -184,9 +184,25 @@ fn eval_font_gamma_cov(cov: f32, font_px: f32, fg_pm: vec4f, bg_pm: vec4f) -> f3
     let bg_a = clamp(bg_pm.a, 0.0, 1.0);
     let bg_luma = select(0.5, clamp(dot(bg_pm.rgb / bg_pm.a, luma_w), 0.0, 1.0), bg_pm.a > 1e-4);
     let polarity = clamp(fg_luma - bg_luma, -1.0, 1.0) * bg_a;
-    let gamma = select(1.0 / (1.0 + 0.48 * size_w * (-polarity)), 1.0 + 0.36 * size_w * polarity, polarity >= 0.0);
+    let gamma = select(1.0 / (1.0 + 0.36 * size_w * (-polarity)), 1.0 + 0.12 * size_w * polarity, polarity >= 0.0);
     if (abs(gamma - 1.0) <= 0.001) { return cov; }
     return clamp(pow(max(cov, 1e-5), gamma), 0.0, 1.0);
+}
+
+fn blend_glyph_linear_premul(fg_pm: vec4f, bg_pm: vec4f, cov: f32) -> vec4f {
+    let sa = clamp(fg_pm.a * cov, 0.0, 1.0);
+    if (sa <= 1e-5) { return bg_pm; }
+    if (sa >= 0.9999) { return vec4f(fg_pm.rgb, 1.0); }
+    let dst_a = clamp(bg_pm.a, 0.0, 1.0);
+    let one_minus_sa = 1.0 - sa;
+    let out_a = sa + dst_a * one_minus_sa;
+    if (out_a <= 1e-5) { return vec4f(0.0); }
+    let fg_srgb = select(vec3f(0.0), clamp(fg_pm.rgb / fg_pm.a, vec3f(0.0), vec3f(1.0)), fg_pm.a > 1e-4);
+    let bg_srgb = select(vec3f(0.0), clamp(bg_pm.rgb / dst_a, vec3f(0.0), vec3f(1.0)), dst_a > 1e-4);
+    let fg_lin = srgb_to_linear_rgb(fg_srgb);
+    let bg_lin = srgb_to_linear_rgb(bg_srgb);
+    let out_lin = (fg_lin * sa + bg_lin * (dst_a * one_minus_sa)) / out_a;
+    return vec4f(linear_to_srgb_rgb(out_lin) * out_a, out_a);
 }
 
 fn eval_acrylic_grain(p: vec2f, scale: f32) -> f32 {
@@ -209,6 +225,15 @@ fn coverage(p: vec2f, prim: Primitive) -> f32 {
         }
         let uv0 = vec2f(f32(prim.uv_min & 65535u), f32(prim.uv_min >> 16u));
         let uv1 = vec2f(f32(prim.uv_max & 65535u), f32(prim.uv_max >> 16u));
+        let atlas_u = textureDimensions(atlas);
+        let atlas_dim = vec2f(f32(atlas_u.x), f32(atlas_u.y));
+        let a0 = (uv0 / 65535.0) * atlas_dim;
+        let a1 = (uv1 / 65535.0) * atlas_dim;
+        let span = a1 - a0;
+        if (all(abs(span - extent) < vec2f(0.08)) && all(abs(prim.bounds.xy - round(prim.bounds.xy)) < vec2f(0.02))) {
+            let tc = clamp(vec2i(round(a0)) + vec2i(floor(p - prim.bounds.xy)), vec2i(0), vec2i(i32(atlas_u.x) - 1, i32(atlas_u.y) - 1));
+            return textureLoad(atlas, tc, 0).r;
+        }
         let uv = mix(uv0, uv1, (p - prim.bounds.xy) / extent) / 65535.0;
         return textureSampleLevel(atlas, atlas_sampler, uv, 0.0).r;
     }
@@ -492,8 +517,12 @@ fn compose(@builtin(workgroup_id) group: vec3u,
             } else {
                 var cov = coverage(p, prim);
                 if ((frame.render_flags & 2u) != 0u && (prim.flags_clip & 0x0110u) == 0x0110u) {
-                    let font_px = select(13.0, prim.effects.x, prim.effects.x > 0.5);
-                    cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                    if (cov > 0.0001) {
+                        let font_px = select(13.0, prim.effects.x, prim.effects.x > 0.5);
+                        cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                        color = blend_glyph_linear_premul(prim.color, color, cov * clip_a);
+                    }
+                    continue;
                 }
                 source = prim.color * cov;
             }

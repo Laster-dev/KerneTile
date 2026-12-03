@@ -450,7 +450,11 @@ public:
         return result;
     }
 
-    FontRasterResult rasterize_glyph(uint32_t id, float size, bool) override {
+    FontRasterResult rasterize_glyph(uint32_t id, float size, bool enable_stem_darkening) override {
+        return rasterize_glyph_subpixel(id, size, 0.0f, enable_stem_darkening);
+    }
+
+    FontRasterResult rasterize_glyph_subpixel(uint32_t id, float size, float subpixel_x, bool) override {
         GlyphEntry entry{};
         if (id >= glyph_marker) {
             const uint32_t slot = id - glyph_marker;
@@ -499,7 +503,7 @@ public:
 
         const int32_t left = static_cast<int32_t>(std::floor(bbox.origin.x)) - 1;
         const int32_t bottom = static_cast<int32_t>(std::floor(bbox.origin.y)) - 1;
-        const int32_t right = static_cast<int32_t>(std::ceil(bbox.origin.x + bbox.size.width)) + 1;
+        const int32_t right = static_cast<int32_t>(std::ceil(bbox.origin.x + bbox.size.width + subpixel_x)) + 1;
         const int32_t top = static_cast<int32_t>(std::ceil(bbox.origin.y + bbox.size.height)) + 1;
 
         const int32_t w = right - left;
@@ -527,10 +531,13 @@ public:
 
         CGContextSetShouldAntialias(ctx.get(), true);
         CGContextSetAllowsAntialiasing(ctx.get(), true);
-        CGContextSetShouldSmoothFonts(ctx.get(), false);
+        CGContextSetAllowsFontSmoothing(ctx.get(), true);
+        CGContextSetShouldSmoothFonts(ctx.get(), true);
+        CGContextSetAllowsFontSubpixelPositioning(ctx.get(), true);
+        CGContextSetShouldSubpixelPositionFonts(ctx.get(), true);
         CGContextSetAlpha(ctx.get(), 1.0);
 
-        const CGPoint draw_pos = CGPointMake(-static_cast<CGFloat>(left), -static_cast<CGFloat>(bottom));
+        const CGPoint draw_pos = CGPointMake(-static_cast<CGFloat>(left) + static_cast<CGFloat>(subpixel_x), -static_cast<CGFloat>(bottom));
         CTFontDrawGlyphs(sized_font.get(), &entry.index, &draw_pos, 1, ctx.get());
         return result;
     }

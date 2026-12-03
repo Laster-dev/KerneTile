@@ -47,7 +47,7 @@ EM_JS(void, measure, (const char* source, float size, int weight, int italic, in
     }
 });
 
-EM_JS(int, raster, (const char* source, float size, int weight, int italic, int mono, int tabular_nums, int* box, uint8_t* dest, size_t capacity), {
+EM_JS(int, raster, (const char* source, float size, float subpixel_x, int weight, int italic, int mono, int tabular_nums, int* box, uint8_t* dest, size_t capacity), {
     var canvas = Module['ktTextCanvas'];
     if (!canvas && typeof document !== 'undefined')
         canvas = Module['ktTextCanvas'] = document.createElement('canvas');
@@ -65,7 +65,7 @@ EM_JS(int, raster, (const char* source, float size, int weight, int italic, int 
     var m = ctx.measureText(text);
     var left = Math.floor(-m.actualBoundingBoxLeft);
     var top = Math.floor(-m.actualBoundingBoxAscent);
-    var width = Math.ceil(m.actualBoundingBoxRight) - left;
+    var width = Math.ceil(m.actualBoundingBoxRight + subpixel_x) - left;
     var height = Math.ceil(m.actualBoundingBoxDescent) - top;
     if (!(width > 0 && height > 0) || width > 2048 || height > 2048) return 0;
     HEAP32[box >> 2] = width;
@@ -85,7 +85,7 @@ EM_JS(int, raster, (const char* source, float size, int weight, int italic, int 
     // 使用纯黑 #000 而非 #fff：Chromium/Skia 在绘制白字时会套用白底反转 Gamma 增粗表导致 Alpha 偏厚偏黑，
     // 而 #000 走正常线性覆盖率表，与 Windows DirectWrite CreateAlphaTexture 输出的字重几乎一致
     ctx.fillStyle = '#000';
-    ctx.fillText(text, -left, -top);
+    ctx.fillText(text, -left + subpixel_x, -top);
 
     var data = ctx.getImageData(0, 0, width, height).data;
     for (var i = 0; i < width * height; ++i) HEAPU8[dest + i] = data[i * 4 + 3];
@@ -151,7 +151,11 @@ public:
         return result;
     }
 
-    FontRasterResult rasterize_glyph(uint32_t id, float size, bool) override {
+    FontRasterResult rasterize_glyph(uint32_t id, float size, bool enable_stem_darkening) override {
+        return rasterize_glyph_subpixel(id, size, 0.0f, enable_stem_darkening);
+    }
+
+    FontRasterResult rasterize_glyph_subpixel(uint32_t id, float size, float subpixel_x, bool) override {
         std::string text;
         uint16_t weight = 400;
         bool italic = false;
@@ -168,11 +172,11 @@ public:
         }
         if (text.empty()) return {};
         int box[4]{};
-        const int count = raster(text.c_str(), size, static_cast<int>(weight), italic ? 1 : 0, mono ? 1 : 0, tabular_nums ? 1 : 0, box, nullptr, 0);
+        const int count = raster(text.c_str(), size, subpixel_x, static_cast<int>(weight), italic ? 1 : 0, mono ? 1 : 0, tabular_nums ? 1 : 0, box, nullptr, 0);
         if (!count) return {};
         FontRasterResult result{static_cast<uint32_t>(box[0]), static_cast<uint32_t>(box[1]),
                                 box[2], box[3], std::vector<uint8_t>(count)};
-        raster(text.c_str(), size, static_cast<int>(weight), italic ? 1 : 0, mono ? 1 : 0, tabular_nums ? 1 : 0, box, result.r8_bitmap.data(), result.r8_bitmap.size());
+        raster(text.c_str(), size, subpixel_x, static_cast<int>(weight), italic ? 1 : 0, mono ? 1 : 0, tabular_nums ? 1 : 0, box, result.r8_bitmap.data(), result.r8_bitmap.size());
         return result;
     }
 

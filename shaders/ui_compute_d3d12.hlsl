@@ -175,14 +175,37 @@ float eval_font_gamma_cov(float cov, float font_px, float4 fg_pm, float4 bg_pm) 
                 : 0.5;
             float polarity = clamp(fg_luma - bg_luma, -1.0, 1.0) * bg_a;
             float gamma = (polarity >= 0.0)
-                ? (1.0 + 0.36 * size_w * polarity)
-                : (1.0 / (1.0 + 0.48 * size_w * (-polarity)));
+                ? (1.0 + 0.12 * size_w * polarity)
+                : (1.0 / (1.0 + 0.36 * size_w * (-polarity)));
             if (abs(gamma - 1.0) > 0.001) {
                 out_cov = saturate(pow(max(cov, 1e-5), gamma));
             }
         }
     }
     return out_cov;
+}
+
+float4 blend_glyph_linear_premul(float4 fg_pm, float4 bg_pm, float cov) {
+    float4 out_col = bg_pm;
+    float sa = saturate(fg_pm.a * cov);
+    if (sa >= 0.9999) {
+        out_col = float4(fg_pm.rgb, 1.0);
+    } else if (sa > 1e-5) {
+        float dst_a = saturate(bg_pm.a);
+        float one_minus_sa = 1.0 - sa;
+        float out_a = sa + dst_a * one_minus_sa;
+        if (out_a <= 1e-5) {
+            out_col = float4(0.0, 0.0, 0.0, 0.0);
+        } else {
+            float3 fg_srgb = (fg_pm.a > 1e-4) ? saturate(fg_pm.rgb / fg_pm.a) : float3(0.0, 0.0, 0.0);
+            float3 bg_srgb = (dst_a > 1e-4) ? saturate(bg_pm.rgb / dst_a) : float3(0.0, 0.0, 0.0);
+            float3 fg_lin = srgb_to_linear_rgb(fg_srgb);
+            float3 bg_lin = srgb_to_linear_rgb(bg_srgb);
+            float3 out_lin = (fg_lin * sa + bg_lin * (dst_a * one_minus_sa)) / out_a;
+            out_col = float4(linear_to_srgb_rgb(out_lin) * out_a, out_a);
+        }
+    }
+    return out_col;
 }
 
 float eval_acrylic_grain(float2 p, float scale) {
@@ -205,7 +228,18 @@ float coverage(float2 p, Primitive prim) {
         if (all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw) && all(size > 0)) {
             float2 uv0 = float2(prim.uv_min & 65535u, prim.uv_min >> 16u);
             float2 uv1 = float2(prim.uv_max & 65535u, prim.uv_max >> 16u);
-            out_cov = atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0);
+            uint aw, ah;
+            atlas.GetDimensions(aw, ah);
+            float2 atlas_dim = float2(aw, ah);
+            float2 a0 = (uv0 / 65535.0) * atlas_dim;
+            float2 a1 = (uv1 / 65535.0) * atlas_dim;
+            float2 span = a1 - a0;
+            if (all(abs(span - size) < 0.08) && all(abs(prim.bounds.xy - round(prim.bounds.xy)) < 0.02)) {
+                int2 tc = clamp(int2(round(a0)) + int2(floor(p - prim.bounds.xy)), int2(0, 0), int2(int(aw) - 1, int(ah) - 1));
+                out_cov = atlas.Load(int3(tc, 0));
+            } else {
+                out_cov = atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0);
+            }
         }
     } else {
         float max_r = max(max(prim.radii.x, prim.radii.y), max(prim.radii.z, prim.radii.w));
@@ -342,8 +376,12 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                 float cov = coverage(p, prim);
                 [branch]
                 if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0110u) == 0x0110u) {
-                    float font_px = (prim.effects.x > 0.5) ? prim.effects.x : 13.0;
-                    cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                    if (cov > 0.0001) {
+                        float font_px = (prim.effects.x > 0.5) ? prim.effects.x : 13.0;
+                        cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                        color = blend_glyph_linear_premul(prim.color, color, cov * clip_a);
+                    }
+                    continue;
                 }
                 source = prim.color * cov;
             } else [branch] if (prim.flags_clip & 32u) {
@@ -530,8 +568,12 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
             } else {
                 float cov = coverage(p, prim);
                 if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0110u) == 0x0110u) {
-                    float font_px = (prim.effects.x > 0.5) ? prim.effects.x : 13.0;
-                    cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                    if (cov > 0.0001) {
+                        float font_px = (prim.effects.x > 0.5) ? prim.effects.x : 13.0;
+                        cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                        color = blend_glyph_linear_premul(prim.color, color, cov * clip_a);
+                    }
+                    continue;
                 }
                 source = prim.color * cov;
             }

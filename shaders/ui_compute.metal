@@ -179,10 +179,26 @@ inline float eval_font_gamma_cov(float cov, float font_px, float4 fg_pm, float4 
     float bg_luma = (bg_pm.a > 1e-4f) ? clamp(dot(bg_pm.rgb / bg_pm.a, luma_w), 0.0f, 1.0f) : 0.5f;
     float polarity = clamp(fg_luma - bg_luma, -1.0f, 1.0f) * bg_a;
     float gamma = (polarity >= 0.0f)
-        ? (1.0f + 0.36f * size_w * polarity)
-        : (1.0f / (1.0f + 0.48f * size_w * (-polarity)));
+        ? (1.0f + 0.12f * size_w * polarity)
+        : (1.0f / (1.0f + 0.36f * size_w * (-polarity)));
     if (abs(gamma - 1.0f) <= 0.001f) return cov;
     return clamp(pow(max(cov, 1e-5f), gamma), 0.0f, 1.0f);
+}
+
+inline float4 blend_glyph_linear_premul(float4 fg_pm, float4 bg_pm, float cov) {
+    float sa = clamp(fg_pm.a * cov, 0.0f, 1.0f);
+    if (sa <= 1e-5f) return bg_pm;
+    if (sa >= 0.9999f) return float4(fg_pm.rgb, 1.0f);
+    float dst_a = clamp(bg_pm.a, 0.0f, 1.0f);
+    float one_minus_sa = 1.0f - sa;
+    float out_a = sa + dst_a * one_minus_sa;
+    if (out_a <= 1e-5f) return float4(0.0f);
+    float3 fg_srgb = (fg_pm.a > 1e-4f) ? clamp(fg_pm.rgb / fg_pm.a, float3(0.0f), float3(1.0f)) : float3(0.0f);
+    float3 bg_srgb = (dst_a > 1e-4f) ? clamp(bg_pm.rgb / dst_a, float3(0.0f), float3(1.0f)) : float3(0.0f);
+    float3 fg_lin = srgb_to_linear_rgb(fg_srgb);
+    float3 bg_lin = srgb_to_linear_rgb(bg_srgb);
+    float3 out_lin = (fg_lin * sa + bg_lin * (dst_a * one_minus_sa)) / out_a;
+    return float4(linear_to_srgb_rgb(out_lin) * out_a, out_a);
 }
 
 inline float eval_acrylic_grain(float2 p, float scale) {
@@ -205,6 +221,16 @@ inline float coverage(float2 p, Primitive prim, texture2d<float, access::sample>
         }
         float2 uv0 = float2(float(prim.uv_min & 65535u), float(prim.uv_min >> 16u));
         float2 uv1 = float2(float(prim.uv_max & 65535u), float(prim.uv_max >> 16u));
+        uint aw = atlas.get_width();
+        uint ah = atlas.get_height();
+        float2 atlas_dim = float2(float(aw), float(ah));
+        float2 a0 = (uv0 / 65535.0f) * atlas_dim;
+        float2 a1 = (uv1 / 65535.0f) * atlas_dim;
+        float2 span = a1 - a0;
+        if (all(abs(span - extent) < float2(0.08f)) && all(abs(prim.bounds.xy - round(prim.bounds.xy)) < float2(0.02f))) {
+            int2 tc = clamp(int2(round(a0)) + int2(floor(p - prim.bounds.xy)), int2(0), int2(int(aw) - 1, int(ah) - 1));
+            return atlas.read(uint2(tc)).r;
+        }
         float2 uv = mix(uv0, uv1, (p - prim.bounds.xy) / extent) / 65535.0f;
         return atlas.sample(atlas_sampler, uv, level(0.0f)).r;
     }
@@ -492,8 +518,12 @@ kernel void compose(
             } else {
                 float cov = coverage(p, prim, atlas, atlas_sampler);
                 if ((frame.render_flags & 2u) != 0u && (prim.flags_clip & 0x0110u) == 0x0110u) {
-                    float font_px = (prim.effects.x > 0.5f) ? prim.effects.x : 13.0f;
-                    cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                    if (cov > 0.0001f) {
+                        float font_px = (prim.effects.x > 0.5f) ? prim.effects.x : 13.0f;
+                        cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                        color = blend_glyph_linear_premul(prim.color, color, cov * clip_a);
+                    }
+                    continue;
                 }
                 source = prim.color * cov;
             }

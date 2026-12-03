@@ -304,6 +304,25 @@ int main() {
         KT_CHECK((p.flags & static_cast<uint16_t>(PrimitiveFlags::IsGlyph)) != 0);
     }
 
+    // Verify grayscale 8-bit AA (not 1-bit aliased) and 4-phase subpixel rasterization
+    {
+        auto& eng = shared_text_engine();
+        auto shaped = eng.shape_text("O", 16.0f, "", 400, false, false);
+        KT_CHECK(!shaped.glyphs.empty());
+        const uint32_t gid = shaped.glyphs[0].glyph_id;
+        auto r0 = eng.rasterize_glyph_subpixel(gid, 16.0f, 0.0f, true);
+        auto r2 = eng.rasterize_glyph_subpixel(gid, 16.0f, 0.5f, true);
+        KT_CHECK(r0.width > 0 && r0.height > 0 && !r0.r8_bitmap.empty());
+        KT_CHECK(r2.width > 0 && r2.height > 0 && !r2.r8_bitmap.empty());
+        size_t mid_gray_pixels = 0;
+        for (uint8_t px : r0.r8_bitmap) {
+            if (px > 10 && px < 245) ++mid_gray_pixels;
+        }
+        KT_CHECK(mid_gray_pixels > 0);
+        bool phase_differs = (r0.width != r2.width || r0.height != r2.height || r0.bearing_x != r2.bearing_x || r0.r8_bitmap != r2.r8_bitmap);
+        KT_CHECK(phase_differs);
+    }
+
     // Separate tabular streaming checks (executed after timed 10k benchmark)
     test_tabular_streaming_pipeline();
 

@@ -83,7 +83,11 @@ public:
         return result;
     }
 
-    FontRasterResult rasterize_glyph(uint32_t id, float size, bool) override {
+    FontRasterResult rasterize_glyph(uint32_t id, float size, bool enable_stem_darkening) override {
+        return rasterize_glyph_subpixel(id, size, 0.0f, enable_stem_darkening);
+    }
+
+    FontRasterResult rasterize_glyph_subpixel(uint32_t id, float size, float subpixel_x, bool) override {
         if (id < glyph_base) {
             char text[6]{};
             int length = g_unichar_to_utf8(id, text);
@@ -102,10 +106,19 @@ public:
         pango_font_get_glyph_extents(font.get(), glyph.index, &ink, nullptr);
         pango_extents_to_pixels(&ink, nullptr);
         if (ink.width <= 0 || ink.height <= 0) return {};
-        auto* surface = cairo_image_surface_create(CAIRO_FORMAT_A8, ink.width, ink.height);
+        const int pad_x = (subpixel_x > 0.001f) ? 1 : 0;
+        const int surf_w = ink.width + pad_x;
+        auto* surface = cairo_image_surface_create(CAIRO_FORMAT_A8, surf_w, ink.height);
         auto* cr = cairo_create(surface);
+        if (auto* opts = cairo_font_options_create()) {
+            cairo_font_options_set_antialias(opts, CAIRO_ANTIALIAS_GRAY);
+            cairo_font_options_set_hint_style(opts, CAIRO_HINT_STYLE_SLIGHT);
+            cairo_font_options_set_hint_metrics(opts, CAIRO_HINT_METRICS_OFF);
+            cairo_set_font_options(cr, opts);
+            cairo_font_options_destroy(opts);
+        }
         cairo_set_source_rgba(cr, 1, 1, 1, 1);
-        cairo_move_to(cr, -ink.x, -ink.y);
+        cairo_move_to(cr, -ink.x + subpixel_x, -ink.y);
         auto* glyphs = pango_glyph_string_new();
         pango_glyph_string_set_size(glyphs, 1);
         glyphs->glyphs[0] = {};
@@ -113,14 +126,14 @@ public:
         pango_cairo_show_glyph_string(cr, font.get(), glyphs);
         pango_glyph_string_free(glyphs);
         cairo_surface_flush(surface);
-        FontRasterResult result{static_cast<uint32_t>(ink.width), static_cast<uint32_t>(ink.height),
+        FontRasterResult result{static_cast<uint32_t>(surf_w), static_cast<uint32_t>(ink.height),
                                 ink.x, -ink.y, {}};
         if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
-            result.r8_bitmap.resize(size_t(ink.width) * ink.height);
+            result.r8_bitmap.resize(size_t(surf_w) * ink.height);
             const auto* data = cairo_image_surface_get_data(surface);
             const int stride = cairo_image_surface_get_stride(surface);
             for (int row = 0; row < ink.height; ++row)
-                std::copy_n(data + size_t(row) * stride, ink.width, result.r8_bitmap.data() + size_t(row) * ink.width);
+                std::copy_n(data + size_t(row) * stride, surf_w, result.r8_bitmap.data() + size_t(row) * surf_w);
         }
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
