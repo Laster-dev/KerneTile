@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 同步更新 `README.md`、`KTUI/README.md`、`CONTRIBUTING.md`、`dist/amalgamation/README.md` 与 `skills/ktui/SKILL.md`，版本号统一同步至 `v2.0.0`。
 
 ### Removed
-- 彻底移除底层与控件样式中所有液态（Liquid）样式及流体过渡动画分支。
+- 彻底移除底层与控件样式中所有液态（Liquid / Metaball）样式及流体过渡动画分支（同步升级 `KerneTile-Core` 至 `v2.0.0` 并合入 `draw_pointer_reveal_rounded` 支持）。
 
 ### Fixed
 - 修复 GitHub Actions `Release (Gallery & SDK)` 流水线中 MSVC `/O2` 编译单文件模块 `kernetile.ixx` 触发 COFF 节数上限（`fatal error C1128`）的问题，为其补充 `/bigobj` 编译参数。
