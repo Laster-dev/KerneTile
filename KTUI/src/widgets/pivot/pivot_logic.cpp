@@ -191,26 +191,18 @@ void RenderPivot::paint(PaintContext& ctx) {
             m_ind_x = target.x;
             m_ind_y = target.y;
             m_ind_w = target.w;
-            m_trail_x = target.x;
-            m_trail_w = target.w;
             m_ind_init = true;
         } else if (std::abs(m_ind_x - target.x) > 0.15f || std::abs(m_ind_y - target.y) > 0.15f ||
-                   std::abs(m_ind_w - target.w) > 0.15f ||
-                   (m_liquid_indicator && (std::abs(m_trail_x - m_ind_x) > 0.25f || std::abs(m_trail_w - m_ind_w) > 0.25f))) {
+                   std::abs(m_ind_w - target.w) > 0.15f) {
             float k = 1.0f - std::exp(-dt * 24.0f);
-            float kt = 1.0f - std::exp(-dt * 11.5f);
             m_ind_x += (target.x - m_ind_x) * k;
             m_ind_y += (target.y - m_ind_y) * k;
             m_ind_w += (target.w - m_ind_w) * k;
-            m_trail_x += (m_ind_x - m_trail_x) * kt;
-            m_trail_w += (m_ind_w - m_trail_w) * kt;
             animating = true;
         } else {
             m_ind_x = target.x;
             m_ind_y = target.y;
             m_ind_w = target.w;
-            m_trail_x = m_ind_x;
-            m_trail_w = m_ind_w;
         }
     }
     if (std::abs(m_content_slide_x) > 0.2f) {
@@ -264,17 +256,10 @@ void RenderPivot::paint(PaintContext& ctx) {
         ctx.draw_text(it.header, PointF{sx, cy}, m_font_size, fg, fw);
     }
 
-    // 4. WinUI 3 Pivot 滑动主题色下划线指示条 (可选 SDF Smooth-Min 液态粘连)
+    // 4. WinUI 3 Pivot 滑动主题色下划线指示条
     if (m_ind_init && m_ind_w > 0.5f) {
-        const float target_y = (m_selected >= 0 && m_selected < static_cast<int>(m_ind_spans.size()))
-            ? m_ind_spans[static_cast<size_t>(m_selected)].y : m_ind_y;
         const Rect lead = Rect::from_xywh(m_ind_x, m_ind_y - 3.0f, m_ind_w, 2.5f);
-        if (m_liquid_indicator && std::abs(m_trail_x - m_ind_x) > 0.35f && std::abs(m_ind_y - target_y) < 1.0f) {
-            const Rect trail = Rect::from_xywh(m_trail_x, m_ind_y - 2.75f, std::max(6.0f, m_trail_w), 2.0f);
-            ctx.draw_metaball(lead, 1.25f, trail, 1.0f, 8.0f, resolved_style.accent, 0.0f);
-        } else {
-            ctx.draw_rect(lead, resolved_style.accent, 1.25f, 0.0f);
-        }
+        ctx.draw_rect(lead, resolved_style.accent, 1.25f, 0.0f);
     }
 
     // 5. 关联内容区绘制

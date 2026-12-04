@@ -24,13 +24,25 @@ public:
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
         on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+            if (m_disabled) return KeyEventResult::Ignored;
             if (ev.is_down() && !m_items.empty()) {
+                const int n = static_cast<int>(m_items.size());
                 if (ev.logical_key == LogicalKey::arrow_left) {
-                    select(m_selected > 0 ? m_selected - 1 : static_cast<int>(m_items.size()) - 1);
-                    return KeyEventResult::Handled;
+                    for (int step = 1; step <= n; ++step) {
+                        int cand = (m_selected - step + n) % n;
+                        if (!m_items[static_cast<size_t>(cand)].disabled) {
+                            select(cand);
+                            return KeyEventResult::Handled;
+                        }
+                    }
                 } else if (ev.logical_key == LogicalKey::arrow_right) {
-                    select((m_selected + 1) % static_cast<int>(m_items.size()));
-                    return KeyEventResult::Handled;
+                    for (int step = 1; step <= n; ++step) {
+                        int cand = (m_selected + step) % n;
+                        if (!m_items[static_cast<size_t>(cand)].disabled) {
+                            select(cand);
+                            return KeyEventResult::Handled;
+                        }
+                    }
                 }
             }
             return KeyEventResult::Ignored;
@@ -39,10 +51,30 @@ public:
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::TabList;
+        if (m_disabled) out.state |= A11yState_Disabled;
         if (m_selected >= 0 && m_selected < static_cast<int>(m_items.size())) {
             out.value = m_items[static_cast<size_t>(m_selected)].label;
         }
     }
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override {
+        return m_disabled;
+    }
+
+    void set_disabled(bool disabled) noexcept {
+        if (m_disabled != disabled) {
+            m_disabled = disabled;
+            is_focusable = !disabled;
+            cursor_shape = disabled ? CursorShape::Arrow : CursorShape::PointingHand;
+            if (disabled) {
+                m_hovered = -1;
+                m_pressed = -1;
+                m_reveal_active = false;
+            }
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] bool disabled() const noexcept { return m_disabled; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -60,14 +92,6 @@ public:
         mark_needs_layout();
     }
 
-    void set_liquid_indicator(bool enabled, float smooth_k = 14.0f) {
-        if (m_liquid_indicator != enabled || m_liquid_smooth_k != smooth_k) {
-            m_liquid_indicator = enabled;
-            m_liquid_smooth_k = smooth_k;
-            mark_needs_paint();
-        }
-    }
-
     void set_selected_index(int idx) {
         int max_idx = std::max(0, static_cast<int>(m_items.size()) - 1);
         int clamped = std::clamp(idx, 0, max_idx);
@@ -80,8 +104,10 @@ public:
     [[nodiscard]] int selected_index() const noexcept { return m_selected; }
 
     void select(int idx) {
+        if (m_disabled || m_items.empty()) return;
         int max_idx = std::max(0, static_cast<int>(m_items.size()) - 1);
         int clamped = std::clamp(idx, 0, max_idx);
+        if (m_items[static_cast<size_t>(clamped)].disabled) return;
         if (clamped != m_selected) {
             m_selected = clamped;
             mark_needs_paint();
@@ -136,14 +162,11 @@ private:
     float m_pill_y{2.0f};
     float m_pill_w{60.0f};
     float m_pill_h{28.0f};
-    float m_trail_x{2.0f};
-    float m_trail_w{60.0f};
-    bool m_liquid_indicator{false};
-    float m_liquid_smooth_k{14.0f};
     bool m_inset_shadow{false};
     std::optional<bool> m_pointer_reveal{std::nullopt};
     bool m_reveal_active{false};
     PointF m_reveal_pos{0.0f, 0.0f};
+    bool m_disabled{false};
     bool m_has_last_frame{false};
     std::chrono::steady_clock::time_point m_last_frame{};
     Fn<void(int)> m_on_selected;
@@ -176,11 +199,10 @@ struct SegmentedControl : BindableMixin<SegmentedControl, RenderSegmentedControl
     std::vector<SegmentedItem> items;
     int selected_index{0};
     float width{0.0f};
-    bool liquid_indicator{false};
-    float liquid_smooth_k{14.0f};
     bool inset_shadow{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     Fn<void(int)> on_change{nullptr};
+    bool disabled{false};
 
     SegmentedControl& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
     SegmentedControl&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
@@ -229,9 +251,9 @@ public:
 private:
     void apply(const std::shared_ptr<RenderSegmentedControl>& node) {
         node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.on_change);
-        node->set_liquid_indicator(m_desc.liquid_indicator, m_desc.liquid_smooth_k);
         node->set_inset_shadow(m_desc.inset_shadow);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+        node->set_disabled(m_desc.disabled);
     }
 
     SegmentedControl m_desc;

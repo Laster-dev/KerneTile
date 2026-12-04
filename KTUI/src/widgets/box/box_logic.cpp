@@ -205,7 +205,13 @@ void RenderDecoratedBox::paint(PaintContext& context) {
         return;
     }
     const Rect paint_rect = tactile_active ? m_tactile_press.transform_rect(base_rect) : base_rect;
-    const float eff_radius = resolve_effective_corner_radius() * (tactile_active ? m_tactile_press.current_scale() : 1.0f);
+    const float eff_scale = tactile_active ? m_tactile_press.current_scale() : 1.0f;
+    const float eff_radius = resolve_effective_corner_radius() * eff_scale;
+    const float r_tl = m_corner_radii ? ((*m_corner_radii)[0] * eff_scale) : eff_radius;
+    const float r_tr = m_corner_radii ? ((*m_corner_radii)[1] * eff_scale) : eff_radius;
+    const float r_br = m_corner_radii ? ((*m_corner_radii)[2] * eff_scale) : eff_radius;
+    const float r_bl = m_corner_radii ? ((*m_corner_radii)[3] * eff_scale) : eff_radius;
+    const float clip_radius = std::max({r_tl, r_tr, r_br, r_bl});
     const float hover_k = std::clamp(m_hover_spring.value(), 0.0f, 1.0f);
     const float press_k = m_tactile_press.enabled() ? std::clamp(m_tactile_press.press_amount(), 0.0f, 1.0f) : 0.0f;
 
@@ -227,16 +233,20 @@ void RenderDecoratedBox::paint(PaintContext& context) {
 
     if (m_acrylic_grain) {
         Color grain_bg = (bg.a > 0.001f) ? bg : (theme.is_dark ? Color{0.12f, 0.14f, 0.18f, 0.56f} : Color{0.96f, 0.97f, 0.99f, 0.64f});
-        context.draw_acrylic_panel(paint_rect, grain_bg, eff_radius, m_grain_amount, m_grain_scale);
+        context.draw_acrylic_panel(paint_rect, grain_bg, clip_radius, m_grain_amount, m_grain_scale);
     } else if (bg.a > 0.001f) {
-        context.draw_rect(paint_rect, bg, eff_radius, 0.0f);
+        if (m_corner_radii) {
+            context.draw_rounded_rect(paint_rect, bg, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 0.0f);
+        } else {
+            context.draw_rect(paint_rect, bg, eff_radius, 0.0f);
+        }
     }
 
     if (m_inset_shadow) {
         Color scol = (m_inset_color.a > 0.001f)
             ? m_inset_color
             : (theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.45f} : Color{0.0f, 0.02f, 0.08f, 0.16f});
-        context.draw_inset_shadow(paint_rect, scol, eff_radius, m_inset_blur, m_inset_spread, m_inset_offset);
+        context.draw_inset_shadow(paint_rect, scol, clip_radius, m_inset_blur, m_inset_spread, m_inset_offset);
     }
     if (m_directional_rim) {
         const float bw = (m_border_width > 0.0f) ? m_border_width : 1.0f;
@@ -249,10 +259,19 @@ void RenderDecoratedBox::paint(PaintContext& context) {
                 ? Color{0.0f, 0.0f, 0.0f, std::clamp(0.34f * k, 0.0f, 1.0f)}
                 : Color{0.0f, 0.04f, 0.12f, std::clamp(0.14f * k, 0.0f, 1.0f)};
             const Vec2 light_dir = tactile_active ? m_tactile_press.tilted_light_dir() : m_rim_light_dir;
-            context.draw_directional_rim(paint_rect, top_rim, bot_rim, eff_radius, bw, light_dir, m_rim_inner_glow);
+            context.draw_directional_rim(paint_rect, top_rim, bot_rim, clip_radius, bw, light_dir, m_rim_inner_glow);
         }
     } else if (m_border_width > 0.0f && bd.a > 0.001f) {
-        context.draw_rect(paint_rect, bd, eff_radius, m_border_width);
+        if (!m_draw_bottom_border) {
+            context.push_clip(paint_rect, 0.0f);
+            Rect ext_rect{paint_rect.min_x, paint_rect.min_y, paint_rect.max_x, paint_rect.max_y + m_border_width + 2.0f};
+            context.draw_rounded_rect(ext_rect, bd, r_tl, r_tr, 0.0f, 0.0f, 0.0f, Vec2{0.0f, 0.0f}, m_border_width);
+            context.pop_clip();
+        } else if (m_corner_radii) {
+            context.draw_rounded_rect(paint_rect, bd, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, m_border_width);
+        } else {
+            context.draw_rect(paint_rect, bd, eff_radius, m_border_width);
+        }
     }
 
     // Fluent 2 原生指针跟随柔光 Reveal（仅在悬停时柔和点亮表面与边框，零抖动）
@@ -264,8 +283,8 @@ void RenderDecoratedBox::paint(PaintContext& context) {
         const Color edge_glow = theme.is_dark
             ? Color{1.0f, 1.0f, 1.0f, 0.22f * hover_k}
             : Color{0.0f, 0.42f, 0.80f, 0.22f * hover_k};
-        context.draw_pointer_reveal(paint_rect, m_hover_pos, radius, surf_glow, edge_glow,
-                                    eff_radius, (m_border_width > 0.0f) ? m_border_width : 1.0f);
+        context.draw_pointer_reveal_rounded(paint_rect, m_hover_pos, radius, surf_glow, edge_glow,
+                                            r_tl, r_tr, r_br, r_bl, (m_border_width > 0.0f) ? m_border_width : 1.0f);
     }
 
     if (m_clip_content) {

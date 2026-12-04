@@ -91,7 +91,7 @@ public:
             m_state.is_disabled = disabled;
             m_data.disabled = disabled;
             is_focusable = !disabled;
-            cursor_shape = disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+            cursor_shape = disabled ? CursorShape::Arrow : CursorShape::PointingHand;
             mark_needs_paint();
         }
     }

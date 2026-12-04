@@ -215,7 +215,7 @@ void RenderTabView::paint(PaintContext& ctx) {
         } else if (is_sel && is_hov && theme.resolve_pointer_reveal(m_enable_pointer_reveal) && m_reveal_active) {
             const Color surf = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{0.0f, 0.0f, 0.0f, 0.04f};
             const Color edge = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.24f} : Color{0.0f, 0.0f, 0.0f, 0.16f};
-            ctx.draw_pointer_reveal(tr, m_reveal_pos, 58.0f, surf, edge, 6.0f, 1.0f);
+            ctx.draw_pointer_reveal_rounded(tr, m_reveal_pos, 58.0f, surf, edge, 6.0f, 6.0f, 0.0f, 0.0f, 1.0f);
         }
 
         Color fg = (is_sel || is_hov) ? text_active : text_idle;

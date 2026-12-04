@@ -151,10 +151,148 @@ bool is_gif_header(const uint8_t* data, size_t size) noexcept {
            (data[4] == '7' || data[4] == '9') && data[5] == 'a';
 }
 
+bool is_ico_header(const uint8_t* data, size_t size) noexcept {
+    if (size < 22u) return false;
+    const uint16_t reserved = static_cast<uint16_t>(data[0] | (data[1] << 8));
+    const uint16_t type = static_cast<uint16_t>(data[2] | (data[3] << 8));
+    const uint16_t count = static_cast<uint16_t>(data[4] | (data[5] << 8));
+    return reserved == 0u && type == 1u && count > 0u && size >= static_cast<size_t>(6u + count * 16u);
+}
+
+uint16_t rd_u16_le(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t rd_u32_le(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+int32_t rd_i32_le(const uint8_t* p) noexcept {
+    return static_cast<int32_t>(rd_u32_le(p));
+}
+
+// 解码 ICO 中的 DIB (BITMAPINFOHEADER) 条目（支持 32-bit BGRA / 24-bit BGR + AND 掩码）
+bool decode_ico_dib(const uint8_t* entry_data, size_t entry_size,
+                    uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
+    if (entry_size < 40u) return false;
+    const uint32_t hdr_size = rd_u32_le(entry_data);
+    if (hdr_size < 40u || hdr_size > entry_size) return false;
+    const int32_t raw_w = rd_i32_le(entry_data + 4);
+    const int32_t raw_h = rd_i32_le(entry_data + 8);
+    const uint16_t bpp = rd_u16_le(entry_data + 14);
+    const uint32_t compression = rd_u32_le(entry_data + 16);
+    if (raw_w <= 0 || raw_h == 0 || (bpp != 32u && bpp != 24u) || compression != 0u) {
+        return false;
+    }
+    const uint32_t w = static_cast<uint32_t>(raw_w);
+    // ICO DIB 头中的 biHeight 通常是 XOR + AND 两个位图之和（即 2 * height）
+    const uint32_t abs_h = static_cast<uint32_t>(raw_h < 0 ? -raw_h : raw_h);
+    const uint32_t h = (abs_h >= 2u) ? (abs_h / 2u) : abs_h;
+    if (w == 0u || h == 0u || w > 1024u || h > 1024u) return false;
+
+    const uint32_t src_bpp = bpp / 8u;
+    const size_t xor_stride = ((static_cast<size_t>(w) * src_bpp) + 3u) & ~size_t(3u);
+    const size_t xor_bytes = xor_stride * h;
+    if (hdr_size + xor_bytes > entry_size) return false;
+
+    const uint8_t* xor_ptr = entry_data + hdr_size;
+    const size_t and_stride = (((static_cast<size_t>(w) + 7u) / 8u) + 3u) & ~size_t(3u);
+    const bool has_and_mask = (hdr_size + xor_bytes + and_stride * h <= entry_size);
+    const uint8_t* and_ptr = has_and_mask ? (xor_ptr + xor_bytes) : nullptr;
+
+    out_w = w;
+    out_h = h;
+    out_rgba.resize(static_cast<size_t>(w) * h * 4u);
+
+    bool any_nonzero_alpha = false;
+    if (bpp == 32u) {
+        for (uint32_t y = 0; y < h && !any_nonzero_alpha; ++y) {
+            const uint8_t* row = xor_ptr + static_cast<size_t>(y) * xor_stride;
+            for (uint32_t x = 0; x < w; ++x) {
+                if (row[x * 4u + 3u] != 0u) {
+                    any_nonzero_alpha = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    const bool top_down = raw_h < 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint32_t dst_y = top_down ? y : (h - 1u - y);
+        const uint8_t* src_row = xor_ptr + static_cast<size_t>(y) * xor_stride;
+        const uint8_t* and_row = and_ptr ? (and_ptr + static_cast<size_t>(y) * and_stride) : nullptr;
+        uint8_t* dst_row = out_rgba.data() + static_cast<size_t>(dst_y) * w * 4u;
+
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint8_t* sp = src_row + static_cast<size_t>(x) * src_bpp;
+            dst_row[x * 4u + 0u] = sp[2]; // R
+            dst_row[x * 4u + 1u] = sp[1]; // G
+            dst_row[x * 4u + 2u] = sp[0]; // B
+            uint8_t a = (bpp == 32u && any_nonzero_alpha) ? sp[3] : 255u;
+            if (and_row && !(bpp == 32u && any_nonzero_alpha)) {
+                const bool masked = ((and_row[x >> 3u] >> (7u - (x & 7u))) & 1u) != 0u;
+                if (masked) a = 0u;
+            }
+            dst_row[x * 4u + 3u] = a;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::shared_ptr<ImageBuffer> ImageBuffer::load_memory(const uint8_t* data, size_t size, uint32_t max_dim) {
     if (!data || size == 0u || size > 128u * 1024u * 1024u) return nullptr;
+
+    // 0. Windows ICO 图标路径（自动挑选最大分辨率 & 最高色深条目，支持 PNG-in-ICO 与 24/32-bit DIB）
+    if (is_ico_header(data, size)) {
+        const uint16_t count = rd_u16_le(data + 4);
+        int best_idx = -1;
+        uint64_t best_score = 0;
+        for (uint16_t i = 0; i < count; ++i) {
+            const uint8_t* dir = data + 6u + static_cast<size_t>(i) * 16u;
+            const uint32_t w = (dir[0] == 0u) ? 256u : static_cast<uint32_t>(dir[0]);
+            const uint32_t h = (dir[1] == 0u) ? 256u : static_cast<uint32_t>(dir[1]);
+            const uint16_t bpp = rd_u16_le(dir + 6);
+            const uint32_t bytes_in_res = rd_u32_le(dir + 8);
+            const uint32_t img_offset = rd_u32_le(dir + 12);
+            if (bytes_in_res == 0u || img_offset >= size ||
+                static_cast<uint64_t>(img_offset) + bytes_in_res > size) {
+                continue;
+            }
+            const uint64_t score = static_cast<uint64_t>(w) * h * 64ull + std::max<uint16_t>(bpp, 1u);
+            if (score > best_score) {
+                best_score = score;
+                best_idx = static_cast<int>(i);
+            }
+        }
+        if (best_idx >= 0) {
+            const uint8_t* dir = data + 6u + static_cast<size_t>(best_idx) * 16u;
+            const uint32_t bytes_in_res = rd_u32_le(dir + 8);
+            const uint32_t img_offset = rd_u32_le(dir + 12);
+            const uint8_t* entry = data + img_offset;
+            // PNG-in-ICO
+            if (bytes_in_res >= 8u &&
+                entry[0] == 0x89u && entry[1] == 'P' && entry[2] == 'N' && entry[3] == 'G') {
+                return load_memory(entry, bytes_in_res, max_dim);
+            }
+            uint32_t uw = 0, uh = 0;
+            std::vector<uint8_t> rgba;
+            if (decode_ico_dib(entry, bytes_in_res, uw, uh, rgba)) {
+                uint32_t tw = uw, th = uh;
+                compute_clamped_dims(uw, uh, max_dim, tw, th);
+                if (tw != uw || th != uh) {
+                    rgba = downsample_rgba8(rgba.data(), uw, uh, tw, th);
+                }
+                return from_rgba8(tw, th, std::move(rgba));
+            }
+        }
+        return nullptr;
+    }
 
     // 1. GIF 动图/静态图路径（支持多帧 + 帧延迟 + 48 MB 内存硬预算保护）
     if (is_gif_header(data, size)) {

@@ -150,23 +150,31 @@ void RenderExpander::paint(PaintContext& ctx) {
         chev_col = Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.30f : 0.72f};
     }
 
-    // 1. 顶部标题栏背景 + 展开区背景 + 外边框
+    // 1. 顶部标题栏背景 + 展开区背景 + 外边框（支持四角独立圆角，如顶部直角 + 底部圆角与上方展示区无缝拼接）
+    const float r_tl = m_corner_radii ? (*m_corner_radii)[0] : 6.0f;
+    const float r_tr = m_corner_radii ? (*m_corner_radii)[1] : 6.0f;
+    const float r_br = m_corner_radii ? (*m_corner_radii)[2] : 6.0f;
+    const float r_bl = m_corner_radii ? (*m_corner_radii)[3] : 6.0f;
+
     if (show_body) {
-        ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), hdr_bg, 6.0f, 6.0f, 0.0f, 0.0f);
+        ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), hdr_bg, r_tl, r_tr, 0.0f, 0.0f);
         ctx.draw_rounded_rect(Rect::from_xywh(0.0f, m_header_h, w, std::max(0.0f, h - m_header_h)),
-                              body_bg, 0.0f, 0.0f, 6.0f, 6.0f);
+                              body_bg, 0.0f, 0.0f, r_br, r_bl);
         ctx.draw_rect(Rect::from_xywh(1.0f, m_header_h, std::max(0.0f, w - 2.0f), 1.0f), divider, 0.0f, 0.0f);
-        ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, w, h), border, 6.0f, 1.0f);
+        ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, h), border, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 1.0f);
     } else {
-        ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), hdr_bg, 6.0f, 0.0f);
-        ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), border, 6.0f, 1.0f);
+        ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), hdr_bg, r_tl, r_tr, r_br, r_bl);
+        ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), border, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 1.0f);
     }
 
     // 1.5 Fluent Pointer Reveal (控件级覆写最高优先级，未设置时继承全局 Theme::enable_pointer_reveal)
     if (theme.resolve_pointer_reveal(m_enable_pointer_reveal) && m_reveal_active && !m_disabled) {
         const Color surf = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.09f} : Color{0.0f, 0.0f, 0.0f, 0.05f};
         const Color edge = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.28f} : Color{0.0f, 0.0f, 0.0f, 0.18f};
-        ctx.draw_pointer_reveal(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), m_reveal_pos, 80.0f, surf, edge, 6.0f, 1.0f);
+        const float hdr_br = show_body ? 0.0f : r_br;
+        const float hdr_bl = show_body ? 0.0f : r_bl;
+        ctx.draw_pointer_reveal_rounded(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), m_reveal_pos,
+                                        80.0f, surf, edge, r_tl, r_tr, hdr_br, hdr_bl, 1.0f);
     }
 
     // 2. 标题栏图标、主标题、副标题

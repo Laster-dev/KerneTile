@@ -52,10 +52,11 @@ void RenderToggleSwitch::set_track_size(float width, float height) {
 void RenderToggleSwitch::perform_layout() {
     const Theme& theme = ThemeContext::current();
     auto style = ToggleSwitchStyleResolver::resolve(m_data, m_state, theme);
-    float desired_w = style.track_width;
-    float desired_h = style.track_height;
+    float row_w = style.track_width;
+    float row_h = style.track_height;
     m_wrapped_lines.clear();
 
+    const bool has_state_content = m_data.label.empty() && (!m_data.on_content.empty() || !m_data.off_content.empty());
     if (!m_data.label.empty()) {
         Vec2 txt_sz = TextMeasure::measure(m_data.label, style.font_size);
         float avail_label_w = m_constraints.has_bounded_width()
@@ -68,12 +69,25 @@ void RenderToggleSwitch::perform_layout() {
                 max_lw = std::max(max_lw, TextMeasure::measure_width(ln, style.font_size));
             }
             float line_h = std::max(style.font_size * 1.35f, txt_sz.y);
-            desired_w += style.gap + max_lw;
-            desired_h = std::max(desired_h, static_cast<float>(m_wrapped_lines.size()) * line_h);
+            row_w += style.gap + max_lw;
+            row_h = std::max(row_h, static_cast<float>(m_wrapped_lines.size()) * line_h);
         } else {
-            desired_w += style.gap + txt_sz.x;
-            desired_h = std::max(desired_h, txt_sz.y);
+            row_w += style.gap + txt_sz.x;
+            row_h = std::max(row_h, txt_sz.y);
         }
+    } else if (has_state_content) {
+        Vec2 on_sz = m_data.on_content.empty() ? Vec2{0.0f, 0.0f} : TextMeasure::measure(m_data.on_content, style.font_size);
+        Vec2 off_sz = m_data.off_content.empty() ? Vec2{0.0f, 0.0f} : TextMeasure::measure(m_data.off_content, style.font_size);
+        row_w += style.gap + std::max(on_sz.x, off_sz.x);
+        row_h = std::max(row_h, std::max(on_sz.y, off_sz.y));
+    }
+
+    float desired_w = row_w;
+    float desired_h = row_h;
+    if (!m_data.header.empty()) {
+        Vec2 hdr_sz = TextMeasure::measure(m_data.header, style.font_size);
+        desired_w = std::max(desired_w, hdr_sz.x);
+        desired_h = hdr_sz.y + 6.0f + row_h;
     }
 
     m_size = m_constraints.constrain(Vec2{desired_w, desired_h});
@@ -109,8 +123,18 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
     }
 
     const Rect b = bounds();
+    float row_top = b.min_y;
+    float row_h = b.height();
+    if (!m_data.header.empty()) {
+        Vec2 hdr_sz = TextMeasure::measure(m_data.header, style.font_size);
+        ctx.draw_text(m_data.header, PointF{b.min_x, b.min_y}, style.font_size, style.label_color);
+        const float hdr_offset = hdr_sz.y + 6.0f;
+        row_top += hdr_offset;
+        row_h = std::max(style.track_height, b.height() - hdr_offset);
+    }
+
     const float track_x = b.min_x;
-    const float track_y = b.min_y + (b.height() - style.track_height) * 0.5f;
+    const float track_y = row_top + (row_h - style.track_height) * 0.5f;
     const float track_r = style.track_height * 0.5f;
 
     // 2. 绘制胶囊轨道 (背景色按弹性进度平滑过渡，可选解析高斯内阴影呈现凹槽纵深)
@@ -118,8 +142,8 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
     const Rect track_rect = Rect::from_xywh(track_x, track_y, style.track_width, style.track_height);
     ctx.draw_rect(track_rect, track_col, track_r, 0.0f);
     if (m_data.inset_shadow) {
-        const Color inner_shadow = theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.42f} : Color{0.0f, 0.04f, 0.12f, 0.22f};
-        ctx.draw_inset_shadow(track_rect, inner_shadow, track_r, 3.2f, 0.5f, Vec2{0.0f, 1.4f});
+        const Color inner_shadow = theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.28f} : Color{0.0f, 0.04f, 0.12f, 0.16f};
+        ctx.draw_inset_shadow(track_rect, inner_shadow, track_r, 1.8f, -0.2f, Vec2{0.0f, 1.5f});
     }
 
     // 3. 绘制尾随拉伸小条 (::before, 200ms ease-in-out 略微滞后于圆球产生弹性拖尾感)
@@ -138,14 +162,8 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
     const float thumb_r = style.thumb_diameter * 0.5f;
     const Rect thumb_rect = Rect::from_xywh(thumb_x, thumb_y, style.thumb_diameter, style.thumb_diameter);
 
-    if (m_data.liquid_thumb && std::abs(m_effect_val - m_bounce_val) > 0.01f) {
-        const Rect trail_rect = Rect::from_xywh(effect_x, track_y + (style.track_height - style.thumb_diameter * 0.52f) * 0.5f,
-                                               style.thumb_diameter * 0.55f, style.thumb_diameter * 0.52f);
-        ctx.draw_metaball(thumb_rect, thumb_r, trail_rect, trail_rect.height() * 0.5f, 8.0f, style.thumb, 0.0f);
-    } else {
-        ctx.draw_rect(Rect::from_xywh(effect_x, effect_y, effect_w, effect_h), style.thumb, 1.0f, 0.0f);
-        ctx.draw_rect(thumb_rect, style.thumb, thumb_r, 0.0f);
-    }
+    ctx.draw_rect(Rect::from_xywh(effect_x, effect_y, effect_w, effect_h), style.thumb, 1.0f, 0.0f);
+    ctx.draw_rect(thumb_rect, style.thumb, thumb_r, 0.0f);
 
     // 5. 圆球内部 × 与 ✓ 缩放交替动画 (跟随弹性曲线回弹缩放)
     const float cx = thumb_x + thumb_r;
@@ -172,21 +190,24 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
         ctx.draw_line(p1, p2, style.check_color, stroke);
     }
 
-    // 6. 可选右侧标签文字（窄屏长标签自动折行）
-    if (!m_data.label.empty()) {
+    // 6. 可选右侧标签文字（支持静态 label 窄屏折行，或 WinUI 3 on_content / off_content 动态状态文案）
+    const std::string& active_label = !m_data.label.empty()
+        ? m_data.label
+        : (m_data.checked ? m_data.on_content : m_data.off_content);
+    if (!active_label.empty()) {
         float label_x = track_x + style.track_width + style.gap;
-        if (m_wrapped_lines.size() > 1) {
+        if (!m_data.label.empty() && m_wrapped_lines.size() > 1) {
             float line_h = std::max(style.font_size * 1.35f, TextMeasure::measure("Hg", style.font_size).y);
             float total_h = static_cast<float>(m_wrapped_lines.size()) * line_h;
-            float y = b.min_y + std::max(0.0f, (b.height() - total_h) * 0.5f);
+            float y = row_top + std::max(0.0f, (row_h - total_h) * 0.5f);
             for (const auto& ln : m_wrapped_lines) {
                 ctx.draw_text(ln, PointF{label_x, y}, style.font_size, style.label_color);
                 y += line_h;
             }
         } else {
-            Vec2 txt_sz = TextMeasure::measure(m_data.label, style.font_size);
-            float label_y = b.min_y + (b.height() - txt_sz.y) * 0.5f;
-            ctx.draw_text(m_data.label, PointF{label_x, label_y}, style.font_size, style.label_color);
+            Vec2 txt_sz = TextMeasure::measure(active_label, style.font_size);
+            float label_y = row_top + (row_h - txt_sz.y) * 0.5f;
+            ctx.draw_text(active_label, PointF{label_x, label_y}, style.font_size, style.label_color);
         }
     }
 }

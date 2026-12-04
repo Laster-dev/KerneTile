@@ -13,6 +13,7 @@ namespace ktui {
 struct SegmentedItem {
     std::string label;
     std::string svg_path;
+    bool disabled{false};
 };
 
 } // namespace ktui

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../gallery_app.hpp"
+#include "../controls/control_example.hpp"
 
 namespace gallery::pages {
 

@@ -7,6 +7,7 @@
 #include <ktui/animation/tactile_press.hpp>
 #include <ktui/material/material_painter.hpp>
 #include <ktui/tree/render_box.hpp>
+#include <ktui/presentation/image_buffer.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/svg_engine.hpp>
 #include <ktui/presentation/text_measure.hpp>
@@ -23,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ktui {
 
@@ -75,6 +77,96 @@ public:
             mark_needs_layout();
         }
     }
+
+    [[nodiscard]] const std::string& svg_xml() const noexcept { return m_svg_xml; }
+    void set_svg_xml(std::string xml) {
+        if (m_svg_xml != xml) {
+            m_svg_xml = std::move(xml);
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] const std::string& svg_file() const noexcept { return m_svg_file; }
+    void set_svg_file(std::string file) {
+        if (m_svg_file != file) {
+            m_svg_file = std::move(file);
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] bool svg_preserve_color() const noexcept { return m_svg_preserve_color; }
+    void set_svg_preserve_color(bool preserve) {
+        if (m_svg_preserve_color != preserve) {
+            m_svg_preserve_color = preserve;
+            mark_needs_paint();
+        }
+    }
+
+    [[nodiscard]] const std::shared_ptr<ImageBuffer>& image() const noexcept { return m_image; }
+    void set_image(std::shared_ptr<ImageBuffer> img) {
+        if (m_image != img) {
+            m_image = std::move(img);
+            m_image_src.clear();
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+
+    [[nodiscard]] const std::string& image_src() const noexcept { return m_image_src; }
+    void set_image_src(std::string path);
+
+    [[nodiscard]] float image_size() const noexcept { return m_image_size; }
+    void set_image_size(float sz) {
+        const float clamped = (sz > 0.0f) ? sz : 0.0f;
+        if (std::abs(m_image_size - clamped) > 0.001f) {
+            m_image_size = clamped;
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] float image_corner_radius() const noexcept { return m_image_corner_radius; }
+    void set_image_corner_radius(float r) {
+        const float clamped = std::max(0.0f, r);
+        if (std::abs(m_image_corner_radius - clamped) > 0.001f) {
+            m_image_corner_radius = clamped;
+            mark_needs_paint();
+        }
+    }
+
+    [[nodiscard]] ButtonIconPlacement icon_placement() const noexcept { return m_data.icon_placement; }
+    void set_icon_placement(ButtonIconPlacement placement) {
+        if (m_data.icon_placement != placement) {
+            m_data.icon_placement = placement;
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] float custom_icon_gap() const noexcept { return m_custom_icon_gap; }
+    void set_icon_gap(float gap) {
+        if (std::abs(m_custom_icon_gap - gap) > 0.001f) {
+            m_custom_icon_gap = gap;
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] bool text_wrap() const noexcept { return m_data.text_wrap; }
+    void set_text_wrap(bool wrap) {
+        if (m_data.text_wrap != wrap) {
+            m_data.text_wrap = wrap;
+            mark_needs_layout();
+        }
+    }
+
+    [[nodiscard]] float max_width() const noexcept { return m_max_width; }
+    void set_max_width(float max_w) {
+        if (std::abs(m_max_width - max_w) > 0.001f) {
+            m_max_width = max_w;
+            mark_needs_layout();
+        }
+    }
+
+    void set_child_box(std::shared_ptr<RenderBox> child);
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child_box; }
 
     void set_corner_radii(float tl, float tr, float br, float bl) {
         m_custom_radii = {tl, tr, br, bl};
@@ -159,6 +251,14 @@ public:
     // ==================== 表面圆角推导 ====================
     [[nodiscard]] float surface_corner_radius() const noexcept override {
         return resolve_current_style().corner_radius;
+    }
+
+    bool hit_test(HitTestResult& result, PointF position) override {
+        if (bounds().contains(position)) {
+            result.add(this, position);
+            return true;
+        }
+        return false;
     }
 
     bool hit_test_touch(HitTestResult& result, PointF position) override {
@@ -293,6 +393,18 @@ private:
     std::optional<EdgeInsets> m_custom_padding;
     std::optional<float> m_custom_font_size;
     std::string m_svg_path;
+    std::string m_svg_xml;
+    std::string m_svg_file;
+    bool m_svg_preserve_color{false};
+    std::shared_ptr<ImageBuffer> m_image{};
+    std::string m_image_src;
+    float m_image_size{0.0f};
+    float m_image_corner_radius{0.0f};
+    float m_custom_icon_gap{-1.0f};
+    float m_max_width{-1.0f};
+    std::shared_ptr<RenderBox> m_child_box{};
+    std::vector<std::string> m_wrapped_lines;
+    float m_cached_line_height{0.0f};
     std::optional<std::array<float, 4>> m_custom_radii;
     bool m_forced_pressed{false};
     float m_border_width{1.0f};
@@ -352,6 +464,20 @@ struct Button : BindableMixin<Button, RenderButton> {
     bool checked{false};
     Fn<void(bool)> on_checked_change{nullptr};
 
+    // 精修扩展：多格式图形源 (SVG XML/File、PNG/JPG/BMP/GIF/ICO 位图)、图文排布、长内容自动换行、自定义子组件插槽
+    std::string svg_xml{""};
+    std::string svg_file{""};
+    bool svg_preserve_color{false};
+    std::shared_ptr<ImageBuffer> image{};
+    std::string image_src{""};
+    float image_size{0.0f};
+    float image_corner_radius{0.0f};
+    ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
+    float icon_gap{-1.0f};
+    bool text_wrap{false};
+    float max_width{-1.0f};
+    WidgetPtr child{nullptr};
+
     Button& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
     Button&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
 
@@ -369,12 +495,29 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderButton>();
+        m_child_render_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && m_child_render_box) {
+            m_desc.child->set_render_node(m_child_render_box);
+        }
+        node->set_child_box(m_child_render_box);
         apply_desc_to_node(node);
         return node;
     }
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto btn = std::static_pointer_cast<RenderButton>(node)) {
+            if (m_desc.child) {
+                if (!m_child_render_box) {
+                    m_child_render_box = m_desc.child->create_render_node();
+                    m_desc.child->set_render_node(m_child_render_box);
+                    btn->set_child_box(m_child_render_box);
+                } else {
+                    m_desc.child->update_render_node(m_child_render_box);
+                }
+            } else if (m_child_render_box) {
+                m_child_render_box = nullptr;
+                btn->set_child_box(nullptr);
+            }
             apply_desc_to_node(btn);
         }
     }
@@ -386,6 +529,22 @@ private:
         node->set_text(m_desc.text);
         node->set_icon(m_desc.icon);
         node->set_svg_path(m_desc.svg_path);
+        node->set_svg_xml(m_desc.svg_xml);
+        node->set_svg_file(m_desc.svg_file);
+        node->set_svg_preserve_color(m_desc.svg_preserve_color);
+        if (m_desc.image) {
+            node->set_image(m_desc.image);
+        } else if (!m_desc.image_src.empty()) {
+            node->set_image_src(m_desc.image_src);
+        } else {
+            node->set_image(nullptr);
+        }
+        node->set_image_size(m_desc.image_size);
+        node->set_image_corner_radius(m_desc.image_corner_radius);
+        node->set_icon_placement(m_desc.icon_placement);
+        node->set_icon_gap(m_desc.icon_gap);
+        node->set_text_wrap(m_desc.text_wrap);
+        node->set_max_width(m_desc.max_width);
         node->set_variant(m_desc.variant);
         node->set_size_mode(m_desc.size);
         node->set_click_handler(m_desc.on_click);
@@ -417,6 +576,7 @@ private:
     }
 
     Button m_desc;
+    std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 KTUI_NOINLINE inline Button::operator WidgetPtr() const& {
@@ -457,10 +617,46 @@ struct ToggleButton : BindableMixin<ToggleButton, RenderButton> {
     bool tactile_press{false};
     Fn<void(bool)> on_change{nullptr};
 
+    // 精修扩展（保持原有指定初始化器 100% 向后兼容）
+    ButtonSize size{ButtonSize::Normal};
+    float height{0.0f};
+    float corner_radius{-1.0f};
+    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)};
+    float font_size{0.0f};
+    std::string svg_xml{""};
+    std::string svg_file{""};
+    bool svg_preserve_color{false};
+    std::shared_ptr<ImageBuffer> image{};
+    std::string image_src{""};
+    float image_size{0.0f};
+    float image_corner_radius{0.0f};
+    ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
+    float icon_gap{-1.0f};
+    bool text_wrap{false};
+    float max_width{-1.0f};
+    WidgetPtr child{nullptr};
+
     operator WidgetPtr() const& {
         Button b;
         b.text = text;
+        b.size = size;
+        b.height = height;
+        b.corner_radius = corner_radius;
+        b.padding = padding;
+        b.font_size = font_size;
         b.svg_path = svg_path;
+        b.svg_xml = svg_xml;
+        b.svg_file = svg_file;
+        b.svg_preserve_color = svg_preserve_color;
+        b.image = image;
+        b.image_src = image_src;
+        b.image_size = image_size;
+        b.image_corner_radius = image_corner_radius;
+        b.icon_placement = icon_placement;
+        b.icon_gap = icon_gap;
+        b.text_wrap = text_wrap;
+        b.max_width = max_width;
+        b.child = child;
         b.disabled = disabled;
         b.enable_pointer_reveal = enable_pointer_reveal;
         b.tactile_press = tactile_press;
@@ -473,7 +669,24 @@ struct ToggleButton : BindableMixin<ToggleButton, RenderButton> {
     operator WidgetPtr() && {
         Button b;
         b.text = std::move(text);
+        b.size = size;
+        b.height = height;
+        b.corner_radius = corner_radius;
+        b.padding = padding;
+        b.font_size = font_size;
         b.svg_path = std::move(svg_path);
+        b.svg_xml = std::move(svg_xml);
+        b.svg_file = std::move(svg_file);
+        b.svg_preserve_color = svg_preserve_color;
+        b.image = std::move(image);
+        b.image_src = std::move(image_src);
+        b.image_size = image_size;
+        b.image_corner_radius = image_corner_radius;
+        b.icon_placement = icon_placement;
+        b.icon_gap = icon_gap;
+        b.text_wrap = text_wrap;
+        b.max_width = max_width;
+        b.child = std::move(child);
         b.disabled = disabled;
         b.enable_pointer_reveal = enable_pointer_reveal;
         b.tactile_press = tactile_press;

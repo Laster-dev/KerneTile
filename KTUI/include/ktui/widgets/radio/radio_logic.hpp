@@ -223,6 +223,34 @@ struct RadioGroup {
         };
     }
 
+    WidgetPtr bind_two_way(std::shared_ptr<Property<int>> prop) const {
+        if (!prop) return static_cast<WidgetPtr>(*this);
+        std::vector<WidgetPtr> items;
+        items.reserve(options.size());
+        for (const auto& opt : options) {
+            items.push_back(RadioButton {
+                .selected_value = prop->get(),
+                .value = opt.value,
+                .label = opt.label,
+                .disabled = opt.disabled,
+                .font_size = font_size,
+                .on_change = on_change
+            }.bind_two_way(prop));
+        }
+        if (horizontal) {
+            return HStack {
+                .align_items = AlignItems::Center,
+                .spacing = spacing > 0.0f ? spacing : 16.0f,
+                .children = std::move(items)
+            };
+        }
+        return VStack {
+            .align_items = AlignItems::FlexStart,
+            .spacing = spacing,
+            .children = std::move(items)
+        };
+    }
+
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
         items.reserve(options.size());
@@ -489,6 +517,32 @@ struct RadioCardGroup {
         for (const auto& opt : options) {
             items.push_back(RadioCard {
                 .selected_value = prop.get(),
+                .value = opt.value,
+                .label = opt.label,
+                .icon_text = opt.icon_text,
+                .icon_painter = opt.icon_painter,
+                .disabled = opt.disabled,
+                .tile_width = tile_width,
+                .tile_height = tile_height,
+                .corner_radius = corner_radius,
+                .font_size = font_size,
+                .on_change = on_change
+            }.bind_two_way(prop));
+        }
+        return HStack {
+            .align_items = AlignItems::Center,
+            .spacing = spacing,
+            .children = std::move(items)
+        };
+    }
+
+    WidgetPtr bind_two_way(std::shared_ptr<Property<int>> prop) const {
+        if (!prop) return static_cast<WidgetPtr>(*this);
+        std::vector<WidgetPtr> items;
+        items.reserve(options.size());
+        for (const auto& opt : options) {
+            items.push_back(RadioCard {
+                .selected_value = prop->get(),
                 .value = opt.value,
                 .label = opt.label,
                 .icon_text = opt.icon_text,

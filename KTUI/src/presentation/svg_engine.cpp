@@ -166,6 +166,55 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key,
     return result;
 }
 
+// 缓存完整彩色 NanoSVG 光栅化 RGBA8 位图（保留 SVG 多色填充与渐变）
+std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_key, std::string_view svg_xml,
+                                                                 uint32_t px_w, uint32_t px_h) {
+    static LightMutex mtx;
+    static std::vector<std::pair<uint64_t, std::shared_ptr<const std::vector<uint8_t>>>> rgba_cache;
+    static constexpr size_t kMaxRgbaCache = 256;
+
+    {
+        LightLock lock(mtx);
+        for (const auto& kv : rgba_cache) {
+            if (kv.first == base_key) return kv.second;
+        }
+    }
+
+    auto rgba = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(px_w) * px_h * 4u, static_cast<uint8_t>(0));
+
+    std::string mutable_xml(svg_xml);
+    NSVGimage* image = nsvgParse(mutable_xml.data(), "px", 96.0f);
+    if (image && image->width > 0.0f && image->height > 0.0f) {
+        NSVGrasterizer* rast = nsvgCreateRasterizer();
+        if (rast) {
+            float scale_x = static_cast<float>(px_w) / image->width;
+            float scale_y = static_cast<float>(px_h) / image->height;
+            float scale = std::min(scale_x, scale_y);
+            float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
+            float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
+
+            nsvgRasterize(rast, image, tx, ty, scale, rgba->data(),
+                          static_cast<int>(px_w), static_cast<int>(px_h),
+                          static_cast<int>(px_w) * 4);
+            nsvgDeleteRasterizer(rast);
+        }
+        nsvgDelete(image);
+    }
+
+    std::shared_ptr<const std::vector<uint8_t>> result = std::move(rgba);
+    {
+        LightLock lock(mtx);
+        for (const auto& kv : rgba_cache) {
+            if (kv.first == base_key) return kv.second;
+        }
+        if (rgba_cache.size() >= kMaxRgbaCache) {
+            rgba_cache.erase(rgba_cache.begin());
+        }
+        rgba_cache.emplace_back(base_key, result);
+    }
+    return result;
+}
+
 } // namespace
 
 void SvgEngine::draw_svg_xml(PaintContext& ctx,
@@ -207,6 +256,29 @@ void SvgEngine::draw_svg_xml(PaintContext& ctx,
     }
 }
 
+void SvgEngine::draw_svg_xml_color(PaintContext& ctx,
+                                   std::string_view svg_xml,
+                                   Rect dst_rect,
+                                   float opacity) {
+    const float alpha = std::clamp(opacity, 0.0f, 1.0f);
+    if (svg_xml.empty() || alpha <= 0.001f || dst_rect.width() <= 0.0f || dst_rect.height() <= 0.0f) {
+        return;
+    }
+
+    const float scale = std::max(1.0f, ctx.render_scale());
+    const uint32_t px_w = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.width() * scale)), 1U, 256U);
+    const uint32_t px_h = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.height() * scale)), 1U, 256U);
+
+    const uint64_t xml_hash = fnv1a_hash(svg_xml, 0x9e3779b97f4a7c15ULL);
+    const uint64_t base_key = combine_hash(combine_hash(xml_hash, px_w), px_h);
+    const uint64_t color_key = combine_hash(base_key, 0x535647434F4C4F52ULL); // "SVGCOLOR"
+
+    auto rgba = rasterize_base_rgba8(base_key, svg_xml, px_w, px_h);
+    if (rgba && !rgba->empty()) {
+        ctx.draw_image(color_key, dst_rect, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
+    }
+}
+
 void SvgEngine::draw_svg_file(PaintContext& ctx,
                               const std::string& file_path,
                               Rect dst_rect,
@@ -216,6 +288,17 @@ void SvgEngine::draw_svg_file(PaintContext& ctx,
     std::string xml = load_svg_file_cached(file_path);
     if (!xml.empty()) {
         draw_svg_xml(ctx, xml, dst_rect, tint, rotation_rad);
+    }
+}
+
+void SvgEngine::draw_svg_file_color(PaintContext& ctx,
+                                    const std::string& file_path,
+                                    Rect dst_rect,
+                                    float opacity) {
+    if (file_path.empty()) return;
+    std::string xml = load_svg_file_cached(file_path);
+    if (!xml.empty()) {
+        draw_svg_xml_color(ctx, xml, dst_rect, opacity);
     }
 }
 

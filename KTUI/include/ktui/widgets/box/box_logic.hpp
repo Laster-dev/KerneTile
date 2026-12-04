@@ -6,7 +6,9 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
+#include <array>
 #include <functional>
+#include <optional>
 
 namespace ktui {
 
@@ -98,6 +100,18 @@ public:
     void set_border_color(Color c) { if (m_border_color != c) { m_border_color = c; mark_needs_paint(); } }
     void set_border_width(float bw) { if (m_border_width != bw) { m_border_width = bw; mark_needs_paint(); } }
     void set_corner_radius(float r) { if (m_corner_radius != r) { m_corner_radius = r; mark_needs_paint(); } }
+    void set_corner_radii(std::optional<std::array<float, 4>> radii) {
+        if (m_corner_radii != radii) {
+            m_corner_radii = radii;
+            mark_needs_paint();
+        }
+    }
+    void set_draw_bottom_border(bool draw) {
+        if (m_draw_bottom_border != draw) {
+            m_draw_bottom_border = draw;
+            mark_needs_paint();
+        }
+    }
     void set_padding(EdgeInsets pad) { if (!(m_padding == pad)) { m_padding = pad; mark_needs_layout(); } }
     void set_clip_content(bool clip) { if (m_clip_content != clip) { m_clip_content = clip; mark_needs_paint(); } }
     void set_alignment(std::optional<Alignment> a) { if (m_alignment != a) { m_alignment = a; mark_needs_layout(); } }
@@ -116,6 +130,8 @@ private:
     Color m_border_color{Color::transparent()};
     float m_border_width{0.0f};
     float m_corner_radius{0.0f};
+    std::optional<std::array<float, 4>> m_corner_radii{std::nullopt};
+    bool m_draw_bottom_border{true};
     EdgeInsets m_padding{EdgeInsets::zero()};
     bool m_clip_content{true};
     bool m_theme_card{false};
@@ -185,6 +201,8 @@ struct Box : BindableMixin<Box, RenderDecoratedBox> {
     WidgetPtr child{nullptr};
     bool pointer_reveal{false};
     std::function<void()> on_click{nullptr};
+    std::optional<std::array<float, 4>> corner_radii{std::nullopt}; // {tl, tr, br, bl} 四角独立圆角
+    bool draw_bottom_border{true};                                  // 设为 false 可隐藏底边边框（用于与下方 Expander 无缝拼接）
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -249,6 +267,8 @@ private:
         dec_box->set_concentric_inner(m_desc.concentric_inner, m_desc.concentric_min_radius);
         dec_box->set_pointer_reveal(m_desc.pointer_reveal);
         dec_box->set_on_click(m_desc.on_click);
+        dec_box->set_corner_radii(m_desc.corner_radii);
+        dec_box->set_draw_bottom_border(m_desc.draw_bottom_border);
     }
 
     Box m_desc;

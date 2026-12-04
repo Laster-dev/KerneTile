@@ -379,69 +379,55 @@ public:
         m_primitive_count++;
     }
 
-    // 灵动岛式液态融合 (SDF Smooth-Minimum Metaballs) - 单色与双色平滑混合重载
-    KTUI_NOINLINE void draw_metaball(Rect rect_a,
-                                     float radius_a,
-                                     Rect rect_b,
-                                     float radius_b,
-                                     float smooth_k,
-                                     Color color,
-                                     float border_width = 0.0f) {
-        if (color.a <= 0.0005f) return;
-        Rect abs_a = to_absolute_rect(rect_a);
-        Rect abs_b = to_absolute_rect(rect_b);
+    // 绘制指针跟随高光 Reveal (四角独立圆角直通重载)
+    KTUI_NOINLINE void draw_pointer_reveal_rounded(Rect widget_bounds, PointF cursor_pos, float radius,
+                                                   Color color,
+                                                   float r_tl, float r_tr, float r_br, float r_bl,
+                                                   float border_width = 0.0f, float edge_intensity = 1.0f) {
+        if (radius <= 0.001f || color.a <= 0.0005f || widget_bounds.is_empty()) return;
+        Rect abs_bounds = to_absolute_rect(widget_bounds);
+        PointF abs_cursor = cursor_pos + m_current_offset;
         if (m_renderer) {
-            const float bw_px = (border_width > 0.0f) ? (border_width * m_render_scale) : 0.0f;
-            m_renderer->draw_metaball(
-                to_pixels(abs_a), radius_a * m_render_scale,
-                to_pixels(abs_b), radius_b * m_render_scale,
-                smooth_k * m_render_scale,
-                color, color, false, bw_px);
+            Rect px_bounds = to_pixels(abs_bounds);
+            const float tl_px = r_tl * m_render_scale;
+            const float tr_px = r_tr * m_render_scale;
+            const float br_px = r_br * m_render_scale;
+            const float bl_px = r_bl * m_render_scale;
+            const float max_cr = std::max({tl_px, tr_px, br_px, bl_px});
+            const float bw_px = snap_stroke_px(border_width);
+            if (m_pixel_snapping) {
+                px_bounds = snap_rect_px(px_bounds, bw_px, max_cr);
+            }
+            m_renderer->draw_pointer_reveal_rounded(
+                px_bounds, abs_cursor * m_render_scale, radius * m_render_scale,
+                color, tl_px, tr_px, br_px, bl_px, bw_px, edge_intensity);
         }
         m_primitive_count++;
     }
 
-    KTUI_NOINLINE void draw_metaball(Rect rect_a,
-                                     float radius_a,
-                                     Rect rect_b,
-                                     float radius_b,
-                                     float smooth_k,
-                                     Color color_a,
-                                     Color color_b,
-                                     float border_width = 0.0f) {
-        if (color_a.a <= 0.0005f && color_b.a <= 0.0005f) return;
-        Rect abs_a = to_absolute_rect(rect_a);
-        Rect abs_b = to_absolute_rect(rect_b);
-        if (m_renderer) {
-            const float bw_px = (border_width > 0.0f) ? (border_width * m_render_scale) : 0.0f;
-            m_renderer->draw_metaball(
-                to_pixels(abs_a), radius_a * m_render_scale,
-                to_pixels(abs_b), radius_b * m_render_scale,
-                smooth_k * m_render_scale,
-                color_a, color_b, true, bw_px);
+    // 绘制指针跟随高光 Reveal (四角独立圆角：表面高光 + 边框高光双层便捷重载)
+    KTUI_NOINLINE void draw_pointer_reveal_rounded(Rect widget_bounds, PointF cursor_pos, float radius,
+                                                   Color surface_color, Color edge_color,
+                                                   float r_tl, float r_tr, float r_br, float r_bl,
+                                                   float border_width = 1.0f) {
+        if (radius <= 0.001f || widget_bounds.is_empty()) return;
+        if (surface_color.a > 0.0005f) {
+            draw_pointer_reveal_rounded(widget_bounds, cursor_pos, radius, surface_color,
+                                        r_tl, r_tr, r_br, r_bl, 0.0f, 1.0f);
         }
-        m_primitive_count++;
+        if (edge_color.a > 0.0005f && border_width > 0.0f) {
+            draw_pointer_reveal_rounded(widget_bounds, cursor_pos, radius, edge_color,
+                                        r_tl, r_tr, r_br, r_bl, border_width, 1.0f);
+        }
     }
 
     // 绘制指针跟随高光 Reveal (单色直通重载，直接对齐 KerneTileRenderer::draw_pointer_reveal)
     KTUI_NOINLINE void draw_pointer_reveal(Rect widget_bounds, PointF cursor_pos, float radius,
                                            Color color, float corner_radius = 0.0f,
                                            float border_width = 0.0f, float edge_intensity = 1.0f) {
-        if (radius <= 0.001f || color.a <= 0.0005f || widget_bounds.is_empty()) return;
-        Rect abs_bounds = to_absolute_rect(widget_bounds);
-        PointF abs_cursor = cursor_pos + m_current_offset;
-        if (m_renderer) {
-            Rect px_bounds = to_pixels(abs_bounds);
-            const float cr_px = corner_radius * m_render_scale;
-            const float bw_px = snap_stroke_px(border_width);
-            if (m_pixel_snapping) {
-                px_bounds = snap_rect_px(px_bounds, bw_px, cr_px);
-            }
-            m_renderer->draw_pointer_reveal(
-                px_bounds, abs_cursor * m_render_scale, radius * m_render_scale,
-                color, cr_px, bw_px, edge_intensity);
-        }
-        m_primitive_count++;
+        draw_pointer_reveal_rounded(widget_bounds, cursor_pos, radius, color,
+                                    corner_radius, corner_radius, corner_radius, corner_radius,
+                                    border_width, edge_intensity);
     }
 
     // 绘制指针跟随高光 Reveal (表面高光 + 边框高光双层便捷重载，供交互控件使用)

@@ -63,7 +63,7 @@ public:
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::Switch;
-        out.name = m_data.label;
+        out.name = !m_data.header.empty() ? m_data.header : m_data.label;
         if (m_state.is_disabled) out.state |= A11yState_Disabled;
         if (m_data.checked) out.state |= A11yState_Checked;
     }
@@ -89,8 +89,34 @@ public:
             m_state.is_disabled = disabled;
             m_data.disabled = disabled;
             is_focusable = !disabled;
-            cursor_shape = disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+            cursor_shape = disabled ? CursorShape::Arrow : CursorShape::PointingHand;
+            if (disabled) {
+                m_state.is_hovered = false;
+                m_state.is_pressed = false;
+                is_hovered = false;
+            }
             mark_needs_paint();
+        }
+    }
+
+    void set_header(std::string header) {
+        if (m_data.header != header) {
+            m_data.header = std::move(header);
+            mark_needs_layout();
+        }
+    }
+
+    void set_on_content(std::string content) {
+        if (m_data.on_content != content) {
+            m_data.on_content = std::move(content);
+            mark_needs_layout();
+        }
+    }
+
+    void set_off_content(std::string content) {
+        if (m_data.off_content != content) {
+            m_data.off_content = std::move(content);
+            mark_needs_layout();
         }
     }
 
@@ -117,13 +143,6 @@ public:
     void set_inset_shadow(bool enabled) {
         if (m_data.inset_shadow != enabled) {
             m_data.inset_shadow = enabled;
-            mark_needs_paint();
-        }
-    }
-
-    void set_liquid_thumb(bool enabled) {
-        if (m_data.liquid_thumb != enabled) {
-            m_data.liquid_thumb = enabled;
             mark_needs_paint();
         }
     }
@@ -178,9 +197,13 @@ struct ToggleSwitch : BindableMixin<ToggleSwitch, RenderToggleSwitch> {
     float font_size{13.0f};
     float gap{8.0f};
     bool inset_shadow{false};
-    bool liquid_thumb{false};
 
     Fn<void(bool)> on_change{nullptr};
+
+    // WinUI 3 扩展（保持向后兼容）
+    std::string header{""};
+    std::string on_content{""};
+    std::string off_content{""};
 
     operator WidgetPtr() const&;
 
@@ -234,7 +257,9 @@ private:
         node->set_font_size(m_desc.font_size);
         node->set_gap(m_desc.gap);
         node->set_inset_shadow(m_desc.inset_shadow);
-        node->set_liquid_thumb(m_desc.liquid_thumb);
+        node->set_header(m_desc.header);
+        node->set_on_content(m_desc.on_content);
+        node->set_off_content(m_desc.off_content);
         node->set_on_change(m_desc.on_change);
     }
 

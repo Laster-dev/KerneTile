@@ -218,6 +218,7 @@ file(GLOB_RECURSE KTUI_GALLERY_PAGE_SOURCES CONFIGURE_DEPENDS
 set(KTUI_GALLERY_SOURCES
     examples/ktui_gallery/main.cpp
     examples/ktui_gallery/gallery_app.cpp
+    examples/ktui_gallery/controls/control_example.cpp
     ${KTUI_GALLERY_PAGE_SOURCES}
 )
 if (ANDROID)

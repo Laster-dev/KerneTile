@@ -1,6 +1,6 @@
 #include "../gallery_pages.hpp"
-#include <cmath>
-#include <cstdio>
+#include <memory>
+#include <string>
 
 using namespace ktui;
 
@@ -14,7 +14,8 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
         .spacing = 4.0f,
         .children = {
             app.make_page_title(title, 22.0f),
-            Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
+            Text { .text = subtitle, .font_size = 12.5f, .overflow = TextOverflow::Wrap }
+                .bind(&RenderText::set_color, app.muted_text)
         }
     };
 }
@@ -23,30 +24,94 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 
 // ==================== ToggleSwitch ====================
 WidgetPtr build_toggle_switch_page(GalleryApp& app) {
+    auto simple_on = std::make_shared<Property<bool>>(false);
+    auto simple_disabled = std::make_shared<Property<bool>>(false);
+    auto simple_status = std::make_shared<Property<std::string>>("输出：关闭");
+
+    auto custom_on = std::make_shared<Property<bool>>(true);
+    auto custom_status = std::make_shared<Property<std::string>>("输出：运行中");
+
+    auto fx_on = std::make_shared<Property<bool>>(true);
+    auto fx_inset = std::make_shared<Property<bool>>(true);
+    auto fx_status = std::make_shared<Property<std::string>>("输出：开启");
+
     return app.make_scroll_page(VStack {
         .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
+        .spacing = 20.0f,
         .children = {
-            page_header(app, "ToggleSwitch", "WinUI 3 拨动开关，支持物理弹簧滑动胶囊与按压形变。"),
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
-                    Text { .text = "状态开关示例", .font_size = 14.0f },
-                    ToggleSwitch {
-                        .label = "锁定计数器按钮 (联动 Button 页面)",
-                        .on_change = [&app](bool v) {
-                            app.locked.set(v);
-                            app.refresh_count();
-                        }
-                    }.bind_two_way(app.locked),
-                    ToggleSwitch {
-                        .checked = true,
-                        .label = "开启且禁用",
-                        .disabled = true
-                    }
-                }
-            })
+            page_header(app, "拨动开关 (ToggleSwitch)",
+                        "WinUI 3 拨动开关，内置四路弹性回弹动效与 ×/✓ 图标过渡，支持顶部标题、动态开关状态文案与凹槽内阴影。"),
+
+            ControlExample {
+                .title = "基础拨动开关",
+                .content = ToggleSwitch {
+                    .on_change = [simple_status](bool on) {
+                        simple_status->set(on ? "输出：开启" : "输出：关闭");
+                    },
+                    .on_content = "开启",
+                    .off_content = "关闭"
+                }.bind_two_way(simple_on)
+                 .bind(&RenderToggleSwitch::set_disabled, simple_disabled),
+                .output = Text { .font_size = 12.5f }
+                    .bind(&RenderText::set_text, simple_status)
+                    .bind(&RenderText::set_color, app.muted_text),
+                .options = Checkbox { .label = "禁用开关" }.bind_two_way(simple_disabled),
+                .source_code = R"(ToggleSwitch {
+    .on_change = [](bool on) { /* 处理开关状态 */ },
+    .on_content = "开启",
+    .off_content = "关闭"
+}
+.bind_two_way(is_enabled)                              // 双向绑定默认主值：checked 开关状态
+.bind(&RenderToggleSwitch::set_disabled, is_disabled)  // 显式绑定可用性)"
+            },
+
+            ControlExample {
+                .title = "自定义标题与状态文案",
+                .content = ToggleSwitch {
+                    .checked = true,
+                    .on_change = [custom_status](bool on) {
+                        custom_status->set(on ? "输出：运行中" : "输出：已暂停");
+                    },
+                    .header = "后台同步任务",
+                    .on_content = "运行中",
+                    .off_content = "已暂停"
+                }.bind_two_way(custom_on),
+                .output = Text { .font_size = 12.5f }
+                    .bind(&RenderText::set_text, custom_status)
+                    .bind(&RenderText::set_color, app.muted_text),
+                .source_code = R"(ToggleSwitch {
+    .checked = true,
+    .on_change = [](bool on) { /* 处理同步状态 */ },
+    .header = "后台同步任务",
+    .on_content = "运行中",
+    .off_content = "已暂停"
+})"
+            },
+
+            ControlExample {
+                .title = "凹槽内阴影样式",
+                .content = ToggleSwitch {
+                    .checked = true,
+                    .inset_shadow = true,
+                    .on_change = [fx_status](bool on) {
+                        fx_status->set(on ? "输出：开启" : "输出：关闭");
+                    },
+                    .on_content = "开启",
+                    .off_content = "关闭"
+                }.bind_two_way(fx_on)
+                 .bind(&RenderToggleSwitch::set_inset_shadow, fx_inset),
+                .output = Text { .font_size = 12.5f }
+                    .bind(&RenderText::set_text, fx_status)
+                    .bind(&RenderText::set_color, app.muted_text),
+                .options = Checkbox { .label = "启用凹槽内阴影" }.bind_two_way(fx_inset),
+                .source_code = R"(ToggleSwitch {
+    .checked = true,
+    .inset_shadow = true,
+    .on_content = "开启",
+    .off_content = "关闭"
+}
+.bind(&RenderToggleSwitch::set_inset_shadow, enable_inset) // 显式绑定凹槽内阴影)"
+            }
         }
     });
 }

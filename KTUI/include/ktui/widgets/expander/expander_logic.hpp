@@ -10,8 +10,10 @@
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <optional>
 
 namespace ktui {
 
@@ -112,6 +114,7 @@ private:
     bool m_expanded{false};
     bool m_disabled{false};
     bool m_compact{false};
+    std::optional<std::array<float, 4>> m_corner_radii{std::nullopt};
     EdgeInsets m_content_padding{14.0f, 16.0f};
     Fn<void(bool)> m_on_expanded_changed;
 
@@ -127,6 +130,13 @@ private:
     std::chrono::steady_clock::time_point m_anim_time{};
 
 public:
+    void set_corner_radii(std::optional<std::array<float, 4>> radii) noexcept {
+        if (m_corner_radii != radii) {
+            m_corner_radii = radii;
+            mark_needs_paint();
+        }
+    }
+
     void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
         if (m_enable_pointer_reveal != enabled) {
             m_enable_pointer_reveal = enabled;
@@ -155,6 +165,7 @@ struct Expander : BindableMixin<Expander, RenderExpander> {
     EdgeInsets content_padding{14.0f, 16.0f};
     WidgetPtr child{nullptr};
     Fn<void(bool)> on_expanded_changed{nullptr};
+    std::optional<std::array<float, 4>> corner_radii{std::nullopt}; // {tl, tr, br, bl} 四角独立圆角（如 {0,0,8,8} 用于与上方展示区无缝拼接）
 
     operator WidgetPtr() const&;
 
@@ -215,6 +226,7 @@ private:
             m_desc.is_expanded, m_desc.disabled, m_desc.content_padding,
             m_desc.on_expanded_changed, m_desc.compact);
         ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+        ex->set_corner_radii(m_desc.corner_radii);
     }
 
     Expander m_desc;

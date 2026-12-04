@@ -2,6 +2,100 @@
 
 namespace ktui {
 
+namespace {
+
+enum class ButtonGraphicKind {
+    None,
+    Bitmap,
+    SvgFile,
+    SvgXml,
+    SvgPath,
+    TextIcon
+};
+
+struct ButtonGraphicMetrics {
+    ButtonGraphicKind kind{ButtonGraphicKind::None};
+    float width{0.0f};
+    float height{0.0f};
+};
+
+ButtonGraphicMetrics compute_graphic_metrics(const std::shared_ptr<ImageBuffer>& image,
+                                             const std::string& svg_file,
+                                             const std::string& svg_xml,
+                                             const std::string& svg_path,
+                                             const std::string& icon,
+                                             bool has_text,
+                                             float custom_image_size,
+                                             float font_size) {
+    ButtonGraphicMetrics m;
+    if (image && image->valid()) {
+        m.kind = ButtonGraphicKind::Bitmap;
+        const float target = (custom_image_size > 0.0f) ? custom_image_size : (has_text ? 18.0f : 22.0f);
+        const float iw = static_cast<float>(image->width);
+        const float ih = static_cast<float>(image->height);
+        const float scale = std::min(target / iw, target / ih);
+        m.width = std::max(1.0f, iw * scale);
+        m.height = std::max(1.0f, ih * scale);
+    } else if (!svg_file.empty()) {
+        m.kind = ButtonGraphicKind::SvgFile;
+        const float sz = (custom_image_size > 0.0f) ? custom_image_size : 15.0f;
+        m.width = sz;
+        m.height = sz;
+    } else if (!svg_xml.empty()) {
+        m.kind = ButtonGraphicKind::SvgXml;
+        const float sz = (custom_image_size > 0.0f) ? custom_image_size : 15.0f;
+        m.width = sz;
+        m.height = sz;
+    } else if (!svg_path.empty()) {
+        m.kind = ButtonGraphicKind::SvgPath;
+        const float sz = (custom_image_size > 0.0f) ? custom_image_size : 15.0f;
+        m.width = sz;
+        m.height = sz;
+    } else if (!icon.empty()) {
+        m.kind = ButtonGraphicKind::TextIcon;
+        const float sz = (custom_image_size > 0.0f) ? custom_image_size : (font_size + 2.0f);
+        m.width = sz;
+        m.height = sz;
+    }
+    return m;
+}
+
+EdgeInsets resolve_effective_padding(const ResolvedButtonStyle& style,
+                                     bool has_custom_padding,
+                                     bool has_child,
+                                     bool has_graphic,
+                                     bool has_text) {
+    EdgeInsets pad = style.padding;
+    if (!has_custom_padding && !has_child && has_graphic && !has_text) {
+        const float hpad = std::max(style.padding.top + 3.0f, 8.0f);
+        const float vpad = std::max(style.padding.top, 5.0f);
+        pad = EdgeInsets(vpad, hpad, vpad, hpad);
+    }
+    return pad;
+}
+
+} // namespace
+
+void RenderButton::set_image_src(std::string path) {
+    if (m_image_src == path) return;
+    m_image_src = std::move(path);
+    m_image = m_image_src.empty() ? nullptr : ImageBuffer::load_file(m_image_src, 512u);
+    mark_needs_layout();
+    mark_needs_paint();
+}
+
+void RenderButton::set_child_box(std::shared_ptr<RenderBox> child) {
+    if (m_child_box == child) return;
+    if (m_child_box) {
+        remove_child(m_child_box.get());
+    }
+    m_child_box = std::move(child);
+    if (m_child_box) {
+        append_child(m_child_box.get());
+    }
+    mark_needs_layout();
+}
+
 void RenderButton::paint(PaintContext& context) {
     // 1. 如果水波纹或触感按压弹簧正处于运行中，通过 FrameClock 推进动效步进
     if (m_ripple_active) {
@@ -84,11 +178,18 @@ void RenderButton::paint(PaintContext& context) {
             ? Color{1.0f, 1.0f, 1.0f, 0.34f}
             : Color{0.0f, 0.0f, 0.0f, 0.24f};
         const float reveal_bw = (style.border_width > 0.0f) ? style.border_width : 1.0f;
-        context.draw_pointer_reveal(paint_rect, m_reveal_pos, 64.0f, surface, edge, clip_r, reveal_bw);
+        context.draw_pointer_reveal_rounded(paint_rect, m_reveal_pos, 64.0f, surface, edge,
+                                            r_tl, r_tr, r_br, r_bl, reveal_bw);
     }
 
-    // 5. 居中绘制 SVG/文本图标与文字 (在内容区 padding 内居中，支持外部预留右侧箭头区)
-    if (!m_data.text.empty() || !m_data.icon.empty() || !m_svg_path.empty()) {
+    // 5. 内容绘制：优先自定义 child 插槽，其次内置图形/图标/单行或多行自动换行文字
+    const auto graphic = compute_graphic_metrics(
+        m_image, m_svg_file, m_svg_xml, m_svg_path, m_data.icon,
+        !m_data.text.empty(), m_image_size, style.font_size);
+    const bool has_graphic = (graphic.kind != ButtonGraphicKind::None);
+    const bool has_text = !m_data.text.empty();
+
+    if (m_child_box || has_graphic || has_text) {
         context.push_clip(paint_rect, clip_r);
         const float rs = std::max(1.0f, context.render_scale());
         const float dx = tactile_active ? ((paint_rect.min_x + paint_rect.max_x) * 0.5f - (base_rect.min_x + base_rect.max_x) * 0.5f) : 0.0f;
@@ -99,31 +200,163 @@ void RenderButton::paint(PaintContext& context) {
             content_offset.emplace(context, content_shift);
         }
 
-        float icon_size = !m_svg_path.empty() ? 15.0f : (m_data.icon.empty() ? 0.0f : (style.font_size + 2.0f));
-        float text_w = m_data.text.empty() ? 0.0f : TextMeasure::measure_width(m_data.text, style.font_size);
-        float gap = ((!m_svg_path.empty() || !m_data.icon.empty()) && !m_data.text.empty()) ? style.icon_gap : 0.0f;
-        float total_w = icon_size + gap + text_w;
+        if (m_child_box) {
+            PaintContext::OffsetScope child_scope(context, m_child_box->offset());
+            m_child_box->paint(context);
+        } else {
+            const EdgeInsets pad = resolve_effective_padding(
+                style, m_custom_padding.has_value(), false, has_graphic, has_text);
+            const float eff_gap = (has_graphic && has_text)
+                ? ((m_custom_icon_gap >= 0.0f) ? m_custom_icon_gap : style.icon_gap)
+                : 0.0f;
+            const bool vertical = (m_data.icon_placement == ButtonIconPlacement::Top ||
+                                   m_data.icon_placement == ButtonIconPlacement::Bottom);
+            const float color_opacity = (m_state.is_disabled || m_state.is_loading) ? 0.38f : 1.0f;
 
-        float avail_left = style.padding.left;
-        float avail_w = std::max(0.0f, m_size.x - style.padding.horizontal());
-        float start_x = (avail_w >= total_w)
-            ? (avail_left + (avail_w - total_w) * 0.5f)
-            : std::max(2.0f, (m_size.x - total_w) * 0.5f);
+            // 计算文本块尺寸（支持单行与多行自动换行）
+            const bool multi_line = !m_wrapped_lines.empty();
+            float text_w = 0.0f;
+            float text_h = 0.0f;
+            float line_h = m_cached_line_height;
+            if (has_text) {
+                if (multi_line) {
+                    if (line_h <= 0.0f) {
+                        line_h = TextMeasure::measure({}, style.font_size).y;
+                    }
+                    for (const auto& line : m_wrapped_lines) {
+                        if (!line.empty()) {
+                            text_w = std::max(text_w, TextMeasure::measure_width(line, style.font_size));
+                        }
+                    }
+                    text_h = line_h * static_cast<float>(m_wrapped_lines.size());
+                } else {
+                    const Vec2 measured = TextMeasure::measure(m_data.text, style.font_size);
+                    text_w = measured.x;
+                    text_h = measured.y;
+                    line_h = measured.y;
+                }
+            }
 
-        if (!m_svg_path.empty()) {
-            Rect ir = Rect::from_xywh(std::round(start_x), std::round((m_size.y - icon_size) * 0.5f), icon_size, icon_size);
-            SvgEngine::draw_svg_path(context, m_svg_path, 24.0f, 24.0f, ir, style.text);
-            start_x += icon_size + gap;
-        } else if (!m_data.icon.empty()) {
-            float icon_y = std::max(0.0f, (m_size.y - icon_size) * 0.5f);
-            context.draw_text(m_data.icon, PointF{start_x, icon_y}, style.font_size, style.text);
-            start_x += icon_size + gap;
-        }
+            const float total_w = vertical
+                ? std::max(graphic.width, text_w)
+                : (graphic.width + eff_gap + text_w);
+            const float total_h = vertical
+                ? (graphic.height + eff_gap + text_h)
+                : std::max(graphic.height, text_h);
 
-        if (!m_data.text.empty()) {
-            Vec2 measured = TextMeasure::measure(m_data.text, style.font_size);
-            float text_y = std::round((m_size.y - measured.y) * 0.5f);
-            context.draw_text(m_data.text, PointF{std::round(start_x), text_y}, style.font_size, style.text);
+            const float avail_left = pad.left + style.border_width;
+            const float avail_top = pad.top + style.border_width;
+            const float avail_w = std::max(0.0f, m_size.x - pad.horizontal() - style.border_width * 2.0f);
+            const float avail_h = std::max(0.0f, m_size.y - pad.vertical() - style.border_width * 2.0f);
+
+            const float block_x = (avail_w >= total_w)
+                ? (avail_left + (avail_w - total_w) * 0.5f)
+                : std::max(2.0f, (m_size.x - total_w) * 0.5f);
+            const float block_y = (avail_h >= total_h)
+                ? (avail_top + (avail_h - total_h) * 0.5f)
+                : std::max(2.0f, (m_size.y - total_h) * 0.5f);
+
+            float gx = block_x;
+            float gy = block_y;
+            float tx = block_x;
+            float ty = block_y;
+
+            if (vertical) {
+                gx = block_x + (total_w - graphic.width) * 0.5f;
+                tx = block_x + (total_w - text_w) * 0.5f;
+                if (m_data.icon_placement == ButtonIconPlacement::Top) {
+                    gy = block_y;
+                    ty = block_y + (has_graphic ? (graphic.height + eff_gap) : 0.0f);
+                } else {
+                    ty = block_y;
+                    gy = block_y + (has_text ? (text_h + eff_gap) : 0.0f);
+                }
+            } else {
+                gy = block_y + (total_h - graphic.height) * 0.5f;
+                ty = block_y + (total_h - text_h) * 0.5f;
+                if (m_data.icon_placement == ButtonIconPlacement::Leading) {
+                    gx = block_x;
+                    tx = block_x + (has_graphic ? (graphic.width + eff_gap) : 0.0f);
+                } else {
+                    tx = block_x;
+                    gx = block_x + (has_text ? (text_w + eff_gap) : 0.0f);
+                }
+            }
+
+            // 绘制图形/图标
+            if (has_graphic) {
+                const Rect ir = Rect::from_xywh(std::round(gx), std::round(gy), graphic.width, graphic.height);
+                switch (graphic.kind) {
+                    case ButtonGraphicKind::Bitmap: {
+                        const uint64_t draw_key = m_image->cache_key;
+                        const uint8_t* draw_pixels = m_image->pixels.data();
+                        uint32_t frame_rev = 0;
+                        if (!m_image->frames.empty()) {
+                            size_t frame_idx = 0;
+                            if (m_image->is_animated()) {
+                                frame_idx = m_image->sample_frame_index(std::chrono::steady_clock::now());
+                                mark_needs_paint();
+                            }
+                            draw_pixels = m_image->frames[frame_idx].pixels.data();
+                            frame_rev = static_cast<uint32_t>(frame_idx);
+                        }
+                        if (draw_pixels) {
+                            context.draw_image(draw_key, ir, m_image->width, m_image->height,
+                                               draw_pixels, m_image_corner_radius,
+                                               Color{1.0f, 1.0f, 1.0f, color_opacity},
+                                               Rect{0.0f, 0.0f, 1.0f, 1.0f}, frame_rev);
+                        }
+                        break;
+                    }
+                    case ButtonGraphicKind::SvgFile:
+                        if (m_svg_preserve_color) {
+                            SvgEngine::draw_svg_file_color(context, m_svg_file, ir, color_opacity);
+                        } else {
+                            SvgEngine::draw_svg_file(context, m_svg_file, ir, style.text);
+                        }
+                        break;
+                    case ButtonGraphicKind::SvgXml:
+                        if (m_svg_preserve_color) {
+                            SvgEngine::draw_svg_xml_color(context, m_svg_xml, ir, color_opacity);
+                        } else {
+                            SvgEngine::draw_svg_xml(context, m_svg_xml, ir, style.text);
+                        }
+                        break;
+                    case ButtonGraphicKind::SvgPath:
+                        SvgEngine::draw_svg_path(context, m_svg_path, 24.0f, 24.0f, ir, style.text);
+                        break;
+                    case ButtonGraphicKind::TextIcon: {
+                        const float icon_fs = (m_image_size > 0.0f) ? m_image_size : style.font_size;
+                        const Vec2 icon_m = TextMeasure::measure(m_data.icon, icon_fs);
+                        const float ix = std::round(gx + (graphic.width - icon_m.x) * 0.5f);
+                        const float iy = std::round(gy + (graphic.height - icon_m.y) * 0.5f);
+                        context.draw_text(m_data.icon, PointF{ix, iy}, icon_fs, style.text);
+                        break;
+                    }
+                    case ButtonGraphicKind::None:
+                        break;
+                }
+            }
+
+            // 绘制单行或多行文字
+            if (has_text) {
+                if (multi_line) {
+                    const bool center_lines = !has_graphic || vertical;
+                    for (size_t i = 0; i < m_wrapped_lines.size(); ++i) {
+                        const std::string& line = m_wrapped_lines[i];
+                        if (line.empty()) continue;
+                        float lx = tx;
+                        if (center_lines) {
+                            const float lw = TextMeasure::measure_width(line, style.font_size);
+                            lx = tx + (text_w - lw) * 0.5f;
+                        }
+                        const float ly = ty + static_cast<float>(i) * line_h;
+                        context.draw_text(line, PointF{std::round(lx), std::round(ly)}, style.font_size, style.text);
+                    }
+                } else {
+                    context.draw_text(m_data.text, PointF{std::round(tx), std::round(ty)}, style.font_size, style.text);
+                }
+            }
         }
 
         context.pop_clip();
@@ -254,26 +487,102 @@ ResolvedButtonStyle RenderButton::resolve_current_style() const {
 }
 
 void RenderButton::perform_layout() {
+    m_wrapped_lines.clear();
+    m_cached_line_height = 0.0f;
+
     auto style = resolve_current_style();
-
-    float content_w = 0.0f;
-    if (!m_svg_path.empty()) {
-        content_w += 15.0f;
-    } else if (!m_data.icon.empty()) {
-        content_w += style.font_size + 2.0f;
+    BoxConstraints effective = m_constraints;
+    if (m_max_width >= 0.0f) {
+        effective.max_width = std::max(effective.min_width, std::min(effective.max_width, m_max_width));
     }
-    if (!m_data.text.empty()) {
-        float text_w = TextMeasure::measure_width(m_data.text, style.font_size);
-        if (content_w > 0.0f) {
-            content_w += style.icon_gap;
+
+    const float bw2 = style.border_width * 2.0f;
+
+    // 1. 自定义 child 内容模式（类似 WinUI 3 Button.Content，自适应大内容与嵌套折行）
+    if (m_child_box) {
+        const EdgeInsets pad = style.padding;
+        const EdgeInsets total_inset(pad.top + style.border_width, pad.right + style.border_width,
+                                     pad.bottom + style.border_width, pad.left + style.border_width);
+        BoxConstraints child_constraints = effective.deflate(total_inset).loosen();
+        if (m_custom_height) {
+            const float inner_h = std::max(0.0f, *m_custom_height - pad.vertical() - bw2);
+            child_constraints.max_height = std::min(child_constraints.max_height, inner_h);
         }
-        content_w += text_w;
+        m_child_box->layout(child_constraints, true);
+        const Vec2 child_sz = m_child_box->size();
+
+        const float desired_w = child_sz.x + pad.horizontal() + bw2;
+        const float desired_h = m_custom_height
+            ? style.height
+            : std::max(style.height, child_sz.y + pad.vertical() + bw2);
+        m_size = effective.constrain(Vec2{desired_w, desired_h});
+
+        const float inner_w = std::max(0.0f, m_size.x - pad.horizontal() - bw2);
+        const float inner_h = std::max(0.0f, m_size.y - pad.vertical() - bw2);
+        const float ox = pad.left + style.border_width + std::max(0.0f, (inner_w - child_sz.x) * 0.5f);
+        const float oy = pad.top + style.border_width + std::max(0.0f, (inner_h - child_sz.y) * 0.5f);
+        m_child_box->set_offset(Vec2{std::round(ox), std::round(oy)});
+        return;
     }
 
-    float desired_w = content_w + style.padding.horizontal() + style.border_width * 2.0f;
-    float desired_h = style.height;
+    // 2. 内置图形 + 文字模式（支持 4 方向排布与长文本自动折行）
+    const bool has_text = !m_data.text.empty();
+    const auto graphic = compute_graphic_metrics(
+        m_image, m_svg_file, m_svg_xml, m_svg_path, m_data.icon,
+        has_text, m_image_size, style.font_size);
+    const bool has_graphic = (graphic.kind != ButtonGraphicKind::None);
+    const EdgeInsets pad = resolve_effective_padding(
+        style, m_custom_padding.has_value(), false, has_graphic, has_text);
 
-    m_size = m_constraints.constrain(Vec2{desired_w, desired_h});
+    const float eff_gap = (has_graphic && has_text)
+        ? ((m_custom_icon_gap >= 0.0f) ? m_custom_icon_gap : style.icon_gap)
+        : 0.0f;
+    const bool vertical = (m_data.icon_placement == ButtonIconPlacement::Top ||
+                           m_data.icon_placement == ButtonIconPlacement::Bottom);
+
+    float text_w = 0.0f;
+    float text_h = 0.0f;
+    if (has_text) {
+        const Vec2 single = TextMeasure::measure(m_data.text, style.font_size);
+        const bool has_newline = (m_data.text.find('\n') != std::string::npos ||
+                                  m_data.text.find('\r') != std::string::npos);
+        const float max_avail_text_w = (effective.max_width < BoxConstraints::kInfinity)
+            ? std::max(1.0f, effective.max_width - pad.horizontal() - bw2 -
+                             ((!vertical && has_graphic) ? (graphic.width + eff_gap) : 0.0f))
+            : BoxConstraints::kInfinity;
+        const bool needs_wrap = has_newline ||
+            (m_data.text_wrap && max_avail_text_w < BoxConstraints::kInfinity && single.x > max_avail_text_w);
+
+        if (needs_wrap) {
+            const float wrap_w = (max_avail_text_w < BoxConstraints::kInfinity) ? max_avail_text_w : 1e9f;
+            m_wrapped_lines = TextMeasure::wrap_lines(m_data.text, style.font_size, wrap_w);
+            m_cached_line_height = TextMeasure::measure({}, style.font_size).y;
+            for (const auto& line : m_wrapped_lines) {
+                if (!line.empty()) {
+                    text_w = std::max(text_w, TextMeasure::measure_width(line, style.font_size));
+                }
+            }
+            text_h = m_cached_line_height * static_cast<float>(std::max<size_t>(1, m_wrapped_lines.size()));
+        } else {
+            text_w = single.x;
+            text_h = single.y;
+            m_cached_line_height = single.y;
+        }
+    }
+
+    const float content_w = vertical
+        ? std::max(graphic.width, text_w)
+        : (graphic.width + eff_gap + text_w);
+    const float content_h = vertical
+        ? (graphic.height + eff_gap + text_h)
+        : std::max(graphic.height, text_h);
+
+    const float desired_w = content_w + pad.horizontal() + bw2;
+    const float desired_h = m_custom_height
+        ? style.height
+        : std::max(style.height, content_h + pad.vertical() + bw2);
+
+    m_size = effective.constrain(Vec2{desired_w, desired_h});
 }
 
 void RenderButton::apply_custom_overrides(std::optional<Color> bg,

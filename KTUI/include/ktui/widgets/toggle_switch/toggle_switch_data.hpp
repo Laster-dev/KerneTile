@@ -18,9 +18,13 @@ struct ToggleSwitchData {
     float gap{8.0f};               // 开关与标签间距 8px
     bool disabled{false};
     bool inset_shadow{false};      // 是否在开关槽道绘制解析高斯内阴影
-    bool liquid_thumb{false};      // 是否使用 SDF Smooth-Min 液态粘连球囊
 
     Fn<void(bool)> on_change{nullptr};
+
+    // WinUI 3 扩展（保持向后兼容）
+    std::string header{""};        // 可选顶部标题文字
+    std::string on_content{""};    // 开启态右侧文案（如 "On" / "Working"，label 为空时生效）
+    std::string off_content{""};   // 关闭态右侧文案（如 "Off" / "Idle"，label 为空时生效）
 };
 
 // 开关交互状态

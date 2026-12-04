@@ -23,6 +23,14 @@ enum class ButtonSize {
     Large       // 强调型 (高度 32px，字号 14px，内边距 5x16px，首要唤起/对话框确认)
 };
 
+// 图文按钮中图形/图标相对文字的排布位置
+enum class ButtonIconPlacement {
+    Leading,    // 左侧（默认：左图右文）
+    Trailing,   // 右侧（左文右图）
+    Top,        // 上方（上图下文）
+    Bottom      // 下方（上文下图）
+};
+
 // 按钮交互状态
 struct ButtonInteractiveState {
     bool is_hovered{false};
@@ -49,6 +57,8 @@ struct ButtonData {
     Fn<void()> on_click{nullptr};
     Fn<void(bool)> on_checked_change{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};  // 控件级覆写最高优先级；nullopt 继承全局 Theme::enable_pointer_reveal
+    ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
+    bool text_wrap{false};              // 长文本自动折行并自适应撑高按钮
 };
 
 } // namespace ktui

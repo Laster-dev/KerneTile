@@ -16,6 +16,18 @@ InputMessageResult RenderDropDownButton::handle_input_message(const InputMessage
     return InputMessageResult::Ignored;
 }
 
+void RenderDropDownButton::update_content_padding() {
+    if (!m_btn) return;
+    const bool has_text = !m_btn->text().empty();
+    const bool has_child = (m_btn->child_box() != nullptr);
+    if (!has_text && !has_child) {
+        // 仅图标模式：紧凑左边距 + 为右侧下拉箭头留出 26px 空间
+        m_btn->set_custom_padding(EdgeInsets{5.0f, 26.0f, 5.0f, 10.0f});
+    } else {
+        m_btn->set_custom_padding(EdgeInsets{5.0f, 28.0f, 5.0f, 12.0f});
+    }
+}
+
 void RenderDropDownButton::set_props(std::string text, std::string svg_path, std::vector<MenuFlyoutItem> items, bool disabled) {
     m_items = std::move(items);
     m_disabled = disabled;
@@ -23,21 +35,25 @@ void RenderDropDownButton::set_props(std::string text, std::string svg_path, std
         m_btn->set_text(std::move(text));
         m_btn->set_svg_path(std::move(svg_path));
         m_btn->set_disabled(disabled);
+        update_content_padding();
     }
     mark_needs_layout();
 }
 
 void RenderDropDownButton::perform_layout() {
     if (m_btn) {
+        update_content_padding();
         m_btn->layout(m_constraints, true);
-        float w = std::max(84.0f, m_btn->size().x);
+        const bool icon_only = m_btn->text().empty() && !m_btn->child_box();
+        const float min_w = icon_only ? 48.0f : 64.0f;
+        float w = std::max(min_w, m_btn->size().x);
         float h = m_btn->size().y;
         Vec2 final_sz = m_constraints.constrain(Vec2{w, h});
         m_btn->layout(BoxConstraints::tight(final_sz), false);
         m_btn->set_offset(Vec2{0.0f, 0.0f});
         set_size(final_sz);
     } else {
-        set_size(m_constraints.constrain(Vec2{84.0f, 32.0f}));
+        set_size(m_constraints.constrain(Vec2{64.0f, 32.0f}));
     }
 }
 
@@ -49,10 +65,11 @@ void RenderDropDownButton::paint(PaintContext& ctx) {
     }
     // 右侧精致 V 形下拉箭头 (颜色与 RenderButton 当前文本色完全同步)
     Color fg = m_btn->resolve_current_style().text;
-    float cx = std::round(size().x - 15.0f);
-    float cy = std::round(size().y * 0.5f) + (m_btn->state().is_pressed ? 1.0f : 0.0f);
-    ctx.draw_line(PointF{cx - 3.6f, cy - 1.8f}, PointF{cx, cy + 1.8f}, fg, 1.2f);
-    ctx.draw_line(PointF{cx, cy + 1.8f}, PointF{cx + 3.6f, cy - 1.8f}, fg, 1.2f);
+    const bool icon_only = m_btn->text().empty() && !m_btn->child_box();
+    float cx = std::round(size().x - (icon_only ? 13.5f : 14.5f));
+    float cy = std::round(size().y * 0.5f) + ((m_btn->state().is_pressed || m_menu_open) ? 1.0f : 0.0f);
+    ctx.draw_line(PointF{cx - 3.6f, cy - 1.8f}, PointF{cx, cy + 1.8f}, fg, 1.25f);
+    ctx.draw_line(PointF{cx, cy + 1.8f}, PointF{cx + 3.6f, cy - 1.8f}, fg, 1.25f);
 }
 
 void RenderDropDownButton::open_menu() {
@@ -62,12 +79,14 @@ void RenderDropDownButton::open_menu() {
         std::chrono::duration<float>(now - m_last_dismiss).count() < 0.06f) {
         return;
     }
+    std::vector<MenuFlyoutItem> active_items = m_items_builder ? m_items_builder() : m_items;
+    if (active_items.empty()) return;
     if (Window* win = Window::active_window()) {
         Vec2 anchor = global_offset();
         anchor.y += win->titlebar_height() + size().y + 4.0f;
         m_menu_open = true;
         if (m_btn) m_btn->set_forced_pressed(true);
-        MenuFlyout::show_at(m_items, anchor, [this]() {
+        MenuFlyout::show_at(active_items, anchor, [this]() {
             m_menu_open = false;
             m_last_dismiss = std::chrono::steady_clock::now();
             if (m_btn) m_btn->set_forced_pressed(false);
@@ -112,10 +131,16 @@ void RenderSplitButton::set_props(std::string text, std::string svg_path, bool a
 
 void RenderSplitButton::perform_layout() {
     float h = 32.0f;
-    float main_w = 70.0f;
+    float main_w = 34.0f;
     if (m_main_btn) {
-        m_main_btn->layout(BoxConstraints::loose(Vec2{1000.0f, h}), true);
-        main_w = std::max(70.0f, m_main_btn->size().x);
+        const float max_main_w = std::isfinite(m_constraints.max_width)
+            ? std::max(0.0f, m_constraints.max_width - kDropW)
+            : 1000.0f;
+        const float max_h = std::isfinite(m_constraints.max_height)
+            ? m_constraints.max_height
+            : 1000.0f;
+        m_main_btn->layout(BoxConstraints::loose(Vec2{max_main_w, max_h}), true);
+        main_w = std::max(34.0f, m_main_btn->size().x);
         h = m_main_btn->size().y;
     }
     Vec2 total = m_constraints.constrain(Vec2{main_w + kDropW, h});
@@ -164,17 +189,19 @@ void RenderSplitButton::paint(PaintContext& ctx) {
         }
     }
 
-    // 3. 中间 1px 一体化竖分隔线
+    // 3. 中间 1px 一体化竖分隔线（禁用态自动柔化）
     Color div = m_accent
-        ? (theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.24f} : Color{1.0f, 1.0f, 1.0f, 0.30f})
-        : (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.11f} : Color{0.0f, 0.0f, 0.0f, 0.10f});
+        ? (theme.is_dark ? Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.12f : 0.24f}
+                         : Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.16f : 0.30f})
+        : (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.05f : 0.11f}
+                         : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.05f : 0.10f});
     ctx.draw_rect(Rect::from_xywh(split_x, 1.0f, 1.0f, std::max(0.0f, h - 2.0f)), div, 0.0f, 0.0f);
 
     // 4. 右侧 V 形下拉箭头（颜色与右按钮当前样式完全同步）
     if (m_drop_btn) {
         Color fg = m_drop_btn->resolve_current_style().text;
         float cx = std::round(split_x + (w - split_x) * 0.5f);
-        float cy = std::round(h * 0.5f) + (m_drop_btn->state().is_pressed ? 1.0f : 0.0f);
+        float cy = std::round(h * 0.5f) + ((m_drop_btn->state().is_pressed || m_menu_open) ? 1.0f : 0.0f);
         ctx.draw_line(PointF{cx - 3.6f, cy - 1.8f}, PointF{cx, cy + 1.8f}, fg, 1.25f);
         ctx.draw_line(PointF{cx, cy + 1.8f}, PointF{cx + 3.6f, cy - 1.8f}, fg, 1.25f);
     }
@@ -212,12 +239,14 @@ void RenderSplitButton::open_menu() {
         std::chrono::duration<float>(now - m_last_dismiss).count() < 0.06f) {
         return;
     }
+    std::vector<MenuFlyoutItem> active_items = m_items_builder ? m_items_builder() : m_items;
+    if (active_items.empty()) return;
     if (Window* win = Window::active_window()) {
         Vec2 anchor = global_offset();
         anchor.y += win->titlebar_height() + size().y + 4.0f;
         m_menu_open = true;
         if (m_drop_btn) m_drop_btn->set_forced_pressed(true);
-        MenuFlyout::show_at(m_items, anchor, [this]() {
+        MenuFlyout::show_at(active_items, anchor, [this]() {
             m_menu_open = false;
             m_last_dismiss = std::chrono::steady_clock::now();
             if (m_drop_btn) m_drop_btn->set_forced_pressed(false);

@@ -129,9 +129,6 @@ private:
     float m_ind_x{0.0f};
     float m_ind_y{40.0f};
     float m_ind_w{0.0f};
-    float m_trail_x{0.0f};
-    float m_trail_w{0.0f};
-    bool m_liquid_indicator{false};
     float m_content_slide_x{0.0f};
     bool m_has_last_frame{false};
     std::chrono::steady_clock::time_point m_last_frame{};
@@ -139,10 +136,6 @@ private:
     std::shared_ptr<RenderBox> m_active_content_box;
 
 public:
-    void set_liquid_indicator(bool enabled) noexcept {
-        if (m_liquid_indicator != enabled) { m_liquid_indicator = enabled; mark_needs_paint(); }
-    }
-    [[nodiscard]] bool liquid_indicator_enabled() const noexcept { return m_liquid_indicator; }
     void wrap_on_selected(Fn<void(int)> extra) {
         auto prev = std::move(m_on_selected);
         m_on_selected = [prev = std::move(prev), extra = std::move(extra)](int idx) {
@@ -162,7 +155,6 @@ struct Pivot : BindableMixin<Pivot, RenderPivot> {
     float item_spacing{6.0f};
     bool equal_width{false};
     bool show_divider{false};
-    bool liquid_indicator{false};
     Fn<WidgetPtr(int)> content_builder{nullptr};
     Fn<void(int)> on_change{nullptr};
 
@@ -220,7 +212,6 @@ private:
             m_desc.content_builder,
             m_desc.on_change
         );
-        node->set_liquid_indicator(m_desc.liquid_indicator);
     }
 
     Pivot m_desc;

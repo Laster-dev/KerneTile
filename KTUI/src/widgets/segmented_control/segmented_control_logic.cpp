@@ -27,9 +27,16 @@ void RenderSegmentedControl::perform_layout() {
     item_widths.reserve(m_items.size());
     float ideal_w = 4.0f;
     for (const auto& it : m_items) {
-        float iw = 28.0f + TextMeasure::measure_width(it.label, 13.0f);
-        if (!it.svg_path.empty()) iw += 20.0f;
-        float w_item = std::max(64.0f, std::ceil(iw));
+        const bool has_label = !it.label.empty();
+        const bool has_icon = !it.svg_path.empty();
+        float w_item = 40.0f;
+        if (has_label) {
+            float iw = 28.0f + TextMeasure::measure_width(it.label, 13.0f);
+            if (has_icon) iw += 20.0f;
+            w_item = std::max(64.0f, std::ceil(iw));
+        } else if (has_icon) {
+            w_item = 40.0f;
+        }
         item_widths.push_back(w_item);
         ideal_w += w_item;
     }
@@ -101,8 +108,6 @@ void RenderSegmentedControl::perform_layout() {
         m_pill_y = sr.min_y;
         m_pill_w = sr.width();
         m_pill_h = sr.height();
-        m_trail_x = sr.min_x;
-        m_trail_w = sr.width();
         m_pill_init = true;
     }
 }
@@ -122,7 +127,7 @@ void RenderSegmentedControl::paint(PaintContext& ctx) {
         const Color sh = theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.40f} : Color{0.0f, 0.04f, 0.12f, 0.18f};
         ctx.draw_inset_shadow(track_r, sh, 6.0f, 4.0f, 0.3f, Vec2{0.0f, 1.4f});
     }
-    if (ThemeContext::current().resolve_pointer_reveal(m_pointer_reveal) && m_reveal_active) {
+    if (!m_disabled && ThemeContext::current().resolve_pointer_reveal(m_pointer_reveal) && m_reveal_active) {
         const Color surf = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{0.0f, 0.0f, 0.0f, 0.04f};
         const Color edge = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.26f} : Color{0.0f, 0.0f, 0.0f, 0.18f};
         ctx.draw_pointer_reveal(track_r, m_reveal_pos, 72.0f, surf, edge, 6.0f, 1.0f);
@@ -143,28 +148,20 @@ void RenderSegmentedControl::paint(PaintContext& ctx) {
         m_pill_y = target.min_y;
         m_pill_w = target.width();
         m_pill_h = target.height();
-        m_trail_x = target.min_x;
-        m_trail_w = target.width();
         m_pill_init = true;
     } else if (std::abs(m_pill_x - target.min_x) > 0.15f || std::abs(m_pill_y - target.min_y) > 0.15f ||
-               std::abs(m_pill_w - target.width()) > 0.15f || std::abs(m_pill_h - target.height()) > 0.15f ||
-               (m_liquid_indicator && (std::abs(m_trail_x - m_pill_x) > 0.25f || std::abs(m_trail_w - m_pill_w) > 0.25f))) {
+               std::abs(m_pill_w - target.width()) > 0.15f || std::abs(m_pill_h - target.height()) > 0.15f) {
         float k = 1.0f - std::exp(-dt * 24.0f);
-        float kt = 1.0f - std::exp(-dt * 11.5f);
         m_pill_x += (target.min_x - m_pill_x) * k;
         m_pill_y += (target.min_y - m_pill_y) * k;
         m_pill_w += (target.width() - m_pill_w) * k;
         m_pill_h += (target.height() - m_pill_h) * k;
-        m_trail_x += (m_pill_x - m_trail_x) * kt;
-        m_trail_w += (m_pill_w - m_trail_w) * kt;
         mark_needs_paint();
     } else {
         m_pill_x = target.min_x;
         m_pill_y = target.min_y;
         m_pill_w = target.width();
         m_pill_h = target.height();
-        m_trail_x = m_pill_x;
-        m_trail_w = m_pill_w;
         m_has_last_frame = false;
     }
 
@@ -180,61 +177,71 @@ void RenderSegmentedControl::paint(PaintContext& ctx) {
     }
 
     // 4. Hover / Press 柔和背景反馈
-    if (m_hovered >= 0 && m_hovered != m_selected && m_hovered < static_cast<int>(m_items.size())) {
+    if (!m_disabled && m_hovered >= 0 && m_hovered != m_selected && m_hovered < static_cast<int>(m_items.size()) &&
+        !m_items[static_cast<size_t>(m_hovered)].disabled) {
         Color hbg = (m_pressed == m_hovered) ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
         ctx.draw_rect(segment_rect(m_hovered), hbg, 4.0f, 0.0f);
     }
 
-    // 5. Fluent 2 轻质悬浮滑块 (可选启用 SDF Smooth-Min 液态粘连拉伸)
-    Rect pill = Rect::from_xywh(m_pill_x, m_pill_y, m_pill_w, std::max(8.0f, m_pill_h));
+    // 5. Fluent 2 轻质悬浮滑块
     Color pill_bg = theme.is_dark
-        ? (m_pressed == m_selected ? Color{1.0f, 1.0f, 1.0f, 0.095f} : Color{1.0f, 1.0f, 1.0f, 0.125f})
-        : (m_pressed == m_selected ? Color{1.0f, 1.0f, 1.0f, 0.90f}  : Color{1.0f, 1.0f, 1.0f, 0.99f});
-    if (m_liquid_indicator && std::abs(m_trail_x - m_pill_x) > 0.35f && std::abs(m_pill_y - target.min_y) < 1.0f) {
-        const float pr = pill.height() * 0.5f;
-        const Rect trail = Rect::from_xywh(m_trail_x + 4.0f, pill.min_y + 2.0f, std::max(8.0f, m_trail_w - 8.0f), std::max(4.0f, pill.height() - 4.0f));
-        ctx.draw_metaball(pill, pr, trail, trail.height() * 0.5f, m_liquid_smooth_k, pill_bg, 0.0f);
-    } else {
-        if (!theme.is_dark) {
-            ctx.draw_rect(Rect::from_xywh(pill.min_x, pill.min_y + 1.0f, pill.width(), pill.height()),
-                          Color{0.0f, 0.0f, 0.0f, 0.06f}, 4.5f, 0.0f);
-        }
-        ctx.draw_rect(pill, pill_bg, 4.5f, 0.0f);
-        if (theme.is_dark) {
-            ctx.draw_rect(Rect::from_xywh(pill.min_x + 4.0f, pill.min_y + 0.5f,
-                                          std::max(0.0f, pill.width() - 8.0f), 1.0f),
-                          Color{1.0f, 1.0f, 1.0f, 0.10f}, 0.0f, 0.0f);
-        }
+        ? (m_disabled ? Color{1.0f, 1.0f, 1.0f, 0.06f}
+                      : (m_pressed == m_selected ? Color{1.0f, 1.0f, 1.0f, 0.095f} : Color{1.0f, 1.0f, 1.0f, 0.125f}))
+        : (m_disabled ? Color{1.0f, 1.0f, 1.0f, 0.55f}
+                      : (m_pressed == m_selected ? Color{1.0f, 1.0f, 1.0f, 0.90f}  : Color{1.0f, 1.0f, 1.0f, 0.99f}));
+    Color pill_border = theme.is_dark
+        ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.04f : 0.08f}
+        : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.04f : 0.06f};
+
+    constexpr float kRestRadius = 4.5f;
+    Rect pill = Rect::from_xywh(m_pill_x, m_pill_y, m_pill_w, std::max(8.0f, m_pill_h));
+    if (!theme.is_dark && !m_disabled) {
+        ctx.draw_rect(Rect::from_xywh(pill.min_x, pill.min_y + 1.0f, pill.width(), pill.height()),
+                      Color{0.0f, 0.0f, 0.0f, 0.06f}, kRestRadius, 0.0f);
+    }
+    ctx.draw_box(pill, pill_bg, pill_border, kRestRadius, 1.0f);
+    if (theme.is_dark && !m_disabled) {
+        ctx.draw_rect(Rect::from_xywh(pill.min_x + 4.0f, pill.min_y + 0.5f,
+                                      std::max(0.0f, pill.width() - 8.0f), 1.0f),
+                      Color{1.0f, 1.0f, 1.0f, 0.10f}, 0.0f, 0.0f);
     }
 
-    Color active_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.96f} : Color{0.0f, 0.0f, 0.0f, 0.92f};
-    Color hover_c  = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.84f} : Color{0.0f, 0.0f, 0.0f, 0.80f};
-    Color idle_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.64f} : Color{0.0f, 0.0f, 0.0f, 0.60f};
+    Color active_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.96f} : Color{0.0f, 0.0f, 0.0f, 0.92f};
+    Color hover_c    = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.84f} : Color{0.0f, 0.0f, 0.0f, 0.80f};
+    Color idle_c     = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.64f} : Color{0.0f, 0.0f, 0.0f, 0.60f};
+    Color disabled_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.34f} : Color{0.0f, 0.0f, 0.0f, 0.34f};
 
     for (size_t i = 0; i < m_items.size(); ++i) {
         int idx = static_cast<int>(i);
         Rect sr = segment_rect(idx);
         const auto& it = m_items[i];
         bool is_sel = (idx == m_selected);
-        Color tc = is_sel ? active_c : (idx == m_hovered ? hover_c : idle_c);
-        Vec2 ts = TextMeasure::measure(it.label, 13.0f);
-        float content_w = ts.x + (it.svg_path.empty() ? 0.0f : 20.0f);
+        bool item_dis = m_disabled || it.disabled;
+        Color tc = item_dis ? disabled_c : (is_sel ? active_c : (idx == m_hovered ? hover_c : idle_c));
+        const bool has_icon = !it.svg_path.empty();
+        const bool has_label = !it.label.empty();
+        Vec2 ts = has_label ? TextMeasure::measure(it.label, 13.0f) : Vec2{0.0f, 0.0f};
+        float content_w = ts.x + (has_icon ? (has_label ? 20.0f : 14.0f) : 0.0f);
         float sx = std::round(sr.min_x + std::max(4.0f, (sr.width() - content_w) * 0.5f));
         ctx.push_clip(sr, 4.0f);
-        if (!it.svg_path.empty()) {
+        if (has_icon) {
             Rect ir = Rect::from_xywh(sx, std::round(sr.min_y + (sr.height() - 14.0f) * 0.5f), 14.0f, 14.0f);
             SvgEngine::draw_svg_path(ctx, it.svg_path, 24.0f, 24.0f, ir, tc);
             sx += 20.0f;
         }
-        ctx.draw_text(it.label, PointF{sx, std::round(sr.min_y + (sr.height() - ts.y) * 0.5f)}, 13.0f, tc,
-                      is_sel ? FontWeight::SemiBold : FontWeight::Regular);
+        if (has_label) {
+            ctx.draw_text(it.label, PointF{sx, std::round(sr.min_y + (sr.height() - ts.y) * 0.5f)}, 13.0f, tc,
+                          is_sel ? FontWeight::SemiBold : FontWeight::Regular);
+        }
         ctx.pop_clip();
     }
 }
 
 void RenderSegmentedControl::setup_behavior() {
     m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
-        return e.button == PointerButton::Primary && hit_segment(e.local_position) >= 0;
+        if (m_disabled || e.button != PointerButton::Primary) return false;
+        int idx = hit_segment(e.local_position);
+        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
     };
     m_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -289,7 +296,9 @@ void RenderSegmentedControl::setup_behavior() {
     add_recognizer(&m_touch_drag);
 
     on_pointer_hover = [this](PointerEvent& e) {
+        if (m_disabled) return;
         int h = hit_segment(e.local_position);
+        if (h >= 0 && m_items[static_cast<size_t>(h)].disabled) h = -1;
         bool dirty = (h != m_hovered);
         m_hovered = h;
         if (e.device_kind != PointerDeviceKind::Touch &&
@@ -317,10 +326,10 @@ void RenderSegmentedControl::setup_behavior() {
         mark_needs_paint();
     };
     on_pointer_down = [this](PointerEvent& e) {
-        if (m_arena_tap_active) return;
+        if (m_disabled || m_arena_tap_active) return;
         if (e.button != PointerButton::Primary) return;
         int idx = hit_segment(e.local_position);
-        if (idx >= 0) {
+        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled) {
             m_pressed = idx;
             if (e.device_kind != PointerDeviceKind::Touch) {
                 select(idx);

@@ -555,8 +555,9 @@ void RenderSettingsExpander::paint(PaintContext& ctx) {
                                         : Color{0.0f, 0.0f, 0.0f, 0.05f};
         const Color edge = t.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.28f}
                                      : Color{0.0f, 0.0f, 0.0f, 0.20f};
-        ctx.draw_pointer_reveal(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), m_reveal_pos,
-                                80.0f, surface, edge, 4.0f, 1.0f);
+        const float hdr_bot_r = show_body ? 0.0f : 4.0f;
+        ctx.draw_pointer_reveal_rounded(Rect::from_xywh(0.0f, 0.0f, w, m_header_h), m_reveal_pos,
+                                        80.0f, surface, edge, 4.0f, 4.0f, hdr_bot_r, hdr_bot_r, 1.0f);
     }
 
     // 2. 头部图标与标题/副标题
