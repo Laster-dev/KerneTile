@@ -6,6 +6,7 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
+#include <functional>
 
 namespace ktui {
 
@@ -67,6 +68,11 @@ public:
 
     void set_tactile_press(bool enabled, float press_scale = 0.968f, float tilt_shift = 3.5f);
     [[nodiscard]] bool tactile_press_enabled() const noexcept { return m_tactile_press.enabled(); }
+
+    void set_pointer_reveal(bool enabled);
+    [[nodiscard]] bool pointer_reveal_enabled() const noexcept { return m_pointer_reveal; }
+
+    void set_on_click(std::function<void()> cb);
 
     void set_concentric_inner(bool enabled, float min_radius = 2.0f) noexcept {
         const float mr = std::max(0.0f, min_radius);
@@ -131,6 +137,13 @@ private:
     bool m_tactile_handlers_ready{false};
     bool m_concentric_inner{false};
     float m_concentric_min_radius{2.0f};
+    bool m_pointer_reveal{false};
+    bool m_is_hovered{false};
+    PointF m_hover_pos{0.0f, 0.0f};
+    SpringSolver m_hover_spring{0.0f, SpringConfig(260.0f, 34.0f)};
+    bool m_has_hover_tick{false};
+    std::chrono::steady_clock::time_point m_last_hover_tick{};
+    std::function<void()> m_on_click{nullptr};
     std::shared_ptr<RenderBox> m_child_box{nullptr};
 };
 
@@ -170,6 +183,8 @@ struct Box : BindableMixin<Box, RenderDecoratedBox> {
     float max_height{-1.0f};
     std::optional<Alignment> alignment{std::nullopt};
     WidgetPtr child{nullptr};
+    bool pointer_reveal{false};
+    std::function<void()> on_click{nullptr};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -232,6 +247,8 @@ private:
                                     m_desc.inset_shadow_color);
         dec_box->set_tactile_press(m_desc.tactile_press, m_desc.tactile_press_scale, m_desc.tactile_tilt_shift);
         dec_box->set_concentric_inner(m_desc.concentric_inner, m_desc.concentric_min_radius);
+        dec_box->set_pointer_reveal(m_desc.pointer_reveal);
+        dec_box->set_on_click(m_desc.on_click);
     }
 
     Box m_desc;

@@ -64,7 +64,8 @@ ktui::WidgetPtr build_progress_ring_page(GalleryApp& app);
 // ==================== 图形与矢量 (Media & Vector) ====================
 ktui::WidgetPtr build_svg_page(GalleryApp& app);
 ktui::WidgetPtr build_image_page(GalleryApp& app);
-ktui::WidgetPtr build_v14_showcase_page(GalleryApp& app);
+ktui::WidgetPtr build_canvas_page(GalleryApp& app);
+ktui::WidgetPtr build_chart_page(GalleryApp& app);
 
 // ==================== 桌面系统与交互 (Desktop & Drag-Drop) ====================
 ktui::WidgetPtr build_file_dialog_page(GalleryApp& app);
@@ -74,6 +75,7 @@ ktui::WidgetPtr build_drag_drop_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_flex_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_wrap_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_grid_page(GalleryApp& app);
+ktui::WidgetPtr build_layout_responsive_grid_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_zstack_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_align_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_split_view_page(GalleryApp& app);

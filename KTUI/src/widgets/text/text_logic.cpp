@@ -56,6 +56,27 @@ void RenderText::perform_layout() {
                 if (start == m_text.size()) break;
             }
         }
+        if (m_max_lines > 0 && m_wrapped_lines.size() > m_max_lines) {
+            m_wrapped_lines.resize(m_max_lines);
+            std::string& last = m_wrapped_lines.back();
+            if (max_w < BoxConstraints::kInfinity && !last.empty()) {
+                const float ellipsis_w = TextMeasure::measure_width("...", m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
+                const float avail_w = std::max(0.0f, max_w - ellipsis_w);
+                const auto stops = kernetile::text::grapheme_boundaries(last);
+                size_t pos = 0;
+                size_t best_end = 0;
+                while (pos < last.size()) {
+                    size_t next = *std::upper_bound(stops.begin(), stops.end(), pos);
+                    float w = TextMeasure::measure_width(std::string_view(last).substr(0, next), m_font_size, m_font_weight, false, m_font_family, m_tabular_nums);
+                    if (w > avail_w) break;
+                    best_end = next;
+                    pos = next;
+                }
+                last = last.substr(0, best_end) + "...";
+            } else {
+                last += "...";
+            }
+        }
         float line_h = TextMeasure::measure({}, m_font_size, m_font_weight, false, m_font_family, m_tabular_nums).y;
         m_cached_line_height = line_h;
         float target_w = soft_wrap ? std::min(max_w, std::max(max_line_w, measured.x)) : max_line_w;

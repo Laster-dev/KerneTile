@@ -120,12 +120,37 @@ void RenderDecoratedBox::perform_layout() {
 
 void RenderDecoratedBox::set_tactile_press(bool enabled, float press_scale, float tilt_shift) {
     m_tactile_press.set_tuning(press_scale, tilt_shift);
-    if (enabled && !m_tactile_handlers_ready) {
+    if ((enabled || m_pointer_reveal || m_on_click) && !m_tactile_handlers_ready) {
         setup_tactile_handlers();
     }
     if (m_tactile_press.enabled() != enabled) {
         m_tactile_press.set_enabled(enabled);
         mark_needs_paint();
+    }
+}
+
+void RenderDecoratedBox::set_pointer_reveal(bool enabled) {
+    if (m_pointer_reveal == enabled) return;
+    m_pointer_reveal = enabled;
+    if (enabled && !m_tactile_handlers_ready) {
+        setup_tactile_handlers();
+    }
+    if (!enabled) {
+        m_is_hovered = false;
+        m_hover_spring.reset(0.0f);
+        m_has_hover_tick = false;
+    }
+    mark_needs_paint();
+}
+
+void RenderDecoratedBox::set_on_click(std::function<void()> cb) {
+    m_on_click = std::move(cb);
+    if (m_on_click) {
+        cursor_shape = CursorShape::PointingHand;
+        is_focusable = true;
+        if (!m_tactile_handlers_ready) {
+            setup_tactile_handlers();
+        }
     }
 }
 
@@ -154,6 +179,24 @@ void RenderDecoratedBox::paint(PaintContext& context) {
     if (m_tactile_press.update()) {
         mark_needs_paint();
     }
+    if (m_pointer_reveal || (m_theme_card && m_on_click)) {
+        if (!m_hover_spring.is_settled()) {
+            const auto now = std::chrono::steady_clock::now();
+            float dt = 1.0f / 60.0f;
+            if (m_has_hover_tick) {
+                dt = std::clamp(std::chrono::duration<float>(now - m_last_hover_tick).count(), 0.001f, 0.05f);
+            }
+            m_last_hover_tick = now;
+            m_has_hover_tick = true;
+            m_hover_spring.update(dt);
+            if (!m_hover_spring.is_settled()) {
+                mark_needs_paint();
+            } else {
+                m_has_hover_tick = false;
+            }
+        }
+    }
+
     const bool tactile_active = m_tactile_press.is_active();
     const Rect base_rect = bounds();
     if (!tactile_active && context.has_clip() &&
@@ -163,20 +206,32 @@ void RenderDecoratedBox::paint(PaintContext& context) {
     }
     const Rect paint_rect = tactile_active ? m_tactile_press.transform_rect(base_rect) : base_rect;
     const float eff_radius = resolve_effective_corner_radius() * (tactile_active ? m_tactile_press.current_scale() : 1.0f);
+    const float hover_k = std::clamp(m_hover_spring.value(), 0.0f, 1.0f);
+    const float press_k = m_tactile_press.enabled() ? std::clamp(m_tactile_press.press_amount(), 0.0f, 1.0f) : 0.0f;
 
     Color bg = m_background_color;
     Color bd = m_border_color;
     if (m_theme_card) {
-        const bool is_dark = theme.is_dark;
-        bg = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{1.0f, 1.0f, 1.0f, 0.65f};
-        bd = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.07f}  : Color{0.0f, 0.0f, 0.0f, 0.07f};
+        if (theme.is_dark) {
+            const float bg_a = std::clamp(0.046f + 0.032f * hover_k - 0.014f * press_k, 0.028f, 0.10f);
+            const float bd_a = std::clamp(0.068f + 0.058f * hover_k, 0.055f, 0.16f);
+            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
+            bd = Color{1.0f, 1.0f, 1.0f, bd_a};
+        } else {
+            const float bg_a = std::clamp(0.72f + 0.22f * hover_k - 0.08f * press_k, 0.62f, 0.96f);
+            const float bd_a = std::clamp(0.058f + 0.044f * hover_k, 0.045f, 0.13f);
+            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
+            bd = Color{0.0f, 0.0f, 0.0f, bd_a};
+        }
     }
+
     if (m_acrylic_grain) {
         Color grain_bg = (bg.a > 0.001f) ? bg : (theme.is_dark ? Color{0.12f, 0.14f, 0.18f, 0.56f} : Color{0.96f, 0.97f, 0.99f, 0.64f});
         context.draw_acrylic_panel(paint_rect, grain_bg, eff_radius, m_grain_amount, m_grain_scale);
     } else if (bg.a > 0.001f) {
         context.draw_rect(paint_rect, bg, eff_radius, 0.0f);
     }
+
     if (m_inset_shadow) {
         Color scol = (m_inset_color.a > 0.001f)
             ? m_inset_color
@@ -199,16 +254,28 @@ void RenderDecoratedBox::paint(PaintContext& context) {
     } else if (m_border_width > 0.0f && bd.a > 0.001f) {
         context.draw_rect(paint_rect, bd, eff_radius, m_border_width);
     }
+
+    // Fluent 2 原生指针跟随柔光 Reveal（仅在悬停时柔和点亮表面与边框，零抖动）
+    if (m_pointer_reveal && hover_k > 0.005f) {
+        const float radius = std::clamp(std::max(paint_rect.width(), paint_rect.height()) * 0.55f, 90.0f, 180.0f);
+        const Color surf_glow = theme.is_dark
+            ? Color{1.0f, 1.0f, 1.0f, 0.045f * hover_k}
+            : Color{0.0f, 0.42f, 0.80f, 0.032f * hover_k};
+        const Color edge_glow = theme.is_dark
+            ? Color{1.0f, 1.0f, 1.0f, 0.22f * hover_k}
+            : Color{0.0f, 0.42f, 0.80f, 0.22f * hover_k};
+        context.draw_pointer_reveal(paint_rect, m_hover_pos, radius, surf_glow, edge_glow,
+                                    eff_radius, (m_border_width > 0.0f) ? m_border_width : 1.0f);
+    }
+
     if (m_clip_content) {
         context.push_clip(paint_rect, eff_radius);
     }
     if (tactile_active) {
-        const float rs = std::max(1.0f, context.render_scale());
         const float dx = (paint_rect.min_x + paint_rect.max_x) * 0.5f - (base_rect.min_x + base_rect.max_x) * 0.5f;
         const float dy = (paint_rect.min_y + paint_rect.max_y) * 0.5f - (base_rect.min_y + base_rect.max_y) * 0.5f;
-        const Vec2 shift{std::round(dx * rs) / rs, std::round(dy * rs) / rs};
-        if (std::abs(shift.x) > 0.001f || std::abs(shift.y) > 0.001f) {
-            PaintContext::OffsetScope tactile_offset(context, shift);
+        if (std::abs(dx) > 0.001f || std::abs(dy) > 0.001f) {
+            PaintContext::OffsetScope tactile_offset(context, Vec2{dx, dy});
             RenderBox::paint(context);
         } else {
             RenderBox::paint(context);
@@ -224,35 +291,71 @@ void RenderDecoratedBox::paint(PaintContext& context) {
 void RenderDecoratedBox::setup_tactile_handlers() {
     m_tactile_handlers_ready = true;
     m_tactile_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
-        return m_tactile_press.enabled() && ev.button == PointerButton::Primary;
+        return (m_tactile_press.enabled() || static_cast<bool>(m_on_click)) && ev.button == PointerButton::Primary;
     };
     m_tactile_tap.on_tap_down = [this](const PointerEvent& ev) {
         m_arena_tap_active = true;
-        m_tactile_press.on_down(ev.local_position, m_size);
-        mark_needs_paint();
+        if (m_tactile_press.enabled()) {
+            m_tactile_press.on_down(ev.local_position, m_size);
+            mark_needs_paint();
+        }
     };
     m_tactile_tap.on_tap = [this](const PointerEvent&) {
         m_arena_tap_active = false;
-        m_tactile_press.on_up();
-        mark_needs_paint();
+        if (m_tactile_press.enabled()) {
+            m_tactile_press.on_up();
+            mark_needs_paint();
+        }
+        if (m_on_click) {
+            m_on_click();
+        }
     };
     m_tactile_tap.on_tap_cancel = [this]() {
         m_arena_tap_active = false;
-        m_tactile_press.on_exit();
-        mark_needs_paint();
+        if (m_tactile_press.enabled()) {
+            m_tactile_press.on_exit();
+            mark_needs_paint();
+        }
     };
     add_recognizer(&m_tactile_tap);
 
-    on_pointer_enter = [this](PointerEvent&) {
+    on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
+        if (m_on_click && ev.is_down() &&
+            (ev.logical_key == LogicalKey::enter || ev.logical_key == LogicalKey::space)) {
+            m_on_click();
+            return KeyEventResult::Handled;
+        }
+        return KeyEventResult::Ignored;
+    };
+
+    on_pointer_enter = [this](PointerEvent& ev) {
+        m_is_hovered = true;
+        m_hover_pos = ev.local_position;
+        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
+            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
+            m_has_hover_tick = false;
+            mark_needs_paint();
+        }
         if (m_tactile_press.enabled()) {
             m_tactile_press.on_enter();
             mark_needs_paint();
         }
     };
     on_pointer_hover = [this](PointerEvent& ev) {
-        if (m_tactile_press.enabled() && ev.device_kind != PointerDeviceKind::Touch) {
-            m_tactile_press.on_move(ev.local_position, m_size);
-            mark_needs_paint();
+        if (ev.device_kind != PointerDeviceKind::Touch) {
+            m_hover_pos = ev.local_position;
+            if (m_pointer_reveal) {
+                if (!m_is_hovered) {
+                    m_is_hovered = true;
+                    m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
+                    m_has_hover_tick = false;
+                }
+                mark_needs_paint();
+            }
+            if (m_tactile_press.enabled()) {
+                m_tactile_press.on_move(ev.local_position, m_size);
+                mark_needs_paint();
+            }
         }
     };
     on_pointer_down = [this](PointerEvent& ev) {
@@ -270,6 +373,12 @@ void RenderDecoratedBox::setup_tactile_handlers() {
         }
     };
     on_pointer_exit = [this](PointerEvent&) {
+        m_is_hovered = false;
+        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
+            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
+            m_has_hover_tick = false;
+            mark_needs_paint();
+        }
         if (m_tactile_press.enabled()) {
             m_tactile_press.on_exit();
             mark_needs_paint();
@@ -277,6 +386,12 @@ void RenderDecoratedBox::setup_tactile_handlers() {
     };
     on_pointer_cancel = [this](PointerEvent&) {
         m_arena_tap_active = false;
+        m_is_hovered = false;
+        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
+            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
+            m_has_hover_tick = false;
+            mark_needs_paint();
+        }
         if (m_tactile_press.enabled()) {
             m_tactile_press.on_exit();
             mark_needs_paint();

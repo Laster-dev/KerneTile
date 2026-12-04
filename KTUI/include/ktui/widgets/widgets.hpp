@@ -192,3 +192,11 @@
 #include "settings_card/settings_card_style.hpp"
 #include "settings_card/settings_card_logic.hpp"
 
+#include "canvas/canvas_data.hpp"
+#include "canvas/canvas_style.hpp"
+#include "canvas/canvas_logic.hpp"
+
+#include "chart/chart_data.hpp"
+#include "chart/chart_style.hpp"
+#include "chart/chart_logic.hpp"
+

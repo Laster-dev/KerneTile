@@ -99,6 +99,13 @@ public:
         }
     }
 
+    void set_max_lines(uint32_t max_lines) {
+        if (m_max_lines != max_lines) {
+            m_max_lines = max_lines;
+            mark_needs_layout();
+        }
+    }
+
     void paint(PaintContext& context) override;
 
 private:
@@ -113,6 +120,7 @@ private:
     bool m_tabular_nums{false};
     std::string m_font_family{""};
     TextRole m_role{TextRole::Primary};
+    uint32_t m_max_lines{0};
 };
 
 class TextWidget;
@@ -128,6 +136,7 @@ struct Text : BindableMixin<Text, RenderText> {
     bool tabular_nums{false};
     std::string font_family{""};
     TextRole role{TextRole::Primary};
+    uint32_t max_lines{0};
 
     operator WidgetPtr() const&;
 
@@ -147,6 +156,7 @@ public:
             m_desc.font_weight, m_desc.overflow,
             m_desc.tabular_nums, m_desc.font_family);
         node->set_role(m_desc.role);
+        node->set_max_lines(m_desc.max_lines);
         return node;
     }
 
@@ -160,6 +170,7 @@ public:
             text_box->set_tabular_nums(m_desc.tabular_nums);
             text_box->set_font_family(m_desc.font_family);
             text_box->set_role(m_desc.role);
+            text_box->set_max_lines(m_desc.max_lines);
         }
     }
 

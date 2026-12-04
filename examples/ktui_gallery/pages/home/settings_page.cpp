@@ -25,6 +25,9 @@ static constexpr const char* kIconInfo =
 static constexpr const char* kIconSparkle =
     "M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2Z";
 
+static constexpr const char* kIconZoom =
+    "M10.5 3a7.5 7.5 0 1 0 4.65 13.38l4.23 4.24 1.42-1.42-4.24-4.23A7.5 7.5 0 0 0 10.5 3Zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Zm-.75 2.5v2.25H7.5v1.5h2.25v2.25h1.5v-2.25h2.25v-1.5h-2.25V7.5h-1.5Z";
+
 } // namespace
 
 WidgetPtr build_settings_page(GalleryApp& app) {
@@ -37,6 +40,18 @@ WidgetPtr build_settings_page(GalleryApp& app) {
     if (app.window) {
         if (app.window->backdrop() == WindowBackdrop::None) cur_backdrop_idx = 0;
         else if (app.window->backdrop() == WindowBackdrop::MicaAlt) cur_backdrop_idx = 2;
+    }
+
+    static constexpr float kUiScales[] = {0.75f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f};
+    const float cur_ui_scale = app.window ? app.window->ui_scale() : Window::global_ui_scale();
+    int cur_scale_idx = 2;
+    float best_diff = 1e9f;
+    for (int i = 0; i < 8; ++i) {
+        const float d = std::abs(cur_ui_scale - kUiScales[i]);
+        if (d < best_diff) {
+            best_diff = d;
+            cur_scale_idx = i;
+        }
     }
 
     return app.make_scroll_page(VStack {
@@ -59,6 +74,21 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                     .width = 160.0f,
                     .on_change = [&app](int idx, const std::string&) {
                         app.app->set_theme(idx == 0 ? Theme::dark() : Theme::light());
+                    }
+                }
+            },
+            SettingsCard {
+                .header = "APP 缩放",
+                .description = "独立控制当前应用的整体界面缩放比例（与系统 DPI 叠加生效）",
+                .header_icon_svg = kIconZoom,
+                .child = ComboBox {
+                    .items = {"75%", "90%", "100% (默认)", "110%", "125%", "150%", "175%", "200%"},
+                    .selected_index = cur_scale_idx,
+                    .width = 160.0f,
+                    .on_change = [](int idx, const std::string&) {
+                        if (idx >= 0 && idx < 8) {
+                            Window::set_global_ui_scale(kUiScales[idx]);
+                        }
                     }
                 }
             },
@@ -182,7 +212,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .description = "2D 瓦片计算着色器渲染引擎 + C++20 声明式跨平台 UI 框架",
                 .header_icon_svg = kIconInfo,
                 .expanded = false,
-                .header_content = Text { .text = "v1.2.0", .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text),
+                .header_content = Text { .text = "v1.6.0", .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text),
                 .items = {
                     SettingsCard {
                         .header = "渲染管线",

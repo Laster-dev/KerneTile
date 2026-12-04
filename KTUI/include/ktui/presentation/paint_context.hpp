@@ -7,6 +7,7 @@
 #include <kernetile/renderer.hpp>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 #include <string_view>
 
@@ -576,11 +577,29 @@ public:
     KTUI_NOINLINE void draw_path_fill(const Path& path, Color color, PathFillRule rule = PathFillRule::NonZero) {
         if (path.empty() || m_opacity <= 0.0005f || color.a <= 0.001f) return;
         const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
-        auto mask = path.rasterize_fill(eff_scale, rule);
-        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
         const uint64_t scale_q = static_cast<uint64_t>(std::max(1L, std::lround(eff_scale * 100.0f)));
         const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (static_cast<uint64_t>(rule) << 1u) ^ 0x5041544846ULL;
         const float inv_s = 1.0f / std::max(0.001f, eff_scale);
+
+        auto& meta_cache = path_mask_meta_cache();
+        if (has_cached_mask(cache_key)) {
+            auto it = meta_cache.find(cache_key);
+            if (it != meta_cache.end()) {
+                const auto& m = it->second;
+                Rect dst = Rect::from_xywh(
+                    static_cast<float>(m.offset_x) * inv_s,
+                    static_cast<float>(m.offset_y) * inv_s,
+                    static_cast<float>(m.width) * inv_s,
+                    static_cast<float>(m.height) * inv_s);
+                draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
+                return;
+            }
+        }
+
+        auto mask = path.rasterize_fill(eff_scale, rule);
+        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
+        if (meta_cache.size() >= 1024) meta_cache.clear();
+        meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
         Rect dst = Rect::from_xywh(
             static_cast<float>(mask.offset_x) * inv_s,
             static_cast<float>(mask.offset_y) * inv_s,
@@ -593,12 +612,30 @@ public:
     KTUI_NOINLINE void draw_path_stroke(const Path& path, Color color, float stroke_width = 1.5f) {
         if (path.empty() || m_opacity <= 0.0005f || color.a <= 0.001f || stroke_width <= 0.0f) return;
         const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
-        auto mask = path.rasterize_stroke(stroke_width, eff_scale);
-        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
         const uint64_t scale_q = static_cast<uint64_t>(std::max(1L, std::lround(eff_scale * 100.0f)));
         const uint64_t sw_q = static_cast<uint64_t>(std::max(1L, std::lround(stroke_width * 100.0f)));
         const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (sw_q << 33u) ^ 0x5041544853ULL;
         const float inv_s = 1.0f / std::max(0.001f, eff_scale);
+
+        auto& meta_cache = path_mask_meta_cache();
+        if (has_cached_mask(cache_key)) {
+            auto it = meta_cache.find(cache_key);
+            if (it != meta_cache.end()) {
+                const auto& m = it->second;
+                Rect dst = Rect::from_xywh(
+                    static_cast<float>(m.offset_x) * inv_s,
+                    static_cast<float>(m.offset_y) * inv_s,
+                    static_cast<float>(m.width) * inv_s,
+                    static_cast<float>(m.height) * inv_s);
+                draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
+                return;
+            }
+        }
+
+        auto mask = path.rasterize_stroke(stroke_width, eff_scale);
+        if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
+        if (meta_cache.size() >= 1024) meta_cache.clear();
+        meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
         Rect dst = Rect::from_xywh(
             static_cast<float>(mask.offset_x) * inv_s,
             static_cast<float>(mask.offset_y) * inv_s,
@@ -814,6 +851,18 @@ private:
         snap_axis(px.min_x, px.max_x);
         snap_axis(px.min_y, px.max_y);
         return px;
+    }
+
+    struct PathMaskMeta {
+        int32_t offset_x{0};
+        int32_t offset_y{0};
+        uint32_t width{0};
+        uint32_t height{0};
+    };
+
+    static std::unordered_map<uint64_t, PathMaskMeta>& path_mask_meta_cache() {
+        static std::unordered_map<uint64_t, PathMaskMeta> s_cache;
+        return s_cache;
     }
 
     kernetile::KerneTileRenderer* m_renderer{nullptr};

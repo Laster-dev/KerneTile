@@ -396,7 +396,8 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"pro_ghost_text",       pages::build_ghost_text_box_page},
             {"layout_flex",          pages::build_layout_flex_page},
             {"layout_wrap",          pages::build_layout_wrap_page},
-            {"layout_grid",          pages::build_layout_grid_page},
+            {"layout_grid",            pages::build_layout_grid_page},
+            {"layout_responsive_grid", pages::build_layout_responsive_grid_page},
             {"layout_zstack",        pages::build_layout_zstack_page},
             {"layout_align",         pages::build_layout_align_page},
             {"layout_split_view",    pages::build_layout_split_view_page},
@@ -439,7 +440,8 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"file_dialog",          pages::build_file_dialog_page},
             {"drag_drop",            pages::build_drag_drop_page},
             {"svg",                  pages::build_svg_page},
-            {"v14_showcase",         pages::build_v14_showcase_page},
+            {"canvas",               pages::build_canvas_page},
+            {"chart",                pages::build_chart_page},
             {"__settings__",         pages::build_settings_page},
             {"about",                pages::build_about_page}
         };
@@ -491,7 +493,8 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             make_cat("cat_layout", "布局", NavigationIcon::LayoutPanel, false, {
                 {"layout_flex",       "Flex (HStack/VStack)", nullptr},
                 {"layout_wrap",       "Wrap 流式换行",        nullptr},
-                {"layout_grid",       "Grid 二维网格",        nullptr},
+                {"layout_grid",            "Grid 二维网格",        nullptr},
+                {"layout_responsive_grid", "ResponsiveGrid 自适应", "New"},
                 {"layout_zstack",     "ZStack & Positioned",  nullptr},
                 {"layout_align",      "Align & AspectRatio",  nullptr},
                 {"layout_split_view", "SplitView 可拖拽分隔", nullptr},
@@ -500,10 +503,11 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"settings_card",     "SettingsCard",         "New"}
             }),
             make_cat("cat_media", "媒体", NavigationIcon::Media, false, {
-                {"v14_showcase",        "v1.4 图形与排版",  "New"},
-                {"image",               "Image 位图与动图", "New"},
-                {"svg",                 "NanoSVG 矢量",     nullptr},
-                {"person_picture",      "PersonPicture",    nullptr}
+                {"canvas",                "Canvas 自由绘图",   "New"},
+                {"chart",                 "Chart 数据图表",    "New"},
+                {"image",                 "Image 位图与动图",  "New"},
+                {"svg",                   "NanoSVG 矢量",      nullptr},
+                {"person_picture",        "PersonPicture",     nullptr}
             }),
             make_cat("cat_menus", "菜单和工具栏", NavigationIcon::MenusToolbars, false, {
                 {"command_bar",     "CommandBar", nullptr},

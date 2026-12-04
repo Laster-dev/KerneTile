@@ -1,0 +1,185 @@
+#pragma once
+
+#include "chart_data.hpp"
+#include "chart_style.hpp"
+#include <ktui/animation/spring_curve.hpp>
+#include <ktui/binding/binding.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/render_box.hpp>
+#include <ktui/widgets/widget.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+namespace ktui {
+
+// ============================================================================
+// 框架内置数据可视化图表渲染盒 (RenderChart)
+// 支持折线图 (Line)、波形图 (Waveform)、柱形图 (Bar)、扇形图 (Pie) 与环形图 (Donut)
+// 内置坐标网格、图例、悬停准星与数据提示胶囊
+// ============================================================================
+class RenderChart : public RenderBox {
+public:
+    RenderChart() noexcept;
+    ~RenderChart() override = default;
+
+    InputMessageResult handle_input_message(const InputMessage& msg) override;
+
+    void set_data(const ChartData& data);
+    void set_type(ChartType type);
+    void set_series(std::vector<ChartSeries> series);
+    void set_series_immediate(std::vector<ChartSeries> series);
+    void set_slices(std::vector<ChartSlice> slices);
+    void set_x_labels(std::vector<std::string> labels) {
+        m_data.x_labels = std::move(labels);
+        mark_needs_paint();
+    }
+    void set_title(std::string title) {
+        if (m_data.title != title) {
+            m_data.title = std::move(title);
+            mark_needs_paint();
+        }
+    }
+    void set_live(bool enabled) {
+        if (m_data.live != enabled) {
+            m_data.live = enabled;
+            m_has_live_tick = false;
+            mark_needs_paint();
+        }
+    }
+    // 实时流式追加单个采样点（滚动窗口，零形变延迟，适合示波器/实时帧率）
+    void push_stream_sample(size_t series_idx, float value, size_t max_points = 96);
+    // 设置流式滚动亚像素相位 [0, 1)，让波形在每一渲染帧按亚像素连续平滑左移
+    void set_stream_scroll_phase(float phase) {
+        const float clamped = std::clamp(phase, 0.0f, 1.0f);
+        if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.0002f) {
+            m_stream_scroll_active = true;
+            m_stream_scroll_phase = clamped;
+            m_plot_dirty = true;
+            mark_needs_paint();
+        }
+    }
+
+    void perform_layout() override;
+    void paint(PaintContext& ctx) override;
+
+private:
+    void paint_line_or_waveform(PaintContext& ctx, const Rect& plot, const Theme& theme);
+    void paint_bar(PaintContext& ctx, const Rect& plot, const Theme& theme);
+    void paint_pie_or_donut(PaintContext& ctx, const Rect& area, const Theme& theme);
+    void paint_legend(PaintContext& ctx, const Rect& area, const Theme& theme);
+    void paint_tooltip_box(PaintContext& ctx, PointF anchor, const Rect& bounds_rect,
+                           const std::vector<std::string>& lines, const Theme& theme);
+    static std::string format_number(float v);
+    bool step_springs();
+    std::vector<ChartSeries> current_interpolated_series() const;
+    std::vector<ChartSlice> current_interpolated_slices() const;
+    void begin_series_transition();
+    void begin_slices_transition();
+
+    ChartData m_data;
+    bool m_has_initialized{false};
+    std::vector<ChartSeries> m_from_series;
+    std::vector<ChartSlice> m_from_slices;
+    SpringSolver m_series_morph{1.0f, SpringConfig(240.0f, 31.0f)};
+    SpringSolver m_slices_morph{1.0f, SpringConfig(220.0f, 30.0f)};
+    SpringSolver m_donut_ratio_spring{0.0f, SpringConfig(220.0f, 30.0f)};
+    bool m_donut_ratio_init{false};
+    bool m_hovered{false};
+    PointF m_hover_pos{0.0f, 0.0f};
+    SpringSolver m_crosshair_x{0.0f, SpringConfig(260.0f, 34.0f)};
+    bool m_crosshair_init{false};
+    SpringSolver m_bar_band_x{0.0f, SpringConfig(260.0f, 34.0f)};
+    bool m_bar_band_init{false};
+    std::vector<SpringSolver> m_slice_pops;
+    bool m_has_anim_tick{false};
+    std::chrono::steady_clock::time_point m_last_anim_tick{};
+    bool m_has_live_tick{false};
+    std::chrono::steady_clock::time_point m_last_live_tick{};
+    bool m_stream_scroll_active{false};
+    float m_stream_scroll_phase{0.0f};
+    // 波形/折线独立 RGBA8 离屏绘图区缓冲（原地 draw_image 覆写，零 R8 图集溢出频闪）
+    uint64_t m_plot_cache_key{0};
+    uint32_t m_plot_buf_w{0};
+    uint32_t m_plot_buf_h{0};
+    uint32_t m_plot_buf_cap_w{0};
+    uint32_t m_plot_buf_cap_h{0};
+    float m_plot_buf_scale{0.0f};
+    bool m_plot_buf_dark{false};
+    uint32_t m_plot_rev{1};
+    bool m_plot_dirty{true};
+    std::vector<uint8_t> m_plot_rgba;
+};
+
+// C++20 指定初始化器声明式图表控件 (Chart)
+struct Chart : BindableMixin<Chart, RenderChart> {
+    ChartType type{ChartType::Line};
+    std::string title{};
+    std::vector<std::string> x_labels{};
+    std::vector<ChartSeries> series{};
+    std::vector<ChartSlice> slices{};
+    float width{-1.0f};
+    float height{240.0f};
+    bool show_grid{true};
+    bool show_legend{true};
+    bool show_tooltip{true};
+    bool show_points{false};
+    float y_min{0.0f};
+    float y_max{0.0f};
+    float donut_ratio{0.56f};
+    bool live{true};
+    std::function<void(RenderChart&, float)> on_tick{nullptr};
+
+    operator WidgetPtr() const&;
+    operator WidgetPtr() &&;
+};
+
+class ChartWidget : public Widget {
+public:
+    explicit ChartWidget(const Chart& desc) : m_desc(desc) {}
+    explicit ChartWidget(Chart&& desc) noexcept : m_desc(std::move(desc)) {}
+
+    std::shared_ptr<RenderBox> create_render_node() override {
+        auto node = make_render_node<RenderChart>();
+        apply(node);
+        return node;
+    }
+
+    void update_render_node(std::shared_ptr<RenderBox> node) override {
+        if (auto c = std::static_pointer_cast<RenderChart>(node)) {
+            apply(c);
+        }
+    }
+
+private:
+    void apply(const std::shared_ptr<RenderChart>& node) const {
+        ChartData d{};
+        d.type = m_desc.type;
+        d.title = m_desc.title;
+        d.x_labels = m_desc.x_labels;
+        d.series = m_desc.series;
+        d.slices = m_desc.slices;
+        d.width = m_desc.width;
+        d.height = m_desc.height;
+        d.show_grid = m_desc.show_grid;
+        d.show_legend = m_desc.show_legend;
+        d.show_tooltip = m_desc.show_tooltip;
+        d.show_points = m_desc.show_points;
+        d.y_min = m_desc.y_min;
+        d.y_max = m_desc.y_max;
+        d.donut_ratio = m_desc.donut_ratio;
+        d.live = m_desc.live;
+        d.on_tick = m_desc.on_tick;
+        node->set_data(d);
+    }
+
+    Chart m_desc;
+};
+
+inline Chart::operator WidgetPtr() const& { return make_widget<ChartWidget>(*this); }
+inline Chart::operator WidgetPtr() && { return make_widget<ChartWidget>(std::move(*this)); }
+
+} // namespace ktui

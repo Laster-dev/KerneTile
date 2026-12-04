@@ -32,11 +32,22 @@ void RenderGrid::perform_layout() {
     BoxConstraints inner = m_constraints.deflate(m_padding);
     const float avail_w = inner.has_bounded_width() ? inner.max_width : std::max(inner.min_width, 400.0f);
 
-    // 1. 解析列数 (响应式 min_item_width 优先，否则按 column_weights 或 columns)
+    // 1. 解析列数 (max_item_width 铺满不超宽模式 > min_item_width auto-fit > column_weights > columns)
     uint32_t cols = m_columns;
-    if (m_min_item_width > 1.0f) {
+    const uint32_t min_cols = std::max<uint32_t>(1, m_min_columns);
+    if (m_max_item_width > 1.0f) {
+        const float denom = m_max_item_width + m_column_spacing;
+        const float raw = std::ceil(((avail_w + m_column_spacing) / denom) - 1e-4f);
+        cols = std::max<uint32_t>(min_cols, static_cast<uint32_t>(std::max(1.0f, raw)));
+        if (m_max_columns > 0) {
+            cols = std::min(cols, std::max(min_cols, m_max_columns));
+        }
+    } else if (m_min_item_width > 1.0f) {
         float raw = std::floor((avail_w + m_column_spacing) / (m_min_item_width + m_column_spacing));
-        cols = static_cast<uint32_t>(std::max(1.0f, raw));
+        cols = std::max<uint32_t>(min_cols, static_cast<uint32_t>(std::max(1.0f, raw)));
+        if (m_max_columns > 0) {
+            cols = std::min(cols, std::max(min_cols, m_max_columns));
+        }
     } else if (!m_column_weights.empty()) {
         cols = static_cast<uint32_t>(m_column_weights.size());
     }
@@ -48,7 +59,7 @@ void RenderGrid::perform_layout() {
     const float track_avail_w = std::max(0.0f, avail_w - total_col_gap);
 
     std::vector<float> col_widths(cols, track_avail_w / static_cast<float>(cols));
-    if (m_min_item_width <= 1.0f && m_column_weights.size() == cols) {
+    if (m_max_item_width <= 1.0f && m_min_item_width <= 1.0f && m_column_weights.size() == cols) {
         float weight_sum = 0.0f;
         for (float w : m_column_weights) weight_sum += std::max(0.01f, w);
         for (uint32_t c = 0; c < cols; ++c) {

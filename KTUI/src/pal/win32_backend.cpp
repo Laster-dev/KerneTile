@@ -906,9 +906,14 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             m_in_size_move = true;
             m_size_dirty_in_modal = false;
             m_move_start_pos = m_position;
+            // 启动 60Hz 模态驱动定时器，防止拖动标题栏或按住缩放边框不动时主循环阻塞导致界面/动画卡死
+            constexpr UINT_PTR kModalSizeMoveTimerId = 0x5A1Eu;
+            SetTimer(m_hwnd, kModalSizeMoveTimerId, 16u, nullptr);
             return 0;
         }
         case WM_EXITSIZEMOVE: {
+            constexpr UINT_PTR kModalSizeMoveTimerId = 0x5A1Eu;
+            KillTimer(m_hwnd, kModalSizeMoveTimerId);
             m_in_size_move = false;
             const bool need_final_resize_paint = m_size_dirty_in_modal;
             m_size_dirty_in_modal = false;
@@ -922,6 +927,19 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                 }
             }
             return 0;
+        }
+        case WM_TIMER: {
+            constexpr UINT_PTR kModalSizeMoveTimerId = 0x5A1Eu;
+            if (wparam == kModalSizeMoveTimerId && m_in_size_move && !IsIconic(m_hwnd)) {
+                if (m_on_paint) {
+                    m_size_dirty_in_modal = false;
+                    m_last_size_paint_ms = GetTickCount64();
+                    m_on_paint();
+                    ValidateRect(m_hwnd, nullptr);
+                }
+                return 0;
+            }
+            break;
         }
         case WM_MOVE: {
             int x = static_cast<short>(LOWORD(lparam));

@@ -55,8 +55,16 @@ public:
     [[nodiscard]] IPlatformWindow* platform_window() const noexcept { return m_platform_window.get(); }
 
     // ==================== 几何与尺寸 ====================
-    [[nodiscard]] Vec2 size() const { return m_platform_window ? m_platform_window->size() : Vec2{0.0f, 0.0f}; }
-    void set_size(Vec2 sz) { if (m_platform_window) m_platform_window->set_size(sz); }
+    [[nodiscard]] Vec2 size() const {
+        if (!m_platform_window) return Vec2{0.0f, 0.0f};
+        const Vec2 raw = m_platform_window->size();
+        return (m_ui_scale != 1.0f) ? Vec2{raw.x / m_ui_scale, raw.y / m_ui_scale} : raw;
+    }
+    void set_size(Vec2 sz) {
+        if (m_platform_window) {
+            m_platform_window->set_size((m_ui_scale != 1.0f) ? Vec2{sz.x * m_ui_scale, sz.y * m_ui_scale} : sz);
+        }
+    }
     [[nodiscard]] Vec2 position() const { return m_platform_window ? m_platform_window->position() : Vec2{0.0f, 0.0f}; }
     void set_position(Vec2 pos) { if (m_platform_window) m_platform_window->set_position(pos); }
     void center_on_screen() { if (m_platform_window) m_platform_window->center_on_screen(); }
@@ -114,18 +122,22 @@ public:
     void set_opacity(float opacity) { if (m_platform_window) m_platform_window->set_opacity(opacity); }
     [[nodiscard]] float opacity() const { return m_platform_window ? m_platform_window->opacity() : 1.0f; }
 
-    // ==================== 手势定时驱动 (替代硬编码触控长按定时器) ====================
+    // ==================== 手势定时驱动 (含框架统一触控长按 -> 右键菜单) ====================
     [[nodiscard]] bool has_pending_gesture_timers() const noexcept {
-        return m_event_dispatcher.has_active_gestures();
+        return m_event_dispatcher.has_active_gestures() || (m_touch_lp_active && !m_touch_lp_fired);
     }
     bool tick_gestures() {
         const auto before = m_needs_redraw;
-        m_event_dispatcher.tick_gestures(std::chrono::steady_clock::now());
+        const auto now = std::chrono::steady_clock::now();
+        m_event_dispatcher.tick_gestures(now);
+        tick_touch_long_press(now);
         return m_needs_redraw != before;
     }
     bool trigger_active_gesture_timers_for_test() {
         const bool had = has_pending_gesture_timers();
-        m_event_dispatcher.tick_gestures(std::chrono::steady_clock::now() + std::chrono::seconds(10));
+        const auto future = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        m_event_dispatcher.tick_gestures(future);
+        tick_touch_long_press(future);
         return had;
     }
 
@@ -158,6 +170,13 @@ public:
 
     // ==================== DPI 与显示参数 ====================
     [[nodiscard]] float dpi_scale() const { return m_platform_window ? m_platform_window->dpi_scale() : 1.0f; }
+    [[nodiscard]] float ui_scale() const noexcept { return m_ui_scale; }
+    void set_ui_scale(float scale);
+    static void set_global_ui_scale(float scale);
+    [[nodiscard]] static float global_ui_scale() noexcept { return s_default_ui_scale; }
+    [[nodiscard]] float effective_render_scale() const {
+        return (m_platform_window ? m_platform_window->render_scale() : 1.0f) * m_ui_scale;
+    }
     [[nodiscard]] uint32_t refresh_rate() const { return m_platform_window ? m_platform_window->refresh_rate() : 60; }
 
     // ==================== 渲染与画质选项 (默认开启，支持手动关闭) ====================
@@ -309,7 +328,7 @@ public:
                UiInspector::has_active_animations(m_inspector) ||
 #endif
                (m_renderer && (m_renderer->compute_ready() != m_compute_was_ready ||
-                (m_platform_window && m_platform_window->render_scale() != m_render_scale)));
+                (m_platform_window && effective_render_scale() != m_render_scale)));
     }
     void clear_redraw_flag() noexcept { m_needs_redraw = false; }
     void close();
@@ -338,6 +357,17 @@ private:
     static void on_render_box_destroyed(RenderBox* box) noexcept;
 
     uint32_t m_id{0};
+    void tick_touch_long_press(std::chrono::steady_clock::time_point now);
+
+    // 框架级触控长按 -> 统一右键菜单派发状态
+    bool m_touch_lp_active{false};
+    bool m_touch_lp_fired{false};
+    uint32_t m_touch_lp_pointer_id{0};
+    PointF m_touch_lp_start_pos{0.0f, 0.0f};
+    std::chrono::steady_clock::time_point m_touch_lp_start_time{};
+    size_t m_touch_lp_overlay_count_at_down{0};
+    size_t m_touch_lp_os_popup_count_at_down{0};
+
     std::unique_ptr<IPlatformWindow> m_platform_window;
     bool m_is_closed{false};
     bool m_pending_close{false};
@@ -358,6 +388,7 @@ private:
     bool m_has_last_pointer{false};
     bool m_nonclient_cursor_active{false};
     float m_render_scale{1.0f};
+    float m_ui_scale{s_default_ui_scale};
     void* m_last_native_handle{nullptr};
     WindowTitlebar m_titlebar;
 
@@ -402,6 +433,7 @@ private:
 
     static Window* s_active_window;
     static std::vector<Window*> s_live_windows;
+    static float s_default_ui_scale;
 
     std::vector<Fn<void(Vec2)>> m_resize_callbacks;
     std::vector<Fn<bool()>> m_close_callbacks;

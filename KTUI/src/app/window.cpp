@@ -11,6 +11,36 @@ namespace ktui {
 
 Window* Window::s_active_window = nullptr;
 std::vector<Window*> Window::s_live_windows;
+float Window::s_default_ui_scale = 1.0f;
+
+void Window::set_ui_scale(float scale) {
+    const float clamped = std::clamp(scale, 0.5f, 2.5f);
+    if (std::abs(m_ui_scale - clamped) < 0.001f) return;
+    m_ui_scale = clamped;
+    dismiss_auto_os_popups();
+    m_overlay_manager.dismiss_non_modal();
+    if (m_root_render_box) {
+        m_root_render_box->mark_needs_layout();
+        m_root_render_box->mark_needs_paint();
+    }
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
+    const Vec2 new_sz = size();
+    for (auto& cb : m_resize_callbacks) {
+        if (cb) cb(new_sz);
+    }
+}
+
+void Window::set_global_ui_scale(float scale) {
+    const float clamped = std::clamp(scale, 0.5f, 2.5f);
+    s_default_ui_scale = clamped;
+    auto windows_copy = s_live_windows;
+    for (Window* w : windows_copy) {
+        if (w && !w->is_closed() && !w->is_os_popup()) {
+            w->set_ui_scale(clamped);
+        }
+    }
+}
 
 Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar)
     : m_id(id),
@@ -99,7 +129,15 @@ bool Window::should_use_os_popup(PopupPresentationMode entry_mode) const noexcep
 
 Rect Window::monitor_work_area_in_window_coords() const {
     if (m_platform_window) {
-        return m_platform_window->monitor_work_area_in_client_dip();
+        Rect r = m_platform_window->monitor_work_area_in_client_dip();
+        if (m_ui_scale != 1.0f) {
+            const float inv_s = 1.0f / m_ui_scale;
+            r.min_x *= inv_s;
+            r.min_y *= inv_s;
+            r.max_x *= inv_s;
+            r.max_y *= inv_s;
+        }
+        return r;
     }
     const Vec2 sz = size();
     return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
@@ -215,12 +253,13 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     auto& backend = Application::instance().backend();
     if (!backend.supports_os_popup()) return nullptr;
 
-    const Vec2 screen_origin = m_platform_window->client_to_screen_pos(Vec2{local_rect.min_x, local_rect.min_y});
+    const Vec2 screen_origin = m_platform_window->client_to_screen_pos(
+        Vec2{local_rect.min_x * m_ui_scale, local_rect.min_y * m_ui_scale});
     const Rect screen_rect = Rect::from_xywh(
         screen_origin.x,
         screen_origin.y,
-        std::max(1.0f, local_rect.width()),
-        std::max(1.0f, local_rect.height()));
+        std::max(1.0f, local_rect.width() * m_ui_scale),
+        std::max(1.0f, local_rect.height() * m_ui_scale));
 
     auto plat_popup = backend.create_popup_window(owner_handle, screen_rect, transparent);
     if (!plat_popup) return nullptr;
@@ -228,6 +267,7 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     static uint32_t s_popup_window_id = 0x80000000u;
     auto popup = std::make_unique<Window>(s_popup_window_id++, std::move(plat_popup), false);
     popup->m_owner_window = this;
+    popup->m_ui_scale = m_ui_scale;
     popup->m_backdrop = WindowBackdrop::None;
     popup->set_dithering_enabled(m_dithering_enabled);
     popup->set_pixel_snapping_enabled(m_pixel_snapping_enabled);
@@ -292,7 +332,8 @@ void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
     for (auto& p : m_os_popups) {
         if (p.id == id && p.popup_window && !p.popup_window->m_pending_close && m_platform_window) {
             p.host_local_pos = global_pos;
-            const Vec2 screen_origin = m_platform_window->client_to_screen_pos(global_pos);
+            const Vec2 screen_origin = m_platform_window->client_to_screen_pos(
+                Vec2{global_pos.x * m_ui_scale, global_pos.y * m_ui_scale});
             p.popup_window->set_position(screen_origin);
             return;
         }
@@ -538,8 +579,8 @@ void Window::set_acrylic_grain_enabled(bool enabled) {
 
 void Window::ensure_renderer() {
     if (m_renderer || !m_platform_window) return;
-    Vec2 sz = m_platform_window->size();
-    m_render_scale = m_platform_window->render_scale();
+    const Vec2 sz = size();
+    m_render_scale = effective_render_scale();
     const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * m_render_scale)));
     const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * m_render_scale)));
     kernetile::RendererConfig cfg;
@@ -568,6 +609,12 @@ Rect Window::offset_ime_rect(Rect r) const {
     const float tb_h = titlebar_height();
     r.min_y += tb_h;
     r.max_y += tb_h;
+    if (m_ui_scale != 1.0f) {
+        r.min_x *= m_ui_scale;
+        r.min_y *= m_ui_scale;
+        r.max_x *= m_ui_scale;
+        r.max_y *= m_ui_scale;
+    }
     return r;
 }
 
@@ -871,9 +918,9 @@ void Window::set_external_d3d9_target(const kernetile::ExternalD3D9Target& targe
 bool Window::prepare_external_frame() {
     if (!m_root_render_box || !m_platform_window) return false;
     FrameClock::global().begin_frame();
-    Vec2 sz = m_platform_window->size();
+    Vec2 sz = size();
     if (sz.x <= 0 || sz.y <= 0) return false;
-    const float scale = m_platform_window->render_scale();
+    const float scale = effective_render_scale();
     const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * scale)));
     const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * scale)));
 
@@ -944,9 +991,9 @@ bool Window::hit_test_ui(Vec2 logical_pos) const {
 void Window::render_frame(bool force_full_present) {
     if (!m_root_render_box || !m_platform_window) return;
     FrameClock::global().begin_frame();
-    Vec2 sz = m_platform_window->size();
+    Vec2 sz = size();
     if (sz.x <= 0 || sz.y <= 0) return;
-    const float scale = m_platform_window->render_scale();
+    const float scale = effective_render_scale();
     const auto w = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.x * scale)));
     const auto h = static_cast<uint32_t>(std::max<long>(1L, std::lround(sz.y * scale)));
 
@@ -1108,13 +1155,24 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
     return false;
 }
 
-void Window::handle_platform_event(const PlatformEvent& pe) {
+void Window::handle_platform_event(const PlatformEvent& pe_in) {
     if (m_owner_window) {
         s_active_window = m_owner_window;
     } else {
         s_active_window = this;
     }
     if (!m_root_render_box) return;
+
+    PlatformEvent pe = pe_in;
+    if (m_ui_scale != 1.0f) {
+        const float inv_s = 1.0f / m_ui_scale;
+        pe.position.x *= inv_s;
+        pe.position.y *= inv_s;
+        pe.pan.x *= inv_s;
+        pe.pan.y *= inv_s;
+        pe.pan_delta.x *= inv_s;
+        pe.pan_delta.y *= inv_s;
+    }
 
     // 保活当前活跃浮层的 shared_ptr，避免在回调内 close/dismiss 导致渲染节点在派发途中析构
     std::vector<std::shared_ptr<RenderBox>> overlay_guards;
@@ -1198,6 +1256,13 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
         case PlatformEventType::PointerRemoved:
         case PlatformEventType::PointerHover:
         case PlatformEventType::PointerMove: {
+            if (m_touch_lp_active && pe.device_kind == PointerDeviceKind::Touch &&
+                pe.pointer_id == m_touch_lp_pointer_id) {
+                if (std::hypot(client_pos.x - m_touch_lp_start_pos.x,
+                               client_pos.y - m_touch_lp_start_pos.y) > 12.0f) {
+                    m_touch_lp_active = false;
+                }
+            }
             PointerEvent ev = make_pointer_ev(pe.type);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
             if (pe.device_kind == PointerDeviceKind::Touch || pe.type == PlatformEventType::PointerMove) {
@@ -1271,6 +1336,20 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
 
             PointerEvent ev = make_pointer_ev(PlatformEventType::PointerDown);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
+            if (pe.device_kind == PointerDeviceKind::Touch && pe.button == PointerButton::Primary) {
+                if (!m_touch_lp_active && !m_event_dispatcher.has_active_gestures()) {
+                    m_touch_lp_active = true;
+                    m_touch_lp_fired = false;
+                    m_touch_lp_pointer_id = pe.pointer_id;
+                    m_touch_lp_start_pos = client_pos;
+                    m_touch_lp_start_time = std::chrono::steady_clock::now();
+                    m_touch_lp_overlay_count_at_down = m_overlay_manager.entries().size();
+                    m_touch_lp_os_popup_count_at_down = m_os_popups.size();
+                } else {
+                    // 多指触控或命中自带长按手势的控件（如 TextBox/TextArea/GestureDetector）时，不抢占长按判定
+                    m_touch_lp_active = false;
+                }
+            }
             sync_ime_state();
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
@@ -1278,6 +1357,15 @@ void Window::handle_platform_event(const PlatformEvent& pe) {
         }
         case PlatformEventType::PointerUp:
         case PlatformEventType::PointerCancel: {
+            if (pe.device_kind == PointerDeviceKind::Touch && pe.pointer_id == m_touch_lp_pointer_id) {
+                const bool was_fired = m_touch_lp_fired;
+                m_touch_lp_active = false;
+                m_touch_lp_fired = false;
+                if (was_fired && pe.type == PlatformEventType::PointerUp) {
+                    // 长按已触发右键菜单并取消了原主触控，吞掉抬手避免误触或关掉菜单
+                    break;
+                }
+            }
             PointerEvent ev = make_pointer_ev(pe.type);
             m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), ev);
             sync_ime_state();
@@ -1518,6 +1606,11 @@ void Window::init_internal_hooks() {
     };
 
     m_platform_window->set_titlebar_hit_test_callback([this](PointF local_pos) -> TitlebarHitTest {
+        if (m_ui_scale != 1.0f) {
+            const float inv_s = 1.0f / m_ui_scale;
+            local_pos.x *= inv_s;
+            local_pos.y *= inv_s;
+        }
         if (has_custom_titlebar()) {
             return m_titlebar.hit_test(local_pos, size(), is_resizable(), is_maximized());
         }
@@ -1551,10 +1644,11 @@ void Window::init_internal_hooks() {
         render_frame(true);
     });
 
-    m_platform_window->on_resized([this](Vec2 sz) {
+    m_platform_window->on_resized([this](Vec2) {
         request_redraw();
+        const Vec2 scaled_sz = size();
         for (auto& cb : m_resize_callbacks) {
-            if (cb) cb(sz);
+            if (cb) cb(scaled_sz);
         }
     });
 
@@ -1600,6 +1694,8 @@ void Window::init_internal_hooks() {
         m_window_focused = focused;
         m_transition_ctrl.reset_clock();
         if (!focused) {
+            m_touch_lp_active = false;
+            m_touch_lp_fired = false;
             dismiss_auto_os_popups();
             m_titlebar.handle_pointer_leave();
             RenderBox* key_root = m_overlay_manager.top_modal_content();
@@ -1612,6 +1708,50 @@ void Window::init_internal_hooks() {
             if (cb) cb(focused);
         }
     });
+}
+
+void Window::tick_touch_long_press(std::chrono::steady_clock::time_point now) {
+    if (!m_touch_lp_active || m_touch_lp_fired || m_is_closed || !m_root_render_box) return;
+    constexpr auto kTouchLongPressThreshold = std::chrono::milliseconds(500);
+    if (now - m_touch_lp_start_time < kTouchLongPressThreshold) return;
+
+    m_touch_lp_fired = true;
+    // 若控件自带的长按手势（如 TextBox/TextArea）已在同一时刻弹出了菜单或浮层，则不重复派发右键
+    if (m_overlay_manager.entries().size() > m_touch_lp_overlay_count_at_down ||
+        m_os_popups.size() > m_touch_lp_os_popup_count_at_down) {
+        return;
+    }
+
+    // 1. 取消原主触控按压，防止抬手或按钮按压误触发
+    PointerEvent cancel_ev{};
+    cancel_ev.kind_tag = PointerEventKind::Cancel;
+    cancel_ev.pointer = m_touch_lp_pointer_id;
+    cancel_ev.device_kind = PointerDeviceKind::Touch;
+    cancel_ev.position = m_touch_lp_start_pos;
+    cancel_ev.local_position = m_touch_lp_start_pos;
+    cancel_ev.button = PointerButton::Primary;
+    cancel_ev.buttons = PointerButtons::kNone;
+    m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), cancel_ev);
+
+    // 2. 在触控长按位置统一派发合成右键 Down + Up（覆盖所有 ContextMenuArea 及自定义右键控件）
+    PointerEvent rdown{};
+    rdown.kind_tag = PointerEventKind::Down;
+    rdown.pointer = m_touch_lp_pointer_id + 10000;
+    rdown.device_kind = PointerDeviceKind::Touch;
+    rdown.position = m_touch_lp_start_pos;
+    rdown.local_position = m_touch_lp_start_pos;
+    rdown.button = PointerButton::Secondary;
+    rdown.buttons = PointerButtons::kSecondary;
+    m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), rdown);
+
+    PointerEvent rup = rdown;
+    rup.kind_tag = PointerEventKind::Up;
+    rup.buttons = PointerButtons::kNone;
+    m_event_dispatcher.dispatch_pointer_event(m_root_render_box.get(), rup);
+
+    sync_ime_state();
+    request_redraw();
+    if (m_platform_window) m_platform_window->invalidate();
 }
 
 } // namespace ktui

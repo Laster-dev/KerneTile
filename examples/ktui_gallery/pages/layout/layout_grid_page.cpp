@@ -155,6 +155,31 @@ WidgetPtr build_layout_grid_page(GalleryApp& app) {
                         }
                     })
                 }
+            }),
+
+            // 4. 无留白最大宽度自适应网格 (ResponsiveGrid: min_columns = 2, max_item_width = 240px)
+            app.make_card(VStack {
+                .align_items = AlignItems::Stretch,
+                .spacing = 8.0f,
+                .children = {
+                    Text { .text = "ResponsiveGrid 最大宽度铺满网格 (min_columns = 2, max_item_width = 240px)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
+                    app.make_muted("每行至少保留 2 列，卡片宽度超过 240px 时自动增加一列并等比收窄，始终 100% 铺满行宽无留白。", 12.0f),
+                    make_stage_box(ResponsiveGrid {
+                        .max_item_width = 240.0f,
+                        .min_columns = 2,
+                        .column_spacing = 10.0f,
+                        .row_spacing = 10.0f,
+                        .cell_height = 56.0f,
+                        .children = {
+                            make_demo_tile("卡片 A (自适应等宽)", kBlue),
+                            make_demo_tile("卡片 B (无右侧留白)", kTeal),
+                            make_demo_tile("卡片 C (超宽自动增列)", kPurple),
+                            make_demo_tile("卡片 D (窄屏至少 2 列)", kAmber),
+                            make_demo_tile("卡片 E (拖动窗口宽度体验)", kGreen),
+                            make_demo_tile("卡片 F (框架内置布局)", kCoral)
+                        }
+                    })
+                }
             })
         }
     });

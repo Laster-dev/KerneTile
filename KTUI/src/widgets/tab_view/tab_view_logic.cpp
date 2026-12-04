@@ -187,10 +187,6 @@ void RenderTabView::paint(PaintContext& ctx) {
         ctx.draw_rounded_rect(Rect::from_xywh(glide_r.min_x, glide_r.min_y, glide_r.width(), glide_r.height() + 4.0f),
                               border, 6.0f, 6.0f, 0.0f, 0.0f, 0.0f, Vec2{0.0f, 0.0f}, 1.0f);
         ctx.pop_clip();
-        float ind_bar_w = std::max(16.0f, glide_r.width() - 24.0f);
-        ctx.draw_rect(Rect::from_xywh(glide_r.min_x + (glide_r.width() - ind_bar_w) * 0.5f,
-                                      glide_r.min_y + 1.0f, ind_bar_w, 2.5f),
-                      resolved_style.accent, 1.25f, 0.0f);
     }
 
     // 4. 绘制所有标签项

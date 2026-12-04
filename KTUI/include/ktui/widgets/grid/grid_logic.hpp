@@ -133,6 +133,16 @@ public:
     void set_min_item_width(float w) noexcept {
         if (m_min_item_width != w) { m_min_item_width = w; mark_needs_layout(); }
     }
+    void set_max_item_width(float w) noexcept {
+        if (m_max_item_width != w) { m_max_item_width = w; mark_needs_layout(); }
+    }
+    void set_min_columns(uint32_t c) noexcept {
+        uint32_t clamped = std::max<uint32_t>(1, c);
+        if (m_min_columns != clamped) { m_min_columns = clamped; mark_needs_layout(); }
+    }
+    void set_max_columns(uint32_t c) noexcept {
+        if (m_max_columns != c) { m_max_columns = c; mark_needs_layout(); }
+    }
     void set_column_weights(std::vector<float> weights) {
         if (m_column_weights != weights) { m_column_weights = std::move(weights); mark_needs_layout(); }
     }
@@ -166,6 +176,9 @@ private:
     uint32_t m_columns{2};
     uint32_t m_resolved_columns{2};
     float m_min_item_width{0.0f};
+    float m_max_item_width{0.0f};
+    uint32_t m_min_columns{1};
+    uint32_t m_max_columns{0};
     std::vector<float> m_column_weights;
     float m_column_spacing{8.0f};
     float m_row_spacing{8.0f};
@@ -183,6 +196,9 @@ struct Grid : BindableMixin<Grid, RenderGrid> {
     float cell_height{-1.0f};
     EdgeInsets padding{EdgeInsets::zero()};
     std::vector<WidgetPtr> children{};
+    float max_item_width{0.0f};
+    uint32_t min_columns{1};
+    uint32_t max_columns{0};
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -197,6 +213,9 @@ public:
         auto node = make_render_node<RenderGrid>(
             m_desc.columns, m_desc.min_item_width, m_desc.column_weights,
             m_desc.column_spacing, m_desc.row_spacing, m_desc.cell_height, m_desc.padding);
+        node->set_max_item_width(m_desc.max_item_width);
+        node->set_min_columns(m_desc.min_columns);
+        node->set_max_columns(m_desc.max_columns);
         m_child_boxes.clear();
         m_child_boxes.reserve(m_desc.children.size());
         for (auto& w : m_desc.children) {
@@ -214,6 +233,9 @@ public:
         if (auto grid = std::static_pointer_cast<RenderGrid>(node)) {
             grid->set_columns(m_desc.columns);
             grid->set_min_item_width(m_desc.min_item_width);
+            grid->set_max_item_width(m_desc.max_item_width);
+            grid->set_min_columns(m_desc.min_columns);
+            grid->set_max_columns(m_desc.max_columns);
             grid->set_column_weights(m_desc.column_weights);
             grid->set_column_spacing(m_desc.column_spacing);
             grid->set_row_spacing(m_desc.row_spacing);
@@ -244,5 +266,51 @@ private:
 
 inline Grid::operator WidgetPtr() const& { return make_widget<GridWidget>(*this); }
 inline Grid::operator WidgetPtr() && { return make_widget<GridWidget>(std::move(*this)); }
+
+// ============================================================================
+// 响应式等宽自适应网格布局 (ResponsiveGrid)
+// 根据容器可用宽度自动计算列数：
+// - 每行至少保留 min_columns 列（默认 2 列）
+// - 当单列宽度超过 max_item_width 时自动增加一列并按比例等宽收缩
+// - 始终 100% 铺满可用行宽，不留右侧空白
+// ============================================================================
+struct ResponsiveGrid : BindableMixin<ResponsiveGrid, RenderGrid> {
+    float max_item_width{280.0f};
+    uint32_t min_columns{2};
+    uint32_t max_columns{0};
+    float column_spacing{12.0f};
+    float row_spacing{12.0f};
+    float cell_height{-1.0f};
+    EdgeInsets padding{EdgeInsets::zero()};
+    std::vector<WidgetPtr> children{};
+
+    operator WidgetPtr() const& {
+        Grid g{};
+        g.columns = std::max<uint32_t>(1, min_columns);
+        g.column_spacing = column_spacing;
+        g.row_spacing = row_spacing;
+        g.cell_height = cell_height;
+        g.padding = padding;
+        g.children = children;
+        g.max_item_width = max_item_width;
+        g.min_columns = std::max<uint32_t>(1, min_columns);
+        g.max_columns = max_columns;
+        return make_widget<GridWidget>(std::move(g));
+    }
+
+    operator WidgetPtr() && {
+        Grid g{};
+        g.columns = std::max<uint32_t>(1, min_columns);
+        g.column_spacing = column_spacing;
+        g.row_spacing = row_spacing;
+        g.cell_height = cell_height;
+        g.padding = padding;
+        g.children = std::move(children);
+        g.max_item_width = max_item_width;
+        g.min_columns = std::max<uint32_t>(1, min_columns);
+        g.max_columns = max_columns;
+        return make_widget<GridWidget>(std::move(g));
+    }
+};
 } // namespace ktui
  // namespace ktui
