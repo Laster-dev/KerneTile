@@ -89,6 +89,7 @@ public:
         mark_needs_layout();
     }
 
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
     [[nodiscard]] const std::string& text() const noexcept { return m_text; }
     [[nodiscard]] bool is_tooltip_open() const noexcept { return m_popup_handle.is_open(); }
 
@@ -136,29 +137,54 @@ private:
     PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 Tooltip 包装器
-struct Tooltip : BindableMixin<Tooltip, RenderTooltipArea> {
+struct TooltipProps {
     std::string text{""};
     float delay_sec{0.40f};
     WidgetPtr child{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 Tooltip 包装器
+class Tooltip : public FluentMixin<Tooltip, RenderTooltipArea> {
+public:
+    Tooltip() = default;
+    explicit Tooltip(WidgetPtr child) { m_props.child = std::move(child); }
+    Tooltip(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+    Tooltip(std::string text, WidgetPtr child) {
+        m_props.text = std::move(text);
+        m_props.child = std::move(child);
+    }
+
+    KTUI_FLUENT_PROP(Tooltip, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.delay_sec, delay_sec, float)
+    KTUI_FLUENT_PROP(Tooltip, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.popup_mode, popup_mode, PopupPresentationMode)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TooltipProps m_props;
 };
 
 class TooltipWidget : public Widget {
 public:
-    explicit TooltipWidget(const Tooltip& desc) : m_desc(desc) {}
-    explicit TooltipWidget(Tooltip&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TooltipWidget(const TooltipProps& desc) : m_desc(desc) {}
+    explicit TooltipWidget(TooltipProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TooltipWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTooltipArea>();
         node->set_properties(m_desc.text, m_desc.delay_sec);
         node->set_popup_mode(m_desc.popup_mode);
-        if (m_desc.child) node->set_child_box(m_desc.child->create_render_node());
+        if (m_desc.child) {
+            auto cb = m_desc.child->create_render_node();
+            m_desc.child->set_render_node(cb);
+            node->set_child_box(std::move(cb));
+        }
+        apply_bindings(node);
         return node;
     }
 
@@ -166,18 +192,27 @@ public:
         if (auto n = std::static_pointer_cast<RenderTooltipArea>(node)) {
             n->set_properties(m_desc.text, m_desc.delay_sec);
             n->set_popup_mode(m_desc.popup_mode);
+            if (m_desc.child) {
+                if (n->child_box()) m_desc.child->update_render_node(n->child_box());
+                else {
+                    auto cb = m_desc.child->create_render_node();
+                    m_desc.child->set_render_node(cb);
+                    n->set_child_box(std::move(cb));
+                }
+            }
         }
+        apply_bindings(node);
     }
 
 private:
-    Tooltip m_desc;
+    TooltipProps m_desc;
 };
 
 inline Tooltip::operator WidgetPtr() const& {
-    return make_widget<TooltipWidget>(*this);
+    return finalize_widget(make_widget<TooltipWidget>(m_props));
 }
 inline Tooltip::operator WidgetPtr() && {
-    return make_widget<TooltipWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TooltipWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

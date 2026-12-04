@@ -46,7 +46,7 @@ public:
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::TabList;
         if (m_selected_index >= 0 && m_selected_index < static_cast<int>(m_tabs.size())) {
-            out.name = m_tabs[static_cast<size_t>(m_selected_index)].header;
+            out.name = m_tabs[static_cast<size_t>(m_selected_index)].header();
         }
     }
 
@@ -157,8 +157,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 TabView
-struct TabView : BindableMixin<TabView, RenderTabView> {
+struct TabViewProps {
     std::vector<TabViewItem> tabs{};
     int selected_index{0};
     bool is_add_tab_button_visible{true};
@@ -168,10 +167,52 @@ struct TabView : BindableMixin<TabView, RenderTabView> {
     Fn<void(int)> on_change{nullptr};
     Fn<void(int)> on_tab_close{nullptr};
     Fn<void()> on_add_tab{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 TabView
+class TabView : public FluentMixin<TabView, RenderTabView> {
+public:
+    TabView() = default;
+    TabView(std::initializer_list<TabViewItem> list) {
+        m_props.tabs.assign(list.begin(), list.end());
+    }
+    explicit TabView(std::vector<TabViewItem> list) {
+        m_props.tabs = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(TabView, m_props.tabs, tabs, std::vector<TabViewItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.selected_index, selected_index, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, is_add_tab_button_visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, add_tab_button_visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.height, height, float)
+    KTUI_FLUENT_PROP(TabView, m_props.content_builder, content_builder, Fn<WidgetPtr(const std::string&)>)
+    KTUI_FLUENT_PROP(TabView, m_props.on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP(TabView, m_props.on_tab_close, on_tab_close, Fn<void(int)>)
+    KTUI_FLUENT_PROP(TabView, m_props.on_add_tab, on_add_tab, Fn<void()>)
+
+    TabView& tabs(std::initializer_list<TabViewItem> list) & {
+        m_props.tabs.assign(list.begin(), list.end());
+        return *this;
+    }
+    TabView&& tabs(std::initializer_list<TabViewItem> list) && {
+        m_props.tabs.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    TabView& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    TabView&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TabViewProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderTabView>& node, Property<int>& prop, BindingGroup& bg) {
@@ -194,13 +235,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTabView>& node, Proper
 
 class TabViewWidget : public Widget {
 public:
-    explicit TabViewWidget(const TabView& desc) : m_desc(desc) {}
-    explicit TabViewWidget(TabView&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TabViewWidget(const TabViewProps& desc) : m_desc(desc) {}
+    explicit TabViewWidget(TabViewProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TabViewWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTabView>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -208,6 +250,7 @@ public:
         if (auto tv = std::static_pointer_cast<RenderTabView>(node)) {
             apply(tv);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -219,14 +262,14 @@ private:
         tv->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
     }
 
-    TabView m_desc;
+    TabViewProps m_desc;
 };
 
 inline TabView::operator WidgetPtr() const& {
-    return make_widget<TabViewWidget>(*this);
+    return finalize_widget(make_widget<TabViewWidget>(m_props));
 }
 inline TabView::operator WidgetPtr() && {
-    return make_widget<TabViewWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TabViewWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

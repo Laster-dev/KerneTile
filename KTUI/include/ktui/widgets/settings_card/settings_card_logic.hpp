@@ -182,7 +182,7 @@ public:
     [[nodiscard]] bool directional_rim_enabled() const noexcept { return m_directional_rim; }
 };
 
-struct SettingsCard : BindableMixin<SettingsCard, RenderSettingsCard> {
+struct SettingsCardProps {
     std::string header;
     std::string description;
     std::string header_icon_svg;
@@ -194,16 +194,49 @@ struct SettingsCard : BindableMixin<SettingsCard, RenderSettingsCard> {
     Fn<void()> on_click{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     bool directional_rim{false};
+};
 
-    SettingsCard& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
-    SettingsCard&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+class SettingsCard : public FluentMixin<SettingsCard, RenderSettingsCard> {
+public:
+    SettingsCard() = default;
+    explicit SettingsCard(std::string header) { m_props.header = std::move(header); }
 
-    operator WidgetPtr() const;
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.description, description, std::string)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon_svg, std::string)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon, std::string)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon_svg, std::string)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, is_click_enabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, click_enabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, is_nested, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, nested, bool)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.child, content, WidgetPtr)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.on_click, on_click, Fn<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.directional_rim, directional_rim, bool)
+
+    SettingsCard& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    SettingsCard&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
+
+    operator WidgetPtr() const&;
+    operator WidgetPtr() &&;
+
+private:
+    SettingsCardProps m_props;
 };
 
 class SettingsCardWidget : public Widget {
 public:
-    explicit SettingsCardWidget(SettingsCard desc) : m_desc(std::move(desc)) {}
+    explicit SettingsCardWidget(const SettingsCardProps& desc) : m_desc(desc) {}
+    explicit SettingsCardWidget(SettingsCardProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSettingsCard>();
@@ -213,8 +246,11 @@ public:
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         node->set_directional_rim(m_desc.directional_rim);
         if (m_desc.child) {
-            node->set_content_box(m_desc.child->create_render_node());
+            auto cb = m_desc.child->create_render_node();
+            m_desc.child->set_render_node(cb);
+            node->set_content_box(std::move(cb));
         }
+        apply_bindings(node);
         return node;
     }
 
@@ -226,14 +262,18 @@ public:
             c->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
             c->set_directional_rim(m_desc.directional_rim);
         }
+        apply_bindings(node);
     }
 
 private:
-    SettingsCard m_desc;
+    SettingsCardProps m_desc;
 };
 
-inline SettingsCard::operator WidgetPtr() const {
-    return make_widget<SettingsCardWidget>(*this);
+inline SettingsCard::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<SettingsCardWidget>(m_props));
+}
+inline SettingsCard::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<SettingsCardWidget>(std::move(m_props)));
 }
 
 // ==============================================================================
@@ -349,7 +389,7 @@ private:
     std::vector<std::string> m_desc_lines;
 };
 
-struct SettingsExpander : BindableMixin<SettingsExpander, RenderSettingsExpander> {
+struct SettingsExpanderProps {
     std::string header;
     std::string description;
     std::string header_icon_svg;
@@ -359,16 +399,56 @@ struct SettingsExpander : BindableMixin<SettingsExpander, RenderSettingsExpander
     std::vector<WidgetPtr> items;
     Fn<void(bool)> on_expanded_changed{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+};
 
-    SettingsExpander& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
-    SettingsExpander&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+class SettingsExpander : public FluentMixin<SettingsExpander, RenderSettingsExpander> {
+public:
+    SettingsExpander() = default;
+    explicit SettingsExpander(std::string header) { m_props.header = std::move(header); }
+    SettingsExpander(std::string header, std::initializer_list<WidgetPtr> list) {
+        m_props.header = std::move(header);
+        m_props.items.assign(list.begin(), list.end());
+    }
 
-    operator WidgetPtr() const;
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.description, description, std::string)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon_svg, std::string)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.expanded, expanded, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_content, header_content, WidgetPtr)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.items, items, std::vector<WidgetPtr>)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>)
+
+    SettingsExpander& items(std::initializer_list<WidgetPtr> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    SettingsExpander&& items(std::initializer_list<WidgetPtr> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    SettingsExpander& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    SettingsExpander&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
+
+    operator WidgetPtr() const&;
+    operator WidgetPtr() &&;
+
+private:
+    SettingsExpanderProps m_props;
 };
 
 class SettingsExpanderWidget : public Widget {
 public:
-    explicit SettingsExpanderWidget(SettingsExpander desc) : m_desc(std::move(desc)) {}
+    explicit SettingsExpanderWidget(const SettingsExpanderProps& desc) : m_desc(desc) {}
+    explicit SettingsExpanderWidget(SettingsExpanderProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSettingsExpander>();
@@ -376,14 +456,21 @@ public:
                              m_desc.expanded, m_desc.disabled, m_desc.on_expanded_changed);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         if (m_desc.header_content) {
-            node->set_header_content_box(m_desc.header_content->create_render_node());
+            auto hcb = m_desc.header_content->create_render_node();
+            m_desc.header_content->set_render_node(hcb);
+            node->set_header_content_box(std::move(hcb));
         }
         std::vector<std::shared_ptr<RenderBox>> boxes;
         boxes.reserve(m_desc.items.size());
         for (const auto& w : m_desc.items) {
-            if (w) boxes.push_back(w->create_render_node());
+            if (w) {
+                auto cb = w->create_render_node();
+                w->set_render_node(cb);
+                boxes.push_back(std::move(cb));
+            }
         }
         node->set_item_boxes(std::move(boxes));
+        apply_bindings(node);
         return node;
     }
 
@@ -393,14 +480,18 @@ public:
                                m_desc.expanded, m_desc.disabled, m_desc.on_expanded_changed);
             ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         }
+        apply_bindings(node);
     }
 
 private:
-    SettingsExpander m_desc;
+    SettingsExpanderProps m_desc;
 };
 
-inline SettingsExpander::operator WidgetPtr() const {
-    return make_widget<SettingsExpanderWidget>(*this);
+inline SettingsExpander::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<SettingsExpanderWidget>(m_props));
+}
+inline SettingsExpander::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<SettingsExpanderWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

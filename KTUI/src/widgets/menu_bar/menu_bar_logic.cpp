@@ -31,7 +31,7 @@ void RenderMenuBar::perform_layout() {
     float max_right = 4.0f;
 
     for (const auto& it : m_items) {
-        float tw = std::ceil(TextMeasure::measure_width(it.title, 13.5f)) + 24.0f;
+        float tw = std::ceil(TextMeasure::measure_width(it.title(), 13.5f)) + 24.0f;
         float iw = std::min(std::max(44.0f, tw), max_inner_w);
         if (x > 2.0f && x + iw > w - 2.0f + 0.5f) {
             x = 2.0f;
@@ -136,11 +136,11 @@ void RenderMenuBar::paint(PaintContext& ctx) {
 
     for (size_t i = 0; i < m_items.size() && i < m_item_rects.size(); ++i) {
         const Rect& r = m_item_rects[i];
-        Vec2 ts = TextMeasure::measure(m_items[i].title, 13.5f);
-        ctx.draw_text(m_items[i].title,
+        Vec2 ts = TextMeasure::measure(m_items[i].title(), 13.5f);
+        ctx.draw_text(m_items[i].title(),
                       PointF{std::round(r.min_x + (r.width() - ts.x) * 0.5f),
                              std::round(r.min_y + (r.height() - ts.y) * 0.5f)},
-                      13.5f, m_items[i].disabled ? dis_c : text_c);
+                      13.5f, m_items[i].disabled() ? dis_c : text_c);
     }
 }
 
@@ -178,9 +178,9 @@ void RenderMenuBar::close_active_menu() {
 void RenderMenuBar::open_menu_at(int idx) {
     if (idx < 0 || idx >= static_cast<int>(m_items.size())) return;
     const auto& item = m_items[static_cast<size_t>(idx)];
-    if (item.disabled) return;
+    if (item.disabled()) return;
 
-    std::vector<MenuFlyoutItem> resolved = item.items_builder ? item.items_builder() : item.items;
+    std::vector<MenuFlyoutItem> resolved = item.items_builder() ? item.items_builder()() : item.items();
     if (resolved.empty()) return;
 
     Window* win = Window::active_window();
@@ -274,7 +274,7 @@ void RenderMenuBar::setup_behavior() {
 
         // 展开态下对鼠标斜向移入弹出菜单启用预测锥，避免掠过左右相邻项时误切换
         if (is_mouse && m_open_index >= 0 && m_overlay_id != 0 && idx >= 0 && idx != m_open_index &&
-            !m_items[static_cast<size_t>(idx)].disabled) {
+            !m_items[static_cast<size_t>(idx)].disabled()) {
             if (!m_aim_active && m_has_prev_mouse) {
                 m_aim_apex = m_prev_mouse_pos;
                 if (is_in_dropdown_aim_cone(cur_pos)) {
@@ -306,10 +306,10 @@ void RenderMenuBar::setup_behavior() {
 
         if (idx != m_hovered_index && is_mouse) {
             m_hovered_index = idx;
-            cursor_shape = (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled)
+            cursor_shape = (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled())
                 ? CursorShape::PointingHand : CursorShape::Defer;
             // WinUI 3 Hot-Track: 移出预测锥后，悬停其他顶层菜单项立即无缝切换
-            if (m_open_index >= 0 && idx >= 0 && idx != m_open_index && !m_items[static_cast<size_t>(idx)].disabled) {
+            if (m_open_index >= 0 && idx >= 0 && idx != m_open_index && !m_items[static_cast<size_t>(idx)].disabled()) {
                 open_menu_at(idx);
             } else {
                 mark_needs_paint();

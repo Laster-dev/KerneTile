@@ -53,24 +53,41 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct GridItem {
+struct GridItemProps {
     uint32_t column_span{1};
     WidgetPtr child{nullptr};
+};
+
+class GridItem : public FluentMixin<GridItem, RenderGridItem> {
+public:
+    GridItem() = default;
+    explicit GridItem(WidgetPtr child) { m_props.child = std::move(child); }
+    GridItem(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, column_span, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, span, uint32_t)
+    KTUI_FLUENT_PROP(GridItem, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    GridItemProps m_props;
 };
 
 class GridItemWidget : public Widget {
 public:
-    explicit GridItemWidget(const GridItem& desc) : m_desc(desc) {}
-    explicit GridItemWidget(GridItem&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit GridItemWidget(const GridItemProps& desc) : m_desc(desc) {}
+    explicit GridItemWidget(GridItemProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderGridItem>(m_desc.column_span);
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -90,15 +107,20 @@ public:
                 gi->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    GridItem m_desc;
+    GridItemProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline GridItem::operator WidgetPtr() const& { return make_widget<GridItemWidget>(*this); }
-inline GridItem::operator WidgetPtr() && { return make_widget<GridItemWidget>(std::move(*this)); }
+inline GridItem::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<GridItemWidget>(m_props));
+}
+inline GridItem::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<GridItemWidget>(std::move(m_props)));
+}
 
 // 二维网格布局渲染盒 (RenderGrid)
 // 支持：
@@ -106,7 +128,7 @@ inline GridItem::operator WidgetPtr() && { return make_widget<GridItemWidget>(st
 // 2. 响应式自动列数 (min_item_width > 0，等价 CSS repeat(auto-fit, minmax(min_item_width, 1fr)))
 // 3. 比例权重轨道 (column_weights，等价 CSS 1fr 2fr 1fr)
 // 4. 固定行高或自动行高 (cell_height <= 0 时每行自动对齐至该行最高子项)
-// 5. 子项跨列 (GridItem { .column_span = 2, ... })
+// 5. 子项跨列 (GridItem { child }.column_span(2))
 class RenderGrid : public RenderBox {
 public:
     RenderGrid(uint32_t columns = 2,
@@ -187,7 +209,7 @@ private:
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-struct Grid : BindableMixin<Grid, RenderGrid> {
+struct GridProps {
     uint32_t columns{2};
     float min_item_width{0.0f};
     std::vector<float> column_weights{};
@@ -199,15 +221,77 @@ struct Grid : BindableMixin<Grid, RenderGrid> {
     float max_item_width{0.0f};
     uint32_t min_columns{1};
     uint32_t max_columns{0};
+};
+
+class Grid : public FluentMixin<Grid, RenderGrid> {
+public:
+    Grid() = default;
+    Grid(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit Grid(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.columns, columns, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_item_width, min_item_width, float)
+    KTUI_FLUENT_PROP(Grid, m_props.column_weights, column_weights, std::vector<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.column_spacing, column_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.row_spacing, row_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.cell_height, cell_height, float)
+    KTUI_FLUENT_PROP(Grid, m_props.children, children, std::vector<WidgetPtr>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_item_width, max_item_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_columns, min_columns, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_columns, max_columns, uint32_t)
+
+    Grid& spacing(float col_and_row) & noexcept {
+        m_props.column_spacing = col_and_row;
+        m_props.row_spacing = col_and_row;
+        return *this;
+    }
+    Grid&& spacing(float col_and_row) && noexcept {
+        m_props.column_spacing = col_and_row;
+        m_props.row_spacing = col_and_row;
+        return std::move(*this);
+    }
+    Grid& spacing(float col, float row) & noexcept {
+        m_props.column_spacing = col;
+        m_props.row_spacing = row;
+        return *this;
+    }
+    Grid&& spacing(float col, float row) && noexcept {
+        m_props.column_spacing = col;
+        m_props.row_spacing = row;
+        return std::move(*this);
+    }
+
+    Grid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Grid&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    Grid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Grid&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    Grid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Grid&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
+
+    Grid& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    Grid&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    GridProps m_props;
 };
 
 class GridWidget : public Widget {
 public:
-    explicit GridWidget(const Grid& desc) : m_desc(desc) {}
-    explicit GridWidget(Grid&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit GridWidget(const GridProps& desc) : m_desc(desc) {}
+    explicit GridWidget(GridProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderGrid>(
@@ -226,6 +310,7 @@ public:
             }
         }
         node->set_child_boxes(m_child_boxes);
+        apply_bindings(node);
         return node;
     }
 
@@ -257,59 +342,113 @@ public:
             }
             grid->set_child_boxes(m_child_boxes);
         }
+        apply_bindings(node);
     }
 
 private:
-    Grid m_desc;
+    GridProps m_desc;
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-inline Grid::operator WidgetPtr() const& { return make_widget<GridWidget>(*this); }
-inline Grid::operator WidgetPtr() && { return make_widget<GridWidget>(std::move(*this)); }
+inline Grid::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<GridWidget>(m_props));
+}
+inline Grid::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<GridWidget>(std::move(m_props)));
+}
 
 // ============================================================================
 // 响应式等宽自适应网格布局 (ResponsiveGrid)
-// 根据容器可用宽度自动计算列数：
-// - 每行至少保留 min_columns 列（默认 2 列）
-// - 当单列宽度超过 max_item_width 时自动增加一列并按比例等宽收缩
-// - 始终 100% 铺满可用行宽，不留右侧空白
 // ============================================================================
-struct ResponsiveGrid : BindableMixin<ResponsiveGrid, RenderGrid> {
-    float max_item_width{280.0f};
-    uint32_t min_columns{2};
-    uint32_t max_columns{0};
-    float column_spacing{12.0f};
-    float row_spacing{12.0f};
-    float cell_height{-1.0f};
-    EdgeInsets padding{EdgeInsets::zero()};
-    std::vector<WidgetPtr> children{};
+class ResponsiveGrid : public FluentMixin<ResponsiveGrid, RenderGrid> {
+public:
+    ResponsiveGrid() = default;
+    ResponsiveGrid(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit ResponsiveGrid(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_item_width, max_item_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.min_columns, min_columns, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_columns, max_columns, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.column_spacing, column_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.row_spacing, row_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.cell_height, cell_height, float)
+    KTUI_FLUENT_PROP(ResponsiveGrid, m_props.children, children, std::vector<WidgetPtr>)
+
+    ResponsiveGrid& spacing(float all) & noexcept {
+        m_props.column_spacing = all;
+        m_props.row_spacing = all;
+        return *this;
+    }
+    ResponsiveGrid&& spacing(float all) && noexcept {
+        m_props.column_spacing = all;
+        m_props.row_spacing = all;
+        return std::move(*this);
+    }
+    ResponsiveGrid& spacing(float col, float row) & noexcept {
+        m_props.column_spacing = col;
+        m_props.row_spacing = row;
+        return *this;
+    }
+    ResponsiveGrid&& spacing(float col, float row) && noexcept {
+        m_props.column_spacing = col;
+        m_props.row_spacing = row;
+        return std::move(*this);
+    }
+
+    ResponsiveGrid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ResponsiveGrid&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    ResponsiveGrid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ResponsiveGrid&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    ResponsiveGrid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    ResponsiveGrid&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
+
+    ResponsiveGrid& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    ResponsiveGrid&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const& {
-        Grid g{};
-        g.columns = std::max<uint32_t>(1, min_columns);
-        g.column_spacing = column_spacing;
-        g.row_spacing = row_spacing;
-        g.cell_height = cell_height;
-        g.padding = padding;
-        g.children = children;
-        g.max_item_width = max_item_width;
-        g.min_columns = std::max<uint32_t>(1, min_columns);
-        g.max_columns = max_columns;
-        return make_widget<GridWidget>(std::move(g));
+        GridProps g = to_grid_props(m_props.children);
+        return finalize_widget(make_widget<GridWidget>(std::move(g)));
     }
 
     operator WidgetPtr() && {
-        Grid g{};
-        g.columns = std::max<uint32_t>(1, min_columns);
-        g.column_spacing = column_spacing;
-        g.row_spacing = row_spacing;
-        g.cell_height = cell_height;
-        g.padding = padding;
-        g.children = std::move(children);
-        g.max_item_width = max_item_width;
-        g.min_columns = std::max<uint32_t>(1, min_columns);
-        g.max_columns = max_columns;
-        return make_widget<GridWidget>(std::move(g));
+        GridProps g = to_grid_props(std::move(m_props.children));
+        return std::move(*this).finalize_widget(make_widget<GridWidget>(std::move(g)));
+    }
+
+private:
+    struct Props {
+        float max_item_width{280.0f};
+        uint32_t min_columns{2};
+        uint32_t max_columns{0};
+        float column_spacing{12.0f};
+        float row_spacing{12.0f};
+        float cell_height{-1.0f};
+        EdgeInsets padding{EdgeInsets::zero()};
+        std::vector<WidgetPtr> children{};
+    } m_props;
+
+    GridProps to_grid_props(std::vector<WidgetPtr> kids) const {
+        GridProps g;
+        g.columns = std::max<uint32_t>(1, m_props.min_columns);
+        g.column_spacing = m_props.column_spacing;
+        g.row_spacing = m_props.row_spacing;
+        g.cell_height = m_props.cell_height;
+        g.padding = m_props.padding;
+        g.children = std::move(kids);
+        g.max_item_width = m_props.max_item_width;
+        g.min_columns = std::max<uint32_t>(1, m_props.min_columns);
+        g.max_columns = m_props.max_columns;
+        return g;
     }
 };
 } // namespace ktui

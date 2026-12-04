@@ -581,6 +581,7 @@ module;
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <list>
@@ -755,24 +756,23 @@ int main() {
     int clicks = 0;
 
     win->set_content(ktui::Box {
-        .padding = ktui::EdgeInsets(24.0f),
-        .child = ktui::VStack {
-            .align_items = ktui::AlignItems::Center,
-            .spacing = 14.0f,
-            .children = {
-                ktui::Text { .text = "Hello, C++20 Module!", .font_size = 22.0f, .font_weight = ktui::FontWeight::SemiBold },
-                ktui::Text { .font_size = 13.0f }.bind(&ktui::RenderText::set_text, status),
-                ktui::Button {
-                    .text = "点我计数",
-                    .variant = ktui::ButtonVariant::Accent,
-                    .on_click = [&]() {
-                        clicks++;
-                        status.set("已点击 " + std::to_string(clicks) + " 次 — import kernetile; 编译成功！");
-                    }
-                }
-            }
+        ktui::VStack {
+            ktui::Text("Hello, C++20 Module!")
+                .font_size(22.0f)
+                .font_weight(ktui::FontWeight::SemiBold),
+            ktui::Text()
+                .font_size(13.0f)
+                .bind(&ktui::RenderText::set_text, status),
+            ktui::Button("点我计数")
+                .variant(ktui::ButtonVariant::Accent)
+                .on_click([&]() {
+                    clicks++;
+                    status.set("已点击 " + std::to_string(clicks) + " 次 — import kernetile; 编译成功！");
+                })
         }
-    });
+        .align_items(ktui::AlignItems::Center)
+        .spacing(14.0f)
+    }.padding(24.0f));
 
     win->show();
     return app.run();
@@ -794,24 +794,23 @@ int main() {
     int clicks = 0;
 
     win->set_content(ktui::Box {
-        .padding = ktui::EdgeInsets(24.0f),
-        .child = ktui::VStack {
-            .align_items = ktui::AlignItems::Center,
-            .spacing = 14.0f,
-            .children = {
-                ktui::Text { .text = "Hello, KerneTile & KTUI!", .font_size = 22.0f, .font_weight = ktui::FontWeight::SemiBold },
-                ktui::Text { .font_size = 13.0f }.bind(&ktui::RenderText::set_text, status),
-                ktui::Button {
-                    .text = "点我计数",
-                    .variant = ktui::ButtonVariant::Accent,
-                    .on_click = [&]() {
-                        clicks++;
-                        status.set("已点击 " + std::to_string(clicks) + " 次 — 零配置单文件构建成功！");
-                    }
-                }
-            }
+        ktui::VStack {
+            ktui::Text("Hello, KerneTile & KTUI!")
+                .font_size(22.0f)
+                .font_weight(ktui::FontWeight::SemiBold),
+            ktui::Text()
+                .font_size(13.0f)
+                .bind(&ktui::RenderText::set_text, status),
+            ktui::Button("点我计数")
+                .variant(ktui::ButtonVariant::Accent)
+                .on_click([&]() {
+                    clicks++;
+                    status.set("已点击 " + std::to_string(clicks) + " 次 — 零配置单文件构建成功！");
+                })
         }
-    });
+        .align_items(ktui::AlignItems::Center)
+        .spacing(14.0f)
+    }.padding(24.0f));
 
     win->show();
     return app.run();
@@ -828,12 +827,12 @@ README_MD = """# KerneTile + KTUI Single-File Distribution
 
 - **MSVC 命令行编译（D3D12 版）**：
   ```powershell
-  cl /std:c++20 /O2 /utf-8 /EHsc /interface /c kernetile.ixx
+  cl /std:c++20 /O2 /utf-8 /EHsc /bigobj /interface /c kernetile.ixx
   cl /std:c++20 /O2 /utf-8 /EHsc example_module.cpp kernetile.obj /Fe:hello_mod.exe
   ```
 - **MSVC 命令行编译（纯 GDI 极致低内存版，零 D3D12/DXGI）**：
   ```powershell
-  cl /std:c++20 /O2 /utf-8 /EHsc /DKERNETILE_PURE_GDI=1 /interface /c kernetile.ixx
+  cl /std:c++20 /O2 /utf-8 /EHsc /DKERNETILE_PURE_GDI=1 /bigobj /interface /c kernetile.ixx
   cl /std:c++20 /O2 /utf-8 /EHsc example_module.cpp kernetile.obj /Fe:hello_mod_gdi.exe
   ```
 

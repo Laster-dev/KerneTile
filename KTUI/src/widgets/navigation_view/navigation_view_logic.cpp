@@ -215,7 +215,7 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
     for (int i = 0; i < main_count; ) {
         const auto& row = m_main_rows[static_cast<size_t>(i)];
         if (!row.item) { ++i; continue; }
-        if (label_alpha <= 0.01f && (row.item->kind == NavigationItemKind::Header || row.depth > 0)) {
+        if (label_alpha <= 0.01f && (row.item->kind() == NavigationItemKind::Header || row.depth > 0)) {
             ++i; continue;
         }
 
@@ -229,7 +229,7 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
                 full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
                 ++j;
             }
-            float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
+            float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded());
             if (ef > 0.004f) {
                 float vis_h = full_h * ef;
                 Rect grp_clip = Rect::from_xywh(0.0f, y, pane_w, vis_h);
@@ -262,8 +262,8 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
             continue;
         }
 
-        float p_ef = (!row.item->children.empty())
-            ? get_expand_anim(row.item->effective_id(), row.item->expanded) : 0.0f;
+        float p_ef = (!row.item->children().empty())
+            ? get_expand_anim(row.item->effective_id(), row.item->expanded()) : 0.0f;
         bool children_vis = (label_alpha > 0.01f && p_ef > 0.5f);
         bool is_sel = is_item_or_child_selected(*row.item, children_vis);
         if (is_sel) {
@@ -275,8 +275,8 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
         if (y + row.height >= menu_vp.min_y && y <= menu_vp.max_y) {
             bool is_hov = (m_hovered_row == i && !m_hovered_in_footer);
             bool is_prs = (m_pressed_row == i && !m_pressed_in_footer);
-            if (is_compact && is_hov && row.item->kind == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
-                tooltip_label = row.item->label;
+            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
+                tooltip_label = row.item->label();
                 tooltip_cy = y + row.height * 0.5f;
             }
             paint_left_row(ctx, row_rect, row, style, is_sel, is_hov, is_prs, label_alpha);
@@ -298,7 +298,7 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
             const auto& row = m_footer_rows[static_cast<size_t>(i)];
             if (!row.item) continue;
             Rect row_rect = Rect::from_xywh(4.0f, fy, std::max(0.0f, pane_w - 8.0f), row.height);
-            bool is_sel = (row.item->kind == NavigationItemKind::Item &&
+            bool is_sel = (row.item->kind() == NavigationItemKind::Item &&
                            row.item->effective_id() == m_data.selected_id);
             bool is_hov = (m_hovered_row == i && m_hovered_in_footer);
             bool is_prs = (m_pressed_row == i && m_pressed_in_footer);
@@ -306,8 +306,8 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
                 target_pill_y = fy + (row.height - 16.0f) * 0.5f;
                 target_pill_in_menu = false;
             }
-            if (is_compact && is_hov && row.item->kind == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
-                tooltip_label = row.item->label;
+            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
+                tooltip_label = row.item->label();
                 tooltip_cy = fy + row.height * 0.5f;
             }
             paint_left_row(ctx, row_rect, row, style, is_sel, is_hov, is_prs, label_alpha);
@@ -353,52 +353,52 @@ void RenderNavigationView::paint_left_row(PaintContext& ctx, Rect r, const FlatR
                         const ResolvedNavigationViewStyle& style,
                         bool is_selected, bool is_hov, bool is_prs, float label_alpha) const {
     const auto& item = *row.item;
-    if (item.kind == NavigationItemKind::Separator) {
+    if (item.kind() == NavigationItemKind::Separator) {
         ctx.draw_rect(Rect::from_xywh(r.min_x + 8.0f, std::round(r.min_y + r.height() * 0.5f),
                                       std::max(0.0f, r.width() - 16.0f), 1.0f),
                       style.separator_color, 0.0f, 0.0f);
         return;
     }
-    if (item.kind == NavigationItemKind::Header) {
+    if (item.kind() == NavigationItemKind::Header) {
         Color hc = style.header_text;
         hc.a *= label_alpha;
-        Vec2 ts = TextMeasure::measure(item.label, style.header_font_size);
-        ctx.draw_text(item.label, PointF{r.min_x + 12.0f, std::round(r.min_y + (r.height() - ts.y) * 0.5f + 3.0f)},
+        Vec2 ts = TextMeasure::measure(item.label(), style.header_font_size);
+        ctx.draw_text(item.label(), PointF{r.min_x + 12.0f, std::round(r.min_y + (r.height() - ts.y) * 0.5f + 3.0f)},
                       style.header_font_size, hc);
         return;
     }
 
-    if (!item.disabled) {
+    if (!item.disabled()) {
         if (is_prs) ctx.draw_rect(r, style.item_pressed_bg, style.item_radius, 0.0f);
         else if (is_hov) ctx.draw_rect(r, style.item_hover_bg, style.item_radius, 0.0f);
         else if (is_selected) ctx.draw_rect(r, style.item_selected_bg, style.item_radius, 0.0f);
     }
-    paint_item_pointer_reveal(ctx, r, style.item_radius, !item.disabled, (row.depth > 0) ? label_alpha : 1.0f);
+    paint_item_pointer_reveal(ctx, r, style.item_radius, !item.disabled(), (row.depth > 0) ? label_alpha : 1.0f);
 
     const float indent = static_cast<float>(row.depth) * 24.0f;
     const float icon_cx = std::round(r.min_x + 20.0f + indent);
     const float icon_cy = std::round(r.min_y + r.height() * 0.5f);
     Rect icon_rect = Rect::from_xywh(icon_cx - 8.0f, icon_cy - 8.0f, 16.0f, 16.0f);
-    Color ic = item.disabled ? style.item_disabled_text
+    Color ic = item.disabled() ? style.item_disabled_text
              : (is_selected ? style.icon_selected_color : style.icon_color);
 
     if (row.is_settings) {
         // WinUI 3 AnimatedSettingsVisualSource: 悬停微转 + 点击顺滑旋转 90° + 按下微缩
         float gear_scale = is_prs ? 0.90f : 1.0f;
         NavigationViewStyleResolver::paint_settings_gear(ctx, icon_rect, ic, m_settings_gear_angle, gear_scale);
-    } else if (item.icon_painter) {
-        item.icon_painter(ctx, icon_rect, ic);
-    } else if (item.icon != NavigationIcon::None) {
-        NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon, icon_rect, ic);
+    } else if (item.icon_painter()) {
+        item.icon_painter()(ctx, icon_rect, ic);
+    } else if (item.icon() != NavigationIcon::None) {
+        NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon(), icon_rect, ic);
     }
 
     // Compact 模式下: 有子项时在右下角绘制精致小指示箭头，有徽标时在右上角绘制小圆点
     if (label_alpha < 0.3f) {
-        if (!item.badge.empty()) {
+        if (!item.badge().empty()) {
             ctx.draw_rect(Rect::from_xywh(icon_cx + 4.0f, icon_cy - 8.0f, 6.0f, 6.0f),
                           style.badge_bg, 3.0f, 0.0f);
         }
-        if (!item.children.empty()) {
+        if (!item.children().empty()) {
             Color dot_c = ic; dot_c.a *= 0.6f;
             ctx.draw_line(PointF{r.max_x - 6.0f, icon_cy - 2.0f}, PointF{r.max_x - 4.0f, icon_cy}, dot_c, 1.1f);
             ctx.draw_line(PointF{r.max_x - 4.0f, icon_cy}, PointF{r.max_x - 6.0f, icon_cy + 2.0f}, dot_c, 1.1f);
@@ -407,10 +407,10 @@ void RenderNavigationView::paint_left_row(PaintContext& ctx, Rect r, const FlatR
 
     if (label_alpha > 0.01f) {
         float right_reserve = 8.0f;
-        if (!item.children.empty()) {
+        if (!item.children().empty()) {
             float cx = r.max_x - 14.0f;
             float cy = std::round(r.min_y + r.height() * 0.5f);
-            float ef = get_expand_anim(item.effective_id(), item.expanded);
+            float ef = get_expand_anim(item.effective_id(), item.expanded());
             float ang = ef * 3.14159265f; // 0 (向下 v) -> π (向上 ^) 平滑 180° 旋转
             float ca = std::cos(ang), sa = std::sin(ang);
             auto rot = [&](float dx, float dy) {
@@ -426,8 +426,8 @@ void RenderNavigationView::paint_left_row(PaintContext& ctx, Rect r, const FlatR
             right_reserve += 20.0f;
         }
 
-        if (!item.badge.empty()) {
-            Vec2 bsz = TextMeasure::measure(item.badge, 10.5f);
+        if (!item.badge().empty()) {
+            Vec2 bsz = TextMeasure::measure(item.badge(), 10.5f);
             float bw = std::max(18.0f, std::ceil(bsz.x + 10.0f));
             float bh = 16.0f;
             float bx = std::round(r.max_x - right_reserve - bw);
@@ -435,21 +435,21 @@ void RenderNavigationView::paint_left_row(PaintContext& ctx, Rect r, const FlatR
             Color bg = style.badge_bg; bg.a *= label_alpha;
             Color bt = style.badge_text; bt.a *= label_alpha;
             ctx.draw_rect(Rect::from_xywh(bx, by, bw, bh), bg, bh * 0.5f, 0.0f);
-            ctx.draw_text(item.badge, PointF{std::round(bx + (bw - bsz.x) * 0.5f), std::round(by + (bh - bsz.y) * 0.5f)}, 10.5f, bt);
+            ctx.draw_text(item.badge(), PointF{std::round(bx + (bw - bsz.x) * 0.5f), std::round(by + (bh - bsz.y) * 0.5f)}, 10.5f, bt);
             right_reserve += bw + 6.0f;
         }
 
-        float text_x = (item.icon != NavigationIcon::None || item.icon_painter || row.is_settings)
+        float text_x = (item.icon() != NavigationIcon::None || item.icon_painter() || row.is_settings)
             ? (r.min_x + 40.0f + indent)
             : (row.depth > 0 ? (r.min_x + 40.0f + static_cast<float>(row.depth - 1) * 16.0f) : (r.min_x + 14.0f));
         float clip_w = std::max(0.0f, r.max_x - right_reserve - text_x);
         if (clip_w > 2.0f) {
-            Color tc = item.disabled ? style.item_disabled_text
+            Color tc = item.disabled() ? style.item_disabled_text
                      : (is_selected ? style.item_selected_text : style.item_text);
             tc.a *= label_alpha;
-            Vec2 ts = TextMeasure::measure(item.label, style.font_size);
+            Vec2 ts = TextMeasure::measure(item.label(), style.font_size);
             ctx.push_clip(Rect::from_xywh(text_x, r.min_y, clip_w, r.height()), 0.0f);
-            ctx.draw_text(item.label, PointF{std::round(text_x), std::round(r.min_y + (r.height() - ts.y) * 0.5f)}, style.font_size, tc);
+            ctx.draw_text(item.label(), PointF{std::round(text_x), std::round(r.min_y + (r.height() - ts.y) * 0.5f)}, style.font_size, tc);
             ctx.pop_clip();
         }
     }
@@ -468,19 +468,19 @@ void RenderNavigationView::paint_top_nav(PaintContext& ctx, const ResolvedNaviga
         const auto& tl = layouts[static_cast<size_t>(i)];
         const auto& item = *tl.item;
         bool is_sel = is_item_or_child_selected(item, false);
-        bool is_hov = (m_hovered_top == i && !item.disabled);
-        bool is_prs = (m_pressed_top == i && !item.disabled);
+        bool is_hov = (m_hovered_top == i && !item.disabled());
+        bool is_prs = (m_pressed_top == i && !item.disabled());
 
         if (is_prs) ctx.draw_rect(tl.rect, style.item_pressed_bg, style.item_radius, 0.0f);
         else if (is_hov) ctx.draw_rect(tl.rect, style.item_hover_bg, style.item_radius, 0.0f);
-        paint_item_pointer_reveal(ctx, tl.rect, style.item_radius, !item.disabled);
+        paint_item_pointer_reveal(ctx, tl.rect, style.item_radius, !item.disabled());
 
         if (is_sel) {
             target_pill_w = std::max(16.0f, tl.rect.width() - 24.0f);
             target_pill_x = tl.rect.min_x + (tl.rect.width() - target_pill_w) * 0.5f;
         }
 
-        Color ic = item.disabled ? style.item_disabled_text
+        Color ic = item.disabled() ? style.item_disabled_text
                  : (is_sel ? style.icon_selected_color : style.icon_color);
         if (tl.is_settings) {
             Rect ir = Rect::from_xywh(std::round(tl.rect.min_x + (tl.rect.width() - 16.0f) * 0.5f),
@@ -488,18 +488,18 @@ void RenderNavigationView::paint_top_nav(PaintContext& ctx, const ResolvedNaviga
             NavigationViewStyleResolver::paint_settings_gear(ctx, ir, ic, m_settings_gear_angle, is_prs ? 0.90f : 1.0f);
         } else {
             float tx = tl.rect.min_x + 12.0f;
-            if (item.icon != NavigationIcon::None || item.icon_painter) {
+            if (item.icon() != NavigationIcon::None || item.icon_painter()) {
                 Rect ir = Rect::from_xywh(std::round(tx), std::round(tl.rect.min_y + (tl.rect.height() - 16.0f) * 0.5f), 16.0f, 16.0f);
-                if (item.icon_painter) item.icon_painter(ctx, ir, ic);
-                else NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon, ir, ic);
+                if (item.icon_painter()) item.icon_painter()(ctx, ir, ic);
+                else NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon(), ir, ic);
                 tx += 22.0f;
             }
-            Color tc = item.disabled ? style.item_disabled_text
+            Color tc = item.disabled() ? style.item_disabled_text
                      : (is_sel ? style.item_selected_text : style.item_text);
-            Vec2 ts = TextMeasure::measure(item.label, style.font_size);
-            ctx.draw_text(item.label, PointF{std::round(tx), std::round(tl.rect.min_y + (tl.rect.height() - ts.y) * 0.5f)},
+            Vec2 ts = TextMeasure::measure(item.label(), style.font_size);
+            ctx.draw_text(item.label(), PointF{std::round(tx), std::round(tl.rect.min_y + (tl.rect.height() - ts.y) * 0.5f)},
                           style.font_size, tc);
-            if (!item.children.empty()) {
+            if (!item.children().empty()) {
                 float cx = tl.rect.max_x - 11.0f;
                 float cy = std::round(tl.rect.min_y + tl.rect.height() * 0.5f);
                 ctx.draw_line(PointF{cx - 3.0f, cy - 1.5f}, PointF{cx, cy + 1.5f}, ic, 1.15f);
@@ -573,7 +573,7 @@ RenderNavigationView::ChromeButton RenderNavigationView::hit_test_chrome(PointF 
 
 void RenderNavigationView::activate_item(const NavigationViewItem& item, NavigationPaneDisplayMode eff,
                        bool is_settings, PointF flyout_anchor, bool flyout_below) {
-    if (item.disabled || item.kind != NavigationItemKind::Item) return;
+    if (item.disabled() || item.kind() != NavigationItemKind::Item) return;
 
     if (is_settings) {
         // WinUI 3 AnimatedSettingsVisualSource: 每次点击顺滑旋转 90° (π/2 rad)
@@ -584,7 +584,7 @@ void RenderNavigationView::activate_item(const NavigationViewItem& item, Navigat
     // 含子项时:
     // - Compact / Top 模式下直接弹出 WinUI 3 浮层子菜单，绝不强行展开侧边栏！
     // - Expanded 模式下在侧边栏内就地展开/折叠子项
-    if (!item.children.empty()) {
+    if (!item.children().empty()) {
         if (eff == NavigationPaneDisplayMode::Top || m_pane_open_anim < 0.5f) {
             auto now = std::chrono::steady_clock::now();
             if (m_last_submenu_dismiss.time_since_epoch().count() != 0 &&
@@ -596,7 +596,7 @@ void RenderNavigationView::activate_item(const NavigationViewItem& item, Navigat
         }
         for (auto& mi : m_data.menu_items) {
             if (mi.effective_id() == item.effective_id()) {
-                mi.expanded = !mi.expanded;
+                mi.expanded(!mi.expanded());
                 sync_expand_anims();
                 m_last_anim_time = std::chrono::steady_clock::now();
                 mark_needs_paint();
@@ -1155,11 +1155,11 @@ void RenderNavigationView::setup_behavior() {
             cur.kind == NavKbdTargetKind::MainRow &&
             cur.row_index >= 0 && cur.row_index < static_cast<int>(m_main_rows.size())) {
             const auto& row = m_main_rows[static_cast<size_t>(cur.row_index)];
-            if (row.item && !row.item->children.empty()) {
+            if (row.item && !row.item->children().empty()) {
                 bool want_expand = (lk == LogicalKey::arrow_right);
                 for (auto& mi : m_data.menu_items) {
                     if (mi.effective_id() == row.item->effective_id()) {
-                        mi.expanded = want_expand;
+                        mi.expanded(want_expand);
                         sync_expand_anims();
                         m_last_anim_time = std::chrono::steady_clock::now();
                         mark_needs_paint();
@@ -1253,9 +1253,9 @@ void RenderNavigationView::update_animations() {
 
     // 5. 左侧可折叠父级菜单手风琴展开/收起平滑动画 + 箭头 180° 旋转
     for (const auto& mi : m_data.menu_items) {
-        if (mi.kind != NavigationItemKind::Item || mi.children.empty()) continue;
+        if (mi.kind() != NavigationItemKind::Item || mi.children().empty()) continue;
         const std::string& id = mi.effective_id();
-        float target = mi.expanded ? 1.0f : 0.0f;
+        float target = mi.expanded() ? 1.0f : 0.0f;
         bool found = false;
         for (auto& kv : m_expand_anims) {
             if (kv.first == id) {
@@ -1327,7 +1327,7 @@ void RenderNavigationView::set_menu_items(std::vector<NavigationViewItem> items)
     m_data.menu_items = std::move(items);
     if (m_data.selected_id.empty()) {
         for (const auto& it : m_data.menu_items) {
-            if (it.kind == NavigationItemKind::Item && !it.disabled) {
+            if (it.kind() == NavigationItemKind::Item && !it.disabled()) {
                 m_data.selected_id = it.effective_id();
                 m_history.clear();
                 m_history.push_back(m_data.selected_id);
@@ -1589,14 +1589,14 @@ bool RenderNavigationView::hit_test_touch(HitTestResult& result, PointF local_po
 
 void RenderNavigationView::sync_expand_anims() {
     for (const auto& item : m_data.menu_items) {
-        if (item.kind == NavigationItemKind::Item && !item.children.empty()) {
+        if (item.kind() == NavigationItemKind::Item && !item.children().empty()) {
             const std::string& id = item.effective_id();
             bool exists = false;
             for (const auto& kv : m_expand_anims) {
                 if (kv.first == id) { exists = true; break; }
             }
             if (!exists) {
-                m_expand_anims.emplace_back(id, item.expanded ? 1.0f : 0.0f);
+                m_expand_anims.emplace_back(id, item.expanded() ? 1.0f : 0.0f);
             }
         }
     }
@@ -1616,10 +1616,10 @@ NavigationPaneDisplayMode RenderNavigationView::compute_effective_mode(float tot
 }
 
 bool RenderNavigationView::is_item_or_child_selected(const NavigationViewItem& item, bool children_visible) const noexcept {
-    if (item.kind != NavigationItemKind::Item) return false;
+    if (item.kind() != NavigationItemKind::Item) return false;
     if (item.effective_id() == m_data.selected_id) return true;
-    if (!children_visible && !item.children.empty()) {
-        for (const auto& c : item.children) {
+    if (!children_visible && !item.children().empty()) {
+        for (const auto& c : item.children()) {
             if (c.effective_id() == m_data.selected_id) return true;
         }
     }
@@ -1630,24 +1630,21 @@ void RenderNavigationView::rebuild_flat_items() {
     sync_expand_anims();
     m_main_rows.clear();
     m_footer_rows.clear();
-    m_settings_item = NavigationViewItem{};
-    m_settings_item.id = m_data.settings_id;
-    m_settings_item.label = m_data.settings_label;
-    m_settings_item.icon = NavigationIcon::Settings;
+    m_settings_item = NavigationViewItem(m_data.settings_id, m_data.settings_label, NavigationIcon::Settings);
 
     for (const auto& item : m_data.menu_items) {
-        float rh = (item.kind == NavigationItemKind::Separator) ? 13.0f
-                 : (item.kind == NavigationItemKind::Header ? 30.0f : 36.0f);
+        float rh = (item.kind() == NavigationItemKind::Separator) ? 13.0f
+                 : (item.kind() == NavigationItemKind::Header ? 30.0f : 36.0f);
         m_main_rows.push_back(FlatRow{&item, nullptr, 0, false, false, rh});
-        if (item.kind == NavigationItemKind::Item && !item.children.empty()) {
-            for (const auto& child : item.children) {
+        if (item.kind() == NavigationItemKind::Item && !item.children().empty()) {
+            for (const auto& child : item.children()) {
                 m_main_rows.push_back(FlatRow{&child, &item, 1, false, false, 34.0f});
             }
         }
     }
 
     for (const auto& item : m_data.footer_items) {
-        float rh = (item.kind == NavigationItemKind::Separator) ? 13.0f : 36.0f;
+        float rh = (item.kind() == NavigationItemKind::Separator) ? 13.0f : 36.0f;
         m_footer_rows.push_back(FlatRow{&item, nullptr, 0, true, false, rh});
     }
     if (m_data.is_settings_visible) {
@@ -1659,12 +1656,12 @@ void RenderNavigationView::collect_searchable(const std::vector<NavigationViewIt
                             std::vector<std::string>& labels,
                             std::vector<std::pair<std::string, std::string>>& pairs) const {
     for (const auto& it : items) {
-        if (it.kind == NavigationItemKind::Item && !it.disabled) {
-            if (it.children.empty()) {
-                labels.push_back(it.label);
-                pairs.emplace_back(it.label, it.effective_id());
+        if (it.kind() == NavigationItemKind::Item && !it.disabled()) {
+            if (it.children().empty()) {
+                labels.push_back(it.label());
+                pairs.emplace_back(it.label(), it.effective_id());
             } else {
-                collect_searchable(it.children, labels, pairs);
+                collect_searchable(it.children(), labels, pairs);
             }
         }
     }
@@ -1714,11 +1711,11 @@ float RenderNavigationView::compute_left_menu_total_height() const noexcept {
     float y = 2.0f;
     const bool compact_hide = (m_pane_open_anim < 0.35f);
     for (const auto& r : m_main_rows) {
-        if (compact_hide && (r.depth > 0 || (r.item && r.item->kind == NavigationItemKind::Header))) {
+        if (compact_hide && (r.depth > 0 || (r.item && r.item->kind() == NavigationItemKind::Header))) {
             continue;
         }
         if (r.depth > 0 && r.parent) {
-            float ef = get_expand_anim(r.parent->effective_id(), r.parent->expanded);
+            float ef = get_expand_anim(r.parent->effective_id(), r.parent->expanded());
             if (ef <= 0.004f) continue;
             y += (r.height + 2.0f) * ef;
         } else {
@@ -1740,7 +1737,7 @@ void RenderNavigationView::close_submenu_flyout() {
 }
 
 void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent, PointF anchor_local, bool below_anchor) {
-    if (parent.children.empty()) return;
+    if (parent.children().empty()) return;
     std::string pid = parent.effective_id();
     if (m_submenu_overlay_id != 0 && m_submenu_parent_id == pid) {
         close_submenu_flyout();
@@ -1752,7 +1749,7 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     if (!win) return;
 
     auto flyout = make_render_node<RenderNavigationSubmenuFlyout>(
-        parent.children,
+        parent.children(),
         m_data.selected_id,
         [this](const std::string& chosen_id) {
             set_selected_id(chosen_id, true, true);
@@ -1821,10 +1818,10 @@ std::vector<RenderNavigationView::TopItemLayout> RenderNavigationView::compute_t
     if (m_data.is_back_button_visible) x += 42.0f;
 
     for (const auto& item : m_data.menu_items) {
-        if (item.kind != NavigationItemKind::Item) continue;
-        Vec2 ts = TextMeasure::measure(item.label, 13.0f);
-        float icon_w = (item.icon != NavigationIcon::None || item.icon_painter) ? 22.0f : 0.0f;
-        float chev_w = !item.children.empty() ? 14.0f : 0.0f;
+        if (item.kind() != NavigationItemKind::Item) continue;
+        Vec2 ts = TextMeasure::measure(item.label(), 13.0f);
+        float icon_w = (item.icon() != NavigationIcon::None || item.icon_painter()) ? 22.0f : 0.0f;
+        float chev_w = !item.children().empty() ? 14.0f : 0.0f;
         float w = std::ceil(ts.x + icon_w + chev_w + 24.0f);
         out.push_back(TopItemLayout{&item, Rect::from_xywh(x, 4.0f, w, 36.0f), false});
         x += w + 4.0f;
@@ -1855,7 +1852,7 @@ void RenderNavigationView::hit_test_left_row(PointF p, NavigationPaneDisplayMode
         for (int i = 0; i < main_count; ) {
             const auto& row = m_main_rows[static_cast<size_t>(i)];
             if (!row.item) { ++i; continue; }
-            if (compact_hide && (row.depth > 0 || row.item->kind == NavigationItemKind::Header)) { ++i; continue; }
+            if (compact_hide && (row.depth > 0 || row.item->kind() == NavigationItemKind::Header)) { ++i; continue; }
 
             if (row.depth > 0 && row.parent) {
                 const NavigationViewItem* grp_parent = row.parent;
@@ -1866,7 +1863,7 @@ void RenderNavigationView::hit_test_left_row(PointF p, NavigationPaneDisplayMode
                     full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
                     ++j;
                 }
-                float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
+                float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded());
                 if (ef > 0.004f) {
                     float vis_h = full_h * ef;
                     if (p.y >= y && p.y < y + vis_h) {
@@ -1875,7 +1872,7 @@ void RenderNavigationView::hit_test_left_row(PointF p, NavigationPaneDisplayMode
                         for (int k = i; k < j; ++k) {
                             const auto& crow = m_main_rows[static_cast<size_t>(k)];
                             if (crow.item && p.y >= cy && p.y <= cy + crow.height) {
-                                if (crow.item->kind == NavigationItemKind::Item && ef > 0.5f) {
+                                if (crow.item->kind() == NavigationItemKind::Item && ef > 0.5f) {
                                     out_idx = k;
                                     out_footer = false;
                                     if (out_y) *out_y = cy;
@@ -1893,7 +1890,7 @@ void RenderNavigationView::hit_test_left_row(PointF p, NavigationPaneDisplayMode
             }
 
             if (p.y >= y && p.y <= y + row.height) {
-                if (row.item->kind == NavigationItemKind::Item) {
+                if (row.item->kind() == NavigationItemKind::Item) {
                     out_idx = i;
                     out_footer = false;
                     if (out_y) *out_y = y;
@@ -1912,7 +1909,7 @@ void RenderNavigationView::hit_test_left_row(PointF p, NavigationPaneDisplayMode
             const auto& row = m_footer_rows[static_cast<size_t>(i)];
             if (!row.item) continue;
             if (p.y >= fy && p.y <= fy + row.height) {
-                if (row.item->kind == NavigationItemKind::Item) {
+                if (row.item->kind() == NavigationItemKind::Item) {
                     out_idx = i;
                     out_footer = true;
                     if (out_y) *out_y = fy;
@@ -1957,7 +1954,7 @@ std::vector<RenderNavigationView::NavKbdTarget> RenderNavigationView::collect_kb
     for (int i = 0; i < main_count; ) {
         const auto& row = m_main_rows[static_cast<size_t>(i)];
         if (!row.item) { ++i; continue; }
-        if (compact_hide && (row.depth > 0 || row.item->kind == NavigationItemKind::Header)) { ++i; continue; }
+        if (compact_hide && (row.depth > 0 || row.item->kind() == NavigationItemKind::Header)) { ++i; continue; }
 
         if (row.depth > 0 && row.parent) {
             const NavigationViewItem* grp_parent = row.parent;
@@ -1968,12 +1965,12 @@ std::vector<RenderNavigationView::NavKbdTarget> RenderNavigationView::collect_kb
                 full_h += m_main_rows[static_cast<size_t>(j)].height + 2.0f;
                 ++j;
             }
-            float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded);
+            float ef = get_expand_anim(grp_parent->effective_id(), grp_parent->expanded());
             if (ef > 0.5f) {
                 float cy = content_y;
                 for (int k = i; k < j; ++k) {
                     const auto& crow = m_main_rows[static_cast<size_t>(k)];
-                    if (crow.item && crow.item->kind == NavigationItemKind::Item && !crow.item->disabled) {
+                    if (crow.item && crow.item->kind() == NavigationItemKind::Item && !crow.item->disabled()) {
                         Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + cy - scroll_y, std::max(1.0f, pane_w - 8.0f), crow.height);
                         out.push_back({NavKbdTargetKind::MainRow, k, r, cy, crow.height});
                     }
@@ -1985,7 +1982,7 @@ std::vector<RenderNavigationView::NavKbdTarget> RenderNavigationView::collect_kb
             continue;
         }
 
-        if (row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
+        if (row.item->kind() == NavigationItemKind::Item && !row.item->disabled()) {
             Rect r = Rect::from_xywh(4.0f, menu_vp.min_y + content_y - scroll_y, std::max(1.0f, pane_w - 8.0f), row.height);
             out.push_back({NavKbdTargetKind::MainRow, i, r, content_y, row.height});
         }
@@ -1998,7 +1995,7 @@ std::vector<RenderNavigationView::NavKbdTarget> RenderNavigationView::collect_kb
     float fy = size().y - footer_h + 6.0f;
     for (int i = 0; i < static_cast<int>(m_footer_rows.size()); ++i) {
         const auto& row = m_footer_rows[static_cast<size_t>(i)];
-        if (row.item && row.item->kind == NavigationItemKind::Item && !row.item->disabled) {
+        if (row.item && row.item->kind() == NavigationItemKind::Item && !row.item->disabled()) {
             Rect r = Rect::from_xywh(4.0f, fy, std::max(1.0f, pane_w - 8.0f), row.height);
             out.push_back({NavKbdTargetKind::FooterRow, i, r, 0.0f, row.height});
         }

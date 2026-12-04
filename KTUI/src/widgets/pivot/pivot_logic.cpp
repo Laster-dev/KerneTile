@@ -28,10 +28,10 @@ void RenderPivot::set_properties(std::vector<PivotItem> items,
     bool items_changed = (m_items.size() != items.size());
     if (!items_changed) {
         for (size_t i = 0; i < items.size(); ++i) {
-            if (m_items[i].header != items[i].header ||
-                m_items[i].id != items[i].id ||
-                m_items[i].svg_path != items[i].svg_path ||
-                m_items[i].disabled != items[i].disabled) {
+            if (m_items[i].header() != items[i].header() ||
+                m_items[i].id() != items[i].id() ||
+                m_items[i].svg_path() != items[i].svg_path() ||
+                m_items[i].disabled() != items[i].disabled()) {
                 items_changed = true;
                 break;
             }
@@ -78,7 +78,7 @@ void RenderPivot::select(int idx) {
     if (m_items.empty()) return;
     int max_idx = static_cast<int>(m_items.size()) - 1;
     int clamped = std::clamp(idx, 0, max_idx);
-    if (m_items[static_cast<size_t>(clamped)].disabled) return;
+    if (m_items[static_cast<size_t>(clamped)].disabled()) return;
     if (clamped != m_selected) {
         trigger_slide_anim(m_selected, clamped);
         m_selected = clamped;
@@ -231,8 +231,8 @@ void RenderPivot::paint(PaintContext& ctx) {
         const auto& it = m_items[i];
         const Rect& ir = m_item_rects[i];
         bool is_sel = (idx == m_selected);
-        bool is_hov = (!it.disabled && idx == m_hovered);
-        bool is_prs = (!it.disabled && idx == m_pressed);
+        bool is_hov = (!it.disabled() && idx == m_hovered);
+        bool is_prs = (!it.disabled() && idx == m_pressed);
 
         if (is_hov || is_prs) {
             Color hbg = is_prs ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
@@ -240,20 +240,20 @@ void RenderPivot::paint(PaintContext& ctx) {
                           hbg, 4.0f, 0.0f);
         }
 
-        Color fg = it.disabled ? disabled_c : (is_sel ? active_c : (is_hov ? hover_c : idle_c));
+        Color fg = it.disabled() ? disabled_c : (is_sel ? active_c : (is_hov ? hover_c : idle_c));
         FontWeight fw = is_sel ? FontWeight::SemiBold : FontWeight::Regular;
 
-        Vec2 ts = TextMeasure::measure(it.header, m_font_size);
-        float content_w = ts.x + (it.svg_path.empty() ? 0.0f : 19.0f);
+        Vec2 ts = TextMeasure::measure(it.header(), m_font_size);
+        float content_w = ts.x + (it.svg_path().empty() ? 0.0f : 19.0f);
         float sx = std::round(ir.min_x + (ir.width() - content_w) * 0.5f);
         float cy = std::round(ir.min_y + (ir.height() - 3.0f - ts.y) * 0.5f);
 
-        if (!it.svg_path.empty()) {
+        if (!it.svg_path().empty()) {
             Rect icr = Rect::from_xywh(sx, std::round(ir.min_y + (ir.height() - 17.0f) * 0.5f), 14.0f, 14.0f);
-            SvgEngine::draw_svg_path(ctx, it.svg_path, 24.0f, 24.0f, icr, fg);
+            SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icr, fg);
             sx += 19.0f;
         }
-        ctx.draw_text(it.header, PointF{sx, cy}, m_font_size, fg, fw);
+        ctx.draw_text(it.header(), PointF{sx, cy}, m_font_size, fg, fw);
     }
 
     // 4. WinUI 3 Pivot 滑动主题色下划线指示条
@@ -368,7 +368,7 @@ void RenderPivot::setup_behavior() {
     m_header_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
         if (e.button != PointerButton::Primary) return false;
         int idx = hit_item(e.local_position);
-        return idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled;
+        return idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled();
     };
     m_header_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -380,7 +380,7 @@ void RenderPivot::setup_behavior() {
         m_pressed = -1;
         if (e.is_touch()) m_hovered = -1;
         int idx = hit_item(e.local_position);
-        if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled()) {
             select(idx);
         } else {
             mark_needs_paint();
@@ -411,7 +411,7 @@ void RenderPivot::setup_behavior() {
             int n = static_cast<int>(m_items.size());
             for (int step = 1; step <= n; ++step) {
                 int cand = m_selected + dir * step;
-                if (cand >= 0 && cand < n && !m_items[static_cast<size_t>(cand)].disabled) {
+                if (cand >= 0 && cand < n && !m_items[static_cast<size_t>(cand)].disabled()) {
                     select(cand);
                     break;
                 }
@@ -427,7 +427,7 @@ void RenderPivot::setup_behavior() {
         int h = hit_item(e.local_position);
         if (h != m_hovered) {
             m_hovered = h;
-            bool en = (h >= 0 && h < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(h)].disabled);
+            bool en = (h >= 0 && h < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(h)].disabled());
             cursor_shape = en ? CursorShape::PointingHand : CursorShape::Defer;
             mark_needs_paint();
         }
@@ -444,7 +444,7 @@ void RenderPivot::setup_behavior() {
         if (m_arena_tap_active) return;
         if (e.button != PointerButton::Primary) return;
         int idx = hit_item(e.local_position);
-        if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled()) {
             m_pressed = idx;
             select(idx);
             return;
@@ -470,7 +470,7 @@ void RenderPivot::setup_behavior() {
                 int n = static_cast<int>(m_items.size());
                 for (int step = 1; step <= n; ++step) {
                     int cand = m_selected + dir * step;
-                    if (cand >= 0 && cand < n && !m_items[static_cast<size_t>(cand)].disabled) {
+                    if (cand >= 0 && cand < n && !m_items[static_cast<size_t>(cand)].disabled()) {
                         select(cand);
                         break;
                     }
@@ -496,7 +496,7 @@ void RenderPivot::setup_behavior() {
         int n = static_cast<int>(m_items.size());
         for (int step = 1; step <= n; ++step) {
             int cand = (m_selected + dir * step % n + n) % n;
-            if (!m_items[static_cast<size_t>(cand)].disabled) {
+            if (!m_items[static_cast<size_t>(cand)].disabled()) {
                 select(cand);
                 return KeyEventResult::Handled;
             }

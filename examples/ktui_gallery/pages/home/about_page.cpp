@@ -16,29 +16,28 @@ static constexpr const char* kIconInfo =
 
 WidgetPtr build_about_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 6.0f,
-        .children = {
-            Text { .text = "关于 KerneTile KTUI Gallery", .font_size = 24.0f, .font_weight = FontWeight::SemiBold },
-            Box { .height = 6.0f },
-            SettingsCard {
-                .header = "KerneTile 引擎与 KTUI 框架",
-                .description = "2D 瓦片计算渲染引擎 + C++20 声明式桌面 UI 框架，零异常零 RTTI 极致体积",
-                .header_icon_svg = kIconInfo,
-                .child = Text { .text = "v1.6.0", .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
-            },
-            SettingsCard {
-                .header = "开源仓库",
-                .description = "https://github.com/Laster-dev/KerneTile",
-                .header_icon_svg = kIconWindow,
-                .is_click_enabled = true,
-                .on_click = []() {
-                    Clipboard::set_text("https://github.com/Laster-dev/KerneTile");
-                    Toast::show(ToastDesc{ .title = "已复制仓库链接", .message = "https://github.com/Laster-dev/KerneTile", .severity = ToastSeverity::Success });
-                }
-            }
-        }
-    });
+        Text("关于 KerneTile KTUI Gallery")
+            .font_size(24.0f)
+            .font_weight(FontWeight::SemiBold),
+        Box().height(6.0f),
+        SettingsCard("KerneTile 引擎与 KTUI 框架")
+            .description("2D 瓦片计算渲染引擎 + C++20 声明式桌面 UI 框架，零异常零 RTTI 极致体积")
+            .header_icon_svg(kIconInfo)
+            .child(Text("v2.0.0").font_size(12.5f).bind(&RenderText::set_color, app.muted_text)),
+        SettingsCard("开源仓库")
+            .description("https://github.com/Laster-dev/KerneTile")
+            .header_icon_svg(kIconWindow)
+            .is_click_enabled(true)
+            .on_click([]() {
+                Clipboard::set_text("https://github.com/Laster-dev/KerneTile");
+                Toast("https://github.com/Laster-dev/KerneTile")
+                    .title("已复制仓库链接")
+                    .severity(ToastSeverity::Success)
+                    .show();
+            })
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(6.0f));
 }
 
 } // namespace gallery::pages

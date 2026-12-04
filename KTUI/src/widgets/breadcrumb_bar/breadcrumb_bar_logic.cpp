@@ -90,19 +90,19 @@ void RenderBreadcrumbBar::paint(PaintContext& ctx) {
         } else {
             const auto& item = m_items[slot.item_idx];
             float tx = slot.rect.min_x + 6.0f;
-            if (!item.svg_path.empty()) {
+            if (!item.svg_path().empty()) {
                 float isz = std::clamp(m_font_size, 13.0f, 16.0f);
                 Rect ir = Rect::from_xywh(std::round(tx), std::round((h - isz) * 0.5f), isz, isz);
-                SvgEngine::draw_svg_path(ctx, item.svg_path, 24.0f, 24.0f, ir, tc);
+                SvgEngine::draw_svg_path(ctx, item.svg_path(), 24.0f, 24.0f, ir, tc);
                 tx += isz + 6.0f;
             }
-            Vec2 ts = TextMeasure::measure(item.label, m_font_size);
-            ctx.draw_text(item.label, PointF{std::round(tx), std::round((h - ts.y) * 0.5f)}, m_font_size, tc);
+            Vec2 ts = TextMeasure::measure(item.label(), m_font_size);
+            ctx.draw_text(item.label(), PointF{std::round(tx), std::round((h - ts.y) * 0.5f)}, m_font_size, tc);
         }
 
         // 绘制分隔右箭头或末项兄弟节点下拉箭头
         if (!slot.chev_rect.is_empty()) {
-            bool has_sibs = (!slot.is_ellipsis && slot.item_idx < m_items.size() && !m_items[slot.item_idx].siblings.empty());
+            bool has_sibs = (!slot.is_ellipsis && slot.item_idx < m_items.size() && !m_items[slot.item_idx].siblings().empty());
             bool hov_c = (has_sibs && m_hovered_slot == static_cast<int>(i) && m_hovered_chev);
             bool prs_c = (has_sibs && m_pressed_slot == static_cast<int>(i) && m_pressed_chev);
             if (prs_c) ctx.draw_rect(slot.chev_rect, prs_bg, 4.0f, 0.0f);
@@ -120,7 +120,7 @@ void RenderBreadcrumbBar::rebuild_layout(float max_w, float h) {
     m_collapsed_count = 0;
     if (m_items.empty()) return;
 
-    const bool last_has_sibs = !m_items.back().siblings.empty();
+    const bool last_has_sibs = !m_items.back().siblings().empty();
     std::vector<float> widths(m_items.size(), 0.0f);
     float total = 0.0f;
     for (size_t i = 0; i < m_items.size(); ++i) {
@@ -161,7 +161,7 @@ void RenderBreadcrumbBar::rebuild_layout(float max_w, float h) {
         Rect ir = Rect::from_xywh(cur_x, 2.0f, widths[i], h - 4.0f);
         cur_x += widths[i];
         Rect cr{};
-        if (i + 1 < m_items.size() || !m_items[i].siblings.empty()) {
+        if (i + 1 < m_items.size() || !m_items[i].siblings().empty()) {
             cr = Rect::from_xywh(cur_x, 2.0f, kChevGap, h - 4.0f);
             cur_x += kChevGap;
         }
@@ -176,16 +176,14 @@ void RenderBreadcrumbBar::open_collapsed_menu(const Rect& ell_rect) {
     std::vector<MenuFlyoutItem> menu_items;
     for (size_t i = 0; i < m_collapsed_count && i < m_items.size(); ++i) {
         const auto& item = m_items[i];
-        MenuFlyoutItem mi;
-        mi.label = item.label;
-        mi.svg_path = item.svg_path;
         size_t idx = i;
-        mi.on_click = [this, idx]() {
-            if (idx < m_items.size() && m_on_item_clicked) {
-                m_on_item_clicked(idx, m_items[idx]);
-            }
-        };
-        menu_items.push_back(std::move(mi));
+        menu_items.push_back(MenuFlyoutItem(item.label())
+            .svg_path(item.svg_path())
+            .on_click([this, idx]() {
+                if (idx < m_items.size() && m_on_item_clicked) {
+                    m_on_item_clicked(idx, m_items[idx]);
+                }
+            }));
     }
 
     Vec2 g = global_offset();
@@ -196,26 +194,23 @@ void RenderBreadcrumbBar::open_collapsed_menu(const Rect& ell_rect) {
 void RenderBreadcrumbBar::open_sibling_menu(size_t item_idx, const Rect& anchor) {
     Window* win = Window::active_window();
     if (!win || item_idx >= m_items.size()) return;
-    const auto& sibs = m_items[item_idx].siblings;
+    const auto& sibs = m_items[item_idx].siblings();
     if (sibs.empty()) return;
 
     std::vector<MenuFlyoutItem> menu_items;
     menu_items.reserve(sibs.size());
     for (const auto& sib : sibs) {
-        MenuFlyoutItem mi;
-        bool is_cur = (sib == m_items[item_idx].label);
-        mi.label = is_cur ? ("✓ " + sib) : sib;
+        bool is_cur = (sib == m_items[item_idx].label());
         std::string chosen = sib;
-        mi.on_click = [this, item_idx, chosen]() {
-            if (item_idx >= m_items.size()) return;
-            m_items[item_idx].id = chosen;
-            m_items[item_idx].label = chosen;
-            if (item_idx + 1 < m_items.size()) m_items.resize(item_idx + 1);
-            mark_needs_layout();
-            mark_needs_paint();
-            if (m_on_sibling_selected) m_on_sibling_selected(item_idx, chosen);
-        };
-        menu_items.push_back(std::move(mi));
+        menu_items.push_back(MenuFlyoutItem(is_cur ? ("✓ " + sib) : sib)
+            .on_click([this, item_idx, chosen]() {
+                if (item_idx >= m_items.size()) return;
+                m_items[item_idx].id(chosen).label(chosen);
+                if (item_idx + 1 < m_items.size()) m_items.resize(item_idx + 1);
+                mark_needs_layout();
+                mark_needs_paint();
+                if (m_on_sibling_selected) m_on_sibling_selected(item_idx, chosen);
+            }));
     }
 
     Vec2 g = global_offset();
@@ -234,7 +229,7 @@ void RenderBreadcrumbBar::hit_test_slot(PointF p, int& out_slot, bool& out_chev)
         }
         if (!m_slots[i].chev_rect.is_empty() && m_slots[i].chev_rect.contains(p)) {
             if (!m_slots[i].is_ellipsis && m_slots[i].item_idx < m_items.size() &&
-                !m_items[m_slots[i].item_idx].siblings.empty()) {
+                !m_items[m_slots[i].item_idx].siblings().empty()) {
                 out_slot = static_cast<int>(i);
                 out_chev = true;
                 return;

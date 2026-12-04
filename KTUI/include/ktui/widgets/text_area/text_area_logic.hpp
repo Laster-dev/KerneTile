@@ -340,20 +340,40 @@ public:
 
 namespace ktui {
 
-// C++20 指定初始化器声明式 WinUI 3 TextArea
-struct TextArea : BindableMixin<TextArea, RenderTextArea> {
+struct TextAreaProps {
     std::string text{std::string{}};
     std::string placeholder{FrameworkStrings::current().multiline_placeholder};
     std::string header;
     float width{0.0f};
     float height{120.0f};
     bool disabled{false};
-    bool smooth_caret{true}; // 默认启用平滑弹簧光标 + 呼吸渐变闪烁，可手动关闭
+    bool smooth_caret{true};
     Fn<void(const std::string&)> on_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 TextArea
+class TextArea : public FluentMixin<TextArea, RenderTextArea> {
+public:
+    TextArea() = default;
+    explicit TextArea(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(TextArea, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(TextArea, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP(TextArea, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextArea, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextArea, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextArea, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextArea, m_props.smooth_caret, smooth_caret, bool)
+    KTUI_FLUENT_PROP(TextArea, m_props.on_change, on_change, Fn<void(const std::string&)>)
+
+    TextArea& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    TextArea&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TextAreaProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderTextArea>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -376,13 +396,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTextArea>& node, Prope
 
 class TextAreaWidget : public Widget {
 public:
-    explicit TextAreaWidget(const TextArea& desc) : m_desc(desc) {}
-    explicit TextAreaWidget(TextArea&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TextAreaWidget(const TextAreaProps& desc) : m_desc(desc) {}
+    explicit TextAreaWidget(TextAreaProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TextAreaWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTextArea>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -390,6 +411,7 @@ public:
         if (auto n = std::static_pointer_cast<RenderTextArea>(node)) {
             apply(n);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -400,14 +422,14 @@ private:
         node->set_smooth_caret(m_desc.smooth_caret);
     }
 
-    TextArea m_desc;
+    TextAreaProps m_desc;
 };
 
 inline TextArea::operator WidgetPtr() const& {
-    return make_widget<TextAreaWidget>(*this);
+    return finalize_widget(make_widget<TextAreaWidget>(m_props));
 }
 inline TextArea::operator WidgetPtr() && {
-    return make_widget<TextAreaWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TextAreaWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

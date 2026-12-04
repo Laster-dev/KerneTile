@@ -3,7 +3,7 @@
 // ==============================================================================
 // KTUI - 现代化极简 C++20 声明式桌面 UI 框架 (单头文件全功能导出)
 // 特性：
-// 1. 纯 C++20 指定初始化器声明式语法 (彻底废弃 .children 链式调用)
+// 1. SwiftUI / Flutter 风格 C++20 流式链式 DSL（容器直接 {} 装子控件，属性一律无序 .prop(...) 链式设置）
 // 2. 桌面级高信息密度与硬朗微圆角美学 (2~4px 紧凑圆角，4~8px 紧凑间距，杜绝移动端大圆角)
 // 3. 响应式双向数据绑定 (Property / Computed / ObservableList)
 // 4. 解析物理弹簧动画引擎 (二阶常微分闭式解，C1 连续极速打断)
@@ -76,5 +76,5 @@
 // 渲染合成与绘制上下文
 #include <ktui/presentation/paint_context.hpp>
 
-// C++20 指定初始化器声明式桌面控件库 (由 widgets/widgets.hpp 统一总管)
+// SwiftUI / Flutter 风格流式链式桌面控件库 (由 widgets/widgets.hpp 统一总管)
 #include <ktui/widgets/widgets.hpp>

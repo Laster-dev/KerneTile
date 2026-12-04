@@ -472,110 +472,93 @@ WidgetPtr build_drag_drop_page(GalleryApp& app) {
     };
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
-        .children = {
-            app.make_page_title("Drag & Drop 拖放与文件投放", 22.0f),
-            app.make_muted("统一拖拽事件协议：同时支持窗口内控件拖拽（5px 防误触阈值 + DragPayload MIME 载荷 + 悬停高亮投放区）与操作系统文件拖放（Win32 WM_DROPFILES / Web HTML5 Drop）。", 12.5f),
+        app.make_page_title("Drag & Drop 拖放与文件投放", 22.0f),
+        app.make_muted("统一拖拽事件协议：同时支持窗口内控件拖拽（5px 防误触阈值 + DragPayload MIME 载荷 + 悬停高亮投放区）与操作系统文件拖放（Win32 WM_DROPFILES / Web HTML5 Drop）。", 12.5f),
 
-            // 演示 1：窗口内控件拖拽看板
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 10.0f,
-                .children = {
-                    HStack {
-                        .justify = JustifyContent::SpaceBetween,
-                        .align_items = AlignItems::Center,
-                        .children = {
-                            Text { .text = "窗口内控件拖拽：三列任务看板 (is_draggable / is_drop_target)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
-                            Button {
-                                .text = "重置看板",
-                                .on_click = [&app, board_state]() {
-                                    board_state->reset();
-                                    app.drag_event_log.set(board_state->format_logs());
-                                    if (board_state->on_changed) board_state->on_changed();
-                                }
-                            }
-                        }
-                    },
-                    HStack {
-                        .align_items = AlignItems::Stretch,
-                        .spacing = 10.0f,
-                        .children = {
-                            Expanded {
-                                .child = make_widget<TaskDropColumnWidget>(
-                                    0, "待处理", Color{0.00f, 0.56f, 0.92f, 1.0f}, board_state, col_registry, &app)
-                            },
-                            Expanded {
-                                .child = make_widget<TaskDropColumnWidget>(
-                                    1, "进行中", Color{0.88f, 0.56f, 0.14f, 1.0f}, board_state, col_registry, &app)
-                            },
-                            Expanded {
-                                .child = make_widget<TaskDropColumnWidget>(
-                                    2, "已完成", Color{0.12f, 0.70f, 0.42f, 1.0f}, board_state, col_registry, &app)
-                            }
-                        }
-                    },
-                    Box {
-                        .background_color = Color{0.0f, 0.0f, 0.0f, 0.16f},
-                        .border_color = Color{1.0f, 1.0f, 1.0f, 0.08f},
-                        .border_width = 1.0f,
-                        .corner_radius = 6.0f,
-                        .padding = EdgeInsets(8.0f, 12.0f),
-                        .child = Text { .font_size = 11.5f }
-                            .bind(&RenderText::set_text, app.drag_event_log)
-                            .bind(&RenderText::set_color, app.accent_text)
-                    }
+        // 演示 1：窗口内控件拖拽看板
+        app.make_card(VStack {
+            HStack {
+                Text("窗口内控件拖拽：三列任务看板 (is_draggable / is_drop_target)")
+                    .font_size(14.0f)
+                    .font_weight(FontWeight::SemiBold),
+                Button("重置看板")
+                    .on_click([&app, board_state]() {
+                        board_state->reset();
+                        app.drag_event_log.set(board_state->format_logs());
+                        if (board_state->on_changed) board_state->on_changed();
+                    })
+            }
+            .justify(JustifyContent::SpaceBetween)
+            .align_items(AlignItems::Center),
+            HStack {
+                Expanded {
+                    make_widget<TaskDropColumnWidget>(
+                        0, "待处理", Color{0.00f, 0.56f, 0.92f, 1.0f}, board_state, col_registry, &app)
+                },
+                Expanded {
+                    make_widget<TaskDropColumnWidget>(
+                        1, "进行中", Color{0.88f, 0.56f, 0.14f, 1.0f}, board_state, col_registry, &app)
+                },
+                Expanded {
+                    make_widget<TaskDropColumnWidget>(
+                        2, "已完成", Color{0.12f, 0.70f, 0.42f, 1.0f}, board_state, col_registry, &app)
                 }
-            }),
-
-            // 演示 2：操作系统文件拖放
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 10.0f,
-                .children = {
-                    HStack {
-                        .justify = JustifyContent::SpaceBetween,
-                        .align_items = AlignItems::Center,
-                        .children = {
-                            Text { .text = "操作系统文件拖放 (WM_DROPFILES / HTML5 Drop)", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
-                            HStack {
-                                .spacing = 8.0f,
-                                .children = {
-                                    Button {
-                                        .text = "复制路径",
-                                        .on_click = [&app]() {
-                                            Clipboard::set_text(app.os_drop_files.get());
-                                            Toast::show(ToastDesc{ .title = "已复制拖放路径", .message = "已写入系统剪贴板", .severity = ToastSeverity::Success });
-                                        }
-                                    },
-                                    Button {
-                                        .text = "清空记录",
-                                        .on_click = [&app]() {
-                                            app.os_drop_status.set("已清空拖放记录，可继续从资源管理器拖入文件");
-                                            app.os_drop_files.set("尚未收到操作系统文件拖放");
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    make_widget<OsFileDropZoneWidget>(&app),
-                    app.make_accent(app.os_drop_status, 12.0f),
-                    Box {
-                        .background_color = Color{0.0f, 0.0f, 0.0f, 0.16f},
-                        .border_color = Color{1.0f, 1.0f, 1.0f, 0.08f},
-                        .border_width = 1.0f,
-                        .corner_radius = 6.0f,
-                        .padding = EdgeInsets(10.0f, 12.0f),
-                        .child = Text { .font_size = 12.0f }
-                            .bind(&RenderText::set_text, app.os_drop_files)
-                            .bind(&RenderText::set_color, app.muted_text)
-                    }
-                }
-            })
+            }
+            .align_items(AlignItems::Stretch)
+            .spacing(10.0f),
+            Box {
+                Text()
+                    .font_size(11.5f)
+                    .bind(&RenderText::set_text, app.drag_event_log)
+                    .bind(&RenderText::set_color, app.accent_text)
+            }
+            .background_color(Color{0.0f, 0.0f, 0.0f, 0.16f})
+            .border(Color{1.0f, 1.0f, 1.0f, 0.08f}, 1.0f)
+            .corner_radius(6.0f)
+            .padding(8.0f, 12.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f)),
+
+        // 演示 2：操作系统文件拖放
+        app.make_card(VStack {
+            HStack {
+                Text("操作系统文件拖放 (WM_DROPFILES / HTML5 Drop)")
+                    .font_size(14.0f)
+                    .font_weight(FontWeight::SemiBold),
+                HStack {
+                    Button("复制路径")
+                        .on_click([&app]() {
+                            Clipboard::set_text(app.os_drop_files.get());
+                            Toast("已写入系统剪贴板").title("已复制拖放路径").severity(ToastSeverity::Success).show();
+                        }),
+                    Button("清空记录")
+                        .on_click([&app]() {
+                            app.os_drop_status.set("已清空拖放记录，可继续从资源管理器拖入文件");
+                            app.os_drop_files.set("尚未收到操作系统文件拖放");
+                        })
+                }.spacing(8.0f)
+            }
+            .justify(JustifyContent::SpaceBetween)
+            .align_items(AlignItems::Center),
+            make_widget<OsFileDropZoneWidget>(&app),
+            app.make_accent(app.os_drop_status, 12.0f),
+            Box {
+                Text()
+                    .font_size(12.0f)
+                    .bind(&RenderText::set_text, app.os_drop_files)
+                    .bind(&RenderText::set_color, app.muted_text)
+            }
+            .background_color(Color{0.0f, 0.0f, 0.0f, 0.16f})
+            .border(Color{1.0f, 1.0f, 1.0f, 0.08f}, 1.0f)
+            .corner_radius(6.0f)
+            .padding(10.0f, 12.0f)
+        }
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f))
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(12.0f));
 }
 
 } // namespace gallery::pages

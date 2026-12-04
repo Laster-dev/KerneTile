@@ -3,6 +3,7 @@
 #include "menu_flyout_data.hpp"
 #include "menu_flyout_style.hpp"
 #include <ktui/app/window.hpp>
+#include <ktui/binding/binding.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/svg_engine.hpp>
@@ -34,18 +35,18 @@ public:
         m_trailing_boxes.resize(m_items.size());
         for (size_t i = 0; i < m_items.size(); ++i) {
             const auto& it = m_items[i];
-            if (!it.svg_path.empty() || it.is_checkable || it.is_radio) {
+            if (!it.svg_path().empty() || it.is_checkable() || it.is_radio()) {
                 m_has_leading_col = true;
             }
-            if (it.custom_widget) {
-                auto box = it.custom_widget->create_render_node();
+            if (it.custom_widget()) {
+                auto box = it.custom_widget()->create_render_node();
                 if (box) {
                     append_child(box.get());
                     m_custom_boxes[i] = std::move(box);
                 }
             }
-            if (it.trailing_widget) {
-                auto tbox = it.trailing_widget->create_render_node();
+            if (it.trailing_widget()) {
+                auto tbox = it.trailing_widget()->create_render_node();
                 if (tbox) {
                     append_child(tbox.get());
                     m_trailing_boxes[i] = std::move(tbox);
@@ -94,7 +95,7 @@ private:
 
     void apply_hover_target(int idx) {
         m_hovered_index = idx;
-        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].sub_items.empty()) {
+        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].sub_items().empty()) {
             open_submenu_for(idx);
         } else if (idx >= 0) {
             close_submenu();
@@ -265,28 +266,58 @@ private:
     PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
-struct ContextMenuArea {
+struct ContextMenuAreaProps {
     std::vector<MenuFlyoutItem> items;
     WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
+
+class ContextMenuArea : public FluentMixin<ContextMenuArea, RenderContextMenuArea> {
+public:
+    ContextMenuArea() = default;
+    explicit ContextMenuArea(WidgetPtr child) { m_props.child = std::move(child); }
+    ContextMenuArea(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items, items, std::vector<MenuFlyoutItem>)
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ContextMenuArea, m_props.popup_mode, popup_mode, PopupPresentationMode)
+
+    ContextMenuArea& items(std::initializer_list<MenuFlyoutItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    ContextMenuArea&& items(std::initializer_list<MenuFlyoutItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ContextMenuAreaProps m_props;
 };
 
 class ContextMenuAreaWidget : public Widget {
 public:
-    explicit ContextMenuAreaWidget(const ContextMenuArea& desc) : m_desc(desc) {}
-    explicit ContextMenuAreaWidget(ContextMenuArea&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ContextMenuAreaWidget(const ContextMenuAreaProps& desc) : m_desc(desc) {}
+    explicit ContextMenuAreaWidget(ContextMenuAreaProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ContextMenuAreaWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderContextMenuArea>();
         node->set_items(m_desc.items, m_desc.items_builder);
         node->set_popup_mode(m_desc.popup_mode);
-        if (m_desc.child) node->set_child_box(m_desc.child->create_render_node());
+        if (m_desc.child) {
+            auto cb = m_desc.child->create_render_node();
+            m_desc.child->set_render_node(cb);
+            node->set_child_box(std::move(cb));
+        }
+        apply_bindings(node);
         return node;
     }
 
@@ -296,20 +327,25 @@ public:
             area->set_popup_mode(m_desc.popup_mode);
             if (m_desc.child) {
                 if (area->child_box()) m_desc.child->update_render_node(area->child_box());
-                else area->set_child_box(m_desc.child->create_render_node());
+                else {
+                    auto cb = m_desc.child->create_render_node();
+                    m_desc.child->set_render_node(cb);
+                    area->set_child_box(std::move(cb));
+                }
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    ContextMenuArea m_desc;
+    ContextMenuAreaProps m_desc;
 };
 
 inline ContextMenuArea::operator WidgetPtr() const& {
-    return make_widget<ContextMenuAreaWidget>(*this);
+    return finalize_widget(make_widget<ContextMenuAreaWidget>(m_props));
 }
 inline ContextMenuArea::operator WidgetPtr() && {
-    return make_widget<ContextMenuAreaWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ContextMenuAreaWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

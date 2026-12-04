@@ -64,24 +64,66 @@ enum class NavigationIcon : uint8_t {
 };
 
 // 导航项数据描述 (支持层级子项、InfoBadge 徽标、禁用态、自定义图标绘制器)
-struct NavigationViewItem {
-    std::string id;                // 唯一标识 (若为空则自动回退到 label)
-    std::string label;             // 显示文本
-    NavigationItemKind kind{NavigationItemKind::Item};
-    NavigationIcon icon{NavigationIcon::None};
-    std::string badge;             // 可选 WinUI 3 InfoBadge 徽标文本 (如 "3", "New")
-    bool disabled{false};
-    bool expanded{false};          // 含子项时是否默认展开
-    std::vector<NavigationViewItem> children; // 层级子导航项
-    Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
+class NavigationViewItem {
+public:
+    NavigationViewItem() = default;
+    NavigationViewItem(std::string label) { m_props.label = std::move(label); }
+    NavigationViewItem(const char* label) { m_props.label = label ? label : ""; }
+    NavigationViewItem(std::string id, std::string label, NavigationIcon icon = NavigationIcon::None) {
+        m_props.id = std::move(id);
+        m_props.label = std::move(label);
+        m_props.icon = icon;
+    }
+
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.id, id, std::string)
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.kind, kind, NavigationItemKind)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.icon, icon, NavigationIcon)
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.badge, badge, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.expanded, expanded, bool)
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.children, children, std::vector<NavigationViewItem>)
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
+
+    NavigationViewItem& children(std::initializer_list<NavigationViewItem> list) & {
+        m_props.children.assign(list.begin(), list.end());
+        return *this;
+    }
+    NavigationViewItem&& children(std::initializer_list<NavigationViewItem> list) && {
+        m_props.children.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    [[nodiscard]] const std::string& id() const noexcept { return m_props.id; }
+    [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
+    [[nodiscard]] NavigationItemKind kind() const noexcept { return m_props.kind; }
+    [[nodiscard]] NavigationIcon icon() const noexcept { return m_props.icon; }
+    [[nodiscard]] const std::string& badge() const noexcept { return m_props.badge; }
+    [[nodiscard]] bool disabled() const noexcept { return m_props.disabled; }
+    [[nodiscard]] bool expanded() const noexcept { return m_props.expanded; }
+    [[nodiscard]] std::vector<NavigationViewItem>& children() noexcept { return m_props.children; }
+    [[nodiscard]] const std::vector<NavigationViewItem>& children() const noexcept { return m_props.children; }
+    [[nodiscard]] const Fn<void(PaintContext&, Rect, Color)>& icon_painter() const noexcept { return m_props.icon_painter; }
 
     static NavigationViewItem header(std::string title);
-
     static NavigationViewItem separator();
 
     [[nodiscard]] const std::string& effective_id() const noexcept {
-        return id.empty() ? label : id;
+        return m_props.id.empty() ? m_props.label : m_props.id;
     }
+
+private:
+    struct Props {
+        std::string id;
+        std::string label;
+        NavigationItemKind kind{NavigationItemKind::Item};
+        NavigationIcon icon{NavigationIcon::None};
+        std::string badge;
+        bool disabled{false};
+        bool expanded{false};
+        std::vector<NavigationViewItem> children;
+        Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
+    } m_props;
 };
 
 // NavigationView 数据层契约

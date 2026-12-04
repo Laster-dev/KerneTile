@@ -177,8 +177,7 @@ private:
     TapGestureRecognizer m_tap{nullptr};
 };
 
-// C++20 指定初始化器声明式滑块控件 (Slider DSL Wrapper)
-struct Slider : BindableMixin<Slider, RenderSlider> {
+struct SliderProps {
     float value{0.0f};
     float min_value{0.0f};
     float max_value{100.0f};
@@ -191,7 +190,6 @@ struct Slider : BindableMixin<Slider, RenderSlider> {
     Fn<void(float)> on_change{nullptr};
     Fn<void(float)> on_change_end{nullptr};
 
-    // WinUI 3 扩展属性
     SliderOrientation orientation{SliderOrientation::Horizontal};
     float height{32.0f};
     float tick_frequency{0.0f};
@@ -201,10 +199,63 @@ struct Slider : BindableMixin<Slider, RenderSlider> {
     float range_end{80.0f};
     bool inset_shadow{false};
     Fn<void(float, float)> on_range_changed{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式滑块控件 (Slider)
+class Slider : public FluentMixin<Slider, RenderSlider> {
+public:
+    Slider() = default;
+    explicit Slider(float value) noexcept { m_props.value = value; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.value, value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.min_value, min_value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.max_value, max_value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.step, step, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.track_height, track_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.thumb_radius, thumb_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(Slider, m_props.on_change, on_change, Fn<void(float)>)
+    KTUI_FLUENT_PROP(Slider, m_props.on_change_end, on_change_end, Fn<void(float)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.orientation, orientation, SliderOrientation)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.tick_frequency, tick_frequency, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.show_ticks, show_ticks, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_mode, range_mode, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_start, range_start, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_end, range_end, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP(Slider, m_props.on_range_changed, on_range_changed, Fn<void(float, float)>)
+
+    Slider& range(float min_val, float max_val) & noexcept {
+        m_props.min_value = min_val;
+        m_props.max_value = max_val;
+        return *this;
+    }
+    Slider&& range(float min_val, float max_val) && noexcept {
+        m_props.min_value = min_val;
+        m_props.max_value = max_val;
+        return std::move(*this);
+    }
+
+    Slider& range_values(float start_val, float end_val) & noexcept {
+        m_props.range_mode = true;
+        m_props.range_start = start_val;
+        m_props.range_end = end_val;
+        return *this;
+    }
+    Slider&& range_values(float start_val, float end_val) && noexcept {
+        m_props.range_mode = true;
+        m_props.range_start = start_val;
+        m_props.range_end = end_val;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    SliderProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderSlider>& node, Property<float>& prop, BindingGroup& bg) {
@@ -229,13 +280,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderSlider>& node, Propert
 
 class SliderWidget : public Widget {
 public:
-    explicit SliderWidget(const Slider& desc) : m_desc(desc) {}
-    explicit SliderWidget(Slider&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit SliderWidget(const SliderProps& desc) : m_desc(desc) {}
+    explicit SliderWidget(SliderProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~SliderWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSlider>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -243,6 +295,7 @@ public:
         if (auto sl = std::static_pointer_cast<RenderSlider>(node)) {
             apply_desc_to_node(sl);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -259,14 +312,14 @@ private:
         node->set_inset_shadow(m_desc.inset_shadow);
     }
 
-    Slider m_desc;
+    SliderProps m_desc;
 };
 
 inline Slider::operator WidgetPtr() const& {
-    return make_widget<SliderWidget>(*this);
+    return finalize_widget(make_widget<SliderWidget>(m_props));
 }
 inline Slider::operator WidgetPtr() && {
-    return make_widget<SliderWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<SliderWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

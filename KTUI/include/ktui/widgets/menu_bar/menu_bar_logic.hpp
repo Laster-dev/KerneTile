@@ -108,23 +108,49 @@ private:
     std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 MenuBar
-struct MenuBar : BindableMixin<MenuBar, RenderMenuBar> {
+struct MenuBarProps {
     std::vector<MenuBarItem> items{};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 MenuBar
+class MenuBar : public FluentMixin<MenuBar, RenderMenuBar> {
+public:
+    MenuBar() = default;
+    MenuBar(std::initializer_list<MenuBarItem> list) {
+        m_props.items.assign(list.begin(), list.end());
+    }
+    explicit MenuBar(std::vector<MenuBarItem> list) {
+        m_props.items = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(MenuBar, m_props.items, items, std::vector<MenuBarItem>)
+
+    MenuBar& items(std::initializer_list<MenuBarItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    MenuBar&& items(std::initializer_list<MenuBarItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    MenuBarProps m_props;
 };
 
 class MenuBarWidget : public Widget {
 public:
-    explicit MenuBarWidget(const MenuBar& desc) : m_desc(desc) {}
-    explicit MenuBarWidget(MenuBar&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit MenuBarWidget(const MenuBarProps& desc) : m_desc(desc) {}
+    explicit MenuBarWidget(MenuBarProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~MenuBarWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderMenuBar>();
         node->set_items(m_desc.items);
+        apply_bindings(node);
         return node;
     }
 
@@ -132,13 +158,18 @@ public:
         if (auto n = std::static_pointer_cast<RenderMenuBar>(node)) {
             n->set_items(m_desc.items);
         }
+        apply_bindings(node);
     }
 
 private:
-    MenuBar m_desc;
+    MenuBarProps m_desc;
 };
 
-inline MenuBar::operator WidgetPtr() const& { return make_widget<MenuBarWidget>(*this); }
-inline MenuBar::operator WidgetPtr() && { return make_widget<MenuBarWidget>(std::move(*this)); }
+inline MenuBar::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<MenuBarWidget>(m_props));
+}
+inline MenuBar::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<MenuBarWidget>(std::move(m_props)));
+}
 } // namespace ktui
  // namespace ktui

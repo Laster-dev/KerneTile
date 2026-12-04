@@ -221,328 +221,288 @@ WidgetPtr build_image_page(GalleryApp& app) {
 
     auto make_stretch_sample = [&](const char* title, ImageStretch mode) -> WidgetPtr {
         return VStack {
-            .align_items = AlignItems::Center,
-            .spacing = 6.0f,
-            .children = {
-                Box {
-                    .width = 164.0f,
-                    .height = 104.0f,
-                    .background_color = Color{0.0f, 0.0f, 0.0f, 0.22f},
-                    .border_color = Color{1.0f, 1.0f, 1.0f, 0.14f},
-                    .border_width = 1.0f,
-                    .corner_radius = 6.0f,
-                    .padding = EdgeInsets(2.0f),
-                    .child = Image {
-                        .source = app.demo_img_pattern,
-                        .width = 158.0f,
-                        .height = 98.0f,
-                        .stretch = mode,
-                        .corner_radius = 4.0f
-                    }
-                },
-                Text { .text = title, .font_size = 11.5f }.bind(&RenderText::set_color, app.muted_text)
+            Box {
+                Image(app.demo_img_pattern)
+                    .size(158.0f, 98.0f)
+                    .stretch(mode)
+                    .corner_radius(4.0f)
             }
-        };
+            .size(164.0f, 104.0f)
+            .background_color(Color{0.0f, 0.0f, 0.0f, 0.22f})
+            .border(Color{1.0f, 1.0f, 1.0f, 0.14f}, 1.0f)
+            .corner_radius(6.0f)
+            .padding(2.0f),
+            Text(title).font_size(11.5f).bind(&RenderText::set_color, app.muted_text)
+        }
+        .align_items(AlignItems::Center)
+        .spacing(6.0f);
     };
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
-        .children = {
-            app.make_page_title("Image 彩色位图与动图", 22.0f),
-            app.make_muted("全后端 RGBA8 动态图集纹理渲染（CPU / D3D12 / Vulkan / WebGPU），基于裁剪版 stb_image 原生支持 PNG / JPG / BMP / GIF（含多帧动图）、预乘 Alpha、圆角 SDF 裁剪、超大图自动缩放与壁纸铺底。", 12.5f),
+        app.make_page_title("Image 彩色位图与动图", 22.0f),
+        app.make_muted("全后端 RGBA8 动态图集纹理渲染（CPU / D3D12 / Vulkan / WebGPU），基于裁剪版 stb_image 原生支持 PNG / JPG / BMP / GIF（含多帧动图）、预乘 Alpha、圆角 SDF 裁剪、超大图自动缩放与壁纸铺底。", 12.5f),
 
-            // 交互式预览与属性调试台
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
+        // 交互式预览与属性调试台
+        app.make_card(VStack {
+            HStack {
+                Text("交互式图像预览台（支持直接拖入 PNG / JPG / GIF / BMP）")
+                    .font_size(14.0f)
+                    .font_weight(FontWeight::SemiBold)
+                    .overflow(TextOverflow::Wrap),
+                Button("打开本地图片...")
+                    .variant(ButtonVariant::Accent)
+                    .on_click([&app]() {
+                        FileDialogOptions opt;
+                        opt.title = "选择 PNG / JPG / GIF / BMP 图片或壁纸";
+                        opt.filters = {
+                            {"支持的图片", "*.png;*.jpg;*.jpeg;*.gif;*.bmp"},
+                            {"PNG / JPG 壁纸", "*.png;*.jpg;*.jpeg"},
+                            {"GIF 动图", "*.gif"},
+                            {"所有文件", "*.*"}
+                        };
+                        if (app.window && app.window->platform_window()) {
+                            opt.owner_window_handle = app.window->platform_window()->get_native_handle();
+                        }
+                        FileDialog::open_file(opt, [&app](const FileDialogResult& res) {
+                            if (!res.accepted || res.paths.empty()) return;
+                            auto img = ImageBuffer::load_file(res.first_path());
+                            if (img && img->valid()) {
+                                app.demo_img_custom = img;
+                                app.image_active_src.set(img);
+                                refresh_image_status(app, extract_filename(res.first_path()));
+                                Toast(extract_filename(res.first_path()) + " (" +
+                                      std::to_string(img->width) + "x" + std::to_string(img->height) +
+                                      (img->is_animated() ? (", " + std::to_string(img->frame_count()) + " 帧") : "") + ")")
+                                    .title(img->is_animated() ? "GIF 动图已加载" : "图像已加载")
+                                    .severity(ToastSeverity::Success)
+                                    .show();
+                            } else {
+                                app.image_status.set("加载失败: 无法解码该文件（支持 PNG / JPG / GIF / BMP）");
+                                Toast("请选择有效的 PNG / JPG / GIF / BMP 文件")
+                                    .title("图像解码失败")
+                                    .severity(ToastSeverity::Warning)
+                                    .show();
+                            }
+                        });
+                    })
+            }
+            .justify(JustifyContent::SpaceBetween)
+            .align_items(AlignItems::Center),
+
+            // 预览画布 + 右侧参数控制
+            Wrap {
+                Box {
+                    Image(app.image_active_src.get())
+                        .auto_play(app.image_auto_play.get())
+                        .size(256.0f, 184.0f)
+                        .stretch(app.image_stretch.get())
+                        .corner_radius(app.image_corner_radius.get())
+                        .tint(app.image_tint.get())
+                        .opacity(app.image_opacity.get())
+                        .border(Color{1.0f, 1.0f, 1.0f, 0.18f}, 1.0f)
+                        .bind(&RenderImage::set_source, app.image_active_src)
+                        .bind(&RenderImage::set_auto_play, app.image_auto_play)
+                        .bind(&RenderImage::set_stretch, app.image_stretch)
+                        .bind(&RenderImage::set_corner_radius, app.image_corner_radius)
+                        .bind(&RenderImage::set_opacity, app.image_opacity)
+                        .bind(&RenderImage::set_tint, app.image_tint)
+                }
+                .size(272.0f, 200.0f)
+                .background_color(Color{0.0f, 0.0f, 0.0f, 0.20f})
+                .border(Color{1.0f, 1.0f, 1.0f, 0.12f}, 1.0f)
+                .corner_radius(10.0f)
+                .padding(8.0f)
+                .alignment(Alignment::center()),
+                VStack {
                     HStack {
-                        .justify = JustifyContent::SpaceBetween,
-                        .align_items = AlignItems::Center,
-                        .children = {
-                            Text { .text = "交互式图像预览台（支持直接拖入 PNG / JPG / GIF / BMP）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
-                            Button {
-                                .text = "打开本地图片...",
-                                .variant = ButtonVariant::Accent,
-                                .on_click = [&app]() {
-                                    FileDialogOptions opt;
-                                    opt.title = "选择 PNG / JPG / GIF / BMP 图片或壁纸";
-                                    opt.filters = {
-                                        {"支持的图片", "*.png;*.jpg;*.jpeg;*.gif;*.bmp"},
-                                        {"PNG / JPG 壁纸", "*.png;*.jpg;*.jpeg"},
-                                        {"GIF 动图", "*.gif"},
-                                        {"所有文件", "*.*"}
-                                    };
-                                    if (app.window && app.window->platform_window()) {
-                                        opt.owner_window_handle = app.window->platform_window()->get_native_handle();
-                                    }
-                                    FileDialog::open_file(opt, [&app](const FileDialogResult& res) {
-                                        if (!res.accepted || res.paths.empty()) return;
-                                        auto img = ImageBuffer::load_file(res.first_path());
-                                        if (img && img->valid()) {
-                                            app.demo_img_custom = img;
-                                            app.image_active_src.set(img);
-                                            refresh_image_status(app, extract_filename(res.first_path()));
-                                            Toast::show(ToastDesc{
-                                                .title = img->is_animated() ? "GIF 动图已加载" : "图像已加载",
-                                                .message = extract_filename(res.first_path()) + " (" +
-                                                           std::to_string(img->width) + "x" + std::to_string(img->height) +
-                                                           (img->is_animated() ? (", " + std::to_string(img->frame_count()) + " 帧") : "") + ")",
-                                                .severity = ToastSeverity::Success
-                                            });
-                                        } else {
-                                            app.image_status.set("加载失败: 无法解码该文件（支持 PNG / JPG / GIF / BMP）");
-                                            Toast::show(ToastDesc{
-                                                .title = "图像解码失败",
-                                                .message = "请选择有效的 PNG / JPG / GIF / BMP 文件",
-                                                .severity = ToastSeverity::Warning
-                                            });
-                                        }
-                                    });
-                                }
-                            }
+                        app.make_muted("内置纹理:", 12.0f),
+                        SegmentedControl {
+                            SegmentedItem("霓虹渐变"),
+                            SegmentedItem("透明玻璃球"),
+                            SegmentedItem("色彩测试卡"),
+                            SegmentedItem("雷达动图")
                         }
-                    },
-
-                    // 预览画布 + 右侧参数控制
-                    Wrap {
-                        .spacing = 16.0f,
-                        .run_spacing = 12.0f,
-                        .children = {
-                            Box {
-                                .width = 272.0f,
-                                .height = 200.0f,
-                                .background_color = Color{0.0f, 0.0f, 0.0f, 0.20f},
-                                .border_color = Color{1.0f, 1.0f, 1.0f, 0.12f},
-                                .border_width = 1.0f,
-                                .corner_radius = 10.0f,
-                                .padding = EdgeInsets(8.0f),
-                                .alignment = Alignment::center(),
-                                .child = Image {
-                                    .source = app.image_active_src.get(),
-                                    .auto_play = app.image_auto_play.get(),
-                                    .width = 256.0f,
-                                    .height = 184.0f,
-                                    .stretch = app.image_stretch.get(),
-                                    .corner_radius = app.image_corner_radius.get(),
-                                    .tint = app.image_tint.get(),
-                                    .opacity = app.image_opacity.get(),
-                                    .border_color = Color{1.0f, 1.0f, 1.0f, 0.18f},
-                                    .border_width = 1.0f
-                                }.bind(&RenderImage::set_source, app.image_active_src)
-                                 .bind(&RenderImage::set_auto_play, app.image_auto_play)
-                                 .bind(&RenderImage::set_stretch, app.image_stretch)
-                                 .bind(&RenderImage::set_corner_radius, app.image_corner_radius)
-                                 .bind(&RenderImage::set_opacity, app.image_opacity)
-                                 .bind(&RenderImage::set_tint, app.image_tint)
-                            },
-                            VStack {
-                                .align_items = AlignItems::Stretch,
-                                .spacing = 10.0f,
-                                .children = {
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 8.0f,
-                                        .children = {
-                                            app.make_muted("内置纹理:", 12.0f),
-                                            SegmentedControl {
-                                                .items = {
-                                                    SegmentedItem{ .label = "霓虹渐变" },
-                                                    SegmentedItem{ .label = "透明玻璃球" },
-                                                    SegmentedItem{ .label = "色彩测试卡" },
-                                                    SegmentedItem{ .label = "雷达动图" }
-                                                },
-                                                .on_change = [&app](int idx) {
-                                                    if (idx == 0) {
-                                                        app.image_active_src.set(app.demo_img_gradient);
-                                                        refresh_image_status(app, "霓虹流体渐变");
-                                                    } else if (idx == 1) {
-                                                        app.image_active_src.set(app.demo_img_alpha);
-                                                        refresh_image_status(app, "半透明玻璃球");
-                                                    } else if (idx == 2) {
-                                                        app.image_active_src.set(app.demo_img_pattern);
-                                                        refresh_image_status(app, "色彩测试卡");
-                                                    } else if (idx == 3) {
-                                                        app.image_active_src.set(app.demo_img_animated);
-                                                        refresh_image_status(app, "多帧雷达动图");
-                                                    }
-                                                }
-                                            }.bind_two_way(app.image_preset_idx)
-                                        }
-                                    },
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 8.0f,
-                                        .children = {
-                                            app.make_muted("动图播放:", 12.0f),
-                                            ToggleSwitch {
-                                                .checked = app.image_auto_play.get(),
-                                                .label = "自动播放多帧 GIF / 动图"
-                                            }.bind_two_way(app.image_auto_play)
-                                        }
-                                    },
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 8.0f,
-                                        .children = {
-                                            app.make_muted("填充模式:", 12.0f),
-                                            SegmentedControl {
-                                                .items = {
-                                                    SegmentedItem{ .label = "Uniform" },
-                                                    SegmentedItem{ .label = "Cover" },
-                                                    SegmentedItem{ .label = "Fill" },
-                                                    SegmentedItem{ .label = "None" }
-                                                },
-                                                .on_change = [&app](int idx) {
-                                                    static constexpr ImageStretch kMap[] = {
-                                                        ImageStretch::Uniform,
-                                                        ImageStretch::UniformToFill,
-                                                        ImageStretch::Fill,
-                                                        ImageStretch::None
-                                                    };
-                                                    if (idx >= 0 && idx < 4) {
-                                                        app.image_stretch.set(kMap[idx]);
-                                                        refresh_image_status(app, "当前预览");
-                                                    }
-                                                }
-                                            }.bind_two_way(app.image_stretch_idx)
-                                        }
-                                    },
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 8.0f,
-                                        .children = {
-                                            app.make_muted("色调滤镜:", 12.0f),
-                                            SegmentedControl {
-                                                .items = {
-                                                    SegmentedItem{ .label = "原色" },
-                                                    SegmentedItem{ .label = "暖金" },
-                                                    SegmentedItem{ .label = "冰蓝" },
-                                                    SegmentedItem{ .label = "霓虹粉" }
-                                                },
-                                                .on_change = [&app](int idx) {
-                                                    static const Color kTints[] = {
-                                                        Color{1.00f, 1.00f, 1.00f, 1.0f},
-                                                        Color{1.00f, 0.84f, 0.56f, 1.0f},
-                                                        Color{0.62f, 0.86f, 1.00f, 1.0f},
-                                                        Color{1.00f, 0.65f, 0.92f, 1.0f}
-                                                    };
-                                                    if (idx >= 0 && idx < 4) app.image_tint.set(kTints[idx]);
-                                                }
-                                            }.bind_two_way(app.image_tint_idx)
-                                        }
-                                    },
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 10.0f,
-                                        .children = {
-                                            Text { .font_size = 12.0f }
-                                                .bind(&RenderText::set_text, app.image_radius_label)
-                                                .bind(&RenderText::set_color, app.muted_text),
-                                            Box {
-                                                .width = 180.0f,
-                                                .child = Slider {
-                                                    .min_value = 0.0f,
-                                                    .max_value = 48.0f,
-                                                    .step = 2.0f,
-                                                    .on_change = [&app](float v) {
-                                                        app.image_radius_label.set("圆角半径: " + std::to_string(static_cast<int>(std::lround(v))) + " px");
-                                                    }
-                                                }.bind_two_way(app.image_corner_radius)
-                                            }
-                                        }
-                                    },
-                                    HStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 10.0f,
-                                        .children = {
-                                            Text { .font_size = 12.0f }
-                                                .bind(&RenderText::set_text, app.image_opacity_label)
-                                                .bind(&RenderText::set_color, app.muted_text),
-                                            Box {
-                                                .width = 180.0f,
-                                                .child = Slider {
-                                                    .min_value = 0.1f,
-                                                    .max_value = 1.0f,
-                                                    .step = 0.05f,
-                                                    .on_change = [&app](float v) {
-                                                        app.image_opacity_label.set("不透明度: " + std::to_string(static_cast<int>(std::lround(v * 100.0f))) + "%");
-                                                    }
-                                                }.bind_two_way(app.image_opacity)
-                                            }
-                                        }
-                                    }
-                                }
+                        .on_change([&app](int idx) {
+                            if (idx == 0) {
+                                app.image_active_src.set(app.demo_img_gradient);
+                                refresh_image_status(app, "霓虹流体渐变");
+                            } else if (idx == 1) {
+                                app.image_active_src.set(app.demo_img_alpha);
+                                refresh_image_status(app, "半透明玻璃球");
+                            } else if (idx == 2) {
+                                app.image_active_src.set(app.demo_img_pattern);
+                                refresh_image_status(app, "色彩测试卡");
+                            } else if (idx == 3) {
+                                app.image_active_src.set(app.demo_img_animated);
+                                refresh_image_status(app, "多帧雷达动图");
                             }
-                        }
-                    },
-                    app.make_accent(app.image_status, 12.0f)
-                }
-            }),
-
-            // 壁纸铺底演示卡片 (ZStack + UniformToFill + 叠加半透明卡片)
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 10.0f,
-                .children = {
-                    Text { .text = "壁纸铺底演示（ZStack + ImageStretch::UniformToFill，实时同步当前加载的图片/壁纸/GIF）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold, .overflow = TextOverflow::Wrap },
-                    Box {
-                        .height = 156.0f,
-                        .corner_radius = 10.0f,
-                        .child = ZStack {
-                            .alignment = Alignment::center(),
-                            .children = {
-                                Image {
-                                    .source = app.image_active_src.get(),
-                                    .auto_play = app.image_auto_play.get(),
-                                    .width = 760.0f,
-                                    .height = 156.0f,
-                                    .stretch = ImageStretch::UniformToFill,
-                                    .corner_radius = 10.0f
-                                }.bind(&RenderImage::set_source, app.image_active_src)
-                                 .bind(&RenderImage::set_auto_play, app.image_auto_play),
-                                Box {
-                                    .background_color = Color{0.06f, 0.07f, 0.10f, 0.62f},
-                                    .border_color = Color{1.0f, 1.0f, 1.0f, 0.22f},
-                                    .border_width = 1.0f,
-                                    .corner_radius = 8.0f,
-                                    .padding = EdgeInsets(12.0f, 20.0f),
-                                    .child = VStack {
-                                        .align_items = AlignItems::Center,
-                                        .spacing = 4.0f,
-                                        .children = {
-                                            Text { .text = "KerneTile 壁纸容器示例", .font_size = 15.0f, .color = Color::white(), .font_weight = FontWeight::SemiBold },
-                                            Text { .text = "将任意 PNG / JPG / GIF 拖入窗口或点击上方打开按钮即可实时替换此壁纸", .font_size = 12.0f, .color = Color{0.9f, 0.92f, 0.96f, 0.9f}, .overflow = TextOverflow::Wrap }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        })
+                        .bind_two_way(app.image_preset_idx)
                     }
-                }
-            }),
-
-            // 四种 ImageStretch 并排对比卡片
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 10.0f,
-                .children = {
-                    Text { .text = "四种 ImageStretch 缩放模式对比（源图 160x120，容器 158x98）", .font_size = 14.0f, .font_weight = FontWeight::SemiBold },
-                    Wrap {
-                        .spacing = 14.0f,
-                        .run_spacing = 10.0f,
-                        .children = {
-                            make_stretch_sample("Uniform (完整等比)", ImageStretch::Uniform),
-                            make_stretch_sample("UniformToFill (等比裁切)", ImageStretch::UniformToFill),
-                            make_stretch_sample("Fill (拉伸填满)", ImageStretch::Fill),
-                            make_stretch_sample("None (原始 1:1)", ImageStretch::None)
-                        }
+                    .align_items(AlignItems::Center)
+                    .spacing(8.0f),
+                    HStack {
+                        app.make_muted("动图播放:", 12.0f),
+                        ToggleSwitch()
+                            .checked(app.image_auto_play.get())
+                            .label("自动播放多帧 GIF / 动图")
+                            .bind_two_way(app.image_auto_play)
                     }
+                    .align_items(AlignItems::Center)
+                    .spacing(8.0f),
+                    HStack {
+                        app.make_muted("填充模式:", 12.0f),
+                        SegmentedControl {
+                            SegmentedItem("Uniform"),
+                            SegmentedItem("Cover"),
+                            SegmentedItem("Fill"),
+                            SegmentedItem("None")
+                        }
+                        .on_change([&app](int idx) {
+                            static constexpr ImageStretch kMap[] = {
+                                ImageStretch::Uniform,
+                                ImageStretch::UniformToFill,
+                                ImageStretch::Fill,
+                                ImageStretch::None
+                            };
+                            if (idx >= 0 && idx < 4) {
+                                app.image_stretch.set(kMap[idx]);
+                                refresh_image_status(app, "当前预览");
+                            }
+                        })
+                        .bind_two_way(app.image_stretch_idx)
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(8.0f),
+                    HStack {
+                        app.make_muted("色调滤镜:", 12.0f),
+                        SegmentedControl {
+                            SegmentedItem("原色"),
+                            SegmentedItem("暖金"),
+                            SegmentedItem("冰蓝"),
+                            SegmentedItem("霓虹粉")
+                        }
+                        .on_change([&app](int idx) {
+                            static const Color kTints[] = {
+                                Color{1.00f, 1.00f, 1.00f, 1.0f},
+                                Color{1.00f, 0.84f, 0.56f, 1.0f},
+                                Color{0.62f, 0.86f, 1.00f, 1.0f},
+                                Color{1.00f, 0.65f, 0.92f, 1.0f}
+                            };
+                            if (idx >= 0 && idx < 4) app.image_tint.set(kTints[idx]);
+                        })
+                        .bind_two_way(app.image_tint_idx)
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(8.0f),
+                    HStack {
+                        Text()
+                            .font_size(12.0f)
+                            .bind(&RenderText::set_text, app.image_radius_label)
+                            .bind(&RenderText::set_color, app.muted_text),
+                        Box {
+                            Slider()
+                                .min_value(0.0f)
+                                .max_value(48.0f)
+                                .step(2.0f)
+                                .on_change([&app](float v) {
+                                    app.image_radius_label.set("圆角半径: " + std::to_string(static_cast<int>(std::lround(v))) + " px");
+                                })
+                                .bind_two_way(app.image_corner_radius)
+                        }.width(180.0f)
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(10.0f),
+                    HStack {
+                        Text()
+                            .font_size(12.0f)
+                            .bind(&RenderText::set_text, app.image_opacity_label)
+                            .bind(&RenderText::set_color, app.muted_text),
+                        Box {
+                            Slider()
+                                .min_value(0.1f)
+                                .max_value(1.0f)
+                                .step(0.05f)
+                                .on_change([&app](float v) {
+                                    app.image_opacity_label.set("不透明度: " + std::to_string(static_cast<int>(std::lround(v * 100.0f))) + "%");
+                                })
+                                .bind_two_way(app.image_opacity)
+                        }.width(180.0f)
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(10.0f)
                 }
-            })
+                .align_items(AlignItems::Stretch)
+                .spacing(10.0f)
+            }
+            .spacing(16.0f)
+            .run_spacing(12.0f),
+            app.make_accent(app.image_status, 12.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(12.0f)),
+
+        // 壁纸铺底演示卡片 (ZStack + UniformToFill + 叠加半透明卡片)
+        app.make_card(VStack {
+            Text("壁纸铺底演示（ZStack + ImageStretch::UniformToFill，实时同步当前加载的图片/壁纸/GIF）")
+                .font_size(14.0f)
+                .font_weight(FontWeight::SemiBold)
+                .overflow(TextOverflow::Wrap),
+            Box {
+                ZStack {
+                    Image(app.image_active_src.get())
+                        .auto_play(app.image_auto_play.get())
+                        .size(760.0f, 156.0f)
+                        .stretch(ImageStretch::UniformToFill)
+                        .corner_radius(10.0f)
+                        .bind(&RenderImage::set_source, app.image_active_src)
+                        .bind(&RenderImage::set_auto_play, app.image_auto_play),
+                    Box {
+                        VStack {
+                            Text("KerneTile 壁纸容器示例")
+                                .font_size(15.0f)
+                                .color(Color::white())
+                                .font_weight(FontWeight::SemiBold),
+                            Text("将任意 PNG / JPG / GIF 拖入窗口或点击上方打开按钮即可实时替换此壁纸")
+                                .font_size(12.0f)
+                                .color(Color{0.9f, 0.92f, 0.96f, 0.9f})
+                                .overflow(TextOverflow::Wrap)
+                        }
+                        .align_items(AlignItems::Center)
+                        .spacing(4.0f)
+                    }
+                    .background_color(Color{0.06f, 0.07f, 0.10f, 0.62f})
+                    .border(Color{1.0f, 1.0f, 1.0f, 0.22f}, 1.0f)
+                    .corner_radius(8.0f)
+                    .padding(12.0f, 20.0f)
+                }
+                .alignment(Alignment::center())
+            }
+            .height(156.0f)
+            .corner_radius(10.0f)
+        }
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f)),
+
+        // 四种 ImageStretch 并排对比卡片
+        app.make_card(VStack {
+            Text("四种 ImageStretch 缩放模式对比（源图 160x120，容器 158x98）")
+                .font_size(14.0f)
+                .font_weight(FontWeight::SemiBold),
+            Wrap {
+                make_stretch_sample("Uniform (完整等比)", ImageStretch::Uniform),
+                make_stretch_sample("UniformToFill (等比裁切)", ImageStretch::UniformToFill),
+                make_stretch_sample("Fill (拉伸填满)", ImageStretch::Fill),
+                make_stretch_sample("None (原始 1:1)", ImageStretch::None)
+            }
+            .spacing(14.0f)
+            .run_spacing(10.0f)
+        }
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f))
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(12.0f));
 }
 
 } // namespace gallery::pages

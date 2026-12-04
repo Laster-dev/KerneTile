@@ -104,50 +104,40 @@ WidgetPtr build_person_picture_page(GalleryApp& app) {
 #endif
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
-        .children = {
-            app.make_page_title("PersonPicture", 22.0f),
-            app.make_muted("WinUI 3 用户头像组件，支持本地/内存图片圆形等比裁剪、中英文姓名首字母自动提取、确定性 Fluent 配色与在线状态指示圆点。", 12.5f),
+        app.make_page_title("PersonPicture", 22.0f),
+        app.make_muted("WinUI 3 用户头像组件，支持本地/内存图片圆形等比裁剪、中英文姓名首字母自动提取、确定性 Fluent 配色与在线状态指示圆点。", 12.5f),
 #if defined(_WIN32)
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
-                    Text { .text = "图片头像展示 (Windows 系统用户头像)", .font_size = 14.0f },
-                    HStack {
-                        .align_items = AlignItems::Center,
-                        .spacing = 18.0f,
-                        .children = {
-                            PersonPicture { .display_name = sys_user.username, .diameter = 72.0f, .presence = PersonPresence::Available, .image = sys_user.image },
-                            PersonPicture { .display_name = sys_user.username, .diameter = 56.0f, .presence = PersonPresence::Busy,      .image = sys_user.image },
-                            PersonPicture { .display_name = sys_user.username, .diameter = 44.0f, .presence = PersonPresence::Away,      .image = sys_user.image },
-                            PersonPicture { .display_name = sys_user.username, .diameter = 32.0f, .presence = PersonPresence::None,      .image = sys_user.image }
-                        }
-                    },
-                    app.make_muted(avatar_caption.c_str(), 12.0f)
-                }
-            }),
-#endif
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
-                    Text { .text = "多尺寸首字母头像与在线状态指示点", .font_size = 14.0f },
-                    HStack {
-                        .align_items = AlignItems::Center,
-                        .spacing = 18.0f,
-                        .children = {
-                            PersonPicture { .display_name = "Jane Doe", .diameter = 64.0f, .presence = PersonPresence::Available },
-                            PersonPicture { .display_name = "林思远", .diameter = 52.0f, .presence = PersonPresence::Busy },
-                            PersonPicture { .display_name = "Alex Chen", .diameter = 44.0f, .presence = PersonPresence::Away },
-                            PersonPicture { .display_name = "KerneTile", .diameter = 36.0f, .presence = PersonPresence::Offline }
-                        }
-                    }
-                }
-            })
+        app.make_card(VStack {
+            Text("图片头像展示 (Windows 系统用户头像)").font_size(14.0f),
+            HStack {
+                PersonPicture(sys_user.username).diameter(72.0f).presence(PersonPresence::Available).image(sys_user.image),
+                PersonPicture(sys_user.username).diameter(56.0f).presence(PersonPresence::Busy).image(sys_user.image),
+                PersonPicture(sys_user.username).diameter(44.0f).presence(PersonPresence::Away).image(sys_user.image),
+                PersonPicture(sys_user.username).diameter(32.0f).presence(PersonPresence::None).image(sys_user.image)
+            }
+            .align_items(AlignItems::Center)
+            .spacing(18.0f),
+            app.make_muted(avatar_caption.c_str(), 12.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(12.0f)),
+#endif
+        app.make_card(VStack {
+            Text("多尺寸首字母头像与在线状态指示点").font_size(14.0f),
+            HStack {
+                PersonPicture("Jane Doe").diameter(64.0f).presence(PersonPresence::Available),
+                PersonPicture("林思远").diameter(52.0f).presence(PersonPresence::Busy),
+                PersonPicture("Alex Chen").diameter(44.0f).presence(PersonPresence::Away),
+                PersonPicture("KerneTile").diameter(36.0f).presence(PersonPresence::Offline)
+            }
+            .align_items(AlignItems::Center)
+            .spacing(18.0f)
+        }
+        .align_items(AlignItems::Stretch)
+        .spacing(12.0f))
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(12.0f));
 }
 
 } // namespace gallery::pages

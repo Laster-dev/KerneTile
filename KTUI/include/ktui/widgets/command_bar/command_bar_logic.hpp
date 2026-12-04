@@ -74,7 +74,7 @@ private:
 
     int hit_test_slot(PointF p) const noexcept {
         for (const auto& s : m_slots) {
-            if (!s.is_more && m_primary[s.primary_idx].is_separator) continue;
+            if (!s.is_more && m_primary[s.primary_idx].is_separator()) continue;
             if (s.rect.contains(p)) return s.slot_idx;
         }
         return -1;
@@ -119,24 +119,70 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 CommandBar
-struct CommandBar : BindableMixin<CommandBar, RenderCommandBar> {
+struct CommandBarProps {
     std::string content{""};
     std::vector<CommandBarItem> primary_commands;
     std::vector<CommandBarItem> secondary_commands;
     CommandBarDefaultLabelPosition default_label_position{CommandBarDefaultLabelPosition::Right};
     float width{0.0f};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 CommandBar
+class CommandBar : public FluentMixin<CommandBar, RenderCommandBar> {
+public:
+    CommandBar() = default;
+    CommandBar(std::initializer_list<CommandBarItem> primary) {
+        m_props.primary_commands.assign(primary.begin(), primary.end());
+    }
+    explicit CommandBar(std::vector<CommandBarItem> primary) {
+        m_props.primary_commands = std::move(primary);
+    }
+
+    KTUI_FLUENT_PROP(CommandBar, m_props.content, content, std::string)
+    KTUI_FLUENT_PROP(CommandBar, m_props.primary_commands, primary_commands, std::vector<CommandBarItem>)
+    KTUI_FLUENT_PROP(CommandBar, m_props.secondary_commands, secondary_commands, std::vector<CommandBarItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.default_label_position, default_label_position, CommandBarDefaultLabelPosition)
+    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.width, width, float)
+
+    CommandBar& primary_commands(std::initializer_list<CommandBarItem> list) & {
+        m_props.primary_commands.assign(list.begin(), list.end());
+        return *this;
+    }
+    CommandBar&& primary_commands(std::initializer_list<CommandBarItem> list) && {
+        m_props.primary_commands.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    CommandBar& secondary_commands(std::initializer_list<CommandBarItem> list) & {
+        m_props.secondary_commands.assign(list.begin(), list.end());
+        return *this;
+    }
+    CommandBar&& secondary_commands(std::initializer_list<CommandBarItem> list) && {
+        m_props.secondary_commands.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    CommandBar& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    CommandBar&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    CommandBarProps m_props;
 };
 
 class CommandBarWidget : public Widget {
 public:
-    explicit CommandBarWidget(const CommandBar& desc) : m_desc(desc) {}
-    explicit CommandBarWidget(CommandBar&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit CommandBarWidget(const CommandBarProps& desc) : m_desc(desc) {}
+    explicit CommandBarWidget(CommandBarProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~CommandBarWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -144,6 +190,7 @@ public:
         node->set_properties(m_desc.content, m_desc.primary_commands, m_desc.secondary_commands,
                              m_desc.default_label_position, m_desc.width);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+        apply_bindings(node);
         return node;
     }
 
@@ -153,17 +200,18 @@ public:
                                m_desc.default_label_position, m_desc.width);
             cb->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         }
+        apply_bindings(node);
     }
 
 private:
-    CommandBar m_desc;
+    CommandBarProps m_desc;
 };
 
 inline CommandBar::operator WidgetPtr() const& {
-    return make_widget<CommandBarWidget>(*this);
+    return finalize_widget(make_widget<CommandBarWidget>(m_props));
 }
 inline CommandBar::operator WidgetPtr() && {
-    return make_widget<CommandBarWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<CommandBarWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

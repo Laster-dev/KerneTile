@@ -61,27 +61,41 @@ private:
     int m_max_value{99};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 InfoBadge
-struct InfoBadge : BindableMixin<InfoBadge, RenderInfoBadge> {
+struct InfoBadgeProps {
     int value{-1};
     InfoBadgeSeverity severity{InfoBadgeSeverity::Attention};
     std::string svg_path;
     int max_value{99};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 InfoBadge
+class InfoBadge : public FluentMixin<InfoBadge, RenderInfoBadge> {
+public:
+    InfoBadge() = default;
+    explicit InfoBadge(int value) noexcept { m_props.value = value; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.value, value, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.severity, severity, InfoBadgeSeverity)
+    KTUI_FLUENT_PROP(InfoBadge, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.max_value, max_value, int)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    InfoBadgeProps m_props;
 };
 
 class InfoBadgeWidget : public Widget {
 public:
-    explicit InfoBadgeWidget(const InfoBadge& desc) : m_desc(desc) {}
-    explicit InfoBadgeWidget(InfoBadge&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit InfoBadgeWidget(const InfoBadgeProps& desc) : m_desc(desc) {}
+    explicit InfoBadgeWidget(InfoBadgeProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~InfoBadgeWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderInfoBadge>();
         node->set_properties(m_desc.value, m_desc.severity, m_desc.svg_path, m_desc.max_value);
+        apply_bindings(node);
         return node;
     }
 
@@ -89,17 +103,18 @@ public:
         if (auto n = std::static_pointer_cast<RenderInfoBadge>(node)) {
             n->set_properties(m_desc.value, m_desc.severity, m_desc.svg_path, m_desc.max_value);
         }
+        apply_bindings(node);
     }
 
 private:
-    InfoBadge m_desc;
+    InfoBadgeProps m_desc;
 };
 
 inline InfoBadge::operator WidgetPtr() const& {
-    return make_widget<InfoBadgeWidget>(*this);
+    return finalize_widget(make_widget<InfoBadgeWidget>(m_props));
 }
 inline InfoBadge::operator WidgetPtr() && {
-    return make_widget<InfoBadgeWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<InfoBadgeWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

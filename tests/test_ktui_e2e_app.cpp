@@ -25,39 +25,20 @@ void test_designated_initializer_syntax_and_tree_building() {
     // 严谨纯净的 C++20 指定初始化器语法，彻底废弃 .children 链式调用
     // 严格遵循桌面端高信息密度：紧凑 6px 间距，3px 硬朗微圆角，26px 高度控件
     auto ide_panel = VStack {
-        .spacing = 6.0f,
-        .padding = EdgeInsets(8.0f),
-        .children = {
-            HStack {
-                .spacing = 4.0f,
-                .children = {
-                    Box { .width = 16.0f, .height = 16.0f, .background_color = Color{0.20f, 0.55f, 0.95f, 1.0f} },
-                    Text { .text = "Project Symbols", .font_size = 13.0f }
-                }
-            },
-            TextInput {
-                .placeholder = "Search symbols (Ctrl+P)...",
-                .height = 26.0f,
-                .corner_radius = 3.0f,
-                .padding = EdgeInsets(4.0f, 8.0f)
-            },
-            HStack {
-                .spacing = 6.0f,
-                .children = {
-                    Button {
-                        .text = "Build",
-                        .height = 26.0f,
-                        .corner_radius = 3.0f
-                    },
-                    Button {
-                        .text = "Clean",
-                        .height = 26.0f,
-                        .corner_radius = 3.0f
-                    }
-                }
-            }
-        }
-    };
+        HStack {
+            Box().size(16.0f, 16.0f).background_color(Color{0.20f, 0.55f, 0.95f, 1.0f}),
+            Text("Project Symbols").font_size(13.0f)
+        }.spacing(4.0f),
+        TextInput()
+            .placeholder("Search symbols (Ctrl+P)...")
+            .height(26.0f)
+            .corner_radius(3.0f)
+            .padding(4.0f, 8.0f),
+        HStack {
+            Button("Build").height(26.0f).corner_radius(3.0f),
+            Button("Clean").height(26.0f).corner_radius(3.0f)
+        }.spacing(6.0f)
+    }.spacing(6.0f).padding(8.0f);
 
     // 转换为 Widget 并创建保留式渲染树
     WidgetPtr widget = ide_panel;
@@ -89,9 +70,9 @@ void test_view_model_reactive_binding_and_two_way_sync() {
     vm.build_on_save.set(true);
 
     // 1. 测试 TextInput 双向绑定
-    WidgetPtr input_widget = TextInput{
-        .height = 26.0f
-    }.bind_two_way(vm.search_query);
+    WidgetPtr input_widget = TextInput()
+        .height(26.0f)
+        .bind_two_way(vm.search_query);
     KTUI_CHECK(input_widget != nullptr);
     auto input_render_box = std::static_pointer_cast<RenderTextInput>(input_widget->create_render_node());
     KTUI_CHECK(input_render_box != nullptr);
@@ -112,9 +93,8 @@ void test_view_model_reactive_binding_and_two_way_sync() {
     KTUI_CHECK(input_render_box->text() == "ShaderPipeline.hlsl");
 
     // 2. 测试 Checkbox 双向绑定
-    WidgetPtr check_widget = Checkbox{
-        .label = "Auto Build"
-    }.bind_two_way(vm.build_on_save);
+    WidgetPtr check_widget = Checkbox("Auto Build")
+        .bind_two_way(vm.build_on_save);
     auto check_render_box = std::static_pointer_cast<RenderCheckbox>(check_widget->create_render_node());
     KTUI_CHECK(check_render_box != nullptr);
     KTUI_CHECK(check_render_box->checked() == true);
@@ -131,12 +111,10 @@ void test_desktop_button_interaction_lifecycle() {
     std::cout << "[Test 3] 桌面专业按钮 (26px, 3px微圆角) 完整事件交互与动效状态机测试..." << std::endl;
 
     bool clicked = false;
-    Button btn_desc{
-        .text = "Compile Kernel",
-        .height = 26.0f,
-        .corner_radius = 3.0f,
-        .on_click = [&]() { clicked = true; }
-    };
+    Button btn_desc = Button("Compile Kernel")
+        .height(26.0f)
+        .corner_radius(3.0f)
+        .on_click([&]() { clicked = true; });
 
     auto btn_widget = static_cast<WidgetPtr>(btn_desc);
     auto btn_node = std::static_pointer_cast<RenderButton>(btn_widget->create_render_node());
@@ -203,31 +181,19 @@ void test_paint_context_primitive_emission_and_clip_stack() {
 
     // 构建测试容器
     auto desktop_view = VStack {
-        .spacing = 4.0f,
-        .padding = EdgeInsets(6.0f),
-        .children = {
-            Box {
-                .width = 100.0f,
-                .height = 26.0f,
-                .background_color = Color{0.2f, 0.2f, 0.2f, 1.0f},
-                .border_width = 1.0f,
-                .corner_radius = 3.0f
-            },
-            Text {
-                .text = "Console Output",
-                .font_size = 13.0f
-            },
-            Box {
-                .child = VStack {
-                    .spacing = 2.0f,
-                    .children = {
-                        Text { .text = "Line 1: Kernel initialized successfully." },
-                        Text { .text = "Line 2: 16x16 tile binning ready." }
-                    }
-                }
-            }
+        Box()
+            .size(100.0f, 26.0f)
+            .background_color(Color{0.2f, 0.2f, 0.2f, 1.0f})
+            .border_width(1.0f)
+            .corner_radius(3.0f),
+        Text("Console Output").font_size(13.0f),
+        Box {
+            VStack {
+                Text("Line 1: Kernel initialized successfully."),
+                Text("Line 2: 16x16 tile binning ready.")
+            }.spacing(2.0f)
         }
-    };
+    }.spacing(4.0f).padding(6.0f);
 
     WidgetPtr root = desktop_view;
     auto render_tree = root->create_render_node();
@@ -244,11 +210,9 @@ void test_paint_context_primitive_emission_and_clip_stack() {
 void test_overflow_clipping_selection_and_clipboard() {
     std::cout << "[Test 6] 文本防溢出滚动、选区 (Ctrl+A/Shift) 与剪贴板 (Ctrl+C/X/V) 验证..." << std::endl;
 
-    WidgetPtr input_w = TextInput {
-        .text = "",
-        .placeholder = "Input...",
-        .height = 26.0f
-    };
+    WidgetPtr input_w = TextInput("")
+        .placeholder("Input...")
+        .height(26.0f);
     auto node = std::static_pointer_cast<RenderTextInput>(input_w->create_render_node());
     KTUI_CHECK(node != nullptr);
     KTUI_CHECK(node->cursor_shape == CursorShape::IBeam);
@@ -280,11 +244,9 @@ void test_overflow_clipping_selection_and_clipboard() {
     KTUI_CHECK(node->text() == Clipboard::get_text());
 
     // 验证 Text 控件的 Wrap 多行自动折行
-    WidgetPtr wrap_text = Text {
-        .text = "这是一段用于测试多行自动换行的长文本内容，超出最大宽度时应当自动折行增加高度。",
-        .font_size = 13.0f,
-        .overflow = TextOverflow::Wrap
-    };
+    WidgetPtr wrap_text = Text("这是一段用于测试多行自动换行的长文本内容，超出最大宽度时应当自动折行增加高度。")
+        .font_size(13.0f)
+        .overflow(TextOverflow::Wrap);
     auto wrap_node = wrap_text->create_render_node();
     wrap_node->layout(BoxConstraints(0.0f, 120.0f, 0.0f, 500.0f));
     KTUI_CHECK(wrap_node->size().x <= 120.0f);
@@ -390,10 +352,8 @@ void test_overlay_manager_and_desktop_popups() {
 void test_text_input_undo_redo_and_word_selection() {
     std::cout << "[Test 8] TextInput 撤销/重做栈 (Ctrl+Z/Y) 与双击/三击选词验证..." << std::endl;
 
-    WidgetPtr input_w = TextInput {
-        .text = "hello_world",
-        .height = 26.0f
-    };
+    WidgetPtr input_w = TextInput("hello_world")
+        .height(26.0f);
     auto node = std::static_pointer_cast<RenderTextInput>(input_w->create_render_node());
     KTUI_CHECK(node != nullptr);
     node->set_input_focused(true);
@@ -456,10 +416,8 @@ void test_cursor_blink_and_on_demand_rendering() {
     KTUI_CHECK(win != nullptr);
 
     WidgetPtr static_ui = Box {
-        .width = 400.0f,
-        .height = 300.0f,
-        .child = Text { .text = "Static content" }
-    };
+        Text("Static content")
+    }.size(400.0f, 300.0f);
     win->set_content(static_ui);
     win->render_frame();
     win->clear_redraw_flag();
@@ -470,10 +428,8 @@ void test_cursor_blink_and_on_demand_rendering() {
 
     // 当挂接输入框并聚焦时，超时切换为定时光标轮询周期
     WidgetPtr input_ui = Box {
-        .width = 400.0f,
-        .height = 300.0f,
-        .child = TextInput { .text = "Focus me" }
-    };
+        TextInput("Focus me")
+    }.size(400.0f, 300.0f);
     win->set_content(input_ui);
     win->render_frame();
     win->clear_redraw_flag();
@@ -675,7 +631,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
 
     // 8a. ScrollView
     {
-        WidgetPtr sv_default_w = ScrollView{ .width = 300.0f, .height = 300.0f, .child = Box{ .height = 900.0f } };
+        WidgetPtr sv_default_w = ScrollView { Box().height(900.0f) }.size(300.0f, 300.0f);
         auto sv_def = std::static_pointer_cast<RenderScrollView>(sv_default_w->create_render_node());
         require(sv_def->is_rubber_band_enabled(), "ScrollView default rubber_band true");
         sv_def->set_rubber_band_enabled(false);
@@ -684,7 +640,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
         require(sv_def->scroll_offset() == 0.0f, "ScrollView disabled clamps to 0");
         release_touch(*sv_def);
 
-        WidgetPtr sv_rb_w = ScrollView{ .width = 300.0f, .height = 300.0f, .child = Box{ .height = 900.0f } }.rubber_band(true);
+        WidgetPtr sv_rb_w = ScrollView { Box().height(900.0f) }.size(300.0f, 300.0f).rubber_band(true);
         auto sv_rb = std::static_pointer_cast<RenderScrollView>(sv_rb_w->create_render_node());
         require(sv_rb->is_rubber_band_enabled(), "ScrollView builder rubber_band(true) wired");
         sv_rb->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
@@ -702,9 +658,9 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
     // 8b. VirtualList
     {
         auto item_fn = [](size_t idx) -> WidgetPtr {
-            return Text{ .text = "Item " + std::to_string(idx) };
+            return Text("Item " + std::to_string(idx));
         };
-        WidgetPtr vl_default_w = VirtualList{ .item_count = 40, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn };
+        WidgetPtr vl_default_w = VirtualList(40).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn);
         auto vl_def = std::static_pointer_cast<RenderVirtualList>(vl_default_w->create_render_node());
         require(vl_def->is_rubber_band_enabled(), "VirtualList default rubber_band true");
         vl_def->set_rubber_band_enabled(false);
@@ -713,7 +669,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
         require(vl_def->scroll_offset() == 0.0f, "VirtualList disabled clamps to 0");
         release_touch(*vl_def);
 
-        WidgetPtr vl_rb_w = VirtualList{ .item_count = 40, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = true };
+        WidgetPtr vl_rb_w = VirtualList(40).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(true);
         auto vl_rb = std::static_pointer_cast<RenderVirtualList>(vl_rb_w->create_render_node());
         require(vl_rb->is_rubber_band_enabled(), "VirtualList designated init rubber_band_overscroll wired");
         vl_rb->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
@@ -734,7 +690,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
         std::vector<std::vector<std::string>> rows;
         for (int i = 0; i < 40; ++i) rows.push_back({ "Row " + std::to_string(i), std::to_string(i * 10) });
 
-        WidgetPtr dg_default_w = DataGrid{ .columns = cols, .rows = rows, .row_height = 34.0f, .width = 300.0f, .height = 336.0f };
+        WidgetPtr dg_default_w = DataGrid(cols, rows).row_height(34.0f).size(300.0f, 336.0f);
         auto dg_def = std::static_pointer_cast<RenderDataGrid>(dg_default_w->create_render_node());
         require(dg_def->is_rubber_band_enabled(), "DataGrid default rubber_band true");
         dg_def->set_rubber_band_enabled(false);
@@ -743,7 +699,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
         require(dg_def->scroll_offset() == 0.0f, "DataGrid disabled clamps to 0");
         release_touch(*dg_def);
 
-        WidgetPtr dg_rb_w = DataGrid{ .columns = cols, .rows = rows, .row_height = 34.0f, .width = 300.0f, .height = 336.0f, .rubber_band_overscroll = true };
+        WidgetPtr dg_rb_w = DataGrid(cols, rows).row_height(34.0f).size(300.0f, 336.0f).rubber_band(true);
         auto dg_rb = std::static_pointer_cast<RenderDataGrid>(dg_rb_w->create_render_node());
         require(dg_rb->is_rubber_band_enabled(), "DataGrid designated init rubber_band_overscroll wired");
         dg_rb->layout(BoxConstraints::tight(Vec2{300.0f, 336.0f}));
@@ -761,7 +717,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
     // 9. Regression: RenderVirtualList::set_rubber_band_enabled(false) mid-overscroll + paint() syncs child offsets without layout()
     {
         auto item_fn = [](size_t idx) -> WidgetPtr {
-            return Text{ .text = "Row " + std::to_string(idx) };
+            return Text("Row " + std::to_string(idx));
         };
         auto min_child_y = [](RenderVirtualList& vl) {
             float min_y = 1e9f;
@@ -773,7 +729,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
             return min_y;
         };
 
-        WidgetPtr vl_w = VirtualList{ .item_count = 40, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = true };
+        WidgetPtr vl_w = VirtualList(40).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(true);
         auto vl = std::static_pointer_cast<RenderVirtualList>(vl_w->create_render_node());
         vl->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
         run_touch_drag_past_top(*vl);
@@ -791,12 +747,12 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
         release_touch(*vl);
 
         // Also verify update_render_node(false) + paint() without layout()
-        VirtualListWidget desc_on(VirtualList{ .item_count = 40, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = true });
-        desc_on.update_render_node(vl);
+        WidgetPtr desc_on = VirtualList(40).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(true);
+        desc_on->update_render_node(vl);
         run_touch_drag_past_top(*vl);
         require(min_child_y(*vl) > 20.0f, "VirtualList re-overscrolled after update_render_node(true)");
-        VirtualListWidget desc_off(VirtualList{ .item_count = 40, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = false });
-        desc_off.update_render_node(vl);
+        WidgetPtr desc_off = VirtualList(40).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(false);
+        desc_off->update_render_node(vl);
         vl->paint(headless_ctx);
         require(vl->scroll_offset() == 0.0f && std::abs(min_child_y(*vl)) < 1e-4f,
                 "VirtualList child offsets resynced via update_render_node(false) + paint without layout");
@@ -816,7 +772,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
 
         // 10a. ScrollView (content height 100 < viewport 300 => max_scroll == 0)
         {
-            WidgetPtr sv_def_w = ScrollView{ .width = 300.0f, .height = 300.0f, .child = Box{ .height = 100.0f }, .rubber_band_overscroll = false };
+            WidgetPtr sv_def_w = ScrollView { Box().height(100.0f) }.size(300.0f, 300.0f).rubber_band(false);
             auto sv_def = std::static_pointer_cast<RenderScrollView>(sv_def_w->create_render_node());
             sv_def->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
             require(sv_def->max_scroll() == 0.0f, "ScrollView short content max_scroll == 0");
@@ -830,7 +786,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
                 require(sv_def->scroll_offset() == 0.0f, "ScrollView max_scroll==0 disabled wheel no-op");
             }
 
-            WidgetPtr sv_rb_w = ScrollView{ .width = 300.0f, .height = 300.0f, .child = Box{ .height = 100.0f }, .rubber_band_overscroll = true };
+            WidgetPtr sv_rb_w = ScrollView { Box().height(100.0f) }.size(300.0f, 300.0f).rubber_band(true);
             auto sv_rb = std::static_pointer_cast<RenderScrollView>(sv_rb_w->create_render_node());
             sv_rb->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
             run_touch_drag_past_top(*sv_rb);
@@ -854,8 +810,8 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
 
         // 10b. VirtualList (3 items * 36 = 108 < viewport 300 => max_scroll == 0)
         {
-            auto item_fn = [](size_t idx) -> WidgetPtr { return Text{ .text = "Short " + std::to_string(idx) }; };
-            WidgetPtr vl_def_w = VirtualList{ .item_count = 3, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = false };
+            auto item_fn = [](size_t idx) -> WidgetPtr { return Text("Short " + std::to_string(idx)); };
+            WidgetPtr vl_def_w = VirtualList(3).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(false);
             auto vl_def = std::static_pointer_cast<RenderVirtualList>(vl_def_w->create_render_node());
             vl_def->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
             require(vl_def->max_scroll() == 0.0f, "VirtualList short content max_scroll == 0");
@@ -869,7 +825,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
                 require(vl_def->scroll_offset() == 0.0f, "VirtualList max_scroll==0 disabled wheel no-op");
             }
 
-            WidgetPtr vl_rb_w = VirtualList{ .item_count = 3, .item_height = 36.0f, .width = 300.0f, .height = 300.0f, .item_builder = item_fn, .rubber_band_overscroll = true };
+            WidgetPtr vl_rb_w = VirtualList(3).item_height(36.0f).size(300.0f, 300.0f).item_builder(item_fn).rubber_band(true);
             auto vl_rb = std::static_pointer_cast<RenderVirtualList>(vl_rb_w->create_render_node());
             vl_rb->layout(BoxConstraints::tight(Vec2{300.0f, 300.0f}));
             run_touch_drag_past_top(*vl_rb);
@@ -896,7 +852,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
             std::vector<DataGridColumn> cols = { {"Name", 150.0f}, {"Value", 150.0f} };
             std::vector<std::vector<std::string>> rows = { {"R0", "0"}, {"R1", "10"}, {"R2", "20"} };
 
-            WidgetPtr dg_def_w = DataGrid{ .columns = cols, .rows = rows, .row_height = 34.0f, .width = 300.0f, .height = 336.0f, .rubber_band_overscroll = false };
+            WidgetPtr dg_def_w = DataGrid(cols, rows).row_height(34.0f).size(300.0f, 336.0f).rubber_band(false);
             auto dg_def = std::static_pointer_cast<RenderDataGrid>(dg_def_w->create_render_node());
             dg_def->layout(BoxConstraints::tight(Vec2{300.0f, 336.0f}));
             require(dg_def->max_scroll() == 0.0f, "DataGrid short content max_scroll == 0");
@@ -910,7 +866,7 @@ void test_mobile_touch_scroll_inertia_and_overscroll_bounce() {
                 require(dg_def->scroll_offset() == 0.0f, "DataGrid max_scroll==0 disabled wheel no-op");
             }
 
-            WidgetPtr dg_rb_w = DataGrid{ .columns = cols, .rows = rows, .row_height = 34.0f, .width = 300.0f, .height = 336.0f, .rubber_band_overscroll = true };
+            WidgetPtr dg_rb_w = DataGrid(cols, rows).row_height(34.0f).size(300.0f, 336.0f).rubber_band(true);
             auto dg_rb = std::static_pointer_cast<RenderDataGrid>(dg_rb_w->create_render_node());
             dg_rb->layout(BoxConstraints::tight(Vec2{300.0f, 336.0f}));
             run_touch_drag_past_top(*dg_rb);
@@ -950,7 +906,7 @@ void test_touch_long_press_synthesizes_secondary_click() {
     desc.size = Vec2{480.0f, 320.0f};
     desc.decorated = true;
     auto win = app.create_window(desc);
-    win->set_content(TextBox{ .text = "Hello Touch" });
+    win->set_content(TextBox("Hello Touch"));
     win->render_frame();
 
     // 1. 触控按下后移动 > 10px -> 自动取消长按计时器
@@ -977,7 +933,7 @@ void test_touch_long_press_synthesizes_secondary_click() {
     // 2. 触控静止长按到期 -> 自动合成右键、选中所在词并弹出 TextBox 上下文菜单
     // （用新窗口/新 TextBox 避免紧接上一步的 <400ms 误算为双击）
     auto win2 = app.create_window(desc);
-    win2->set_content(TextBox{ .text = "Hello Touch" });
+    win2->set_content(TextBox("Hello Touch"));
     win2->render_frame();
     win2->handle_platform_event(down1);
     require(win2->has_pending_gesture_timers(), "long press re-armed");
@@ -1055,14 +1011,13 @@ void test_comprehensive_touch_adaptation() {
 
         int clicks = 0;
         std::vector<WidgetPtr> rows;
-        rows.push_back(Button{ .text = "Tap Me", .on_click = [&]() { ++clicks; } });
+        rows.push_back(Button("Tap Me").on_click([&]() { ++clicks; }));
         for (int i = 0; i < 14; ++i) {
-            rows.push_back(Box{ .height = 40.0f, .child = Text{ .text = "Row " + std::to_string(i) } });
+            rows.push_back(Box { Text("Row " + std::to_string(i)) }.height(40.0f));
         }
-        win->set_content(ScrollView{
-            .height = 220.0f,
-            .child = VStack{ .spacing = 6.0f, .children = std::move(rows) }
-        });
+        win->set_content(ScrollView {
+            VStack(std::move(rows)).spacing(6.0f)
+        }.height(220.0f));
         win->render_frame();
 
         // 2a. 短按按钮 -> 正常触发点击
@@ -1086,7 +1041,7 @@ void test_comprehensive_touch_adaptation() {
         auto win = app.create_window(desc);
 
         bool is_on = false;
-        win->set_content(ToggleSwitch{ .checked = false, .on_change = [&](bool v) { is_on = v; } });
+        win->set_content(ToggleSwitch().checked(false).on_change([&](bool v) { is_on = v; }));
         win->render_frame();
 
         win->handle_platform_event(make_touch(PlatformEventType::PointerDown, Vec2{12.0f, 16.0f}));
@@ -1103,10 +1058,7 @@ void test_comprehensive_touch_adaptation() {
         desc.decorated = true;
         auto win = app.create_window(desc);
 
-        win->set_content(GhostTextBox{
-            .text = "git ",
-            .suggestions = { "git status --short" }
-        });
+        win->set_content(GhostTextBox("git ").suggestions({ "git status --short" }));
         win->render_frame();
         auto* ghost = static_cast<RenderGhostTextBox*>(win->root_render_box());
         require(ghost && !ghost->ghost_suffix().empty(), "GhostTextBox has ghost suffix");
@@ -1126,13 +1078,12 @@ void test_comprehensive_touch_adaptation() {
         auto win = app.create_window(desc);
 
         float ratio = 0.35f;
-        win->set_content(SplitView{
-            .ratio = 0.35f,
-            .splitter_size = 8.0f,
-            .first = Box{ .child = Text{ .text = "Left" } },
-            .second = Box{ .child = Text{ .text = "Right" } },
-            .on_ratio_changed = [&](float r) { ratio = r; }
-        });
+        win->set_content(SplitView()
+            .ratio(0.35f)
+            .splitter_size(8.0f)
+            .first(Box { Text("Left") })
+            .second(Box { Text("Right") })
+            .on_ratio_changed([&](float r) { ratio = r; }));
         win->render_frame();
 
         // 视觉分隔条中心约在 400*0.35 + 4 = 144，点在 154（超出 8px 视觉条但在 28px 触控抓取带内）
@@ -1174,22 +1125,17 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
         std::string selected_nav = "home";
         int underlying_clicks = 0;
 
-        win->set_content(NavigationView{
-            .menu_items = {
-                NavigationViewItem{ .id = "home", .label = "主页", .icon = NavigationIcon::Home },
-                NavigationViewItem{ .id = "buttons", .label = "按钮控件", .icon = NavigationIcon::Home },
-                NavigationViewItem{ .id = "settings_demo", .label = "外观设置", .icon = NavigationIcon::Settings }
-            },
-            .selected_id = "home",
-            .pane_display_mode = NavigationPaneDisplayMode::LeftMinimal,
-            .is_pane_open = true,
-            .is_search_box_visible = false,
-            .child = Button{
-                .text = "底层全屏巨型按钮",
-                .on_click = [&]() { underlying_clicks++; }
-            },
-            .on_change = [&](const std::string& id) { selected_nav = id; }
-        });
+        win->set_content(NavigationView {
+            NavigationViewItem("home", "主页", NavigationIcon::Home),
+            NavigationViewItem("buttons", "按钮控件", NavigationIcon::Home),
+            NavigationViewItem("settings_demo", "外观设置", NavigationIcon::Settings)
+        }
+            .selected_id("home")
+            .pane_display_mode(NavigationPaneDisplayMode::LeftMinimal)
+            .is_pane_open(true)
+            .is_search_box_visible(false)
+            .child(Button("底层全屏巨型按钮").on_click([&]() { underlying_clicks++; }))
+            .on_change([&](const std::string& id) { selected_nav = id; }));
         // 推进抽屉展开动画至完全打开 (m_pane_open_anim -> 1.0，NavigationView 使用 steady_clock)
         for (int i = 0; i < 20; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -1218,15 +1164,11 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
 
     // 2. SettingsCard 窄屏 (360px) 携带宽 ComboBox 自动上下双行堆叠，不挤压标题
     {
-        WidgetPtr card_w = SettingsCard{
-            .header = "窗口背景材质 (Backdrop)",
-            .description = "实时切换云母材质或在移动端自动双行堆叠展示长描述文本",
-            .child = ComboBox{
-                .items = {"无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)"},
-                .selected_index = 1,
-                .width = 180.0f
-            }
-        };
+        WidgetPtr card_w = SettingsCard("窗口背景材质 (Backdrop)")
+            .description("实时切换云母材质或在移动端自动双行堆叠展示长描述文本")
+            .child(ComboBox { "无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)" }
+                .selected_index(1)
+                .width(180.0f));
         auto card = std::static_pointer_cast<RenderSettingsCard>(card_w->create_render_node());
 
         // 窄屏 360px -> 应触发上下堆叠，高度 > 100px
@@ -1242,15 +1184,12 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
 
     // 3. FlexEngine 窄屏 (<560px) HStack 自动防溢出折行 vs 宽屏单行保持不变
     {
-        WidgetPtr row_w = HStack{
-            .spacing = 10.0f,
-            .children = {
-                Button{ .text = "操作按钮一 (110px)" },
-                Button{ .text = "操作按钮二 (110px)" },
-                Button{ .text = "操作按钮三 (110px)" },
-                Button{ .text = "操作按钮四 (110px)" }
-            }
-        };
+        WidgetPtr row_w = HStack {
+            Button("操作按钮一 (110px)"),
+            Button("操作按钮二 (110px)"),
+            Button("操作按钮三 (110px)"),
+            Button("操作按钮四 (110px)")
+        }.spacing(10.0f);
         auto row = row_w->create_render_node();
 
         // 窄屏 340px -> 必须自动折行，且所有子项严格在 340px 边界内不溢出
@@ -1269,14 +1208,11 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
 
     // 4. HStack 携带 Spacer {} 或 Expanded {} 在窄屏自动折行
     {
-        WidgetPtr sp_row_w = HStack{
-            .spacing = 10.0f,
-            .children = {
-                Text{ .text = "这是一段比较长的移动端说明标题用来验证横向防溢出折行表现" },
-                Spacer{},
-                Button{ .text = "立即切换主题" }
-            }
-        };
+        WidgetPtr sp_row_w = HStack {
+            Text("这是一段比较长的移动端说明标题用来验证横向防溢出折行表现"),
+            Spacer(),
+            Button("立即切换主题")
+        }.spacing(10.0f);
         auto sp_row = sp_row_w->create_render_node();
         sp_row->layout(BoxConstraints{340.0f, 340.0f, 0.0f, BoxConstraints::kInfinity});
         require(sp_row->size().y > 46.0f, "Narrow HStack with Spacer auto-reflows instead of crushing sibling button");
@@ -1286,14 +1222,11 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
             }
         }
 
-        WidgetPtr exp_row_w = HStack{
-            .spacing = 8.0f,
-            .children = {
-                Button{ .text = "固定前置按钮A (120px)" },
-                Expanded{ .child = Text{ .text = "中间说明内容在窄屏不应当被压成零宽", .overflow = TextOverflow::Wrap } },
-                Button{ .text = "固定后置按钮B (120px)" }
-            }
-        };
+        WidgetPtr exp_row_w = HStack {
+            Button("固定前置按钮A (120px)"),
+            Expanded { Text("中间说明内容在窄屏不应当被压成零宽").overflow(TextOverflow::Wrap) },
+            Button("固定后置按钮B (120px)")
+        }.spacing(8.0f);
         auto exp_row = exp_row_w->create_render_node();
         exp_row->layout(BoxConstraints{340.0f, 340.0f, 0.0f, BoxConstraints::kInfinity});
         require(exp_row->size().y > 50.0f, "Narrow HStack with Expanded child reflows when leftover width is squeezed");
@@ -1306,64 +1239,52 @@ void test_mobile_touch_passthrough_and_responsive_layout() {
 
     // 5. SegmentedControl / MenuBar / StatusBar / TabView / Pivot / ToggleSwitch 窄屏折行验证
     {
-        WidgetPtr seg_w = SegmentedControl{
-            .items = {
-                SegmentedItem{ .label = "选项一详情" },
-                SegmentedItem{ .label = "选项二详情" },
-                SegmentedItem{ .label = "选项三详情" },
-                SegmentedItem{ .label = "选项四详情" }
-            },
-            .selected_index = 0
-        };
+        WidgetPtr seg_w = SegmentedControl {
+            SegmentedItem("选项一详情"),
+            SegmentedItem("选项二详情"),
+            SegmentedItem("选项三详情"),
+            SegmentedItem("选项四详情")
+        }.selected_index(0);
         auto seg = seg_w->create_render_node();
         seg->layout(BoxConstraints{220.0f, 220.0f, 0.0f, BoxConstraints::kInfinity});
         require(seg->size().y > 50.0f && seg->size().x <= 220.5f, "Narrow SegmentedControl wraps across multiple rows");
         seg->layout(BoxConstraints{480.0f, 480.0f, 0.0f, BoxConstraints::kInfinity});
         require(seg->size().y <= 34.0f, "Wide SegmentedControl remains single-row");
 
-        WidgetPtr mb_w = MenuBar{
-            .items = {
-                MenuBarItem{ .title = "File" },
-                MenuBarItem{ .title = "Edit" },
-                MenuBarItem{ .title = "Selection" },
-                MenuBarItem{ .title = "View" },
-                MenuBarItem{ .title = "Window" },
-                MenuBarItem{ .title = "Help" }
-            }
+        WidgetPtr mb_w = MenuBar {
+            MenuBarItem("File"),
+            MenuBarItem("Edit"),
+            MenuBarItem("Selection"),
+            MenuBarItem("View"),
+            MenuBarItem("Window"),
+            MenuBarItem("Help")
         };
         auto mb = mb_w->create_render_node();
         mb->layout(BoxConstraints{200.0f, 200.0f, 0.0f, BoxConstraints::kInfinity});
         require(mb->size().y > 40.0f && mb->size().x <= 200.5f, "Narrow MenuBar wraps menu items across rows");
 
-        WidgetPtr tv_w = TabView{
-            .tabs = {
-                TabViewItem{ .id = "t1", .header = "Document 1" },
-                TabViewItem{ .id = "t2", .header = "Document 2" },
-                TabViewItem{ .id = "t3", .header = "Document 3" },
-                TabViewItem{ .id = "t4", .header = "Document 4" },
-                TabViewItem{ .id = "t5", .header = "Document 5" }
-            },
-            .height = 180.0f
-        };
+        WidgetPtr tv_w = TabView {
+            TabViewItem("Document 1").id("t1"),
+            TabViewItem("Document 2").id("t2"),
+            TabViewItem("Document 3").id("t3"),
+            TabViewItem("Document 4").id("t4"),
+            TabViewItem("Document 5").id("t5")
+        }.height(180.0f);
         auto tv = tv_w->create_render_node();
         tv->layout(BoxConstraints{240.0f, 240.0f, 0.0f, BoxConstraints::kInfinity});
         require(tv->size().y > 160.0f && tv->size().x <= 240.5f, "Narrow TabView constrains width cleanly");
 
-        WidgetPtr pv_w = Pivot{
-            .items = {
-                PivotItem{ .header = "Overview" },
-                PivotItem{ .header = "Performance" },
-                PivotItem{ .header = "Memory Profile" },
-                PivotItem{ .header = "GPU Tiles" }
-            }
+        WidgetPtr pv_w = Pivot {
+            PivotItem("Overview"),
+            PivotItem("Performance"),
+            PivotItem("Memory Profile"),
+            PivotItem("GPU Tiles")
         };
         auto pv = pv_w->create_render_node();
         pv->layout(BoxConstraints{200.0f, 200.0f, 0.0f, BoxConstraints::kInfinity});
         require(pv->size().y > 50.0f && pv->size().x <= 200.5f, "Narrow Pivot wraps tab headers onto multiple lines");
 
-        WidgetPtr ts_w = ToggleSwitch{
-            .label = "这是一条非常长的移动端开关说明文字必须能够自动换行"
-        };
+        WidgetPtr ts_w = ToggleSwitch().label("这是一条非常长的移动端开关说明文字必须能够自动换行");
         auto ts = ts_w->create_render_node();
         ts->layout(BoxConstraints{200.0f, 200.0f, 0.0f, BoxConstraints::kInfinity});
         require(ts->size().y > 32.0f && ts->size().x <= 200.5f, "Narrow ToggleSwitch wraps long labels onto multiple lines");
@@ -1404,18 +1325,14 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
         int btn_clicks = 0;
         std::vector<WidgetPtr> items;
         for (int i = 0; i < 40; ++i) {
-            items.push_back(Button{
-                .text = "Row " + std::to_string(i),
-                .height = 48.0f,
-                .on_click = [&btn_clicks]() { ++btn_clicks; }
-            });
+            items.push_back(Button("Row " + std::to_string(i))
+                .height(48.0f)
+                .on_click([&btn_clicks]() { ++btn_clicks; }));
         }
-        win->set_content(ScrollView{
-            .child = VStack{
-                .align_items = AlignItems::Stretch,
-                .spacing = 8.0f,
-                .children = std::move(items)
-            }
+        win->set_content(ScrollView {
+            VStack(std::move(items))
+                .align_items(AlignItems::Stretch)
+                .spacing(8.0f)
         });
         win->render_frame(true);
 
@@ -1493,14 +1410,12 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
 
     // 2. VirtualList: 惯性中途第二次触控滑动立即打断并跟手续滑
     {
-        win->set_content(VirtualList{
-            .item_count = 200,
-            .item_height = 40.0f,
-            .height = 480.0f,
-            .item_builder = [](size_t idx) -> WidgetPtr {
-                return Text{ .text = "Item #" + std::to_string(idx) };
-            }
-        });
+        win->set_content(VirtualList(200)
+            .item_height(40.0f)
+            .height(480.0f)
+            .item_builder([](size_t idx) -> WidgetPtr {
+                return Text("Item #" + std::to_string(idx));
+            }));
         win->render_frame(true);
 
         auto* vl = static_cast<RenderVirtualList*>(win->root_render_box());
@@ -1531,14 +1446,13 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
         for (int i = 0; i < 120; ++i) {
             rows.push_back({std::to_string(i), "Row " + std::to_string(i)});
         }
-        win->set_content(DataGrid{
-            .columns = {
-                DataGridColumn{ .title = "ID", .width = 80.0f },
-                DataGridColumn{ .title = "Name", .width = 240.0f }
-            },
-            .rows = std::move(rows),
-            .height = 480.0f
-        });
+        win->set_content(DataGrid()
+            .columns({
+                DataGridColumn("ID", 80.0f),
+                DataGridColumn("Name", 240.0f)
+            })
+            .rows(std::move(rows))
+            .height(480.0f));
         win->render_frame(true);
 
         auto* dg = static_cast<RenderDataGrid*>(win->root_render_box());
@@ -1608,17 +1522,12 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
 
     // 1. RenderTextBox: 鼠标点击不乱跳 + 拖拽选区 + 水滴形触控手柄调整 Start / End / Crossing / Caret
     {
-        win->set_content(VStack{
-            .align_items = AlignItems::Stretch,
-            .spacing = 16.0f,
-            .padding = EdgeInsets{24.0f, 24.0f, 24.0f, 24.0f},
-            .children = {
-                TextBox{
-                    .text = "Hello KerneTile World Selection",
-                    .placeholder = "input"
-                }
-            }
-        });
+        win->set_content(VStack {
+            TextBox("Hello KerneTile World Selection").placeholder("input")
+        }
+            .align_items(AlignItems::Stretch)
+            .spacing(16.0f)
+            .padding(24.0f, 24.0f, 24.0f, 24.0f));
         win->render_frame(true);
 
         RenderTextBox* tb = static_cast<RenderTextBox*>(win->root_render_box()->first_child());
@@ -1748,16 +1657,9 @@ static void test_text_selection_stability_and_touch_teardrop_handles() {
 
     // 2. RenderTextArea: 鼠标快速异地点击不乱跳 + 多行触控水滴手柄跨行拖拽扩选
     {
-        win->set_content(VStack{
-            .padding = EdgeInsets{24.0f, 24.0f, 24.0f, 24.0f},
-            .children = {
-                TextArea{
-                    .text = "Alpha Beta\nGamma Delta",
-                    .width = 360.0f,
-                    .height = 120.0f
-                }
-            }
-        });
+        win->set_content(VStack {
+            TextArea("Alpha Beta\nGamma Delta").size(360.0f, 120.0f)
+        }.padding(24.0f, 24.0f, 24.0f, 24.0f));
         win->render_frame(true);
 
         RenderTextArea* ta = static_cast<RenderTextArea*>(win->root_render_box()->first_child());
@@ -1822,16 +1724,11 @@ void test_flutter_input_architecture_pipeline() {
     {
         int clicks = 0;
         WidgetPtr tree = ScrollView {
-            .width = 240.0f,
-            .height = 200.0f,
-            .child = VStack {
-                .spacing = 8.0f,
-                .children = {
-                    Button { .text = "Item 1", .height = 40.0f, .on_click = [&]() { ++clicks; } },
-                    Box { .height = 600.0f }
-                }
-            }
-        };
+            VStack {
+                Button("Item 1").height(40.0f).on_click([&]() { ++clicks; }),
+                Box().height(600.0f)
+            }.spacing(8.0f)
+        }.size(240.0f, 200.0f);
         auto sv = std::static_pointer_cast<RenderScrollView>(tree->create_render_node());
         sv->layout(BoxConstraints::tight(Vec2{240.0f, 200.0f}));
         auto* btn = static_cast<RenderButton*>(sv->first_child()->first_child());
@@ -1881,12 +1778,9 @@ void test_flutter_input_architecture_pipeline() {
     {
         int c1 = 0, c2 = 0;
         WidgetPtr row_w = HStack {
-            .spacing = 8.0f,
-            .children = {
-                Button { .text = "L", .height = 40.0f, .on_click = [&]() { ++c1; } },
-                Button { .text = "R", .height = 40.0f, .on_click = [&]() { ++c2; } }
-            }
-        };
+            Button("L").height(40.0f).on_click([&]() { ++c1; }),
+            Button("R").height(40.0f).on_click([&]() { ++c2; })
+        }.spacing(8.0f);
         auto root = row_w->create_render_node();
         root->layout(BoxConstraints::tight(Vec2{200.0f, 60.0f}));
         auto* b1 = static_cast<RenderButton*>(root->first_child());
@@ -1926,15 +1820,11 @@ void test_flutter_input_architecture_pipeline() {
     // 3. PointerSignalResolver 嵌套可滚动容器滚轮互斥（内层消费后外层不滚）
     {
         WidgetPtr outer_w = ScrollView {
-            .width = 240.0f,
-            .height = 240.0f,
-            .child = VStack {
-                .children = {
-                    ScrollView { .width = 200.0f, .height = 100.0f, .child = Box { .height = 400.0f } },
-                    Box { .height = 600.0f }
-                }
+            VStack {
+                ScrollView { Box().height(400.0f) }.size(200.0f, 100.0f),
+                Box().height(600.0f)
             }
-        };
+        }.size(240.0f, 240.0f);
         auto outer = std::static_pointer_cast<RenderScrollView>(outer_w->create_render_node());
         outer->layout(BoxConstraints::tight(Vec2{240.0f, 240.0f}));
         auto* inner = static_cast<RenderScrollView*>(outer->first_child()->first_child());
@@ -2058,10 +1948,9 @@ void test_flutter_input_architecture_pipeline() {
         desc.decorated = false;
         desc.resizable = true;
         auto win = app.create_window(desc);
-        win->set_content(VStack{
-            .padding = EdgeInsets{20.0f, 20.0f, 20.0f, 20.0f},
-            .children = { Button{ .text = "Btn", .height = 32.0f } }
-        });
+        win->set_content(VStack {
+            Button("Btn").height(32.0f)
+        }.padding(20.0f, 20.0f, 20.0f, 20.0f));
         win->render_frame();
         auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
         require(hw != nullptr, "HeadlessWindow available");
@@ -2131,13 +2020,11 @@ void test_scrollbar_direct_drag_all_containers() {
 
         std::vector<WidgetPtr> items;
         for (int i = 0; i < 40; ++i) {
-            items.push_back(Button{ .text = "Item " + std::to_string(i), .height = 28.0f });
+            items.push_back(Button("Item " + std::to_string(i)).height(28.0f));
         }
-        win->set_content(ScrollView{
-            .width = 320.0f,
-            .height = 240.0f,
-            .child = VStack{ .spacing = 4.0f, .children = std::move(items) }
-        });
+        win->set_content(ScrollView {
+            VStack(std::move(items)).spacing(4.0f)
+        }.size(320.0f, 240.0f));
         win->render_frame();
         auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
         require(sv && sv->max_scroll() > 100.0f, "ScrollView has scrollable overflow");
@@ -2166,17 +2053,15 @@ void test_scrollbar_direct_drag_all_containers() {
 
         std::vector<WidgetPtr> items;
         for (int i = 0; i < 50; ++i) {
-            items.push_back(Button{ .text = "Row " + std::to_string(i), .height = 30.0f });
+            items.push_back(Button("Row " + std::to_string(i)).height(30.0f));
         }
-        win->set_content(NavigationView{
-            .menu_items = {
-                NavigationViewItem{ .id = "p1", .label = "Page 1", .icon = NavigationIcon::Home }
-            },
-            .selected_id = "p1",
-            .child = ScrollView{
-                .child = VStack{ .spacing = 6.0f, .children = std::move(items) }
-            }
-        });
+        win->set_content(NavigationView {
+            NavigationViewItem("p1", "Page 1", NavigationIcon::Home)
+        }
+            .selected_id("p1")
+            .child(ScrollView {
+                VStack(std::move(items)).spacing(6.0f)
+            }));
         win->render_frame();
         auto* nav = static_cast<RenderNavigationView*>(win->root_render_box());
         RenderScrollView* sv = nullptr;
@@ -2212,19 +2097,14 @@ void test_scrollbar_direct_drag_all_containers() {
         auto win = app.create_window(desc);
 
         int item_clicks = 0;
-        win->set_content(VirtualList{
-            .item_count = 60,
-            .item_height = 36.0f,
-            .width = 320.0f,
-            .height = 240.0f,
-            .item_builder = [&](size_t idx) -> WidgetPtr {
-                return Button{
-                    .text = "Row " + std::to_string(idx),
-                    .height = 34.0f,
-                    .on_click = [&]() { ++item_clicks; }
-                };
-            }
-        });
+        win->set_content(VirtualList(60)
+            .item_height(36.0f)
+            .size(320.0f, 240.0f)
+            .item_builder([&](size_t idx) -> WidgetPtr {
+                return Button("Row " + std::to_string(idx))
+                    .height(34.0f)
+                    .on_click([&]() { ++item_clicks; });
+            }));
         win->render_frame();
         auto* vl = static_cast<RenderVirtualList*>(win->root_render_box());
         require(vl && vl->max_scroll() > 100.0f, "VirtualList has scrollable overflow");
@@ -2253,13 +2133,9 @@ void test_scrollbar_direct_drag_all_containers() {
         for (int i = 0; i < 60; ++i) {
             rows.push_back(std::vector<std::string>{ "Item " + std::to_string(i), std::to_string(i * 10) });
         }
-        win->set_content(DataGrid{
-            .columns = cols,
-            .rows = rows,
-            .row_height = 32.0f,
-            .width = 340.0f,
-            .height = 260.0f
-        });
+        win->set_content(DataGrid(cols, rows)
+            .row_height(32.0f)
+            .size(340.0f, 260.0f));
         win->render_frame();
         auto* dg = static_cast<RenderDataGrid*>(win->root_render_box());
         require(dg && dg->max_scroll() > 100.0f, "DataGrid has scrollable overflow");
@@ -2328,37 +2204,29 @@ void test_flutter_touch_gesture_arena_and_widgets() {
         float split_ratio = 0.25f;
         int seg_idx = 0;
 
-        win->set_content(Box{
-            .padding = EdgeInsets{240.0f, 0.0f, 0.0f, 160.0f},
-            .child = VStack{
-                .align_items = AlignItems::FlexStart,
-                .spacing = 16.0f,
-                .children = {
-                    Slider{ .value = 0.0f, .min_value = 0.0f, .max_value = 100.0f, .width = 200.0f,
-                            .on_change = [&](float v) { slider_val = v; } },
-                    SegmentedControl{
-                        .items = { {"A"}, {"B"}, {"C"}, {"D"} },
-                        .selected_index = 0,
-                        .width = 280.0f,
-                        .on_change = [&](int idx) { seg_idx = idx; }
-                    },
-                    Box{
-                        .width = 300.0f,
-                        .height = 60.0f,
-                        .child = SplitView{
-                            .vertical = false,
-                            .ratio = 0.25f,
-                            .min_first = 40.0f,
-                            .min_second = 40.0f,
-                            .splitter_size = 8.0f,
-                            .first = Box{ .height = 60.0f },
-                            .second = Box{ .height = 60.0f },
-                            .on_ratio_changed = [&](float r) { split_ratio = r; }
-                        }
-                    }
-                }
-            }
-        });
+        win->set_content(Box {
+            VStack {
+                Slider(0.0f)
+                    .range(0.0f, 100.0f)
+                    .width(200.0f)
+                    .on_change([&](float v) { slider_val = v; }),
+                SegmentedControl { "A", "B", "C", "D" }
+                    .selected_index(0)
+                    .width(280.0f)
+                    .on_change([&](int idx) { seg_idx = idx; }),
+                Box {
+                    SplitView()
+                        .vertical(false)
+                        .ratio(0.25f)
+                        .min_first(40.0f)
+                        .min_second(40.0f)
+                        .splitter_size(8.0f)
+                        .first(Box().height(60.0f))
+                        .second(Box().height(60.0f))
+                        .on_ratio_changed([&](float r) { split_ratio = r; })
+                }.size(300.0f, 60.0f)
+            }.align_items(AlignItems::FlexStart).spacing(16.0f)
+        }.padding(240.0f, 0.0f, 0.0f, 160.0f));
         win->render_frame();
 
         auto* vstack = win->root_render_box()->first_child();
@@ -2423,40 +2291,36 @@ void test_flutter_touch_gesture_arena_and_widgets() {
         std::string tree_sel;
         int grid_row = -1;
 
-        win->set_content(ScrollView{
-            .width = 360.0f,
-            .height = 360.0f,
-            .child = VStack{
-                .spacing = 10.0f,
-                .padding = EdgeInsets{12.0f, 12.0f, 12.0f, 12.0f},
-                .children = {
-                    Button{ .text = "TapBtn", .height = 36.0f, .on_click = [&]() { ++btn_clicks; } },
-                    Checkbox{ .checked = false, .label = "Chk", .on_change = [&](bool v) { chk_val = v; } },
-                    RadioButton{ .selected_value = 0, .value = 1, .label = "Rad1", .on_change = [&](int v) { radio_val = v; } },
-                    ToggleSwitch{ .checked = false, .label = "Sw", .on_change = [&](bool v) { sw_val = v; } },
-                    Slider{ .value = 20.0f, .min_value = 0.0f, .max_value = 100.0f, .width = 240.0f,
-                            .on_change = [&](float v) { h_slider_val = v; } },
-                    Box{ .width = 240.0f, .child = TextBox{ .text = "HelloWorld" } },
-                    Expander{ .header = "Exp", .is_expanded = false, .on_expanded_changed = [&](bool e) { exp_open = e; } },
-                    SettingsCard{ .header = "Card", .is_click_enabled = true, .on_click = [&]() { card_clicked = true; } },
-                    ComboBox{ .items = { {"One"}, {"Two"} }, .width = 200.0f, .on_change = [&](int idx, const std::string&) { combo_sel = idx; } },
-                    TabView{ .tabs = { TabViewItem{ .id = "1", .header = "T1", .is_closable = false },
-                                       TabViewItem{ .id = "2", .header = "T2", .is_closable = false } },
-                             .selected_index = 0, .height = 70.0f,
-                             .on_change = [&](int idx) { tab_sel = idx; } },
-                    Pivot{ .items = { PivotItem{ .header = "P1", .id = "1" }, PivotItem{ .header = "P2", .id = "2" } },
-                           .selected_index = 0, .height = 70.0f,
-                           .on_change = [&](int idx) { pivot_sel = idx; } },
-                    TreeView{ .nodes = { TreeViewNode{ .id = "n1", .label = "Node 1" } }, .width = 260.0f, .height = 70.0f,
-                              .on_change = [&](const std::string& id, const std::string&) { tree_sel = id; } },
-                    DataGrid{ .columns = { {"Col", 180.0f} },
-                              .rows = { std::vector<std::string>{"Row0"}, std::vector<std::string>{"Row1"} },
-                              .width = 260.0f, .height = 110.0f,
-                              .on_row_selected = [&](size_t r) { grid_row = static_cast<int>(r); } },
-                    Box{ .height = 240.0f }
-                }
-            }
-        });
+        win->set_content(ScrollView {
+            VStack {
+                Button("TapBtn").height(36.0f).on_click([&]() { ++btn_clicks; }),
+                Checkbox("Chk").checked(false).on_change([&](bool v) { chk_val = v; }),
+                RadioButton("Rad1").selected_value(0).value(1).on_change([&](int v) { radio_val = v; }),
+                ToggleSwitch().checked(false).label("Sw").on_change([&](bool v) { sw_val = v; }),
+                Slider(20.0f).range(0.0f, 100.0f).width(240.0f).on_change([&](float v) { h_slider_val = v; }),
+                Box { TextBox("HelloWorld") }.width(240.0f),
+                Expander("Exp").is_expanded(false).on_expanded_changed([&](bool e) { exp_open = e; }),
+                SettingsCard("Card").is_click_enabled(true).on_click([&]() { card_clicked = true; }),
+                ComboBox { "One", "Two" }.width(200.0f).on_change([&](int idx, const std::string&) { combo_sel = idx; }),
+                TabView {
+                    TabViewItem("T1").id("1").is_closable(false),
+                    TabViewItem("T2").id("2").is_closable(false)
+                }.selected_index(0).height(70.0f).on_change([&](int idx) { tab_sel = idx; }),
+                Pivot {
+                    PivotItem("P1").id("1"),
+                    PivotItem("P2").id("2")
+                }.selected_index(0).height(70.0f).on_change([&](int idx) { pivot_sel = idx; }),
+                TreeView {
+                    TreeViewNode("n1", "Node 1")
+                }.size(260.0f, 70.0f).on_change([&](const std::string& id, const std::string&) { tree_sel = id; }),
+                DataGrid()
+                    .columns({ {"Col", 180.0f} })
+                    .rows({ std::vector<std::string>{"Row0"}, std::vector<std::string>{"Row1"} })
+                    .size(260.0f, 110.0f)
+                    .on_row_selected([&](size_t r) { grid_row = static_cast<int>(r); }),
+                Box().height(240.0f)
+            }.spacing(10.0f).padding(12.0f, 12.0f, 12.0f, 12.0f)
+        }.size(360.0f, 360.0f));
         win->render_frame();
         auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
         require(sv && sv->max_scroll() > 100.0f, "Test ScrollView has overflow");
@@ -2729,33 +2593,20 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
             ShortcutActivator{LogicalKey::key_k, true, false, false, false},
             [&]() { shortcut_fired = true; return true; });
 
-        win->set_content(VStack{
-            .spacing = 12.0f,
-            .padding = EdgeInsets{12.0f},
-            .children = {
-                HStack{
-                    .spacing = 20.0f,
-                    .children = {
-                        Box{ .width = 80.0f, .child = Button{ .text = "B00", .height = 36.0f } },
-                        Box{ .width = 80.0f, .child = Button{ .text = "B01", .height = 36.0f } }
-                    }
-                },
-                HStack{
-                    .spacing = 20.0f,
-                    .children = {
-                        Box{ .width = 80.0f, .child = Button{ .text = "B10", .height = 36.0f } },
-                        Box{ .width = 80.0f, .child = Button{ .text = "B11", .height = 36.0f } }
-                    }
-                },
-                HStack{
-                    .spacing = 12.0f,
-                    .children = {
-                        Box{ .width = 80.0f, .child = Button{ .text = "M1", .height = 36.0f } },
-                        Box{ .width = 80.0f, .child = Button{ .text = "M2", .height = 36.0f } }
-                    }
-                }
-            }
-        });
+        win->set_content(VStack {
+            HStack {
+                Box { Button("B00").height(36.0f) }.width(80.0f),
+                Box { Button("B01").height(36.0f) }.width(80.0f)
+            }.spacing(20.0f),
+            HStack {
+                Box { Button("B10").height(36.0f) }.width(80.0f),
+                Box { Button("B11").height(36.0f) }.width(80.0f)
+            }.spacing(20.0f),
+            HStack {
+                Box { Button("M1").height(36.0f) }.width(80.0f),
+                Box { Button("M2").height(36.0f) }.width(80.0f)
+            }.spacing(12.0f)
+        }.spacing(12.0f).padding(12.0f));
         win->render_frame();
 
         auto* root_col = static_cast<RenderBox*>(win->root_render_box());
@@ -2811,23 +2662,20 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
 
         bool submitted = false;
         int combo_sel = -1;
-        win->set_content(ScrollView{
-            .width = 360.0f,
-            .height = 360.0f,
-            .child = VStack{
-                .spacing = 12.0f,
-                .padding = EdgeInsets{12.0f},
-                .children = {
-                    ComboBox{ .items = { {"Alpha"}, {"Beta"} }, .width = 200.0f,
-                              .on_change = [&](int i, const std::string&) { combo_sel = i; } },
-                    ToggleSwitch{ .checked = false, .label = "HapticSw" },
-                    Box{ .height = 180.0f },
-                    Box{ .width = 140.0f, .child = TextBox{ .text = "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta",
-                             .on_submit = [&](const std::string&) { submitted = true; } } },
-                    Box{ .width = 120.0f, .child = Button{ .text = "NextTarget", .height = 34.0f } }
-                }
-            }
-        });
+        win->set_content(ScrollView {
+            VStack {
+                ComboBox { "Alpha", "Beta" }
+                    .width(200.0f)
+                    .on_change([&](int i, const std::string&) { combo_sel = i; }),
+                ToggleSwitch().checked(false).label("HapticSw"),
+                Box().height(180.0f),
+                Box {
+                    TextBox("Alpha Beta Gamma Delta Epsilon Zeta Eta Theta")
+                        .on_submit([&](const std::string&) { submitted = true; })
+                }.width(140.0f),
+                Box { Button("NextTarget").height(34.0f) }.width(120.0f)
+            }.spacing(12.0f).padding(12.0f)
+        }.size(360.0f, 360.0f));
         win->render_frame();
 
         auto* sv = static_cast<RenderScrollView*>(win->root_render_box());
@@ -2946,48 +2794,48 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
     // 4. 全控件 7 通道强制输入契约详尽审计 (对各类核心控件实测全部 7 种 InputMessageKind 分发不崩溃且响应)
     {
         std::vector<WidgetPtr> audit_widgets = {
-            Button{ .text = "B" },
-            Checkbox{ .label = "C" },
-            RadioButton{ .label = "R" },
-            RadioCard{ .label = "RC" },
-            ToggleSwitch{ .label = "TS" },
-            Slider{ .value = 50.0f },
-            SegmentedControl{ .items = { {"A"}, {"B"} } },
-            TextBox{ .text = "hi" },
-            TextArea{ .text = "hi\nthere" },
-            PasswordBox{ .password = "123" },
-            NumberBox{ .value = 1.0 },
-            AutoSuggestBox{ .text = "ab", .items = {"abc"} },
-            ComboBox{ .items = { {"X"} } },
-            Expander{ .header = "E" },
-            SettingsCard{ .header = "SC" },
-            SettingsExpander{ .header = "SE" },
-            InfoBar{ .title = "IB", .is_open = true },
-            TabView{ .tabs = { TabViewItem{ .id = "1", .header = "T" } } },
-            Pivot{ .items = { PivotItem{ .header = "P", .id = "1" } } },
-            BreadcrumbBar{ .items = { BreadcrumbItem{ .id = "r", .label = "Root" } } },
-            CommandBar{ .primary_commands = { CommandBarItem{ .label = "Run" } } },
-            MenuBar{ .items = { MenuBarItem{ .title = "File" } } },
-            TreeView{ .nodes = { TreeViewNode{ .id = "1", .label = "N" } } },
-            DataGrid{ .columns = {{"A", 80.0f}}, .rows = { {"1"} } },
-            ScrollView{ .child = Box{ .height = 50.0f } },
-            VirtualList{ .item_count = 1, .item_builder = [](size_t){ return Text{ .text = "x" }; } },
-            SplitView{},
-            NavigationView{},
-            DropDownButton{ .text = "DD" },
-            SplitButton{ .text = "SB" },
-            Box{ .width = 20.0f, .height = 20.0f },
-            Text{ .text = "T" },
-            Label{ .text = "L" },
-            ProgressBar{ .value = 0.5f },
-            ProgressRing{ .value = 0.5f },
-            InfoBadge{ .value = 1 },
-            PersonPicture{ .display_name = "Alice" },
-            Svg{ .width = 16.0f, .height = 16.0f },
-            VStack{},
-            Wrap{},
-            Grid{},
-            ZStack{}
+            Button("B"),
+            Checkbox("C"),
+            RadioButton("R"),
+            RadioCard("RC"),
+            ToggleSwitch().label("TS"),
+            Slider(50.0f),
+            SegmentedControl { "A", "B" },
+            TextBox("hi"),
+            TextArea("hi\nthere"),
+            PasswordBox("123"),
+            NumberBox(1.0),
+            AutoSuggestBox("ab").items({"abc"}),
+            ComboBox { "X" },
+            Expander("E"),
+            SettingsCard("SC"),
+            SettingsExpander("SE"),
+            InfoBar().title("IB").is_open(true),
+            TabView { TabViewItem("T").id("1") },
+            Pivot { PivotItem("P").id("1") },
+            BreadcrumbBar { BreadcrumbItem("Root").id("r") },
+            CommandBar { CommandBarItem("Run") },
+            MenuBar { MenuBarItem("File") },
+            TreeView { TreeViewNode("1", "N") },
+            DataGrid().columns({{"A", 80.0f}}).rows({{"1"}}),
+            ScrollView { Box().height(50.0f) },
+            VirtualList(1).item_builder([](size_t){ return Text("x"); }),
+            SplitView(),
+            NavigationView(),
+            DropDownButton("DD"),
+            SplitButton("SB"),
+            Box().size(20.0f, 20.0f),
+            Text("T"),
+            Label("L"),
+            ProgressBar(0.5f),
+            ProgressRing(0.5f),
+            InfoBadge(1),
+            PersonPicture("Alice"),
+            Svg().size(16.0f, 16.0f),
+            VStack(),
+            Wrap(),
+            Grid(),
+            ZStack()
         };
 
         std::vector<std::shared_ptr<RenderBox>> audit_nodes;
@@ -3026,25 +2874,19 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
         auto win = app.create_window(desc);
         auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
 
-        win->set_content(NavigationView{
-            .menu_items = {
-                NavigationViewItem{ .id = "home", .label = "Home", .icon = NavigationIcon::Home },
-                NavigationViewItem{ .id = "input", .label = "Input", .icon = NavigationIcon::Home }
-            },
-            .selected_id = "home",
-            .pane_title = "NavImeTest",
-            .pane_display_mode = NavigationPaneDisplayMode::Auto,
-            .is_pane_open = false,
-            .is_search_box_visible = true,
-            .child = VStack{
-                .spacing = 12.0f,
-                .padding = EdgeInsets{24.0f, 16.0f, 16.0f, 16.0f},
-                .children = {
-                    Box{ .width = 240.0f, .child = TextBox{ .text = "你好ABC" } },
-                    Box{ .width = 160.0f, .child = Button{ .text = "OtherBtn", .height = 36.0f } }
-                }
-            }
-        });
+        win->set_content(NavigationView {
+            NavigationViewItem("home", "Home", NavigationIcon::Home),
+            NavigationViewItem("input", "Input", NavigationIcon::Home)
+        }
+            .selected_id("home")
+            .pane_title("NavImeTest")
+            .pane_display_mode(NavigationPaneDisplayMode::Auto)
+            .is_pane_open(false)
+            .is_search_box_visible(true)
+            .child(VStack {
+                Box { TextBox("你好ABC") }.width(240.0f),
+                Box { Button("OtherBtn").height(36.0f) }.width(160.0f)
+            }.spacing(12.0f).padding(24.0f, 16.0f, 16.0f, 16.0f)));
         win->render_frame();
 
         auto* nav = static_cast<RenderNavigationView*>(win->root_render_box());
@@ -3162,64 +3004,45 @@ static void test_navigation_self_destruction_and_focus_traversal() {
     };
 
     win->set_content(NavigationView {
-        .menu_items = {
-            NavigationViewItem{ .id = "home",     .label = "Home",     .icon = NavigationIcon::Home },
-            NavigationViewItem{ .id = "target_a", .label = "Target A", .icon = NavigationIcon::BasicInput },
-            NavigationViewItem{ .id = "target_b", .label = "Target B", .icon = NavigationIcon::LayoutPanel }
-        },
-        .pane_title = "NavUAF",
-        .is_pane_open = true,
-        .open_pane_length = 200.0f,
-        .page_builder = [&](const std::string& id) -> WidgetPtr {
+        NavigationViewItem("home",     "Home",     NavigationIcon::Home),
+        NavigationViewItem("target_a", "Target A", NavigationIcon::BasicInput),
+        NavigationViewItem("target_b", "Target B", NavigationIcon::LayoutPanel)
+    }
+        .pane_title("NavUAF")
+        .is_pane_open(true)
+        .open_pane_length(200.0f)
+        .page_builder([&](const std::string& id) -> WidgetPtr {
             if (id == "target_a") {
                 ++target_a_renders;
                 return ScrollView {
-                    .child = VStack {
-                        .spacing = 12.0f,
-                        .padding = EdgeInsets{20.0f},
-                        .children = {
-                            Button {
-                                .text = "Go Target B",
-                                .variant = ButtonVariant::Accent,
-                                .on_click = [&]() { nav_selected.set("target_b"); }
-                            },
-                            TextBox { .placeholder = "Focus input 1" },
-                            TextBox { .placeholder = "Focus input 2" }
-                        }
-                    }
+                    VStack {
+                        Button("Go Target B")
+                            .variant(ButtonVariant::Accent)
+                            .on_click([&]() { nav_selected.set("target_b"); }),
+                        TextBox().placeholder("Focus input 1"),
+                        TextBox().placeholder("Focus input 2")
+                    }.spacing(12.0f).padding(20.0f)
                 };
             }
             if (id == "target_b") {
                 ++target_b_renders;
                 return ScrollView {
-                    .child = VStack {
-                        .spacing = 12.0f,
-                        .padding = EdgeInsets{20.0f},
-                        .children = {
-                            Button {
-                                .text = "Back Home",
-                                .variant = ButtonVariant::Standard,
-                                .on_click = [&]() { nav_selected.set("home"); }
-                            }
-                        }
-                    }
+                    VStack {
+                        Button("Back Home")
+                            .variant(ButtonVariant::Standard)
+                            .on_click([&]() { nav_selected.set("home"); })
+                    }.spacing(12.0f).padding(20.0f)
                 };
             }
             return ScrollView {
-                .child = VStack {
-                    .spacing = 12.0f,
-                    .padding = EdgeInsets{20.0f},
-                    .children = {
-                        Button {
-                            .text = "Go Target A",
-                            .variant = ButtonVariant::Accent,
-                            .on_click = [&]() { nav_selected.set("target_a"); }
-                        }
-                    }
-                }
+                VStack {
+                    Button("Go Target A")
+                        .variant(ButtonVariant::Accent)
+                        .on_click([&]() { nav_selected.set("target_a"); })
+                }.spacing(12.0f).padding(20.0f)
             };
-        }
-    }.bind_two_way(nav_selected));
+        })
+        .bind_two_way(nav_selected));
 
     win->show();
     win->render_frame();

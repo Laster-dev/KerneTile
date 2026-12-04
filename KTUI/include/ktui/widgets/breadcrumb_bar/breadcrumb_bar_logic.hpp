@@ -44,7 +44,7 @@ public:
         std::string out;
         for (size_t i = 0; i < m_items.size(); ++i) {
             if (i > 0) out += sep;
-            out += m_items[i].label;
+            out += m_items[i].label();
         }
         return out;
     }
@@ -64,8 +64,8 @@ private:
     };
 
     [[nodiscard]] float measure_item_w(const BreadcrumbItem& item) const {
-        float w = 12.0f + std::ceil(TextMeasure::measure(item.label, m_font_size).x);
-        if (!item.svg_path.empty()) w += std::clamp(m_font_size, 13.0f, 16.0f) + 6.0f;
+        float w = 12.0f + std::ceil(TextMeasure::measure(item.label(), m_font_size).x);
+        if (!item.svg_path().empty()) w += std::clamp(m_font_size, 13.0f, 16.0f) + 6.0f;
         return w;
     }
 
@@ -103,27 +103,55 @@ private:
     bool m_pressed_chev{false};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 BreadcrumbBar
-struct BreadcrumbBar : BindableMixin<BreadcrumbBar, RenderBreadcrumbBar> {
+struct BreadcrumbBarProps {
     std::vector<BreadcrumbItem> items{};
     float font_size{14.0f};
     Fn<void(size_t, const BreadcrumbItem&)> on_item_clicked{nullptr};
     Fn<void(size_t, const std::string&)> on_sibling_selected{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 BreadcrumbBar
+class BreadcrumbBar : public FluentMixin<BreadcrumbBar, RenderBreadcrumbBar> {
+public:
+    BreadcrumbBar() = default;
+    BreadcrumbBar(std::initializer_list<BreadcrumbItem> list) {
+        m_props.items.assign(list.begin(), list.end());
+    }
+    explicit BreadcrumbBar(std::vector<BreadcrumbItem> list) {
+        m_props.items = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.items, items, std::vector<BreadcrumbItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(BreadcrumbBar, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_item_clicked, on_item_clicked, Fn<void(size_t, const BreadcrumbItem&)>)
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_sibling_selected, on_sibling_selected, Fn<void(size_t, const std::string&)>)
+
+    BreadcrumbBar& items(std::initializer_list<BreadcrumbItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    BreadcrumbBar&& items(std::initializer_list<BreadcrumbItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    BreadcrumbBarProps m_props;
 };
 
 class BreadcrumbBarWidget : public Widget {
 public:
-    explicit BreadcrumbBarWidget(const BreadcrumbBar& desc) : m_desc(desc) {}
-    explicit BreadcrumbBarWidget(BreadcrumbBar&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit BreadcrumbBarWidget(const BreadcrumbBarProps& desc) : m_desc(desc) {}
+    explicit BreadcrumbBarWidget(BreadcrumbBarProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~BreadcrumbBarWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderBreadcrumbBar>();
         node->set_properties(m_desc.items, m_desc.font_size, m_desc.on_item_clicked, m_desc.on_sibling_selected);
+        apply_bindings(node);
         return node;
     }
 
@@ -131,18 +159,19 @@ public:
         if (auto bb = std::static_pointer_cast<RenderBreadcrumbBar>(node)) {
             bb->set_properties(m_desc.items, m_desc.font_size, m_desc.on_item_clicked, m_desc.on_sibling_selected);
         }
+        apply_bindings(node);
     }
 
 private:
-    BreadcrumbBar m_desc;
+    BreadcrumbBarProps m_desc;
 };
 
 inline BreadcrumbBar::operator WidgetPtr() const& {
-    return make_widget<BreadcrumbBarWidget>(*this);
+    return finalize_widget(make_widget<BreadcrumbBarWidget>(m_props));
 }
 
 inline BreadcrumbBar::operator WidgetPtr() && {
-    return make_widget<BreadcrumbBarWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<BreadcrumbBarWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

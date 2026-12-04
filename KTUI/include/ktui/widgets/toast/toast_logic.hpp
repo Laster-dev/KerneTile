@@ -114,8 +114,28 @@ private:
     std::chrono::steady_clock::time_point m_last_tick{};
 };
 
-// 静态便捷弹出器 (Toast::show)，支持多条通知自动垂直错位堆叠与关闭后平滑沉降补位动画
+// 链式 / 静态便捷弹出器 (Toast("消息").title(...).show() 或 Toast::show(desc))
 struct Toast {
+    ToastDesc desc;
+
+    Toast() = default;
+    explicit Toast(std::string message) { desc.message = std::move(message); }
+
+    KTUI_FLUENT_PROP(Toast, desc.title, title, std::string)
+    KTUI_FLUENT_PROP(Toast, desc.message, message, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.severity, severity, ToastSeverity)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.placement, placement, ToastPlacement)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.duration_sec, duration_sec, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.directional_rim, directional_rim, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.acrylic_grain, acrylic_grain, bool)
+    KTUI_FLUENT_PROP(Toast, desc.action_text, action_text, std::string)
+    KTUI_FLUENT_PROP(Toast, desc.on_action, on_action, Fn<void()>)
+    KTUI_FLUENT_PROP(Toast, desc.on_close, on_close, Fn<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.popup_mode, popup_mode, PopupPresentationMode)
+
+    uint64_t show() const { return show(desc); }
+
     static void reflow_placement(ToastPlacement placement, bool is_os_popup = false) {
         Window* win = Window::active_window();
         if (!win) return;

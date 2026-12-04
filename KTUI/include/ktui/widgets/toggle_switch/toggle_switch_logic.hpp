@@ -187,8 +187,7 @@ private:
     std::vector<std::string> m_wrapped_lines;
 };
 
-// C++20 指定初始化器声明式开关控件 (ToggleSwitch DSL Wrapper)
-struct ToggleSwitch : BindableMixin<ToggleSwitch, RenderToggleSwitch> {
+struct ToggleSwitchProps {
     bool checked{false};
     std::string label{""};
     bool disabled{false};
@@ -200,14 +199,46 @@ struct ToggleSwitch : BindableMixin<ToggleSwitch, RenderToggleSwitch> {
 
     Fn<void(bool)> on_change{nullptr};
 
-    // WinUI 3 扩展（保持向后兼容）
     std::string header{""};
     std::string on_content{""};
     std::string off_content{""};
+};
+
+// SwiftUI / Flutter 风格流式链式开关控件 (ToggleSwitch)
+class ToggleSwitch : public FluentMixin<ToggleSwitch, RenderToggleSwitch> {
+public:
+    ToggleSwitch() = default;
+    explicit ToggleSwitch(std::string header) { m_props.header = std::move(header); }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.checked, checked, bool)
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_width, track_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_height, track_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.gap, gap, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_change, on_change, Fn<void(bool)>)
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_content, on_content, std::string)
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.off_content, off_content, std::string)
+
+    ToggleSwitch& track_size(float w, float h) & noexcept {
+        m_props.track_width = w;
+        m_props.track_height = h;
+        return *this;
+    }
+    ToggleSwitch&& track_size(float w, float h) && noexcept {
+        m_props.track_width = w;
+        m_props.track_height = h;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ToggleSwitchProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleSwitch>& node, Property<bool>& prop, BindingGroup& bg) {
@@ -232,13 +263,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleSwitch>& node, P
 
 class ToggleSwitchWidget : public Widget {
 public:
-    explicit ToggleSwitchWidget(const ToggleSwitch& desc) : m_desc(desc) {}
-    explicit ToggleSwitchWidget(ToggleSwitch&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ToggleSwitchWidget(const ToggleSwitchProps& desc) : m_desc(desc) {}
+    explicit ToggleSwitchWidget(ToggleSwitchProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ToggleSwitchWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderToggleSwitch>();
         apply_desc_to_node(node, false);
+        apply_bindings(node);
         return node;
     }
 
@@ -246,6 +278,7 @@ public:
         if (auto sw = std::static_pointer_cast<RenderToggleSwitch>(node)) {
             apply_desc_to_node(sw, true);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -263,14 +296,14 @@ private:
         node->set_on_change(m_desc.on_change);
     }
 
-    ToggleSwitch m_desc;
+    ToggleSwitchProps m_desc;
 };
 
 inline ToggleSwitch::operator WidgetPtr() const& {
-    return make_widget<ToggleSwitchWidget>(*this);
+    return finalize_widget(make_widget<ToggleSwitchWidget>(m_props));
 }
 inline ToggleSwitch::operator WidgetPtr() && {
-    return make_widget<ToggleSwitchWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ToggleSwitchWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

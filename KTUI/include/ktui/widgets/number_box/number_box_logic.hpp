@@ -271,8 +271,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 NumberBox
-struct NumberBox : BindableMixin<NumberBox, RenderNumberBox> {
+struct NumberBoxProps {
     double value{0.0};
     double minimum{-1e9};
     double maximum{1e9};
@@ -287,10 +286,45 @@ struct NumberBox : BindableMixin<NumberBox, RenderNumberBox> {
     bool disabled{false};
     bool smooth_caret{true};
     Fn<void(double)> on_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 NumberBox
+class NumberBox : public FluentMixin<NumberBox, RenderNumberBox> {
+public:
+    NumberBox() = default;
+    explicit NumberBox(double value) noexcept { m_props.value = value; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.value, value, double)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.minimum, minimum, double)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.maximum, maximum, double)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.small_change, small_change, double)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.large_change, large_change, double)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.precision, precision, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.accepts_expression, accepts_expression, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.spin_button_placement, spin_button_placement, NumberBoxSpinButtonPlacementMode)
+    KTUI_FLUENT_PROP(NumberBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP(NumberBox, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.smooth_caret, smooth_caret, bool)
+    KTUI_FLUENT_PROP(NumberBox, m_props.on_change, on_change, Fn<void(double)>)
+
+    NumberBox& range(double min_val, double max_val) & noexcept {
+        m_props.minimum = min_val;
+        m_props.maximum = max_val;
+        return *this;
+    }
+    NumberBox&& range(double min_val, double max_val) && noexcept {
+        m_props.minimum = min_val;
+        m_props.maximum = max_val;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    NumberBoxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderNumberBox>& node, Property<double>& prop, BindingGroup& bg) {
@@ -313,13 +347,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderNumberBox>& node, Prop
 
 class NumberBoxWidget : public Widget {
 public:
-    explicit NumberBoxWidget(const NumberBox& desc) : m_desc(desc) {}
-    explicit NumberBoxWidget(NumberBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit NumberBoxWidget(const NumberBoxProps& desc) : m_desc(desc) {}
+    explicit NumberBoxWidget(NumberBoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~NumberBoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderNumberBox>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -327,6 +362,7 @@ public:
         if (auto nb = std::static_pointer_cast<RenderNumberBox>(node)) {
             apply(nb);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -340,14 +376,14 @@ private:
         if (nb->input_box()) nb->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 
-    NumberBox m_desc;
+    NumberBoxProps m_desc;
 };
 
 inline NumberBox::operator WidgetPtr() const& {
-    return make_widget<NumberBoxWidget>(*this);
+    return finalize_widget(make_widget<NumberBoxWidget>(m_props));
 }
 inline NumberBox::operator WidgetPtr() && {
-    return make_widget<NumberBoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<NumberBoxWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

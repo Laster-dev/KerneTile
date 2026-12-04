@@ -93,29 +93,48 @@ private:
     std::chrono::steady_clock::time_point m_last_anim_time;
 };
 
-// C++20 指定初始化器声明式环形加载圈控件 (ProgressRing DSL Wrapper)
-struct ProgressRing : BindableMixin<ProgressRing, RenderProgressRing> {
+struct ProgressRingProps {
     float value{0.0f};
     bool indeterminate{true};
     float size{32.0f};
     float stroke_width{-1.0f};
     bool show_track{false};
     bool disabled{false};
+};
+
+// SwiftUI / Flutter 风格流式链式环形加载圈控件 (ProgressRing)
+class ProgressRing : public FluentMixin<ProgressRing, RenderProgressRing> {
+public:
+    ProgressRing() = default;
+    explicit ProgressRing(float value) noexcept {
+        m_props.value = value;
+        m_props.indeterminate = false;
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.value, value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.indeterminate, indeterminate, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.size, size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.stroke_width, stroke_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.show_track, show_track, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.disabled, disabled, bool)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ProgressRingProps m_props;
 };
 
 class ProgressRingWidget : public Widget {
 public:
-    explicit ProgressRingWidget(const ProgressRing& desc) : m_desc(desc) {}
-    explicit ProgressRingWidget(ProgressRing&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ProgressRingWidget(const ProgressRingProps& desc) : m_desc(desc) {}
+    explicit ProgressRingWidget(ProgressRingProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ProgressRingWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderProgressRing>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -123,6 +142,7 @@ public:
         if (auto pr = std::static_pointer_cast<RenderProgressRing>(node)) {
             apply_desc_to_node(pr);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -135,14 +155,14 @@ private:
         node->set_disabled(m_desc.disabled);
     }
 
-    ProgressRing m_desc;
+    ProgressRingProps m_desc;
 };
 
 inline ProgressRing::operator WidgetPtr() const& {
-    return make_widget<ProgressRingWidget>(*this);
+    return finalize_widget(make_widget<ProgressRingWidget>(m_props));
 }
 inline ProgressRing::operator WidgetPtr() && {
-    return make_widget<ProgressRingWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ProgressRingWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

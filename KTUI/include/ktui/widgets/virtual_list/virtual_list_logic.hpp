@@ -124,8 +124,7 @@ private:
     float m_hairline_fade_range{18.0f};
 };
 
-// C++20 指定初始化器声明式虚拟化列表 VirtualList
-struct VirtualList : BindableMixin<VirtualList, RenderVirtualList> {
+struct VirtualListProps {
     size_t item_count{0};
     float item_height{36.0f};
     float width{0.0f};
@@ -137,36 +136,60 @@ struct VirtualList : BindableMixin<VirtualList, RenderVirtualList> {
     float feather_size{20.0f};
     bool scroll_hairline{false};
     float hairline_fade_range{18.0f};
+};
+
+// SwiftUI / Flutter 风格流式链式虚拟化列表 VirtualList
+class VirtualList : public FluentMixin<VirtualList, RenderVirtualList> {
+public:
+    VirtualList() = default;
+    explicit VirtualList(size_t item_count) noexcept { m_props.item_count = item_count; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_count, item_count, size_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_height, item_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.overscan, overscan, size_t)
+    KTUI_FLUENT_PROP(VirtualList, m_props.item_builder, item_builder, Fn<WidgetPtr(size_t)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.edge_feather, edge_feather, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.scroll_hairline, scroll_hairline, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.hairline_fade_range, hairline_fade_range, float)
+
+    VirtualList& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    VirtualList&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     VirtualList& rubber_band(bool enabled) & noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return *this;
     }
     VirtualList&& rubber_band(bool enabled) && noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return std::move(*this);
     }
 
     VirtualList& feather(bool enabled, float size = 28.0f) & noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
         return *this;
     }
     VirtualList&& feather(bool enabled, float size = 28.0f) && noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
         return std::move(*this);
     }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    VirtualListProps m_props;
 };
 
 class VirtualListWidget : public Widget {
 public:
-    explicit VirtualListWidget(const VirtualList& desc) : m_desc(desc) {}
-    explicit VirtualListWidget(VirtualList&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit VirtualListWidget(const VirtualListProps& desc) : m_desc(desc) {}
+    explicit VirtualListWidget(VirtualListProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~VirtualListWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -175,6 +198,7 @@ public:
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
+        apply_bindings(node);
         return node;
     }
 
@@ -185,17 +209,18 @@ public:
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
             n->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         }
+        apply_bindings(node);
     }
 
 private:
-    VirtualList m_desc;
+    VirtualListProps m_desc;
 };
 
 inline VirtualList::operator WidgetPtr() const& {
-    return make_widget<VirtualListWidget>(*this);
+    return finalize_widget(make_widget<VirtualListWidget>(m_props));
 }
 inline VirtualList::operator WidgetPtr() && {
-    return make_widget<VirtualListWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<VirtualListWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

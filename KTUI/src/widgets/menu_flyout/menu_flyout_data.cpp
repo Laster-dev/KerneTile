@@ -3,16 +3,11 @@
 namespace ktui {
 
 MenuFlyoutItem MenuFlyoutItem::separator() {
-    MenuFlyoutItem it;
-    it.is_separator = true;
-    return it;
+    return MenuFlyoutItem().is_separator(true);
 }
 
 MenuFlyoutItem MenuFlyoutItem::widget(WidgetPtr w, float height) {
-    MenuFlyoutItem it;
-    it.custom_widget = std::move(w);
-    it.custom_height = height;
-    return it;
+    return MenuFlyoutItem().custom_widget(std::move(w)).custom_height(height);
 }
 
 } // namespace ktui

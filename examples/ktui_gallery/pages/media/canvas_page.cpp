@@ -231,205 +231,195 @@ WidgetPtr build_canvas_page(GalleryApp& app) {
     }
 
     auto make_color_btn = [st](int idx, const char* label) -> WidgetPtr {
-        return Button {
-            .text = label,
-            .variant = ButtonVariant::Subtle,
-            .on_click = [st, idx]() {
+        return Button(label)
+            .variant(ButtonVariant::Subtle)
+            .on_click([st, idx]() {
                 st->color_idx.set(idx);
                 if (st->tool_idx.get() == static_cast<int>(DrawTool::Eraser)) {
                     st->tool_idx.set(static_cast<int>(DrawTool::Pen));
                 }
-            }
-        };
+            });
     };
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 14.0f,
-        .children = {
-            app.make_page_title("Canvas 自由绘图画布", 22.0f),
-            app.make_muted("框架内置 Canvas 控件：提供独立硬件裁剪画布与完整指针事件流，采用贝塞尔平滑与原地 RGBA8 离屏合成，支持丝滑手绘、几何图形与真透明橡皮擦。", 12.5f),
+        app.make_page_title("Canvas 自由绘图画布", 22.0f),
+        app.make_muted("框架内置 Canvas 控件：提供独立硬件裁剪画布与完整指针事件流，采用贝塞尔平滑与原地 RGBA8 离屏合成，支持丝滑手绘、几何图形与真透明橡皮擦。", 12.5f),
 
-            // 工具栏卡片
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 10.0f,
-                .children = {
-                    Wrap {
-                        .spacing = 10.0f,
-                        .run_spacing = 8.0f,
-                        .children = {
-                            SegmentedControl {
-                                .items = {
-                                    SegmentedItem{ .label = "画笔" },
-                                    SegmentedItem{ .label = "直线" },
-                                    SegmentedItem{ .label = "矩形" },
-                                    SegmentedItem{ .label = "圆形" },
-                                    SegmentedItem{ .label = "橡皮擦" }
-                                },
-                                .on_change = [st](int idx) {
-                                    st->tool_idx.set(idx);
-                                }
-                            }.bind_two_way(st->tool_idx),
-                            Button {
-                                .text = "撤销",
-                                .variant = ButtonVariant::Standard,
-                                .on_click = [st]() {
-                                    if (!st->shapes.empty()) {
-                                        st->shapes.pop_back();
-                                        st->bump(true);
-                                    }
-                                }
-                            },
-                            Button {
-                                .text = "清空画布",
-                                .variant = ButtonVariant::Standard,
-                                .on_click = [st]() {
-                                    st->shapes.clear();
-                                    st->drawing = false;
-                                    st->bump(true);
-                                }
-                            }
-                        }
-                    },
-                    HStack {
-                        .align_items = AlignItems::Center,
-                        .spacing = 10.0f,
-                        .children = {
-                            Text { .text = "画笔颜色:", .font_size = 12.0f, .role = TextRole::Muted },
-                            make_color_btn(0, "蓝"),
-                            make_color_btn(1, "青"),
-                            make_color_btn(2, "紫"),
-                            make_color_btn(3, "橙"),
-                            make_color_btn(4, "红"),
-                            make_color_btn(5, "白"),
-                            Spacer {},
-                            Text { .font_size = 12.0f }.bind(&RenderText::set_text, st->width_label).bind(&RenderText::set_color, app.muted_text),
-                            Box {
-                                .width = 140.0f,
-                                .child = Slider {
-                                    .min_value = 1.0f,
-                                    .max_value = 16.0f,
-                                    .step = 1.0f,
-                                    .on_change = [st](float v) {
-                                        st->width_label.set("画笔粗细: " + std::to_string(static_cast<int>(std::lround(v))) + " px");
-                                    }
-                                }.bind_two_way(st->stroke_width)
-                            }
-                        }
-                    }
+        // 工具栏卡片
+        app.make_card(VStack {
+            Wrap {
+                SegmentedControl {
+                    SegmentedItem("画笔"),
+                    SegmentedItem("直线"),
+                    SegmentedItem("矩形"),
+                    SegmentedItem("圆形"),
+                    SegmentedItem("橡皮擦")
                 }
-            }),
-
-            // 框架内置 Canvas 交互绘图区
-            Canvas {
-                .height = 380.0f,
-                .corner_radius = 10.0f,
-                .cursor = CursorShape::Crosshair,
-                .on_paint = [st](PaintContext& ctx, Vec2 sz) {
-                    const Theme& theme = ThemeContext::current();
-
-                    // 淡雅辅助参考网格（位于透明离屏画布下方，橡皮擦不会擦坏网格）
-                    if (st->show_grid) {
-                        const Color gc = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{0.0f, 0.0f, 0.0f, 0.045f};
-                        for (float x = 28.0f; x < sz.x; x += 28.0f) {
-                            ctx.draw_line(PointF{x, 0.0f}, PointF{x, sz.y}, gc, 1.0f);
+                .on_change([st](int idx) {
+                    st->tool_idx.set(idx);
+                })
+                .bind_two_way(st->tool_idx),
+                Button("撤销")
+                    .variant(ButtonVariant::Standard)
+                    .on_click([st]() {
+                        if (!st->shapes.empty()) {
+                            st->shapes.pop_back();
+                            st->bump(true);
                         }
-                        for (float y = 28.0f; y < sz.y; y += 28.0f) {
-                            ctx.draw_line(PointF{0.0f, y}, PointF{sz.x, y}, gc, 1.0f);
-                        }
-                    }
-
-                    const float rs = std::clamp(ctx.render_scale(), 1.0f, 2.5f);
-                    const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(sz.x * rs), 1L, 3840L));
-                    const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(sz.y * rs), 1L, 2160L));
-                    if (pw != st->buf_w || ph != st->buf_h || std::abs(rs - st->buf_scale) > 0.01f) {
-                        st->buf_w = pw;
-                        st->buf_h = ph;
-                        st->buf_scale = rs;
-                        st->committed_rgba.assign(static_cast<size_t>(pw) * ph * 4u, 0);
-                        st->display_rgba.assign(static_cast<size_t>(pw) * ph * 4u, 0);
-                        st->committed_dirty = true;
-                        st->composite_dirty = true;
-                    }
-
-                    if (st->committed_dirty) {
-                        std::fill(st->committed_rgba.begin(), st->committed_rgba.end(), static_cast<uint8_t>(0));
-                        for (const auto& sh : st->shapes) {
-                            rasterize_shape_onto_rgba(st->committed_rgba, pw, ph, sh, rs);
-                        }
-                        st->committed_dirty = false;
-                        st->composite_dirty = true;
-                    }
-
-                    if (st->composite_dirty) {
-                        st->display_rgba = st->committed_rgba;
-                        if (st->drawing) {
-                            rasterize_shape_onto_rgba(st->display_rgba, pw, ph, st->active_shape, rs);
-                        }
-                        st->composite_dirty = false;
-                        st->frame_rev++;
-                    }
-
-                    ctx.draw_image(st->texture_key, Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y),
-                                   pw, ph, st->display_rgba.data(), 0.0f,
-                                   Color::white(), Rect{0.0f, 0.0f, 1.0f, 1.0f}, st->frame_rev);
-                },
-                .on_pointer_down = [st](const PointerEvent& ev, Vec2) {
-                    if (ev.button != PointerButton::Primary) return;
-                    st->drawing = true;
-                    st->active_shape = DrawShape{};
-                    st->active_shape.tool = static_cast<DrawTool>(std::clamp(st->tool_idx.get(), 0, 4));
-                    st->active_shape.color = st->current_color();
-                    st->active_shape.stroke_width = st->stroke_width.get();
-                    st->active_shape.points.push_back(ev.local_position);
-                    st->composite_dirty = true;
-                },
-                .on_pointer_move = [st](const PointerEvent& ev, Vec2) {
-                    if (!st->drawing) return;
-                    const PointF p = ev.local_position;
-                    if (st->active_shape.tool == DrawTool::Pen || st->active_shape.tool == DrawTool::Eraser) {
-                        if (!st->active_shape.points.empty()) {
-                            const PointF last = st->active_shape.points.back();
-                            if (std::hypot(p.x - last.x, p.y - last.y) < 2.5f) return;
-                            const PointF smoothed{last.x * 0.25f + p.x * 0.75f, last.y * 0.25f + p.y * 0.75f};
-                            st->active_shape.points.push_back(smoothed);
-                        } else {
-                            st->active_shape.points.push_back(p);
-                        }
-                    } else {
-                        if (st->active_shape.points.size() == 1) {
-                            st->active_shape.points.push_back(p);
-                        } else {
-                            st->active_shape.points.back() = p;
-                        }
-                    }
-                    st->composite_dirty = true;
-                },
-                .on_pointer_up = [st](const PointerEvent& ev, Vec2) {
-                    if (!st->drawing) return;
-                    if (st->active_shape.tool != DrawTool::Pen && st->active_shape.tool != DrawTool::Eraser) {
-                        if (st->active_shape.points.size() == 1) {
-                            st->active_shape.points.push_back(ev.local_position);
-                        } else {
-                            st->active_shape.points.back() = ev.local_position;
-                        }
-                    }
-                    // 增量直接合入已提交缓冲，免去全量重绘所有历史笔画
-                    if (st->buf_w > 0 && st->buf_h > 0 && !st->committed_dirty) {
-                        rasterize_shape_onto_rgba(st->committed_rgba, st->buf_w, st->buf_h, st->active_shape, st->buf_scale);
-                    } else {
-                        st->committed_dirty = true;
-                    }
-                    st->shapes.push_back(std::move(st->active_shape));
-                    st->drawing = false;
-                    st->bump(false);
-                }
-            }.bind(&RenderCanvas::set_revision, st->revision),
-
-            Text { .font_size = 12.0f }.bind(&RenderText::set_text, st->status_text).bind(&RenderText::set_color, app.muted_text)
+                    }),
+                Button("清空画布")
+                    .variant(ButtonVariant::Standard)
+                    .on_click([st]() {
+                        st->shapes.clear();
+                        st->drawing = false;
+                        st->bump(true);
+                    })
+            }
+            .spacing(10.0f)
+            .run_spacing(8.0f),
+            HStack {
+                Text("画笔颜色:").font_size(12.0f).role(TextRole::Muted),
+                make_color_btn(0, "蓝"),
+                make_color_btn(1, "青"),
+                make_color_btn(2, "紫"),
+                make_color_btn(3, "橙"),
+                make_color_btn(4, "红"),
+                make_color_btn(5, "白"),
+                Spacer(),
+                Text()
+                    .font_size(12.0f)
+                    .bind(&RenderText::set_text, st->width_label)
+                    .bind(&RenderText::set_color, app.muted_text),
+                Box {
+                    Slider()
+                        .min_value(1.0f)
+                        .max_value(16.0f)
+                        .step(1.0f)
+                        .on_change([st](float v) {
+                            st->width_label.set("画笔粗细: " + std::to_string(static_cast<int>(std::lround(v))) + " px");
+                        })
+                        .bind_two_way(st->stroke_width)
+                }.width(140.0f)
+            }
+            .align_items(AlignItems::Center)
+            .spacing(10.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f)),
+
+        // 框架内置 Canvas 交互绘图区
+        Canvas()
+            .height(380.0f)
+            .corner_radius(10.0f)
+            .cursor(CursorShape::Crosshair)
+            .on_paint([st](PaintContext& ctx, Vec2 sz) {
+                const Theme& theme = ThemeContext::current();
+
+                // 淡雅辅助参考网格（位于透明离屏画布下方，橡皮擦不会擦坏网格）
+                if (st->show_grid) {
+                    const Color gc = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{0.0f, 0.0f, 0.0f, 0.045f};
+                    for (float x = 28.0f; x < sz.x; x += 28.0f) {
+                        ctx.draw_line(PointF{x, 0.0f}, PointF{x, sz.y}, gc, 1.0f);
+                    }
+                    for (float y = 28.0f; y < sz.y; y += 28.0f) {
+                        ctx.draw_line(PointF{0.0f, y}, PointF{sz.x, y}, gc, 1.0f);
+                    }
+                }
+
+                const float rs = std::clamp(ctx.render_scale(), 1.0f, 2.5f);
+                const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(sz.x * rs), 1L, 3840L));
+                const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(sz.y * rs), 1L, 2160L));
+                if (pw != st->buf_w || ph != st->buf_h || std::abs(rs - st->buf_scale) > 0.01f) {
+                    st->buf_w = pw;
+                    st->buf_h = ph;
+                    st->buf_scale = rs;
+                    st->committed_rgba.assign(static_cast<size_t>(pw) * ph * 4u, 0);
+                    st->display_rgba.assign(static_cast<size_t>(pw) * ph * 4u, 0);
+                    st->committed_dirty = true;
+                    st->composite_dirty = true;
+                }
+
+                if (st->committed_dirty) {
+                    std::fill(st->committed_rgba.begin(), st->committed_rgba.end(), static_cast<uint8_t>(0));
+                    for (const auto& sh : st->shapes) {
+                        rasterize_shape_onto_rgba(st->committed_rgba, pw, ph, sh, rs);
+                    }
+                    st->committed_dirty = false;
+                    st->composite_dirty = true;
+                }
+
+                if (st->composite_dirty) {
+                    st->display_rgba = st->committed_rgba;
+                    if (st->drawing) {
+                        rasterize_shape_onto_rgba(st->display_rgba, pw, ph, st->active_shape, rs);
+                    }
+                    st->composite_dirty = false;
+                    st->frame_rev++;
+                }
+
+                ctx.draw_image(st->texture_key, Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y),
+                               pw, ph, st->display_rgba.data(), 0.0f,
+                               Color::white(), Rect{0.0f, 0.0f, 1.0f, 1.0f}, st->frame_rev);
+            })
+            .on_pointer_down([st](const PointerEvent& ev, Vec2) {
+                if (ev.button != PointerButton::Primary) return;
+                st->drawing = true;
+                st->active_shape = DrawShape{};
+                st->active_shape.tool = static_cast<DrawTool>(std::clamp(st->tool_idx.get(), 0, 4));
+                st->active_shape.color = st->current_color();
+                st->active_shape.stroke_width = st->stroke_width.get();
+                st->active_shape.points.push_back(ev.local_position);
+                st->composite_dirty = true;
+            })
+            .on_pointer_move([st](const PointerEvent& ev, Vec2) {
+                if (!st->drawing) return;
+                const PointF p = ev.local_position;
+                if (st->active_shape.tool == DrawTool::Pen || st->active_shape.tool == DrawTool::Eraser) {
+                    if (!st->active_shape.points.empty()) {
+                        const PointF last = st->active_shape.points.back();
+                        if (std::hypot(p.x - last.x, p.y - last.y) < 2.5f) return;
+                        const PointF smoothed{last.x * 0.25f + p.x * 0.75f, last.y * 0.25f + p.y * 0.75f};
+                        st->active_shape.points.push_back(smoothed);
+                    } else {
+                        st->active_shape.points.push_back(p);
+                    }
+                } else {
+                    if (st->active_shape.points.size() == 1) {
+                        st->active_shape.points.push_back(p);
+                    } else {
+                        st->active_shape.points.back() = p;
+                    }
+                }
+                st->composite_dirty = true;
+            })
+            .on_pointer_up([st](const PointerEvent& ev, Vec2) {
+                if (!st->drawing) return;
+                if (st->active_shape.tool != DrawTool::Pen && st->active_shape.tool != DrawTool::Eraser) {
+                    if (st->active_shape.points.size() == 1) {
+                        st->active_shape.points.push_back(ev.local_position);
+                    } else {
+                        st->active_shape.points.back() = ev.local_position;
+                    }
+                }
+                // 增量直接合入已提交缓冲，免去全量重绘所有历史笔画
+                if (st->buf_w > 0 && st->buf_h > 0 && !st->committed_dirty) {
+                    rasterize_shape_onto_rgba(st->committed_rgba, st->buf_w, st->buf_h, st->active_shape, st->buf_scale);
+                } else {
+                    st->committed_dirty = true;
+                }
+                st->shapes.push_back(std::move(st->active_shape));
+                st->drawing = false;
+                st->bump(false);
+            })
+            .bind(&RenderCanvas::set_revision, st->revision),
+
+        Text()
+            .font_size(12.0f)
+            .bind(&RenderText::set_text, st->status_text)
+            .bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(14.0f));
 }
 
 } // namespace gallery::pages

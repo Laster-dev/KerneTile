@@ -1,8 +1,10 @@
 #pragma once
 
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/widgets/widget.hpp>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -18,22 +20,77 @@ enum class ChartType : uint8_t {
     Donut = 4
 };
 
-struct ChartSeries {
-    std::string name{};
-    std::vector<float> values{};
-    Color color{0.0f, 0.0f, 0.0f, -1.0f}; // alpha < 0 使用默认 Fluent 调色板
-    float stroke_width{2.0f};
-    bool fill_area{false};
+class ChartSeries {
+public:
+    ChartSeries() = default;
+    explicit ChartSeries(std::string name) { m_props.name = std::move(name); }
+    ChartSeries(std::string name, std::vector<float> values) {
+        m_props.name = std::move(name);
+        m_props.values = std::move(values);
+    }
+
+    KTUI_FLUENT_PROP(ChartSeries, m_props.name, name, std::string)
+    KTUI_FLUENT_PROP(ChartSeries, m_props.values, values, std::vector<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.color, color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.stroke_width, stroke_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.fill_area, fill_area, bool)
+
+    ChartSeries& values(std::initializer_list<float> list) & {
+        m_props.values.assign(list.begin(), list.end());
+        return *this;
+    }
+    ChartSeries&& values(std::initializer_list<float> list) && {
+        m_props.values.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    [[nodiscard]] const std::string& name() const noexcept { return m_props.name; }
+    [[nodiscard]] std::vector<float>& values() noexcept { return m_props.values; }
+    [[nodiscard]] const std::vector<float>& values() const noexcept { return m_props.values; }
+    [[nodiscard]] Color color() const noexcept { return m_props.color; }
+    [[nodiscard]] float stroke_width() const noexcept { return m_props.stroke_width; }
+    [[nodiscard]] bool fill_area() const noexcept { return m_props.fill_area; }
 
     bool operator==(const ChartSeries&) const = default;
+
+private:
+    struct Props {
+        std::string name{};
+        std::vector<float> values{};
+        Color color{0.0f, 0.0f, 0.0f, -1.0f};
+        float stroke_width{2.0f};
+        bool fill_area{false};
+
+        bool operator==(const Props&) const = default;
+    } m_props;
 };
 
-struct ChartSlice {
-    std::string label{};
-    float value{0.0f};
-    Color color{0.0f, 0.0f, 0.0f, -1.0f}; // alpha < 0 使用默认 Fluent 调色板
+class ChartSlice {
+public:
+    ChartSlice() = default;
+    ChartSlice(std::string label, float value) {
+        m_props.label = std::move(label);
+        m_props.value = value;
+    }
+
+    KTUI_FLUENT_PROP(ChartSlice, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.value, value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.color, color, Color)
+
+    [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
+    [[nodiscard]] float value() const noexcept { return m_props.value; }
+    [[nodiscard]] Color color() const noexcept { return m_props.color; }
 
     bool operator==(const ChartSlice&) const = default;
+
+private:
+    struct Props {
+        std::string label{};
+        float value{0.0f};
+        Color color{0.0f, 0.0f, 0.0f, -1.0f};
+
+        bool operator==(const Props&) const = default;
+    } m_props;
 };
 
 struct ChartData {
@@ -49,7 +106,7 @@ struct ChartData {
     bool show_tooltip{true};
     bool show_points{false};
     float y_min{0.0f};
-    float y_max{0.0f}; // y_max <= y_min 时自动计算数据范围
+    float y_max{0.0f};
     float donut_ratio{0.56f};
     bool live{true};
     std::function<void(RenderChart&, float)> on_tick{nullptr};

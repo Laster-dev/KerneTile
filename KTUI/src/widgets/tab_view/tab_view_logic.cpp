@@ -220,22 +220,22 @@ void RenderTabView::paint(PaintContext& ctx) {
 
         Color fg = (is_sel || is_hov) ? text_active : text_idle;
         float cx = tr.min_x + 11.0f;
-        if (!tab.svg_path.empty()) {
+        if (!tab.svg_path().empty()) {
             float isz = 14.0f;
             Rect ir = Rect::from_xywh(std::round(cx), std::round(tr.min_y + (tr.height() - isz) * 0.5f), isz, isz);
-            SvgEngine::draw_svg_path(ctx, tab.svg_path, 24.0f, 24.0f, ir, fg);
+            SvgEngine::draw_svg_path(ctx, tab.svg_path(), 24.0f, 24.0f, ir, fg);
             cx += isz + 7.0f;
         }
 
-        float right_pad = tab.is_closable ? 30.0f : 10.0f;
+        float right_pad = tab.is_closable() ? 30.0f : 10.0f;
         float label_w = std::max(12.0f, tr.max_x - right_pad - cx);
         ctx.push_clip(Rect::from_xywh(cx, tr.min_y, label_w, tr.height()), 0.0f);
-        Vec2 ls = TextMeasure::measure(tab.header, 12.5f);
-        ctx.draw_text(tab.header, PointF{std::round(cx), std::round(tr.min_y + (tr.height() - ls.y) * 0.5f)}, 12.5f, fg);
+        Vec2 ls = TextMeasure::measure(tab.header(), 12.5f);
+        ctx.draw_text(tab.header(), PointF{std::round(cx), std::round(tr.min_y + (tr.height() - ls.y) * 0.5f)}, 12.5f, fg);
         ctx.pop_clip();
 
         // 关闭按钮 (×)
-        if (tab.is_closable && (is_sel || is_hov || touch::InputModeTracker::is_touch_active())) {
+        if (tab.is_closable() && (is_sel || is_hov || touch::InputModeTracker::is_touch_active())) {
             Rect cr = close_rect_for(tr);
             if (m_hovered_close == static_cast<int>(i)) {
                 ctx.draw_rect(cr, hov_bg, 4.0f, 0.0f);
@@ -309,9 +309,9 @@ void RenderTabView::compute_tab_rects(float w) {
     float y = 4.0f;
     for (size_t i = 0; i < n; ++i) {
         const auto& tab = m_tabs[i];
-        float tw_nat = std::ceil(TextMeasure::measure_width(tab.header, 12.5f)) +
-                       (tab.svg_path.empty() ? 0.0f : 21.0f) +
-                       (tab.is_closable ? 44.0f : 26.0f);
+        float tw_nat = std::ceil(TextMeasure::measure_width(tab.header(), 12.5f)) +
+                       (tab.svg_path().empty() ? 0.0f : 21.0f) +
+                       (tab.is_closable() ? 44.0f : 26.0f);
         float tw = std::min(std::clamp(tw_nat, 92.0f, 180.0f), max_row_x - 6.0f);
         if (x > 6.0f && x + tw > max_row_x + 0.5f) {
             x = 6.0f;
@@ -339,7 +339,7 @@ void RenderTabView::rebuild_active_content() {
         m_active_content_widget.reset();
     }
     if (m_selected_index >= 0 && m_selected_index < static_cast<int>(m_tabs.size()) && m_content_builder) {
-        m_active_content_widget = m_content_builder(m_tabs[static_cast<size_t>(m_selected_index)].id);
+        m_active_content_widget = m_content_builder(m_tabs[static_cast<size_t>(m_selected_index)].id());
         if (m_active_content_widget) {
             m_active_content_box = m_active_content_widget->create_render_node();
             if (m_active_content_box) {
@@ -387,7 +387,7 @@ void RenderTabView::setup_behavior() {
             if (m_tab_rects[i].contains(e.local_position)) {
                 Rect close_r = close_rect_for(m_tab_rects[i]);
                 Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
-                if (m_tabs[i].is_closable && close_hit.contains(e.local_position)) {
+                if (m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
                     if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
                 } else if (static_cast<int>(i) != m_selected_index) {
                     trigger_tab_switch_anim(m_selected_index, static_cast<int>(i));
@@ -414,7 +414,7 @@ void RenderTabView::setup_behavior() {
             for (size_t i = 0; i < m_tab_rects.size(); ++i) {
                 if (m_tab_rects[i].contains(e.local_position)) {
                     ht = static_cast<int>(i);
-                    if (m_tabs[i].is_closable && close_rect_for(m_tab_rects[i]).contains(e.local_position)) {
+                    if (m_tabs[i].is_closable() && close_rect_for(m_tab_rects[i]).contains(e.local_position)) {
                         hc = static_cast<int>(i);
                     }
                     break;
@@ -463,7 +463,7 @@ void RenderTabView::setup_behavior() {
             if (m_tab_rects[i].contains(e.local_position)) {
                 Rect close_r = close_rect_for(m_tab_rects[i]);
                 Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
-                if (m_tabs[i].is_closable && close_hit.contains(e.local_position)) {
+                if (m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
                     if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
                 } else if (static_cast<int>(i) != m_selected_index) {
                     trigger_tab_switch_anim(m_selected_index, static_cast<int>(i));

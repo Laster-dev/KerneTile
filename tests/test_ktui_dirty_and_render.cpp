@@ -579,7 +579,7 @@ void test_m21_default_disabled_preservation() {
     PaintContext default_ctx;
     KTUI_CHECK(default_ctx.pixel_snapping() == true);
 
-    Text default_text;
+    TextProps default_text;
     KTUI_CHECK(default_text.tabular_nums == false);
     RenderText default_rt;
     KTUI_CHECK(default_rt.tabular_nums() == false);
@@ -991,20 +991,16 @@ void test_m21_tabular_nums_text_measure_and_widget() {
 
     // B. Text / TextWidget / RenderText layout, Wrap, and dirty invalidation
     {
-        Text d1{
-            .text = "11111",
-            .font_size = 16.0f,
-            .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
-            .tabular_nums = true,
-            .font_family = prop_font
-        };
-        Text d8{
-            .text = "88888",
-            .font_size = 16.0f,
-            .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
-            .tabular_nums = true,
-            .font_family = prop_font
-        };
+        Text d1 = Text("11111")
+            .font_size(16.0f)
+            .color(Color{1.0f, 1.0f, 1.0f, 1.0f})
+            .tabular_nums(true)
+            .font_family(prop_font);
+        Text d8 = Text("88888")
+            .font_size(16.0f)
+            .color(Color{1.0f, 1.0f, 1.0f, 1.0f})
+            .tabular_nums(true)
+            .font_family(prop_font);
         WidgetPtr w1 = d1;
         WidgetPtr w8 = d8;
         auto rn1 = std::static_pointer_cast<RenderText>(w1->create_render_node());
@@ -1039,16 +1035,13 @@ void test_m21_tabular_nums_text_measure_and_widget() {
         KTUI_CHECK_NEAR(rt.size().x, rn8->size().x, 1e-3f);
 
         // Toggle back via TextWidget::update_render_node
-        Text updated_desc{
-            .text = "11111",
-            .font_size = 16.0f,
-            .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
-            .tabular_nums = false,
-            .font_family = prop_font
-        };
-        TextWidget tw(updated_desc);
+        WidgetPtr tw = Text("11111")
+            .font_size(16.0f)
+            .color(Color{1.0f, 1.0f, 1.0f, 1.0f})
+            .tabular_nums(false)
+            .font_family(prop_font);
         auto rn_upd = std::make_shared<RenderText>("11111", 16.0f, Color{1, 1, 1, 1}, FontWeight::Regular, TextOverflow::Ellipsis, true, prop_font);
-        tw.update_render_node(rn_upd);
+        tw->update_render_node(rn_upd);
         KTUI_CHECK(rn_upd->tabular_nums() == false);
         rn_upd->layout(BoxConstraints::loose(Vec2{400.0f, 200.0f}));
         KTUI_CHECK_NEAR(rn_upd->size().x, prop_w1, 1e-3f);
@@ -1288,9 +1281,9 @@ void test_m22_pointer_reveal_dirty_tile_isolation() {
         nav->set_chrome_options(false, false, false, false, "Settings", "", "", 240.0f, 48.0f, 641.0f, 900.0f);
         nav->set_pane_display_mode(NavigationPaneDisplayMode::Left);
         nav->set_menu_items({
-            NavigationViewItem{.id = "home", .label = "Home", .icon = NavigationIcon::Home},
-            NavigationViewItem{.id = "cards", .label = "Cards", .icon = NavigationIcon::Controls},
-            NavigationViewItem{.id = "about", .label = "About", .icon = NavigationIcon::Info}
+            NavigationViewItem("home", "Home", NavigationIcon::Home),
+            NavigationViewItem("cards", "Cards", NavigationIcon::Controls),
+            NavigationViewItem("about", "About", NavigationIcon::Info)
         });
         nav->layout(BoxConstraints::tight(Vec2{640.0f, 480.0f}));
 
@@ -1370,29 +1363,17 @@ void test_m22_headless_window_pointer_reveal() {
             KTUI_CHECK(hw != nullptr);
 
             // Default (inherits global ON) vs explicit true bit-exact
-            win->set_content(Box{
-                .width = 320.0f, .height = 120.0f,
-                .padding = EdgeInsets(20.0f),
-                .child = Button{.text = "Default", .variant = v}
-            });
+            win->set_content(Box { Button("Default").variant(v) }.size(320.0f, 120.0f).padding(20.0f));
             win->render_frame(true);
             const auto fb_def = send_move(*win, *hw, 66.0f, 34.0f);
 
-            win->set_content(Box{
-                .width = 320.0f, .height = 120.0f,
-                .padding = EdgeInsets(20.0f),
-                .child = Button{.text = "Default", .variant = v}.pointer_reveal(true)
-            });
+            win->set_content(Box { Button("Default").variant(v).pointer_reveal(true) }.size(320.0f, 120.0f).padding(20.0f));
             win->render_frame(true);
             const auto fb_true = send_move(*win, *hw, 66.0f, 34.0f);
             KTUI_CHECK(fb_def == fb_true);
 
             // Enabled: baseline -> 4px same-tile move -> exit back to baseline
-            win->set_content(Box{
-                .width = 320.0f, .height = 120.0f,
-                .padding = EdgeInsets(20.0f),
-                .child = Button{.text = "Reveal", .variant = v}.pointer_reveal(true)
-            });
+            win->set_content(Box { Button("Reveal").variant(v).pointer_reveal(true) }.size(320.0f, 120.0f).padding(20.0f));
             win->render_frame(true);
             const auto fb_base = hw->virtual_framebuffer();
             const auto fb_m1 = send_move(*win, *hw, 66.0f, 34.0f);
@@ -1403,11 +1384,7 @@ void test_m22_headless_window_pointer_reveal() {
             KTUI_CHECK(fb_exit == fb_base);
 
             // Disabled Button: zero reveal pixels
-            win->set_content(Box{
-                .width = 320.0f, .height = 120.0f,
-                .padding = EdgeInsets(20.0f),
-                .child = Button{.text = "Disabled", .variant = v, .disabled = true}.pointer_reveal(true)
-            });
+            win->set_content(Box { Button("Disabled").variant(v).disabled(true).pointer_reveal(true) }.size(320.0f, 120.0f).padding(20.0f));
             win->render_frame(true);
             const auto fb_dis_base = hw->virtual_framebuffer();
             const auto fb_dis_move = send_move(*win, *hw, 66.0f, 34.0f);
@@ -1429,42 +1406,35 @@ void test_m22_headless_window_pointer_reveal() {
         win->set_backdrop(WindowBackdrop::None);
         auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
 
-        win->set_content(NavigationView{
-            .menu_items = {
-                NavigationViewItem{.id = "home", .label = "Home", .icon = NavigationIcon::Home},
-                NavigationViewItem{.id = "info", .label = "Info", .icon = NavigationIcon::Info}
-            },
-            .pane_display_mode = NavigationPaneDisplayMode::Left,
-            .is_pane_toggle_button_visible = false,
-            .is_back_button_visible = false,
-            .is_settings_visible = false,
-            .child = VStack{
-                .spacing = 10.0f,
-                .padding = EdgeInsets(16.0f),
-                .children = {
-                    SettingsCard{
-                        .header = "Clickable Card",
-                        .description = "With reveal",
-                        .is_click_enabled = true
-                    }.pointer_reveal(true),
-                    SettingsCard{
-                        .header = "Static Card with Child",
-                        .description = "Non-clickable card still reveals",
-                        .is_click_enabled = false,
-                        .child = Button{.text = "Child"}.pointer_reveal(true)
-                    }.pointer_reveal(true),
-                    SettingsCard{
-                        .header = "Nested Disabled Card",
-                        .disabled = true,
-                        .is_nested = true
-                    }.pointer_reveal(true),
-                    SettingsExpander{
-                        .header = "Expander Header",
-                        .description = "Header reveal"
-                    }.pointer_reveal(true)
-                }
+        win->set_content(NavigationView {
+            NavigationViewItem("home", "Home", NavigationIcon::Home),
+            NavigationViewItem("info", "Info", NavigationIcon::Info)
+        }
+            .pane_display_mode(NavigationPaneDisplayMode::Left)
+            .is_pane_toggle_button_visible(false)
+            .is_back_button_visible(false)
+            .is_settings_visible(false)
+            .child(VStack {
+                SettingsCard("Clickable Card")
+                    .description("With reveal")
+                    .is_click_enabled(true)
+                    .pointer_reveal(true),
+                SettingsCard("Static Card with Child")
+                    .description("Non-clickable card still reveals")
+                    .is_click_enabled(false)
+                    .child(Button("Child").pointer_reveal(true))
+                    .pointer_reveal(true),
+                SettingsCard("Nested Disabled Card")
+                    .disabled(true)
+                    .is_nested(true)
+                    .pointer_reveal(true),
+                SettingsExpander("Expander Header")
+                    .description("Header reveal")
+                    .pointer_reveal(true)
             }
-        }.pointer_reveal(true));
+            .spacing(10.0f)
+            .padding(16.0f))
+            .pointer_reveal(true));
         win->render_frame(true);
         const auto base = hw->virtual_framebuffer();
 
@@ -1517,18 +1487,13 @@ void test_m22_headless_window_pointer_reveal() {
         auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
         hw->set_dpi_scale(1.5f);
 
-        win->set_content(VStack{
-            .spacing = 12.0f,
-            .padding = EdgeInsets(16.0f),
-            .children = {
-                Button{.text = "1.5x Reveal"}.pointer_reveal(true),
-                SettingsCard{
-                    .header = "1.5x Card",
-                    .description = "Snapped reveal",
-                    .is_click_enabled = true
-                }.pointer_reveal(true)
-            }
-        });
+        win->set_content(VStack {
+            Button("1.5x Reveal").pointer_reveal(true),
+            SettingsCard("1.5x Card")
+                .description("Snapped reveal")
+                .is_click_enabled(true)
+                .pointer_reveal(true)
+        }.spacing(12.0f).padding(16.0f));
         win->render_frame(true);
         const auto base = hw->virtual_framebuffer();
         KTUI_CHECK(base.size() == 720u * 300u);
@@ -1697,26 +1662,18 @@ void test_dark_mica_overlay_repro() {
     auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
     KTUI_CHECK(hw != nullptr);
 
-    win->set_content(ScrollView{
-        .child = Box{
-            .padding = EdgeInsets(24.0f),
-            .child = VStack{
-                .spacing = 12.0f,
-                .children = {
-                    Text{ .text = "KTUI Gallery", .font_size = 24.0f },
-                    Wrap{
-                        .spacing = 8.0f,
-                        .run_spacing = 8.0f,
-                        .children = {
-                            Button{ .text = "Button", .variant = ButtonVariant::Accent },
-                            Button{ .text = "CheckBox" },
-                            Button{ .text = "ToggleSwitch" },
-                            Button{ .text = "RadioButton" }
-                        }
-                    }
-                }
-            }
-        }
+    win->set_content(ScrollView {
+        Box {
+            VStack {
+                Text("KTUI Gallery").font_size(24.0f),
+                Wrap {
+                    Button("Button").variant(ButtonVariant::Accent),
+                    Button("CheckBox"),
+                    Button("ToggleSwitch"),
+                    Button("RadioButton")
+                }.spacing(8.0f).run_spacing(8.0f)
+            }.spacing(12.0f)
+        }.padding(24.0f)
     });
 
     win->render_frame(true);

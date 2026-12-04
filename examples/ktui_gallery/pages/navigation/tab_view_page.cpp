@@ -11,13 +11,11 @@ constexpr const char* kSaveSvg =
 
 WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::string& subtitle) {
     return VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 4.0f,
-        .children = {
-            app.make_page_title(title, 22.0f),
-            Text { .text = subtitle, .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text)
-        }
-    };
+        app.make_page_title(title, 22.0f),
+        Text(subtitle).font_size(12.5f).bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(4.0f);
 }
 
 } // namespace
@@ -25,63 +23,54 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 // ==================== TabView ====================
 WidgetPtr build_tab_view_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
-        .children = {
-            page_header(app, "TabView", "WinUI 3 多标签页控件 (Windows Terminal / Edge 风格)：选中标签无缝融底、单标签关闭 (×) 与动态新建 (+)。"),
-            TabView {
-                .is_add_tab_button_visible = true,
-                .height = 280.0f,
-                .content_builder = [&app](const std::string& tab_id) -> WidgetPtr {
-                    return Box {
-                        .padding = EdgeInsets(18.0f, 20.0f),
-                        .child = VStack {
-                            .align_items = AlignItems::Stretch,
-                            .spacing = 10.0f,
-                            .children = {
-                                Label { .text = "当前标签页: " + tab_id, .variant = LabelVariant::Subtitle },
-                                app.make_muted("点击顶部「+」可动态新建标签页，点击标签右侧「×」可关闭可关闭标签页；首标签「欢迎页」设置为不可关闭 (is_closable = false)。", 13.0f),
-                                HStack {
-                                    .align_items = AlignItems::Center,
-                                    .spacing = 8.0f,
-                                    .children = {
-                                        Label { .text = "Tab ID: " + tab_id, .variant = LabelVariant::Accent, .pill = true },
-                                        Label { .text = "GPU 硬件合成", .variant = LabelVariant::Success, .pill = true }
-                                    }
-                                }
-                            }
+        page_header(app, "TabView", "WinUI 3 多标签页控件 (Windows Terminal / Edge 风格)：选中标签无缝融底、单标签关闭 (×) 与动态新建 (+)。"),
+        TabView()
+            .is_add_tab_button_visible(true)
+            .height(280.0f)
+            .content_builder([&app](const std::string& tab_id) -> WidgetPtr {
+                return Box {
+                    VStack {
+                        Label("当前标签页: " + tab_id).variant(LabelVariant::Subtitle),
+                        app.make_muted("点击顶部「+」可动态新建标签页，点击标签右侧「×」可关闭可关闭标签页；首标签「欢迎页」设置为不可关闭 (is_closable = false)。", 13.0f),
+                        HStack {
+                            Label("Tab ID: " + tab_id).variant(LabelVariant::Accent).pill(true),
+                            Label("GPU 硬件合成").variant(LabelVariant::Success).pill(true)
                         }
-                    };
-                },
-                .on_change = [&app](int idx) {
-                    app.tab_selected.set(idx);
-                },
-                .on_tab_close = [&app](int idx) {
-                    auto list = app.tab_items.get();
-                    if (idx >= 0 && idx < static_cast<int>(list.size())) {
-                        list.erase(list.begin() + idx);
-                        int next_sel = std::min(app.tab_selected.get(), static_cast<int>(list.size()) - 1);
-                        app.tab_items.set(std::move(list));
-                        app.tab_selected.set(std::max(0, next_sel));
+                        .align_items(AlignItems::Center)
+                        .spacing(8.0f)
                     }
-                },
-                .on_add_tab = [&app]() {
-                    auto list = app.tab_items.get();
-                    int n = app.tab_seq++;
-                    list.push_back(TabViewItem{
-                        .id = "tab_" + std::to_string(n),
-                        .header = "文档 #" + std::to_string(n),
-                        .svg_path = kSaveSvg,
-                        .is_closable = true
-                    });
-                    int new_idx = static_cast<int>(list.size()) - 1;
+                    .align_items(AlignItems::Stretch)
+                    .spacing(10.0f)
+                }.padding(18.0f, 20.0f);
+            })
+            .on_change([&app](int idx) {
+                app.tab_selected.set(idx);
+            })
+            .on_tab_close([&app](int idx) {
+                auto list = app.tab_items.get();
+                if (idx >= 0 && idx < static_cast<int>(list.size())) {
+                    list.erase(list.begin() + idx);
+                    int next_sel = std::min(app.tab_selected.get(), static_cast<int>(list.size()) - 1);
                     app.tab_items.set(std::move(list));
-                    app.tab_selected.set(new_idx);
+                    app.tab_selected.set(std::max(0, next_sel));
                 }
-            }.bind(&RenderTabView::set_tabs_value, app.tab_items)
-             .bind_two_way(app.tab_selected)
-        }
-    });
+            })
+            .on_add_tab([&app]() {
+                auto list = app.tab_items.get();
+                int n = app.tab_seq++;
+                list.push_back(TabViewItem("文档 #" + std::to_string(n))
+                    .id("tab_" + std::to_string(n))
+                    .svg_path(kSaveSvg)
+                    .is_closable(true));
+                int new_idx = static_cast<int>(list.size()) - 1;
+                app.tab_items.set(std::move(list));
+                app.tab_selected.set(new_idx);
+            })
+            .bind(&RenderTabView::set_tabs_value, app.tab_items)
+            .bind_two_way(app.tab_selected)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(12.0f));
 }
 
 } // namespace gallery::pages

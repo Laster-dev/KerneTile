@@ -74,8 +74,7 @@ private:
     bool m_strikethrough{false};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 Label
-struct Label : BindableMixin<Label, RenderLabel> {
+struct LabelProps {
     std::string text{""};
     LabelVariant variant{LabelVariant::Body};
     bool pill{false};
@@ -88,21 +87,44 @@ struct Label : BindableMixin<Label, RenderLabel> {
     bool italic{false};
     bool underline{false};
     bool strikethrough{false};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 Label
+class Label : public FluentMixin<Label, RenderLabel> {
+public:
+    Label() = default;
+    explicit Label(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(Label, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.variant, variant, LabelVariant)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.pill, pill, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.required, required, bool)
+    KTUI_FLUENT_PROP(Label, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_weight, font_weight, FontWeight)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.bold, bold, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.italic, italic, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.underline, underline, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.strikethrough, strikethrough, bool)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    LabelProps m_props;
 };
 
 class LabelWidget : public Widget {
 public:
-    explicit LabelWidget(const Label& desc) : m_desc(desc) {}
-    explicit LabelWidget(Label&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit LabelWidget(const LabelProps& desc) : m_desc(desc) {}
+    explicit LabelWidget(LabelProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~LabelWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderLabel>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -110,6 +132,7 @@ public:
         if (auto lb = std::static_pointer_cast<RenderLabel>(node)) {
             apply(lb);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -120,14 +143,14 @@ private:
                            m_desc.underline, m_desc.strikethrough);
     }
 
-    Label m_desc;
+    LabelProps m_desc;
 };
 
 KTUI_NOINLINE inline Label::operator WidgetPtr() const& {
-    return make_widget<LabelWidget>(*this);
+    return finalize_widget(make_widget<LabelWidget>(m_props));
 }
 KTUI_NOINLINE inline Label::operator WidgetPtr() && {
-    return make_widget<LabelWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<LabelWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

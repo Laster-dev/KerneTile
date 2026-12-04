@@ -258,8 +258,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 AutoSuggestBox
-struct AutoSuggestBox : BindableMixin<AutoSuggestBox, RenderAutoSuggestBox> {
+struct AutoSuggestBoxProps {
     std::string text{std::string{}};
     std::string placeholder{FrameworkStrings::current().search_placeholder};
     std::string header;
@@ -271,10 +270,40 @@ struct AutoSuggestBox : BindableMixin<AutoSuggestBox, RenderAutoSuggestBox> {
     Fn<void(const std::string&)> on_suggestion_chosen{nullptr};
     Fn<void(const std::string&)> on_query_submitted{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 AutoSuggestBox
+class AutoSuggestBox : public FluentMixin<AutoSuggestBox, RenderAutoSuggestBox> {
+public:
+    AutoSuggestBox() = default;
+    explicit AutoSuggestBox(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.items, items, std::vector<std::string>)
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.smooth_caret, smooth_caret, bool)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_suggestion_chosen, on_suggestion_chosen, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_query_submitted, on_query_submitted, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.popup_mode, popup_mode, PopupPresentationMode)
+
+    AutoSuggestBox& items(std::initializer_list<std::string> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    AutoSuggestBox&& items(std::initializer_list<std::string> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    AutoSuggestBoxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderAutoSuggestBox>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -297,13 +326,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderAutoSuggestBox>& node,
 
 class AutoSuggestBoxWidget : public Widget {
 public:
-    explicit AutoSuggestBoxWidget(const AutoSuggestBox& desc) : m_desc(desc) {}
-    explicit AutoSuggestBoxWidget(AutoSuggestBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit AutoSuggestBoxWidget(const AutoSuggestBoxProps& desc) : m_desc(desc) {}
+    explicit AutoSuggestBoxWidget(AutoSuggestBoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~AutoSuggestBoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAutoSuggestBox>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -311,6 +341,7 @@ public:
         if (auto n = std::static_pointer_cast<RenderAutoSuggestBox>(node)) {
             apply(n);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -323,14 +354,14 @@ private:
         if (node->input_box()) node->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 
-    AutoSuggestBox m_desc;
+    AutoSuggestBoxProps m_desc;
 };
 
 inline AutoSuggestBox::operator WidgetPtr() const& {
-    return make_widget<AutoSuggestBoxWidget>(*this);
+    return finalize_widget(make_widget<AutoSuggestBoxWidget>(m_props));
 }
 inline AutoSuggestBox::operator WidgetPtr() && {
-    return make_widget<AutoSuggestBoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<AutoSuggestBoxWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

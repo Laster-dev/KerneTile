@@ -313,7 +313,7 @@ private:
     std::chrono::steady_clock::time_point m_last_tick{};
 };
 
-struct Hero : BindableMixin<Hero, RenderHero> {
+struct HeroProps {
     std::string tag;
     float corner_radius{8.0f};
     Color surface_color{Color::transparent()};
@@ -323,15 +323,39 @@ struct Hero : BindableMixin<Hero, RenderHero> {
     float spring_stiffness{280.0f};
     float spring_damping{28.0f};
     WidgetPtr child{nullptr};
+};
+
+class HeroWidget;
+
+class Hero : public FluentMixin<Hero, RenderHero> {
+public:
+    Hero() = default;
+    explicit Hero(std::string tag, WidgetPtr child = nullptr) {
+        m_props.tag = std::move(tag);
+        m_props.child = std::move(child);
+    }
+
+    KTUI_FLUENT_PROP(Hero, m_props.tag, tag, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.surface_color, surface_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.border_width, border_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.elevation, elevation, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.spring_stiffness, spring_stiffness, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Hero, m_props.spring_damping, spring_damping, float)
+    KTUI_FLUENT_PROP(Hero, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    HeroProps m_props;
 };
 
 class HeroWidget final : public Widget {
 public:
-    explicit HeroWidget(const Hero& desc) : m_desc(desc) {}
-    explicit HeroWidget(Hero&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit HeroWidget(const HeroProps& desc) : m_desc(desc) {}
+    explicit HeroWidget(HeroProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderHero>();
@@ -341,6 +365,7 @@ public:
             node->set_child_box(std::move(c));
         }
         apply_props(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -359,6 +384,7 @@ public:
             }
             apply_props(h);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -368,10 +394,14 @@ private:
                           m_desc.spring_stiffness, m_desc.spring_damping);
     }
 
-    Hero m_desc;
+    HeroProps m_desc;
 };
 
-inline Hero::operator WidgetPtr() const& { return make_widget<HeroWidget>(*this); }
-inline Hero::operator WidgetPtr() && { return make_widget<HeroWidget>(std::move(*this)); }
+inline Hero::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<HeroWidget>(m_props));
+}
+inline Hero::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<HeroWidget>(std::move(m_props)));
+}
 
 } // namespace ktui

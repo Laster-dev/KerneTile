@@ -102,7 +102,7 @@ private:
     std::chrono::steady_clock::time_point m_last_dismiss;
 };
 
-struct DropDownButton : BindableMixin<DropDownButton, RenderDropDownButton> {
+struct DropDownButtonProps {
     std::string text{FrameworkStrings::current().action};
     std::string svg_path{""};
     std::vector<MenuFlyoutItem> items;
@@ -110,7 +110,6 @@ struct DropDownButton : BindableMixin<DropDownButton, RenderDropDownButton> {
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     bool tactile_press{false};
 
-    // 精修扩展（保持原有指定初始化器 100% 向后兼容）
     ButtonVariant variant{ButtonVariant::Standard};
     ButtonSize size{ButtonSize::Normal};
     std::string svg_xml{""};
@@ -124,16 +123,54 @@ struct DropDownButton : BindableMixin<DropDownButton, RenderDropDownButton> {
     float icon_gap{-1.0f};
     WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
+};
+
+class DropDownButton : public FluentMixin<DropDownButton, RenderDropDownButton> {
+public:
+    DropDownButton() = default;
+    explicit DropDownButton(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(DropDownButton, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.items, items, std::vector<MenuFlyoutItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.tactile_press, tactile_press, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.variant, variant, ButtonVariant)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.size, size, ButtonSize)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_xml, svg_xml, std::string)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_file, svg_file, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.svg_preserve_color, svg_preserve_color, bool)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.image_src, image_src, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_size, image_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_corner_radius, image_corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_gap, icon_gap, float)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+
+    DropDownButton& items(std::initializer_list<MenuFlyoutItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    DropDownButton&& items(std::initializer_list<MenuFlyoutItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+    DropDownButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    DropDownButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    DropDownButtonProps m_props;
 };
 
 class DropDownButtonWidget : public Widget {
 public:
-    explicit DropDownButtonWidget(const DropDownButton& desc) : m_desc(desc) {}
-    explicit DropDownButtonWidget(DropDownButton&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit DropDownButtonWidget(const DropDownButtonProps& desc) : m_desc(desc) {}
+    explicit DropDownButtonWidget(DropDownButtonProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~DropDownButtonWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -144,6 +181,7 @@ public:
         }
         node->set_child_box(m_child_render_box);
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -163,6 +201,7 @@ public:
             }
             apply(b);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -191,15 +230,15 @@ private:
         }
     }
 
-    DropDownButton m_desc;
+    DropDownButtonProps m_desc;
     std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 inline DropDownButton::operator WidgetPtr() const& {
-    return make_widget<DropDownButtonWidget>(*this);
+    return finalize_widget(make_widget<DropDownButtonWidget>(m_props));
 }
 inline DropDownButton::operator WidgetPtr() && {
-    return make_widget<DropDownButtonWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<DropDownButtonWidget>(std::move(m_props)));
 }
 
 // =============================================================================
@@ -338,7 +377,7 @@ private:
     std::chrono::steady_clock::time_point m_last_dismiss;
 };
 
-struct SplitButton : BindableMixin<SplitButton, RenderSplitButton> {
+struct SplitButtonProps {
     std::string text{FrameworkStrings::current().save};
     std::string svg_path{""};
     bool accent{false};
@@ -348,7 +387,6 @@ struct SplitButton : BindableMixin<SplitButton, RenderSplitButton> {
     bool tactile_press{false};
     Fn<void()> on_click{nullptr};
 
-    // 精修扩展（保持原有指定初始化器 100% 向后兼容）
     ButtonSize size{ButtonSize::Normal};
     std::string svg_xml{""};
     std::string svg_file{""};
@@ -361,16 +399,55 @@ struct SplitButton : BindableMixin<SplitButton, RenderSplitButton> {
     float icon_gap{-1.0f};
     WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
+};
+
+class SplitButton : public FluentMixin<SplitButton, RenderSplitButton> {
+public:
+    SplitButton() = default;
+    explicit SplitButton(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(SplitButton, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.accent, accent, bool)
+    KTUI_FLUENT_PROP(SplitButton, m_props.items, items, std::vector<MenuFlyoutItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.tactile_press, tactile_press, bool)
+    KTUI_FLUENT_PROP(SplitButton, m_props.on_click, on_click, Fn<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.size, size, ButtonSize)
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_xml, svg_xml, std::string)
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_file, svg_file, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.svg_preserve_color, svg_preserve_color, bool)
+    KTUI_FLUENT_PROP(SplitButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(SplitButton, m_props.image_src, image_src, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_size, image_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_corner_radius, image_corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_gap, icon_gap, float)
+    KTUI_FLUENT_PROP(SplitButton, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(SplitButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+
+    SplitButton& items(std::initializer_list<MenuFlyoutItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    SplitButton&& items(std::initializer_list<MenuFlyoutItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+    SplitButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    SplitButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    SplitButtonProps m_props;
 };
 
 class SplitButtonWidget : public Widget {
 public:
-    explicit SplitButtonWidget(const SplitButton& desc) : m_desc(desc) {}
-    explicit SplitButtonWidget(SplitButton&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit SplitButtonWidget(const SplitButtonProps& desc) : m_desc(desc) {}
+    explicit SplitButtonWidget(SplitButtonProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~SplitButtonWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -381,6 +458,7 @@ public:
         }
         node->set_child_box(m_child_render_box);
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -400,6 +478,7 @@ public:
             }
             apply(b);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -430,15 +509,15 @@ private:
         node->set_visual_polish(m_desc.enable_pointer_reveal, m_desc.tactile_press);
     }
 
-    SplitButton m_desc;
+    SplitButtonProps m_desc;
     std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 inline SplitButton::operator WidgetPtr() const& {
-    return make_widget<SplitButtonWidget>(*this);
+    return finalize_widget(make_widget<SplitButtonWidget>(m_props));
 }
 inline SplitButton::operator WidgetPtr() && {
-    return make_widget<SplitButtonWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<SplitButtonWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

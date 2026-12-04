@@ -13,50 +13,38 @@ WidgetPtr build_svg_page(GalleryApp& app) {
         "M12 20.75a.75.75 0 0 1-.48-.17C6.2 16.22 2.5 12.69 2.5 8.5 2.5 5.42 4.92 3 8 3c1.74 0 3.41.81 4 2.09C12.59 3.81 14.26 3 16 3c3.08 0 5.5 2.42 5.5 5.5 0 4.19-3.7 7.72-9.02 12.08a.75.75 0 0 1-.48.17Z";
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 12.0f,
-        .children = {
-            app.make_page_title("NanoSVG 矢量图形", 22.0f),
-            app.make_muted("由 NanoSVG 解析光栅化并缓存至 KerneTile DynamicAtlas，全后端单图元 80B 硬件加速渲染。", 12.5f),
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
-                    Text { .text = "动态主题换色与 HiDPI 矢量图标", .font_size = 14.0f },
-                    HStack {
-                        .align_items = AlignItems::Center,
-                        .spacing = 28.0f,
-                        .children = {
-                            VStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 6.0f,
-                                .children = {
-                                    Svg { .path = kShieldPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f }.bind(&RenderSvg::set_tint, app.accent_text),
-                                    app.make_muted("36px 强调色", 11.5f)
-                                }
-                            },
-                            VStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 6.0f,
-                                .children = {
-                                    Svg { .path = kRocketPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f },
-                                    app.make_muted("36px 主题前景", 11.5f)
-                                }
-                            },
-                            VStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 6.0f,
-                                .children = {
-                                    Svg { .path = kHeartPath, .viewbox_size = 24.0f, .width = 36.0f, .height = 36.0f, .tint = Color{0.95f, 0.32f, 0.42f, 1.0f} },
-                                    app.make_muted("36px 语义红", 11.5f)
-                                }
-                            }
-                        }
-                    }
+        app.make_page_title("NanoSVG 矢量图形", 22.0f),
+        app.make_muted("由 NanoSVG 解析光栅化并缓存至 KerneTile DynamicAtlas，全后端单图元 80B 硬件加速渲染。", 12.5f),
+        app.make_card(VStack {
+            Text("动态主题换色与 HiDPI 矢量图标").font_size(14.0f),
+            HStack {
+                VStack {
+                    Svg(kShieldPath).viewbox_size(24.0f).size(36.0f).bind(&RenderSvg::set_tint, app.accent_text),
+                    app.make_muted("36px 强调色", 11.5f)
                 }
-            })
+                .align_items(AlignItems::Center)
+                .spacing(6.0f),
+                VStack {
+                    Svg(kRocketPath).viewbox_size(24.0f).size(36.0f),
+                    app.make_muted("36px 主题前景", 11.5f)
+                }
+                .align_items(AlignItems::Center)
+                .spacing(6.0f),
+                VStack {
+                    Svg(kHeartPath).viewbox_size(24.0f).size(36.0f).tint(Color{0.95f, 0.32f, 0.42f, 1.0f}),
+                    app.make_muted("36px 语义红", 11.5f)
+                }
+                .align_items(AlignItems::Center)
+                .spacing(6.0f)
+            }
+            .align_items(AlignItems::Center)
+            .spacing(28.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(12.0f))
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(12.0f));
 }
 
 } // namespace gallery::pages

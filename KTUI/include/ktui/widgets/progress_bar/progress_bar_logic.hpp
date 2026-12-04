@@ -119,8 +119,7 @@ public:
     [[nodiscard]] bool inset_shadow_enabled() const noexcept { return m_inset_shadow; }
 };
 
-// C++20 指定初始化器声明式进度条控件 (ProgressBar DSL Wrapper)
-struct ProgressBar : BindableMixin<ProgressBar, RenderProgressBar> {
+struct ProgressBarProps {
     float value{0.0f};
     bool indeterminate{false};
     ProgressBarState state{ProgressBarState::Normal};
@@ -129,21 +128,40 @@ struct ProgressBar : BindableMixin<ProgressBar, RenderProgressBar> {
     float corner_radius{-1.0f};
     bool disabled{false};
     bool inset_shadow{false};
+};
+
+// SwiftUI / Flutter 风格流式链式进度条控件 (ProgressBar)
+class ProgressBar : public FluentMixin<ProgressBar, RenderProgressBar> {
+public:
+    ProgressBar() = default;
+    explicit ProgressBar(float value) noexcept { m_props.value = value; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.value, value, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.indeterminate, indeterminate, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.state, state, ProgressBarState)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.track_height, track_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.inset_shadow, inset_shadow, bool)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ProgressBarProps m_props;
 };
 
 class ProgressBarWidget : public Widget {
 public:
-    explicit ProgressBarWidget(const ProgressBar& desc) : m_desc(desc) {}
-    explicit ProgressBarWidget(ProgressBar&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ProgressBarWidget(const ProgressBarProps& desc) : m_desc(desc) {}
+    explicit ProgressBarWidget(ProgressBarProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ProgressBarWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderProgressBar>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -151,6 +169,7 @@ public:
         if (auto pb = std::static_pointer_cast<RenderProgressBar>(node)) {
             apply_desc_to_node(pb);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -165,14 +184,14 @@ private:
         node->set_disabled(m_desc.disabled);
     }
 
-    ProgressBar m_desc;
+    ProgressBarProps m_desc;
 };
 
 inline ProgressBar::operator WidgetPtr() const& {
-    return make_widget<ProgressBarWidget>(*this);
+    return finalize_widget(make_widget<ProgressBarWidget>(m_props));
 }
 inline ProgressBar::operator WidgetPtr() && {
-    return make_widget<ProgressBarWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ProgressBarWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

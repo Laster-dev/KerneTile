@@ -9,6 +9,7 @@ dist/
 # IDE files
 .vs/
 .vscode/
+CMakeUserPresets.json
 *.vcxproj*
 *.sln
 CMakeSettings.json

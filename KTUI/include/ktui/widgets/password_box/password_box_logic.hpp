@@ -134,8 +134,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 PasswordBox
-struct PasswordBox : BindableMixin<PasswordBox, RenderPasswordBox> {
+struct PasswordBoxProps {
     std::string password{""};
     std::string placeholder{FrameworkStrings::current().enter_password_placeholder};
     std::string header{""};
@@ -146,10 +145,30 @@ struct PasswordBox : BindableMixin<PasswordBox, RenderPasswordBox> {
     bool smooth_caret{true};
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_submit{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 PasswordBox
+class PasswordBox : public FluentMixin<PasswordBox, RenderPasswordBox> {
+public:
+    PasswordBox() = default;
+    explicit PasswordBox(std::string password) { m_props.password = std::move(password); }
+
+    KTUI_FLUENT_PROP(PasswordBox, m_props.password, password, std::string)
+    KTUI_FLUENT_PROP(PasswordBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP(PasswordBox, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.reveal_mode, reveal_mode, PasswordRevealMode)
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.max_length, max_length, size_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.smooth_caret, smooth_caret, bool)
+    KTUI_FLUENT_PROP(PasswordBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(PasswordBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    PasswordBoxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderPasswordBox>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -172,13 +191,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderPasswordBox>& node, Pr
 
 class PasswordBoxWidget : public Widget {
 public:
-    explicit PasswordBoxWidget(const PasswordBox& desc) : m_desc(desc) {}
-    explicit PasswordBoxWidget(PasswordBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit PasswordBoxWidget(const PasswordBoxProps& desc) : m_desc(desc) {}
+    explicit PasswordBoxWidget(PasswordBoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~PasswordBoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPasswordBox>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -186,6 +206,7 @@ public:
         if (auto pb = std::static_pointer_cast<RenderPasswordBox>(node)) {
             apply(pb);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -197,14 +218,14 @@ private:
         if (pb->input_box()) pb->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }
 
-    PasswordBox m_desc;
+    PasswordBoxProps m_desc;
 };
 
 inline PasswordBox::operator WidgetPtr() const& {
-    return make_widget<PasswordBoxWidget>(*this);
+    return finalize_widget(make_widget<PasswordBoxWidget>(m_props));
 }
 inline PasswordBox::operator WidgetPtr() && {
-    return make_widget<PasswordBoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<PasswordBoxWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

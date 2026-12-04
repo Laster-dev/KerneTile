@@ -115,18 +115,33 @@ private:
     std::vector<std::string> m_wrapped_lines;
 };
 
-// 声明式经典 WinUI 3 单选按钮 (RadioButton)
-struct RadioButton : BindableMixin<RadioButton, RenderRadioButton> {
+struct RadioButtonProps {
     int selected_value{0};
     int value{0};
     std::string label{""};
     bool disabled{false};
     float font_size{13.0f};
     Fn<void(int)> on_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式经典 WinUI 3 单选按钮 (RadioButton)
+class RadioButton : public FluentMixin<RadioButton, RenderRadioButton> {
+public:
+    RadioButton() = default;
+    explicit RadioButton(std::string label) { m_props.label = std::move(label); }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.selected_value, selected_value, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.value, value, int)
+    KTUI_FLUENT_PROP(RadioButton, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP(RadioButton, m_props.on_change, on_change, Fn<void(int)>)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    RadioButtonProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioButton>& node, Property<int>& prop, BindingGroup& bg) {
@@ -151,13 +166,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioButton>& node, Pr
 
 class RadioButtonWidget : public Widget {
 public:
-    explicit RadioButtonWidget(const RadioButton& desc) : m_desc(desc) {}
-    explicit RadioButtonWidget(RadioButton&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit RadioButtonWidget(const RadioButtonProps& desc) : m_desc(desc) {}
+    explicit RadioButtonWidget(RadioButtonProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~RadioButtonWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderRadioButton>();
         apply_desc_to_node(node, false);
+        apply_bindings(node);
         return node;
     }
 
@@ -165,6 +181,7 @@ public:
         if (auto rb = std::static_pointer_cast<RenderRadioButton>(node)) {
             apply_desc_to_node(rb, true);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -177,106 +194,105 @@ private:
         node->set_on_select(m_desc.on_change);
     }
 
-    RadioButton m_desc;
+    RadioButtonProps m_desc;
 };
 
 inline RadioButton::operator WidgetPtr() const& {
-    return make_widget<RadioButtonWidget>(*this);
+    return finalize_widget(make_widget<RadioButtonWidget>(m_props));
 }
 inline RadioButton::operator WidgetPtr() && {
-    return make_widget<RadioButtonWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<RadioButtonWidget>(std::move(m_props)));
 }
 
-// 声明式经典 WinUI 3 单选按钮组 (RadioGroup)
-struct RadioGroup {
-    int selected_value{0};
-    std::vector<RadioOption> options{};
-    bool horizontal{false};
-    float spacing{6.0f};
-    float font_size{13.0f};
-    Fn<void(int)> on_change{nullptr};
+// SwiftUI / Flutter 风格流式链式单选按钮组 (RadioGroup)
+class RadioGroup {
+public:
+    RadioGroup() = default;
+    RadioGroup(std::initializer_list<RadioOption> opts) : m_options(opts) {}
+    explicit RadioGroup(std::vector<RadioOption> opts) : m_options(std::move(opts)) {}
 
-    WidgetPtr bind_two_way(Property<int>& prop) const {
-        std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioButton {
-                .selected_value = prop.get(),
-                .value = opt.value,
-                .label = opt.label,
-                .disabled = opt.disabled,
-                .font_size = font_size,
-                .on_change = on_change
-            }.bind_two_way(prop));
-        }
-        if (horizontal) {
-            return HStack {
-                .align_items = AlignItems::Center,
-                .spacing = spacing > 0.0f ? spacing : 16.0f,
-                .children = std::move(items)
-            };
-        }
-        return VStack {
-            .align_items = AlignItems::FlexStart,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_selected_value, selected_value, int)
+    KTUI_FLUENT_PROP(RadioGroup, m_options, options, std::vector<RadioOption>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_horizontal, horizontal, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_spacing, spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_font_size, font_size, float)
+    KTUI_FLUENT_PROP(RadioGroup, m_on_change, on_change, Fn<void(int)>)
+
+    RadioGroup& options(std::initializer_list<RadioOption> opts) & {
+        m_options.assign(opts.begin(), opts.end());
+        return *this;
+    }
+    RadioGroup&& options(std::initializer_list<RadioOption> opts) && {
+        m_options.assign(opts.begin(), opts.end());
+        return std::move(*this);
     }
 
-    WidgetPtr bind_two_way(std::shared_ptr<Property<int>> prop) const {
-        if (!prop) return static_cast<WidgetPtr>(*this);
-        std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioButton {
-                .selected_value = prop->get(),
-                .value = opt.value,
-                .label = opt.label,
-                .disabled = opt.disabled,
-                .font_size = font_size,
-                .on_change = on_change
-            }.bind_two_way(prop));
-        }
-        if (horizontal) {
-            return HStack {
-                .align_items = AlignItems::Center,
-                .spacing = spacing > 0.0f ? spacing : 16.0f,
-                .children = std::move(items)
-            };
-        }
-        return VStack {
-            .align_items = AlignItems::FlexStart,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+    RadioGroup& bind_two_way(Property<int>& prop) & noexcept {
+        m_raw_prop = &prop;
+        m_shared_prop.reset();
+        return *this;
+    }
+    RadioGroup&& bind_two_way(Property<int>& prop) && noexcept {
+        m_raw_prop = &prop;
+        m_shared_prop.reset();
+        return std::move(*this);
+    }
+
+    RadioGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept {
+        m_shared_prop = std::move(prop);
+        m_raw_prop = nullptr;
+        return *this;
+    }
+    RadioGroup&& bind_two_way(std::shared_ptr<Property<int>> prop) && noexcept {
+        m_shared_prop = std::move(prop);
+        m_raw_prop = nullptr;
+        return std::move(*this);
+    }
+
+    RadioGroup& bind_two_way(const State<int>& state) & noexcept {
+        return bind_two_way(state.shared());
+    }
+    RadioGroup&& bind_two_way(const State<int>& state) && noexcept {
+        return std::move(*this).bind_two_way(state.shared());
     }
 
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioButton {
-                .selected_value = selected_value,
-                .value = opt.value,
-                .label = opt.label,
-                .disabled = opt.disabled,
-                .font_size = font_size,
-                .on_change = on_change
-            });
+        items.reserve(m_options.size());
+        int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
+        for (const auto& opt : m_options) {
+            auto rb = RadioButton(opt.label())
+                .selected_value(cur_val)
+                .value(opt.value())
+                .disabled(opt.disabled())
+                .font_size(m_font_size)
+                .on_change(m_on_change);
+            if (m_shared_prop) {
+                rb.bind_two_way(m_shared_prop);
+            } else if (m_raw_prop) {
+                rb.bind_two_way(*m_raw_prop);
+            }
+            items.push_back(std::move(rb));
         }
-        if (horizontal) {
-            return HStack {
-                .align_items = AlignItems::Center,
-                .spacing = spacing > 0.0f ? spacing : 16.0f,
-                .children = std::move(items)
-            };
+        if (m_horizontal) {
+            return HStack(std::move(items))
+                .align(AlignItems::Center)
+                .spacing(m_spacing > 0.0f ? m_spacing : 16.0f);
         }
-        return VStack {
-            .align_items = AlignItems::FlexStart,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+        return VStack(std::move(items))
+            .align(AlignItems::FlexStart)
+            .spacing(m_spacing);
     }
+
+private:
+    int m_selected_value{0};
+    std::vector<RadioOption> m_options{};
+    bool m_horizontal{false};
+    float m_spacing{6.0f};
+    float m_font_size{13.0f};
+    Fn<void(int)> m_on_change{nullptr};
+    Property<int>* m_raw_prop{nullptr};
+    std::shared_ptr<Property<int>> m_shared_prop{};
 };
 
 // =============================================================================
@@ -417,8 +433,7 @@ private:
     std::chrono::steady_clock::time_point m_last_tick_time{};
 };
 
-// 声明式单个单选卡片 (RadioCard)
-struct RadioCard : BindableMixin<RadioCard, RenderRadioCard> {
+struct RadioCardProps {
     int selected_value{0};
     int value{0};
     std::string label{""};
@@ -431,10 +446,51 @@ struct RadioCard : BindableMixin<RadioCard, RenderRadioCard> {
     float font_size{13.0f};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     Fn<void(int)> on_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式单个单选卡片 (RadioCard)
+class RadioCard : public FluentMixin<RadioCard, RenderRadioCard> {
+public:
+    RadioCard() = default;
+    explicit RadioCard(std::string label) { m_props.label = std::move(label); }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.selected_value, selected_value, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.value, value, int)
+    KTUI_FLUENT_PROP(RadioCard, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP(RadioCard, m_props.icon_text, icon_text, std::string)
+    KTUI_FLUENT_PROP(RadioCard, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_width, tile_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_height, tile_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP(RadioCard, m_props.on_change, on_change, Fn<void(int)>)
+
+    RadioCard& tile_size(float w, float h) & noexcept {
+        m_props.tile_width = w;
+        m_props.tile_height = h;
+        return *this;
+    }
+    RadioCard&& tile_size(float w, float h) && noexcept {
+        m_props.tile_width = w;
+        m_props.tile_height = h;
+        return std::move(*this);
+    }
+
+    RadioCard& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    RadioCard&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    RadioCardProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioCard>& node, Property<int>& prop, BindingGroup& bg) {
@@ -459,13 +515,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioCard>& node, Prop
 
 class RadioCardWidget : public Widget {
 public:
-    explicit RadioCardWidget(const RadioCard& desc) : m_desc(desc) {}
-    explicit RadioCardWidget(RadioCard&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit RadioCardWidget(const RadioCardProps& desc) : m_desc(desc) {}
+    explicit RadioCardWidget(RadioCardProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~RadioCardWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderRadioCard>();
         apply_desc_to_node(node, false);
+        apply_bindings(node);
         return node;
     }
 
@@ -473,6 +530,7 @@ public:
         if (auto rc = std::static_pointer_cast<RenderRadioCard>(node)) {
             apply_desc_to_node(rc, true);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -490,102 +548,119 @@ private:
         node->set_on_select(m_desc.on_change);
     }
 
-    RadioCard m_desc;
+    RadioCardProps m_desc;
 };
 
 inline RadioCard::operator WidgetPtr() const& {
-    return make_widget<RadioCardWidget>(*this);
+    return finalize_widget(make_widget<RadioCardWidget>(m_props));
 }
 inline RadioCard::operator WidgetPtr() && {
-    return make_widget<RadioCardWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<RadioCardWidget>(std::move(m_props)));
 }
 
-// 声明式单选卡片组 (RadioCardGroup)
-struct RadioCardGroup {
-    int selected_value{0};
-    std::vector<RadioCardOption> options{};
-    float spacing{12.0f};
-    float tile_width{84.0f};
-    float tile_height{68.0f};
-    float corner_radius{8.0f};
-    float font_size{13.0f};
-    Fn<void(int)> on_change{nullptr};
+// SwiftUI / Flutter 风格流式链式单选卡片组 (RadioCardGroup)
+class RadioCardGroup {
+public:
+    RadioCardGroup() = default;
+    RadioCardGroup(std::initializer_list<RadioCardOption> opts) : m_options(opts) {}
+    explicit RadioCardGroup(std::vector<RadioCardOption> opts) : m_options(std::move(opts)) {}
 
-    WidgetPtr bind_two_way(Property<int>& prop) const {
-        std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioCard {
-                .selected_value = prop.get(),
-                .value = opt.value,
-                .label = opt.label,
-                .icon_text = opt.icon_text,
-                .icon_painter = opt.icon_painter,
-                .disabled = opt.disabled,
-                .tile_width = tile_width,
-                .tile_height = tile_height,
-                .corner_radius = corner_radius,
-                .font_size = font_size,
-                .on_change = on_change
-            }.bind_two_way(prop));
-        }
-        return HStack {
-            .align_items = AlignItems::Center,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_selected_value, selected_value, int)
+    KTUI_FLUENT_PROP(RadioCardGroup, m_options, options, std::vector<RadioCardOption>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_spacing, spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_width, tile_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_height, tile_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_font_size, font_size, float)
+    KTUI_FLUENT_PROP(RadioCardGroup, m_on_change, on_change, Fn<void(int)>)
+
+    RadioCardGroup& tile_size(float w, float h) & noexcept {
+        m_tile_width = w;
+        m_tile_height = h;
+        return *this;
+    }
+    RadioCardGroup&& tile_size(float w, float h) && noexcept {
+        m_tile_width = w;
+        m_tile_height = h;
+        return std::move(*this);
     }
 
-    WidgetPtr bind_two_way(std::shared_ptr<Property<int>> prop) const {
-        if (!prop) return static_cast<WidgetPtr>(*this);
-        std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioCard {
-                .selected_value = prop->get(),
-                .value = opt.value,
-                .label = opt.label,
-                .icon_text = opt.icon_text,
-                .icon_painter = opt.icon_painter,
-                .disabled = opt.disabled,
-                .tile_width = tile_width,
-                .tile_height = tile_height,
-                .corner_radius = corner_radius,
-                .font_size = font_size,
-                .on_change = on_change
-            }.bind_two_way(prop));
-        }
-        return HStack {
-            .align_items = AlignItems::Center,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+    RadioCardGroup& options(std::initializer_list<RadioCardOption> opts) & {
+        m_options.assign(opts.begin(), opts.end());
+        return *this;
+    }
+    RadioCardGroup&& options(std::initializer_list<RadioCardOption> opts) && {
+        m_options.assign(opts.begin(), opts.end());
+        return std::move(*this);
+    }
+
+    RadioCardGroup& bind_two_way(Property<int>& prop) & noexcept {
+        m_raw_prop = &prop;
+        m_shared_prop.reset();
+        return *this;
+    }
+    RadioCardGroup&& bind_two_way(Property<int>& prop) && noexcept {
+        m_raw_prop = &prop;
+        m_shared_prop.reset();
+        return std::move(*this);
+    }
+
+    RadioCardGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept {
+        m_shared_prop = std::move(prop);
+        m_raw_prop = nullptr;
+        return *this;
+    }
+    RadioCardGroup&& bind_two_way(std::shared_ptr<Property<int>> prop) && noexcept {
+        m_shared_prop = std::move(prop);
+        m_raw_prop = nullptr;
+        return std::move(*this);
+    }
+
+    RadioCardGroup& bind_two_way(const State<int>& state) & noexcept {
+        return bind_two_way(state.shared());
+    }
+    RadioCardGroup&& bind_two_way(const State<int>& state) && noexcept {
+        return std::move(*this).bind_two_way(state.shared());
     }
 
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
-        items.reserve(options.size());
-        for (const auto& opt : options) {
-            items.push_back(RadioCard {
-                .selected_value = selected_value,
-                .value = opt.value,
-                .label = opt.label,
-                .icon_text = opt.icon_text,
-                .icon_painter = opt.icon_painter,
-                .disabled = opt.disabled,
-                .tile_width = tile_width,
-                .tile_height = tile_height,
-                .corner_radius = corner_radius,
-                .font_size = font_size,
-                .on_change = on_change
-            });
+        items.reserve(m_options.size());
+        int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
+        for (const auto& opt : m_options) {
+            auto rc = RadioCard(opt.label())
+                .selected_value(cur_val)
+                .value(opt.value())
+                .icon_text(opt.icon_text())
+                .icon_painter(opt.icon_painter())
+                .disabled(opt.disabled())
+                .tile_size(m_tile_width, m_tile_height)
+                .corner_radius(m_corner_radius)
+                .font_size(m_font_size)
+                .on_change(m_on_change);
+            if (m_shared_prop) {
+                rc.bind_two_way(m_shared_prop);
+            } else if (m_raw_prop) {
+                rc.bind_two_way(*m_raw_prop);
+            }
+            items.push_back(std::move(rc));
         }
-        return HStack {
-            .align_items = AlignItems::Center,
-            .spacing = spacing,
-            .children = std::move(items)
-        };
+        return HStack(std::move(items))
+            .align(AlignItems::Center)
+            .spacing(m_spacing);
     }
+
+private:
+    int m_selected_value{0};
+    std::vector<RadioCardOption> m_options{};
+    float m_spacing{12.0f};
+    float m_tile_width{84.0f};
+    float m_tile_height{68.0f};
+    float m_corner_radius{8.0f};
+    float m_font_size{13.0f};
+    Fn<void(int)> m_on_change{nullptr};
+    Property<int>* m_raw_prop{nullptr};
+    std::shared_ptr<Property<int>> m_shared_prop{};
 };
 
 } // namespace ktui

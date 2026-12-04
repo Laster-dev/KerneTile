@@ -65,7 +65,7 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct Positioned : BindableMixin<Positioned, RenderPositioned> {
+struct PositionedProps {
     std::optional<float> left{std::nullopt};
     std::optional<float> top{std::nullopt};
     std::optional<float> right{std::nullopt};
@@ -73,15 +73,38 @@ struct Positioned : BindableMixin<Positioned, RenderPositioned> {
     std::optional<float> width{std::nullopt};
     std::optional<float> height{std::nullopt};
     WidgetPtr child{nullptr};
+};
+
+class Positioned : public FluentMixin<Positioned, RenderPositioned> {
+public:
+    Positioned() = default;
+    explicit Positioned(WidgetPtr child) { m_props.child = std::move(child); }
+    Positioned(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.left, left, std::optional<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.top, top, std::optional<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.right, right, std::optional<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.bottom, bottom, std::optional<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.width, width, std::optional<float>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.height, height, std::optional<float>)
+    KTUI_FLUENT_PROP(Positioned, m_props.child, child, WidgetPtr)
+
+    Positioned& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Positioned&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    PositionedProps m_props;
 };
 
 class PositionedWidget : public Widget {
 public:
-    explicit PositionedWidget(const Positioned& desc) : m_desc(desc) {}
-    explicit PositionedWidget(Positioned&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit PositionedWidget(const PositionedProps& desc) : m_desc(desc) {}
+    explicit PositionedWidget(PositionedProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPositioned>(
@@ -89,6 +112,7 @@ public:
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -108,15 +132,20 @@ public:
                 p->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    Positioned m_desc;
+    PositionedProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline Positioned::operator WidgetPtr() const& { return make_widget<PositionedWidget>(*this); }
-inline Positioned::operator WidgetPtr() && { return make_widget<PositionedWidget>(std::move(*this)); }
+inline Positioned::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<PositionedWidget>(m_props));
+}
+inline Positioned::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<PositionedWidget>(std::move(m_props)));
+}
 
 // 层叠容器渲染盒 (RenderZStack)
 // 支持九宫格对齐 (Alignment)、Padding、Loose/Expand 约束模式以及 Positioned 独立边角定位
@@ -165,23 +194,58 @@ private:
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-class ZStackWidget;
-
-// C++20 指定初始化器层叠容器 (ZStack)
-struct ZStack : BindableMixin<ZStack, RenderZStack> {
+struct ZStackProps {
     Alignment alignment{Alignment::top_left()};
     StackFit fit{StackFit::Loose};
     EdgeInsets padding{EdgeInsets::zero()};
     std::vector<WidgetPtr> children{};
+};
+
+class ZStackWidget;
+
+// SwiftUI / Flutter 风格流式链式层叠容器 (ZStack)
+class ZStack : public FluentMixin<ZStack, RenderZStack> {
+public:
+    ZStack() = default;
+    ZStack(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit ZStack(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, alignment, Alignment)
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, align, Alignment)
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.fit, fit, StackFit)
+    KTUI_FLUENT_PROP(ZStack, m_props.children, children, std::vector<WidgetPtr>)
+
+    ZStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ZStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    ZStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ZStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    ZStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    ZStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+
+    ZStack& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    ZStack&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    ZStackProps m_props;
 };
 
 class ZStackWidget : public Widget {
 public:
-    explicit ZStackWidget(const ZStack& desc) : m_desc(desc) {}
-    explicit ZStackWidget(ZStack&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ZStackWidget(const ZStackProps& desc) : m_desc(desc) {}
+    explicit ZStackWidget(ZStackProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderZStack>(m_desc.alignment, m_desc.fit, m_desc.padding);
@@ -196,6 +260,7 @@ public:
             }
         }
         node->set_child_boxes(m_child_render_boxes);
+        apply_bindings(node);
         return node;
     }
 
@@ -220,20 +285,21 @@ public:
             }
             z_box->set_child_boxes(m_child_render_boxes);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const ZStack& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const ZStackProps& desc() const noexcept { return m_desc; }
 
 private:
-    ZStack m_desc;
+    ZStackProps m_desc;
     std::vector<std::shared_ptr<RenderBox>> m_child_render_boxes;
 };
 
 inline ZStack::operator WidgetPtr() const& {
-    return make_widget<ZStackWidget>(*this);
+    return finalize_widget(make_widget<ZStackWidget>(m_props));
 }
 inline ZStack::operator WidgetPtr() && {
-    return make_widget<ZStackWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ZStackWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

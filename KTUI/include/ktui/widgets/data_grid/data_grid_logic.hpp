@@ -200,8 +200,7 @@ private:
     bool m_tabular_nums{false};
 };
 
-// C++20 指定初始化器声明式 WinUI 3 DataGrid
-struct DataGrid : BindableMixin<DataGrid, RenderDataGrid> {
+struct DataGridProps {
     std::vector<DataGridColumn> columns;
     std::vector<std::vector<std::string>> rows;
     float row_height{34.0f};
@@ -215,36 +214,83 @@ struct DataGrid : BindableMixin<DataGrid, RenderDataGrid> {
     bool scroll_hairline{false};
     float hairline_fade_range{18.0f};
     bool tabular_nums{false};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 DataGrid
+class DataGrid : public FluentMixin<DataGrid, RenderDataGrid> {
+public:
+    DataGrid() = default;
+    DataGrid(std::vector<DataGridColumn> cols, std::vector<std::vector<std::string>> rows = {}) {
+        m_props.columns = std::move(cols);
+        m_props.rows = std::move(rows);
+    }
+
+    KTUI_FLUENT_PROP(DataGrid, m_props.columns, columns, std::vector<DataGridColumn>)
+    KTUI_FLUENT_PROP(DataGrid, m_props.rows, rows, std::vector<std::vector<std::string>>)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.row_height, row_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.height, height, float)
+    KTUI_FLUENT_PROP(DataGrid, m_props.on_row_selected, on_row_selected, Fn<void(size_t)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.cell_overflow, cell_overflow, DataGridCellOverflow)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.scroll_hairline, scroll_hairline, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.hairline_fade_range, hairline_fade_range, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool)
+
+    DataGrid& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    DataGrid&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
+
+    DataGrid& columns(std::initializer_list<DataGridColumn> cols) & {
+        m_props.columns.assign(cols.begin(), cols.end());
+        return *this;
+    }
+    DataGrid&& columns(std::initializer_list<DataGridColumn> cols) && {
+        m_props.columns.assign(cols.begin(), cols.end());
+        return std::move(*this);
+    }
+
+    DataGrid& rows(std::initializer_list<std::vector<std::string>> list) & {
+        m_props.rows.assign(list.begin(), list.end());
+        return *this;
+    }
+    DataGrid&& rows(std::initializer_list<std::vector<std::string>> list) && {
+        m_props.rows.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     DataGrid& rubber_band(bool enabled) & noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return *this;
     }
     DataGrid&& rubber_band(bool enabled) && noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return std::move(*this);
     }
 
     DataGrid& feather(bool enabled, float size = 20.0f) & noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
         return *this;
     }
     DataGrid&& feather(bool enabled, float size = 20.0f) && noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
         return std::move(*this);
     }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    DataGridProps m_props;
 };
 
 class DataGridWidget : public Widget {
 public:
-    explicit DataGridWidget(const DataGrid& desc) : m_desc(desc) {}
-    explicit DataGridWidget(DataGrid&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit DataGridWidget(const DataGridProps& desc) : m_desc(desc) {}
+    explicit DataGridWidget(DataGridProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~DataGridWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -254,6 +300,7 @@ public:
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         node->set_tabular_nums(m_desc.tabular_nums);
+        apply_bindings(node);
         return node;
     }
 
@@ -265,17 +312,18 @@ public:
             n->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
             n->set_tabular_nums(m_desc.tabular_nums);
         }
+        apply_bindings(node);
     }
 
 private:
-    DataGrid m_desc;
+    DataGridProps m_desc;
 };
 
 inline DataGrid::operator WidgetPtr() const& {
-    return make_widget<DataGridWidget>(*this);
+    return finalize_widget(make_widget<DataGridWidget>(m_props));
 }
 inline DataGrid::operator WidgetPtr() && {
-    return make_widget<DataGridWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<DataGridWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

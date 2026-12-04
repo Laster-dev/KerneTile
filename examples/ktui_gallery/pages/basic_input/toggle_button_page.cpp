@@ -26,14 +26,14 @@ constexpr const char* kUnderlineSvg =
 
 WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::string& subtitle) {
     return VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 4.0f,
-        .children = {
-            app.make_page_title(title, 22.0f),
-            Text { .text = subtitle, .font_size = 12.5f, .overflow = TextOverflow::Wrap }
-                .bind(&RenderText::set_color, app.muted_text)
-        }
-    };
+        app.make_page_title(title, 22.0f),
+        Text(subtitle)
+            .font_size(12.5f)
+            .overflow(TextOverflow::Wrap)
+            .bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(4.0f);
 }
 
 } // namespace
@@ -66,111 +66,102 @@ WidgetPtr build_toggle_button_page(GalleryApp& app) {
     refresh_fmt();
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 20.0f,
-        .children = {
-            page_header(app, "切换按钮 (ToggleButton)",
-                        "具有选中/未选中双状态的切换按钮，选中时自动切换为主题色高亮态，支持纯文本、图标图形、图文混排与双向绑定。"),
+        page_header(app, "切换按钮 (ToggleButton)",
+                    "具有选中/未选中双状态的切换按钮，选中时自动切换为主题色高亮态，支持纯文本、图标图形、图文混排与双向绑定。"),
 
-            ControlExample {
-                .title = "标准文本切换按钮",
-                .content = ToggleButton {
-                    .text = "切换按钮",
-                    .on_change = [simple_status](bool checked) {
-                        simple_status->set(checked ? "输出：开启" : "输出：关闭");
-                    }
-                }.bind_two_way(simple_checked)
-                 .bind(&RenderButton::set_disabled, simple_disabled),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, simple_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .options = Checkbox { .label = "禁用按钮" }.bind_two_way(simple_disabled),
-                .source_code = R"(ToggleButton {
-    .text = "切换按钮",
-    .on_change = [](bool checked) {
+        ControlExample {
+            .title = "标准文本切换按钮",
+            .content = ToggleButton("切换按钮")
+                .on_change([simple_status](bool checked) {
+                    simple_status->set(checked ? "输出：开启" : "输出：关闭");
+                })
+                .bind_two_way(simple_checked)
+                .bind(&RenderButton::set_disabled, simple_disabled),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, simple_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .options = Checkbox("禁用按钮").bind_two_way(simple_disabled),
+            .source_code = R"(ToggleButton("切换按钮")
+    .on_change([](bool checked) {
         /* 处理状态切换 */
-    }
-}
-.bind_two_way(is_toggled)                        // 双向绑定默认主值：checked 选中状态
-.bind(&RenderButton::set_disabled, is_disabled)  // 显式单向绑定：可用性)"
-            },
+    })
+    .bind_two_way(is_toggled)                        // 双向绑定默认主值：checked 选中状态
+    .bind(&RenderButton::set_disabled, is_disabled)  // 显式单向绑定：可用性)"
+        },
 
-            ControlExample {
-                .title = "图标与文字切换按钮",
-                .content = ToggleButton {
-                    .text = "固定到任务栏",
-                    .svg_path = kPinSvg,
-                    .on_change = [pin_status](bool checked) {
-                        pin_status->set(checked ? "输出：已固定" : "输出：已取消固定");
-                    }
-                }.bind_two_way(pin_checked),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, pin_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .source_code = R"(ToggleButton {
-    .checked = true,
-    .text = "固定到任务栏",
-    .svg_path = kPinSvg,
-    .on_change = [](bool checked) { /* 处理固定状态 */ }
-})"
-            },
+        ControlExample {
+            .title = "图标与文字切换按钮",
+            .content = ToggleButton("固定到任务栏")
+                .svg_path(kPinSvg)
+                .on_change([pin_status](bool checked) {
+                    pin_status->set(checked ? "输出：已固定" : "输出：已取消固定");
+                })
+                .bind_two_way(pin_checked),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, pin_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .source_code = R"(ToggleButton("固定到任务栏")
+    .checked(true)
+    .svg_path(kPinSvg)
+    .on_change([](bool checked) { /* 处理固定状态 */ }))"
+        },
 
-            ControlExample {
-                .title = "纯图标切换按钮",
-                .content = ToggleButton {
-                    .svg_path = kHeartSvg,
-                    .on_change = [fav_status](bool checked) {
-                        fav_status->set(checked ? "输出：已收藏" : "输出：未收藏");
-                    },
-                    .image_size = 18.0f
-                }.bind_two_way(fav_checked),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, fav_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .source_code = R"(ToggleButton {
-    .svg_path = kHeartSvg,
-    .image_size = 18.0f,
-    .on_change = [](bool checked) { /* 切换收藏状态 */ }
-})"
-            },
+        ControlExample {
+            .title = "纯图标切换按钮",
+            .content = ToggleButton()
+                .svg_path(kHeartSvg)
+                .image_size(18.0f)
+                .on_change([fav_status](bool checked) {
+                    fav_status->set(checked ? "输出：已收藏" : "输出：未收藏");
+                })
+                .bind_two_way(fav_checked),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, fav_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .source_code = R"(ToggleButton()
+    .svg_path(kHeartSvg)
+    .image_size(18.0f)
+    .on_change([](bool checked) { /* 切换收藏状态 */ }))"
+        },
 
-            ControlExample {
-                .title = "富文本格式切换工具栏",
-                .content = HStack {
-                    .align_items = AlignItems::Center,
-                    .spacing = 6.0f,
-                    .children = {
-                        ToggleButton {
-                            .svg_path = kBoldSvg,
-                            .on_change = [refresh_fmt](bool) { refresh_fmt(); },
-                            .image_size = 16.0f
-                        }.bind_two_way(app.tb_bold),
-                        ToggleButton {
-                            .svg_path = kItalicSvg,
-                            .on_change = [refresh_fmt](bool) { refresh_fmt(); },
-                            .image_size = 16.0f
-                        }.bind_two_way(app.tb_italic),
-                        ToggleButton {
-                            .svg_path = kUnderlineSvg,
-                            .on_change = [refresh_fmt](bool) { refresh_fmt(); },
-                            .image_size = 16.0f
-                        }.bind_two_way(app.tb_underline)
-                    }
-                },
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, app.tb_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .source_code = R"(HStack {
-    .spacing = 6.0f,
-    .children = {
-        ToggleButton { .svg_path = kBoldSvg, .image_size = 16.0f }.bind_two_way(bold),
-        ToggleButton { .svg_path = kItalicSvg, .image_size = 16.0f }.bind_two_way(italic),
-        ToggleButton { .svg_path = kUnderlineSvg, .image_size = 16.0f }.bind_two_way(underline)
-    }
-})"
+        ControlExample {
+            .title = "富文本格式切换工具栏",
+            .content = HStack {
+                ToggleButton()
+                    .svg_path(kBoldSvg)
+                    .image_size(16.0f)
+                    .on_change([refresh_fmt](bool) { refresh_fmt(); })
+                    .bind_two_way(app.tb_bold),
+                ToggleButton()
+                    .svg_path(kItalicSvg)
+                    .image_size(16.0f)
+                    .on_change([refresh_fmt](bool) { refresh_fmt(); })
+                    .bind_two_way(app.tb_italic),
+                ToggleButton()
+                    .svg_path(kUnderlineSvg)
+                    .image_size(16.0f)
+                    .on_change([refresh_fmt](bool) { refresh_fmt(); })
+                    .bind_two_way(app.tb_underline)
             }
+            .align_items(AlignItems::Center)
+            .spacing(6.0f),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, app.tb_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .source_code = R"(HStack {
+    ToggleButton().svg_path(kBoldSvg).image_size(16.0f).bind_two_way(bold),
+    ToggleButton().svg_path(kItalicSvg).image_size(16.0f).bind_two_way(italic),
+    ToggleButton().svg_path(kUnderlineSvg).image_size(16.0f).bind_two_way(underline)
+}
+.spacing(6.0f))"
         }
-    });
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(20.0f));
 }
 
 } // namespace gallery::pages

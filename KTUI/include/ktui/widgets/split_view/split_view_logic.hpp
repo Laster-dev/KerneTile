@@ -125,7 +125,7 @@ private:
     std::shared_ptr<RenderBox> m_second;
 };
 
-struct SplitView : BindableMixin<SplitView, RenderSplitView> {
+struct SplitViewProps {
     bool vertical{false};
     float ratio{0.35f};
     float min_first{80.0f};
@@ -134,9 +134,35 @@ struct SplitView : BindableMixin<SplitView, RenderSplitView> {
     WidgetPtr first{nullptr};
     WidgetPtr second{nullptr};
     Fn<void(float)> on_ratio_changed{nullptr};
+};
+
+class SplitView : public FluentMixin<SplitView, RenderSplitView> {
+public:
+    SplitView() = default;
+    SplitView(WidgetPtr first_pane, WidgetPtr second_pane = nullptr) {
+        m_props.first = std::move(first_pane);
+        m_props.second = std::move(second_pane);
+    }
+    SplitView(std::initializer_list<WidgetPtr> items) {
+        auto it = items.begin();
+        if (it != items.end()) m_props.first = *it++;
+        if (it != items.end()) m_props.second = *it;
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.vertical, vertical, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.ratio, ratio, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_first, min_first, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_second, min_second, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.splitter_size, splitter_size, float)
+    KTUI_FLUENT_PROP(SplitView, m_props.first, first, WidgetPtr)
+    KTUI_FLUENT_PROP(SplitView, m_props.second, second, WidgetPtr)
+    KTUI_FLUENT_PROP(SplitView, m_props.on_ratio_changed, on_ratio_changed, Fn<void(float)>)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    SplitViewProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderSplitView>& node, Property<float>& prop, BindingGroup& bg) {
@@ -159,8 +185,8 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderSplitView>& node, Prop
 
 class SplitViewWidget : public Widget {
 public:
-    explicit SplitViewWidget(const SplitView& desc) : m_desc(desc) {}
-    explicit SplitViewWidget(SplitView&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit SplitViewWidget(const SplitViewProps& desc) : m_desc(desc) {}
+    explicit SplitViewWidget(SplitViewProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSplitView>(
@@ -171,6 +197,7 @@ public:
         if (m_desc.first && m_first_box) m_desc.first->set_render_node(m_first_box);
         if (m_desc.second && m_second_box) m_desc.second->set_render_node(m_second_box);
         node->set_panes(m_first_box, m_second_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -192,15 +219,20 @@ public:
             sync(m_desc.second, m_second_box);
             sv->set_panes(m_first_box, m_second_box);
         }
+        apply_bindings(node);
     }
 
 private:
-    SplitView m_desc;
+    SplitViewProps m_desc;
     std::shared_ptr<RenderBox> m_first_box;
     std::shared_ptr<RenderBox> m_second_box;
 };
 
-inline SplitView::operator WidgetPtr() const& { return make_widget<SplitViewWidget>(*this); }
-inline SplitView::operator WidgetPtr() && { return make_widget<SplitViewWidget>(std::move(*this)); }
+inline SplitView::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<SplitViewWidget>(m_props));
+}
+inline SplitView::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<SplitViewWidget>(std::move(m_props)));
+}
 } // namespace ktui
  // namespace ktui

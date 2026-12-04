@@ -6,29 +6,72 @@
 
 namespace ktui {
 
-
-class HStackWidget;
-
-// C++20 指定初始化器水平弹性容器 (HStack)
-// 零开销原生字段 + 链式 .bind(...) 按需绑定任意属性
-struct HStack : BindableMixin<HStack, RenderFlexBox> {
+struct HStackProps {
     JustifyContent justify{JustifyContent::FlexStart};
     AlignItems align_items{AlignItems::Center}; // 水平栏桌面默认垂直居中
-    float spacing{6.0f}; // 桌面紧凑标准间距 6px
+    float spacing{6.0f};
     EdgeInsets padding{EdgeInsets::zero()};
     bool reverse{false};
     std::vector<WidgetPtr> children{};
+};
+
+class HStackWidget;
+
+// SwiftUI / Flutter 风格流式链式水平弹性容器 (HStack)
+// 直接 HStack { child1, child2 }.spacing(8.0f).align(AlignItems::Center)
+class HStack : public FluentMixin<HStack, RenderFlexBox> {
+public:
+    HStack() = default;
+    HStack(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit HStack(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.justify, justify, JustifyContent)
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align, AlignItems)
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align_items, AlignItems)
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.spacing, spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.reverse, reverse, bool)
+    KTUI_FLUENT_PROP(HStack, m_props.children, children, std::vector<WidgetPtr>)
+
+    HStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    HStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    HStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    HStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    HStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    HStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+    HStack& padding(float top, float right, float bottom, float left) & noexcept {
+        m_props.padding = EdgeInsets(top, right, bottom, left);
+        return *this;
+    }
+    HStack&& padding(float top, float right, float bottom, float left) && noexcept {
+        m_props.padding = EdgeInsets(top, right, bottom, left);
+        return std::move(*this);
+    }
+
+    HStack& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    HStack&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    HStackProps m_props;
 };
 
 // HStackWidget 包装实现
 class HStackWidget : public Widget {
 public:
-    explicit HStackWidget(const HStack& desc) : m_desc(desc) {}
-    explicit HStackWidget(HStack&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit HStackWidget(const HStackProps& desc) : m_desc(desc) {}
+    explicit HStackWidget(HStackProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~HStackWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -51,6 +94,7 @@ public:
             }
         }
         node->set_child_boxes(m_child_render_boxes);
+        apply_bindings(node);
         return node;
     }
 
@@ -78,20 +122,20 @@ public:
             }
             flex_box->set_child_boxes(m_child_render_boxes);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const HStack& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const HStackProps& desc() const noexcept { return m_desc; }
 
 private:
-    HStack m_desc;
+    HStackProps m_desc;
     std::vector<std::shared_ptr<RenderBox>> m_child_render_boxes;
 };
 
 KTUI_NOINLINE inline HStack::operator WidgetPtr() const& {
-    return make_widget<HStackWidget>(*this);
+    return finalize_widget(make_widget<HStackWidget>(m_props));
 }
 KTUI_NOINLINE inline HStack::operator WidgetPtr() && {
-    return make_widget<HStackWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<HStackWidget>(std::move(m_props)));
 }
 } // namespace ktui
- // namespace ktui

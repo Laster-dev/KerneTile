@@ -3,14 +3,13 @@
 #include "../checkbox/checkbox_logic.hpp"
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
+#include <ktui/pal/platform_types.hpp>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <ktui/pal/platform_types.hpp>
 
 namespace ktui {
-
 
 enum class TreeViewSelectionMode : uint8_t {
     Single = 0,
@@ -18,21 +17,88 @@ enum class TreeViewSelectionMode : uint8_t {
     None = 2
 };
 
-struct TreeListColumn {
-    std::string title;
-    float width{0.0f}; // <= 0 表示自动均分剩余宽度
+class TreeListColumn {
+public:
+    TreeListColumn() = default;
+    TreeListColumn(std::string title, float width = 0.0f) {
+        m_props.title = std::move(title);
+        m_props.width = width;
+    }
+
+    KTUI_FLUENT_PROP(TreeListColumn, m_props.title, title, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeListColumn, m_props.width, width, float)
+
+    [[nodiscard]] const std::string& title() const noexcept { return m_props.title; }
+    [[nodiscard]] float width() const noexcept { return m_props.width; }
+
+private:
+    struct Props {
+        std::string title;
+        float width{0.0f};
+    } m_props;
 };
 
-struct TreeViewNode {
-    std::string id;
-    std::string label;
-    std::string svg_path;
-    bool is_expanded{false};
-    bool is_checked{false};
-    std::vector<TreeViewNode> children;
-    std::vector<std::string> sub_columns; // TreeListView 模式下的附加列数据 (对应第 2..N 列)
+class TreeViewNode {
+public:
+    TreeViewNode() = default;
+    explicit TreeViewNode(std::string label) { m_props.label = std::move(label); }
+    TreeViewNode(std::string id, std::string label) {
+        m_props.id = std::move(id);
+        m_props.label = std::move(label);
+    }
+
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.id, id, std::string)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, is_expanded, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, expanded, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, is_checked, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, checked, bool)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.children, children, std::vector<TreeViewNode>)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.sub_columns, sub_columns, std::vector<std::string>)
+
+    TreeViewNode& children(std::initializer_list<TreeViewNode> list) & {
+        m_props.children.assign(list.begin(), list.end());
+        return *this;
+    }
+    TreeViewNode&& children(std::initializer_list<TreeViewNode> list) && {
+        m_props.children.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    TreeViewNode& sub_columns(std::initializer_list<std::string> list) & {
+        m_props.sub_columns.assign(list.begin(), list.end());
+        return *this;
+    }
+    TreeViewNode&& sub_columns(std::initializer_list<std::string> list) && {
+        m_props.sub_columns.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    [[nodiscard]] const std::string& id() const noexcept { return m_props.id; }
+    [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
+    [[nodiscard]] const std::string& svg_path() const noexcept { return m_props.svg_path; }
+    [[nodiscard]] bool is_expanded() const noexcept { return m_props.is_expanded; }
+    [[nodiscard]] bool is_checked() const noexcept { return m_props.is_checked; }
+    [[nodiscard]] std::vector<TreeViewNode>& children() noexcept { return m_props.children; }
+    [[nodiscard]] const std::vector<TreeViewNode>& children() const noexcept { return m_props.children; }
+    [[nodiscard]] const std::vector<std::string>& sub_columns() const noexcept { return m_props.sub_columns; }
 
     bool operator==(const TreeViewNode&) const = default;
+
+private:
+    struct Props {
+        std::string id;
+        std::string label;
+        std::string svg_path;
+        bool is_expanded{false};
+        bool is_checked{false};
+        std::vector<TreeViewNode> children;
+        std::vector<std::string> sub_columns;
+
+        bool operator==(const Props&) const = default;
+    } m_props;
 };
 
 } // namespace ktui

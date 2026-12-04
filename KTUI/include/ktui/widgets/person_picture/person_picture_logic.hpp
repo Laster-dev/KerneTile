@@ -63,8 +63,7 @@ private:
     std::string m_image_path;
 };
 
-// C++20 指定初始化器声明式 WinUI 3 PersonPicture
-struct PersonPicture : BindableMixin<PersonPicture, RenderPersonPicture> {
+struct PersonPictureProps {
     std::string display_name;
     std::string initials;
     float diameter{48.0f};
@@ -72,16 +71,33 @@ struct PersonPicture : BindableMixin<PersonPicture, RenderPersonPicture> {
     Color background_color{Color::transparent()};
     std::shared_ptr<ImageBuffer> image{nullptr};
     std::string image_path;
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 PersonPicture
+class PersonPicture : public FluentMixin<PersonPicture, RenderPersonPicture> {
+public:
+    PersonPicture() = default;
+    explicit PersonPicture(std::string display_name) { m_props.display_name = std::move(display_name); }
+
+    KTUI_FLUENT_PROP(PersonPicture, m_props.display_name, display_name, std::string)
+    KTUI_FLUENT_PROP(PersonPicture, m_props.initials, initials, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.diameter, diameter, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.presence, presence, PersonPresence)
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP(PersonPicture, m_props.image, image, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(PersonPicture, m_props.image_path, image_path, std::string)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    PersonPictureProps m_props;
 };
 
 class PersonPictureWidget : public Widget {
 public:
-    explicit PersonPictureWidget(const PersonPicture& desc) : m_desc(desc) {}
-    explicit PersonPictureWidget(PersonPicture&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit PersonPictureWidget(const PersonPictureProps& desc) : m_desc(desc) {}
+    explicit PersonPictureWidget(PersonPictureProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~PersonPictureWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -89,6 +105,7 @@ public:
         node->set_properties(m_desc.display_name, m_desc.initials, m_desc.diameter,
                              m_desc.presence, m_desc.background_color,
                              m_desc.image, m_desc.image_path);
+        apply_bindings(node);
         return node;
     }
 
@@ -98,17 +115,18 @@ public:
                               m_desc.presence, m_desc.background_color,
                               m_desc.image, m_desc.image_path);
         }
+        apply_bindings(node);
     }
 
 private:
-    PersonPicture m_desc;
+    PersonPictureProps m_desc;
 };
 
 inline PersonPicture::operator WidgetPtr() const& {
-    return make_widget<PersonPictureWidget>(*this);
+    return finalize_widget(make_widget<PersonPictureWidget>(m_props));
 }
 inline PersonPicture::operator WidgetPtr() && {
-    return make_widget<PersonPictureWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<PersonPictureWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

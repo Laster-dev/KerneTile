@@ -85,8 +85,28 @@ private:
     Vec2 m_smoke_window_size{0.0f, 0.0f};
 };
 
-// 静态便捷弹出器 (ContentDialog::show)
+// 链式 / 静态便捷弹出器 (ContentDialog("标题").content(...).show() 或 ContentDialog::show(desc))
 struct ContentDialog {
+    ContentDialogDesc desc;
+
+    ContentDialog() = default;
+    explicit ContentDialog(std::string title) { desc.title = std::move(title); }
+
+    KTUI_FLUENT_PROP(ContentDialog, desc.title, title, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.content, content, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button_text, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button_text, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button_text, std::string)
+    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.directional_rim, directional_rim, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.acrylic_grain, acrylic_grain, bool)
+    KTUI_FLUENT_PROP(ContentDialog, desc.on_result, on_result, Fn<void(ContentDialogResult)>)
+
+    uint64_t show() const { return show(desc); }
+
     static uint64_t show(const ContentDialogDesc& desc) {
         Window* win = Window::active_window();
         if (!win) return 0;

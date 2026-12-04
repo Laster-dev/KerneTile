@@ -202,15 +202,14 @@ public:
 
 class CheckboxWidget;
 
-// C++20 指定初始化器声明式复选框 (Checkbox DSL Wrapper - 零开销原生字段 + 链式 .bind/.bind_two_way)
-struct Checkbox : BindableMixin<Checkbox, RenderCheckbox> {
+struct CheckboxProps {
     bool checked{false};
     CheckState state{CheckState::Unchecked};
     bool is_three_state{false};
     std::string label{""};
 
-    float size{0.0f};           // 0 表示按主题解析默认值 18px
-    float corner_radius{-1.0f}; // 负值代表采用主题解析默认值 3px
+    float size{0.0f};
+    float corner_radius{-1.0f};
     Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color checked_background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
@@ -221,10 +220,36 @@ struct Checkbox : BindableMixin<Checkbox, RenderCheckbox> {
 
     Fn<void(bool)> on_change{nullptr};
     Fn<void(CheckState)> on_state_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式复选框 (Checkbox)
+class Checkbox : public FluentMixin<Checkbox, RenderCheckbox> {
+public:
+    Checkbox() = default;
+    explicit Checkbox(std::string label) { m_props.label = std::move(label); }
+
+    KTUI_FLUENT_PROP(Checkbox, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked, checked, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.state, state, CheckState)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, three_state, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, is_three_state, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.size, size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked_background_color, checked_background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.check_mark_color, check_mark_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.text_color, text_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(Checkbox, m_props.on_change, on_change, Fn<void(bool)>)
+    KTUI_FLUENT_PROP(Checkbox, m_props.on_state_change, on_state_change, Fn<void(CheckState)>)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    CheckboxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Property<bool>& prop, BindingGroup& bg) {
@@ -270,13 +295,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Prope
 // CheckboxWidget 声明式包装组件
 class CheckboxWidget : public Widget {
 public:
-    explicit CheckboxWidget(const Checkbox& desc) : m_desc(desc) {}
-    explicit CheckboxWidget(Checkbox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit CheckboxWidget(const CheckboxProps& desc) : m_desc(desc) {}
+    explicit CheckboxWidget(CheckboxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~CheckboxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderCheckbox>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -284,9 +310,10 @@ public:
         if (auto box = std::static_pointer_cast<RenderCheckbox>(node)) {
             apply_desc_to_node(box);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const Checkbox& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const CheckboxProps& desc() const noexcept { return m_desc; }
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderCheckbox>& node) {
@@ -311,14 +338,14 @@ private:
         node->set_state_change_handler(m_desc.on_state_change);
     }
 
-    Checkbox m_desc;
+    CheckboxProps m_desc;
 };
 
 inline Checkbox::operator WidgetPtr() const& {
-    return make_widget<CheckboxWidget>(*this);
+    return finalize_widget(make_widget<CheckboxWidget>(m_props));
 }
 inline Checkbox::operator WidgetPtr() && {
-    return make_widget<CheckboxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<CheckboxWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

@@ -3,9 +3,7 @@
 namespace ktui {
 
 CommandBarItem CommandBarItem::separator() {
-    CommandBarItem it;
-    it.is_separator = true;
-    return it;
+    return CommandBarItem().is_separator(true);
 }
 
 } // namespace ktui

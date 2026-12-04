@@ -114,8 +114,7 @@ private:
     std::vector<uint8_t> m_plot_rgba;
 };
 
-// C++20 指定初始化器声明式图表控件 (Chart)
-struct Chart : BindableMixin<Chart, RenderChart> {
+struct ChartProps {
     ChartType type{ChartType::Line};
     std::string title{};
     std::vector<std::string> x_labels{};
@@ -132,19 +131,89 @@ struct Chart : BindableMixin<Chart, RenderChart> {
     float donut_ratio{0.56f};
     bool live{true};
     std::function<void(RenderChart&, float)> on_tick{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式图表控件 (Chart)
+class Chart : public FluentMixin<Chart, RenderChart> {
+public:
+    Chart() = default;
+    explicit Chart(ChartType type) noexcept { m_props.type = type; }
+    explicit Chart(std::string title) { m_props.title = std::move(title); }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.type, type, ChartType)
+    KTUI_FLUENT_PROP(Chart, m_props.title, title, std::string)
+    KTUI_FLUENT_PROP(Chart, m_props.x_labels, x_labels, std::vector<std::string>)
+    KTUI_FLUENT_PROP(Chart, m_props.series, series, std::vector<ChartSeries>)
+    KTUI_FLUENT_PROP(Chart, m_props.slices, slices, std::vector<ChartSlice>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_grid, show_grid, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_legend, show_legend, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_tooltip, show_tooltip, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_points, show_points, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_min, y_min, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_max, y_max, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.donut_ratio, donut_ratio, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.live, live, bool)
+    KTUI_FLUENT_PROP(Chart, m_props.on_tick, on_tick, std::function<void(RenderChart&, float)>)
+
+    Chart& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Chart&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
+
+    Chart& y_range(float min_val, float max_val) & noexcept {
+        m_props.y_min = min_val;
+        m_props.y_max = max_val;
+        return *this;
+    }
+    Chart&& y_range(float min_val, float max_val) && noexcept {
+        m_props.y_min = min_val;
+        m_props.y_max = max_val;
+        return std::move(*this);
+    }
+
+    Chart& x_labels(std::initializer_list<std::string> list) & {
+        m_props.x_labels.assign(list.begin(), list.end());
+        return *this;
+    }
+    Chart&& x_labels(std::initializer_list<std::string> list) && {
+        m_props.x_labels.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    Chart& series(std::initializer_list<ChartSeries> list) & {
+        m_props.series.assign(list.begin(), list.end());
+        return *this;
+    }
+    Chart&& series(std::initializer_list<ChartSeries> list) && {
+        m_props.series.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    Chart& slices(std::initializer_list<ChartSlice> list) & {
+        m_props.slices.assign(list.begin(), list.end());
+        return *this;
+    }
+    Chart&& slices(std::initializer_list<ChartSlice> list) && {
+        m_props.slices.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    ChartProps m_props;
 };
 
 class ChartWidget : public Widget {
 public:
-    explicit ChartWidget(const Chart& desc) : m_desc(desc) {}
-    explicit ChartWidget(Chart&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ChartWidget(const ChartProps& desc) : m_desc(desc) {}
+    explicit ChartWidget(ChartProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderChart>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -152,6 +221,7 @@ public:
         if (auto c = std::static_pointer_cast<RenderChart>(node)) {
             apply(c);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -176,10 +246,14 @@ private:
         node->set_data(d);
     }
 
-    Chart m_desc;
+    ChartProps m_desc;
 };
 
-inline Chart::operator WidgetPtr() const& { return make_widget<ChartWidget>(*this); }
-inline Chart::operator WidgetPtr() && { return make_widget<ChartWidget>(std::move(*this)); }
+inline Chart::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<ChartWidget>(m_props));
+}
+inline Chart::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<ChartWidget>(std::move(m_props)));
+}
 
 } // namespace ktui

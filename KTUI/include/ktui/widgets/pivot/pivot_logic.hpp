@@ -63,8 +63,8 @@ private:
     }
 
     [[nodiscard]] float item_content_width(const PivotItem& it) const {
-        float w = TextMeasure::measure_width(it.header, m_font_size);
-        if (!it.svg_path.empty()) w += 19.0f;
+        float w = TextMeasure::measure_width(it.header(), m_font_size);
+        if (!it.svg_path().empty()) w += 19.0f;
         return w;
     }
 
@@ -145,8 +145,7 @@ public:
     }
 };
 
-// C++20 声明式 WinUI 3 Pivot 控件
-struct Pivot : BindableMixin<Pivot, RenderPivot> {
+struct PivotProps {
     std::vector<PivotItem> items;
     int selected_index{0};
     float width{0.0f};
@@ -157,9 +156,47 @@ struct Pivot : BindableMixin<Pivot, RenderPivot> {
     bool show_divider{false};
     Fn<WidgetPtr(int)> content_builder{nullptr};
     Fn<void(int)> on_change{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 Pivot 控件
+class Pivot : public FluentMixin<Pivot, RenderPivot> {
+public:
+    Pivot() = default;
+    Pivot(std::initializer_list<PivotItem> list) {
+        m_props.items.assign(list.begin(), list.end());
+    }
+    explicit Pivot(std::vector<PivotItem> list) {
+        m_props.items = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(Pivot, m_props.items, items, std::vector<PivotItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.selected_index, selected_index, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.item_spacing, item_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.equal_width, equal_width, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.show_divider, show_divider, bool)
+    KTUI_FLUENT_PROP(Pivot, m_props.content_builder, content_builder, Fn<WidgetPtr(int)>)
+    KTUI_FLUENT_PROP(Pivot, m_props.on_change, on_change, Fn<void(int)>)
+
+    Pivot& items(std::initializer_list<PivotItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    Pivot&& items(std::initializer_list<PivotItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    Pivot& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Pivot&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    PivotProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderPivot>& node, Property<int>& prop, BindingGroup& bg) {
@@ -182,13 +219,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderPivot>& node, Property
 
 class PivotWidget : public Widget {
 public:
-    explicit PivotWidget(const Pivot& desc) : m_desc(desc) {}
-    explicit PivotWidget(Pivot&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit PivotWidget(const PivotProps& desc) : m_desc(desc) {}
+    explicit PivotWidget(PivotProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~PivotWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPivot>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -196,6 +234,7 @@ public:
         if (auto n = std::static_pointer_cast<RenderPivot>(node)) {
             apply(n);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -214,14 +253,14 @@ private:
         );
     }
 
-    Pivot m_desc;
+    PivotProps m_desc;
 };
 
 inline Pivot::operator WidgetPtr() const& {
-    return make_widget<PivotWidget>(*this);
+    return finalize_widget(make_widget<PivotWidget>(m_props));
 }
 inline Pivot::operator WidgetPtr() && {
-    return make_widget<PivotWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<PivotWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

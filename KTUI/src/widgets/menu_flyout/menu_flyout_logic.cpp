@@ -28,29 +28,29 @@ Vec2 RenderMenuFlyout::compute_ideal_size() {
 
     for (size_t i = 0; i < m_items.size(); ++i) {
         const auto& it = m_items[i];
-        if (it.is_separator) {
+        if (it.is_separator()) {
             total_h += kSepH;
             continue;
         }
         if (m_custom_boxes[i]) {
             m_custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, 260.0f}), true);
             float cw = m_custom_boxes[i]->size().x + 20.0f;
-            float ch = (it.custom_height > 0.0f) ? it.custom_height : (m_custom_boxes[i]->size().y + 8.0f);
+            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (m_custom_boxes[i]->size().y + 8.0f);
             max_w = std::max(max_w, cw);
             total_h += std::max(28.0f, ch);
             continue;
         }
         float row_h = kItemH;
-        float lw = TextMeasure::measure_width(it.label, 13.0f);
+        float lw = TextMeasure::measure_width(it.label(), 13.0f);
         float trail_w = 0.0f;
         if (m_trailing_boxes[i]) {
             m_trailing_boxes[i]->layout(BoxConstraints::loose(Vec2{200.0f, 60.0f}), true);
             trail_w = m_trailing_boxes[i]->size().x + 20.0f;
             row_h = std::max(kItemH, m_trailing_boxes[i]->size().y + 8.0f);
-        } else if (!it.sub_items.empty()) {
+        } else if (!it.sub_items().empty()) {
             trail_w = 24.0f;
-        } else if (!it.shortcut.empty()) {
-            trail_w = TextMeasure::measure_width(it.shortcut, 11.5f) + 28.0f;
+        } else if (!it.shortcut().empty()) {
+            trail_w = TextMeasure::measure_width(it.shortcut(), 11.5f) + 28.0f;
         }
         max_w = std::max(max_w, 24.0f + leading + lw + trail_w + 16.0f);
         total_h += row_h;
@@ -66,7 +66,7 @@ void RenderMenuFlyout::perform_layout() {
     float y = 4.0f;
     for (size_t i = 0; i < m_items.size(); ++i) {
         const auto& it = m_items[i];
-        if (it.is_separator) {
+        if (it.is_separator()) {
             m_row_rects[i] = Rect::from_xywh(4.0f, y, std::max(0.0f, sz.x - 8.0f), kSepH);
             y += kSepH;
             continue;
@@ -74,7 +74,7 @@ void RenderMenuFlyout::perform_layout() {
         if (m_custom_boxes[i]) {
             float avail_w = std::max(40.0f, sz.x - 20.0f);
             m_custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, 260.0f}, true);
-            float ch = (it.custom_height > 0.0f) ? it.custom_height : (m_custom_boxes[i]->size().y + 8.0f);
+            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (m_custom_boxes[i]->size().y + 8.0f);
             ch = std::max(28.0f, ch);
             float wy = y + std::max(0.0f, (ch - m_custom_boxes[i]->size().y) * 0.5f);
             m_custom_boxes[i]->set_offset(Vec2{10.0f, std::round(wy)});
@@ -195,7 +195,7 @@ void RenderMenuFlyout::paint(PaintContext& ctx) {
         const auto& it = m_items[ui];
         const Rect row_r = (ui < m_row_rects.size()) ? m_row_rects[ui] : Rect{};
 
-        if (it.is_separator) {
+        if (it.is_separator()) {
             ctx.draw_rect(Rect::from_xywh(4.0f, std::round(row_r.min_y + kSepH * 0.5f),
                                           std::max(0.0f, size().x - 8.0f), 1.0f),
                           sep_col, 0.0f, 0.0f);
@@ -211,45 +211,45 @@ void RenderMenuFlyout::paint(PaintContext& ctx) {
         const float y = row_r.min_y;
         const float rh = (row_r.height() > 0.0f) ? row_r.height() : kItemH;
         Rect r = Rect::from_xywh(4.0f, y + 1.0f, std::max(0.0f, size().x - 8.0f), std::max(0.0f, rh - 2.0f));
-        if (!it.disabled) {
+        if (!it.disabled()) {
             if (m_pressed_index == i) ctx.draw_rect(r, prs_bg, 4.0f, 0.0f);
             else if (m_hovered_index == i || m_open_sub_index == i) ctx.draw_rect(r, hov_bg, 4.0f, 0.0f);
         }
 
-        Color tc = it.disabled ? dis_col : text_col;
+        Color tc = it.disabled() ? dis_col : text_col;
         if (m_has_leading_col) {
             Rect icon_r = Rect::from_xywh(14.0f, std::round(y + (rh - 15.0f) * 0.5f), 15.0f, 15.0f);
-            if (it.is_radio) {
-                if (it.checked) {
+            if (it.is_radio()) {
+                if (it.checked()) {
                     ctx.draw_rect(Rect::from_xywh(18.5f, std::round(y + (rh - 6.0f) * 0.5f), 6.0f, 6.0f),
                                   accent, 3.0f, 0.0f);
                 }
-            } else if (it.is_checkable && it.checked) {
+            } else if (it.is_checkable() && it.checked()) {
                 static constexpr const char* kCheckSvg =
                     "M4.53 12.97a.75.75 0 0 0-1.06 1.06l4.5 4.5a.75.75 0 0 0 1.06 0l11-11a.75.75 0 0 0-1.06-1.06L8.5 16.94l-3.97-3.97Z";
                 SvgEngine::draw_svg_path(ctx, kCheckSvg, 24.0f, 24.0f, icon_r, accent);
-            } else if (!it.svg_path.empty()) {
-                SvgEngine::draw_svg_path(ctx, it.svg_path, 24.0f, 24.0f, icon_r, tc);
+            } else if (!it.svg_path().empty()) {
+                SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icon_r, tc);
             }
         }
 
-        Vec2 lsz = TextMeasure::measure(it.label, 13.0f);
-        ctx.draw_text(it.label,
+        Vec2 lsz = TextMeasure::measure(it.label(), 13.0f);
+        ctx.draw_text(it.label(),
                       PointF{std::round(12.0f + leading), std::round(y + (rh - lsz.y) * 0.5f)},
                       13.0f, tc);
 
         // 右侧尾部：级联子菜单箭头 / 任意内嵌真实 Widget (trailing_widget) / 快捷键提示
-        if (!it.sub_items.empty()) {
+        if (!it.sub_items().empty()) {
             Rect cr = Rect::from_xywh(size().x - 24.0f, y, 16.0f, rh);
-            fluent_icons::draw_centered(ctx, fluent_icons::kChevronRight, cr, 10.0f, it.disabled ? dis_col : muted_col);
+            fluent_icons::draw_centered(ctx, fluent_icons::kChevronRight, cr, 10.0f, it.disabled() ? dis_col : muted_col);
         } else if (ui < m_trailing_boxes.size() && m_trailing_boxes[ui]) {
             PaintContext::OffsetScope scope(ctx, m_trailing_boxes[ui]->offset());
             m_trailing_boxes[ui]->paint(ctx);
-        } else if (!it.shortcut.empty()) {
-            Vec2 ssz = TextMeasure::measure(it.shortcut, 11.5f);
-            ctx.draw_text(it.shortcut,
+        } else if (!it.shortcut().empty()) {
+            Vec2 ssz = TextMeasure::measure(it.shortcut(), 11.5f);
+            ctx.draw_text(it.shortcut(),
                           PointF{std::round(size().x - 14.0f - ssz.x), std::round(y + (rh - ssz.y) * 0.5f)},
-                          11.5f, it.disabled ? dis_col : muted_col);
+                          11.5f, it.disabled() ? dis_col : muted_col);
         }
     }
     ctx.pop_clip();
@@ -286,7 +286,7 @@ int RenderMenuFlyout::hit_index(float ly) const noexcept {
         const size_t ui = static_cast<size_t>(i);
         const Rect& rr = m_row_rects[ui];
         if (ly >= rr.min_y && ly < rr.max_y) {
-            if (m_items[ui].is_separator || m_custom_boxes[ui]) return -1;
+            if (m_items[ui].is_separator() || m_custom_boxes[ui]) return -1;
             return i;
         }
     }
@@ -311,7 +311,7 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     close_submenu();
     if (idx < 0 || idx >= static_cast<int>(m_items.size())) return;
     const auto& it = m_items[static_cast<size_t>(idx)];
-    if (it.disabled || it.sub_items.empty()) return;
+    if (it.disabled() || it.sub_items().empty()) return;
 
     Window* win = Window::active_window();
     if (!win) return;
@@ -325,7 +325,7 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
         if (m_on_pointer_activity) m_on_pointer_activity();
     };
     auto sub = make_render_node<RenderMenuFlyout>(
-        it.sub_items,
+        it.sub_items(),
         [sub_id]() {
             if (Window* w = Window::active_window(); w && *sub_id != 0) {
                 uint64_t id = *sub_id;
@@ -382,27 +382,27 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
 
 void RenderMenuFlyout::setup_behavior() {
     auto activate_row = [this](int idx) {
-        if (idx < 0 || idx >= static_cast<int>(m_items.size()) || m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx < 0 || idx >= static_cast<int>(m_items.size()) || m_items[static_cast<size_t>(idx)].disabled()) {
             mark_needs_paint();
             return;
         }
         auto& item = m_items[static_cast<size_t>(idx)];
-        if (!item.sub_items.empty()) {
+        if (!item.sub_items().empty()) {
             open_submenu_for(idx);
             return;
         }
-        if (item.keep_open_on_click) {
-            if (item.is_checkable) item.checked = !item.checked;
-            auto tcb = item.on_toggle;
-            auto ccb = item.on_click;
+        if (item.keep_open_on_click()) {
+            if (item.is_checkable()) item.checked(!item.checked());
+            auto tcb = item.on_toggle();
+            auto ccb = item.on_click();
             mark_needs_paint();
-            if (tcb) tcb(item.checked);
+            if (tcb) tcb(item.checked());
             if (ccb) ccb();
             return;
         }
-        auto cb = item.on_click;
-        auto tcb = item.on_toggle;
-        bool next_chk = item.is_checkable ? !item.checked : item.checked;
+        auto cb = item.on_click();
+        auto tcb = item.on_toggle();
+        bool next_chk = item.is_checkable() ? !item.checked() : item.checked();
         auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
         if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
         if (tcb) tcb(next_chk);
@@ -412,7 +412,7 @@ void RenderMenuFlyout::setup_behavior() {
     m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
         if (e.button != PointerButton::Primary) return false;
         int idx = hit_index(e.local_position.y);
-        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
+        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled();
     };
     m_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -514,7 +514,7 @@ void RenderMenuFlyout::setup_behavior() {
         if (m_on_pointer_activity) m_on_pointer_activity();
         if (e.button != PointerButton::Primary) return;
         int idx = hit_index(e.local_position.y);
-        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled()) {
             m_pressed_index = idx;
             mark_needs_paint();
         }
@@ -524,24 +524,24 @@ void RenderMenuFlyout::setup_behavior() {
         int idx = hit_index(e.local_position.y);
         int pressed = m_pressed_index;
         m_pressed_index = -1;
-        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled()) {
             auto& item = m_items[static_cast<size_t>(idx)];
-            if (!item.sub_items.empty()) {
+            if (!item.sub_items().empty()) {
                 open_submenu_for(idx);
                 return;
             }
-            if (item.keep_open_on_click) {
-                if (item.is_checkable) item.checked = !item.checked;
-                auto tcb = item.on_toggle;
-                auto ccb = item.on_click;
+            if (item.keep_open_on_click()) {
+                if (item.is_checkable()) item.checked(!item.checked());
+                auto tcb = item.on_toggle();
+                auto ccb = item.on_click();
                 mark_needs_paint();
-                if (tcb) tcb(item.checked);
+                if (tcb) tcb(item.checked());
                 if (ccb) ccb();
                 return;
             }
-            auto cb = item.on_click;
-            auto tcb = item.on_toggle;
-            bool next_chk = item.is_checkable ? !item.checked : item.checked;
+            auto cb = item.on_click();
+            auto tcb = item.on_toggle();
+            bool next_chk = item.is_checkable() ? !item.checked() : item.checked();
             auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
             if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
             if (tcb) tcb(next_chk);

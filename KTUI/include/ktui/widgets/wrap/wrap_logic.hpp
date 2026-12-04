@@ -66,7 +66,7 @@ private:
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-struct Wrap : BindableMixin<Wrap, RenderWrap> {
+struct WrapProps {
     FlexDirection direction{FlexDirection::Row};
     float spacing{6.0f};
     float run_spacing{6.0f};
@@ -74,15 +74,53 @@ struct Wrap : BindableMixin<Wrap, RenderWrap> {
     AlignItems cross_alignment{AlignItems::Center};
     EdgeInsets padding{EdgeInsets::zero()};
     std::vector<WidgetPtr> children{};
+};
+
+class Wrap : public FluentMixin<Wrap, RenderWrap> {
+public:
+    Wrap() = default;
+    Wrap(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit Wrap(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.direction, direction, FlexDirection)
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.spacing, spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.run_spacing, run_spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, alignment, JustifyContent)
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, align, JustifyContent)
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.cross_alignment, cross_alignment, AlignItems)
+    KTUI_FLUENT_PROP(Wrap, m_props.children, children, std::vector<WidgetPtr>)
+
+    Wrap& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Wrap&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    Wrap& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Wrap&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    Wrap& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    Wrap&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+
+    Wrap& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    Wrap&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    WrapProps m_props;
 };
 
 class WrapWidget : public Widget {
 public:
-    explicit WrapWidget(const Wrap& desc) : m_desc(desc) {}
-    explicit WrapWidget(Wrap&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit WrapWidget(const WrapProps& desc) : m_desc(desc) {}
+    explicit WrapWidget(WrapProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderWrap>(
@@ -98,6 +136,7 @@ public:
             }
         }
         node->set_child_boxes(m_child_boxes);
+        apply_bindings(node);
         return node;
     }
 
@@ -125,14 +164,19 @@ public:
             }
             wrap->set_child_boxes(m_child_boxes);
         }
+        apply_bindings(node);
     }
 
 private:
-    Wrap m_desc;
+    WrapProps m_desc;
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-inline Wrap::operator WidgetPtr() const& { return make_widget<WrapWidget>(*this); }
-inline Wrap::operator WidgetPtr() && { return make_widget<WrapWidget>(std::move(*this)); }
+inline Wrap::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<WrapWidget>(m_props));
+}
+inline Wrap::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<WrapWidget>(std::move(m_props)));
+}
 } // namespace ktui
  // namespace ktui

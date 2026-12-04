@@ -170,11 +170,11 @@ std::vector<ChartSeries> RenderChart::current_interpolated_series() const {
     }
     std::vector<ChartSeries> out = m_data.series;
     for (size_t si = 0; si < out.size(); ++si) {
-        if (si >= m_from_series.size() || m_from_series[si].values.empty() || out[si].values.empty()) {
+        if (si >= m_from_series.size() || m_from_series[si].values().empty() || out[si].values().empty()) {
             continue;
         }
-        const auto& from_v = m_from_series[si].values;
-        auto& dst_v = out[si].values;
+        const auto& from_v = m_from_series[si].values();
+        auto& dst_v = out[si].values();
         const size_t n_from = from_v.size();
         const size_t n_to = dst_v.size();
         for (size_t i = 0; i < n_to; ++i) {
@@ -204,8 +204,8 @@ std::vector<ChartSlice> RenderChart::current_interpolated_slices() const {
     }
     std::vector<ChartSlice> out = m_data.slices;
     for (size_t i = 0; i < out.size(); ++i) {
-        const float fv = (i < m_from_slices.size()) ? m_from_slices[i].value : 0.0f;
-        out[i].value = std::max(0.0f, fv + (out[i].value - fv) * t);
+        const float fv = (i < m_from_slices.size()) ? m_from_slices[i].value() : 0.0f;
+        out[i].value(std::max(0.0f, fv + (out[i].value() - fv) * t));
     }
     return out;
 }
@@ -351,7 +351,7 @@ bool RenderChart::step_springs() {
 
 void RenderChart::push_stream_sample(size_t series_idx, float value, size_t max_points) {
     if (series_idx >= m_data.series.size()) return;
-    auto& vals = m_data.series[series_idx].values;
+    auto& vals = m_data.series[series_idx].values();
     vals.push_back(value);
     if (max_points >= 2 && vals.size() > max_points) {
         vals.erase(vals.begin(), vals.begin() + static_cast<std::ptrdiff_t>(vals.size() - max_points));
@@ -426,8 +426,8 @@ void RenderChart::paint_legend(PaintContext& ctx, const Rect& area, const Theme&
     float x = area.min_x;
     for (size_t i = 0; i < m_data.series.size(); ++i) {
         const auto& s = m_data.series[i];
-        const Color col = ChartStyle::resolve_color(s.color, i, theme.is_dark);
-        const std::string label = s.name.empty() ? ("Series " + std::to_string(i + 1)) : s.name;
+        const Color col = ChartStyle::resolve_color(s.color(), i, theme.is_dark);
+        const std::string label = s.name().empty() ? ("Series " + std::to_string(i + 1)) : s.name();
         const float tw = TextMeasure::measure_width(label, 11.5f);
         if (x + 14.0f + tw > area.max_x && i > 0) break;
         ctx.draw_rect(Rect::from_xywh(x, area.min_y + 4.0f, 8.0f, 8.0f), col, 4.0f, 0.0f);
@@ -474,8 +474,8 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
     float min_v = 1e30f;
     float max_v = -1e30f;
     for (const auto& s : active_series) {
-        max_count = std::max(max_count, s.values.size());
-        for (float v : s.values) {
+        max_count = std::max(max_count, s.values().size());
+        for (float v : s.values()) {
             min_v = std::min(min_v, v);
             max_v = std::max(max_v, v);
         }
@@ -568,9 +568,9 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
         const float local_base_y = ((y_lo < 0.0f && y_hi > 0.0f) ? map_y(0.0f) : plot.max_y) - plot.min_y;
         for (size_t si = 0; si < active_series.size(); ++si) {
             const auto& s = active_series[si];
-            if (s.values.size() < 2) continue;
-            const Color col = ChartStyle::resolve_color(s.color, si, theme.is_dark);
-            const size_t n = s.values.size();
+            if (s.values().size() < 2) continue;
+            const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
+            const size_t n = s.values().size();
 
             std::vector<PointF> local_pts;
             local_pts.reserve(n);
@@ -582,10 +582,10 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
                 const float x = streaming_scroll
                     ? ((static_cast<float>(i) - m_stream_scroll_phase) * dx)
                     : (static_cast<float>(i) * dx);
-                local_pts.push_back(PointF{x, map_y(s.values[i]) - plot.min_y});
+                local_pts.push_back(PointF{x, map_y(s.values()[i]) - plot.min_y});
             }
 
-            if (s.fill_area) {
+            if (s.fill_area()) {
                 const Path area = build_smooth_spline(local_pts, true, local_base_y);
                 Color fill_col = col;
                 fill_col.a = theme.is_dark ? 0.16f : 0.14f;
@@ -594,7 +594,7 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
             }
 
             const Path curve = build_smooth_spline(local_pts, false, local_base_y);
-            const auto mask = curve.rasterize_stroke(s.stroke_width, rs);
+            const auto mask = curve.rasterize_stroke(s.stroke_width(), rs);
             blend_chart_mask(m_plot_rgba, m_plot_buf_cap_w, pw, ph, mask, col);
         }
         m_plot_dirty = false;
@@ -613,12 +613,12 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
     if (m_data.show_points) {
         for (size_t si = 0; si < active_series.size(); ++si) {
             const auto& s = active_series[si];
-            if (s.values.size() < 2 || s.values.size() > 32) continue;
-            const Color col = ChartStyle::resolve_color(s.color, si, theme.is_dark);
-            const size_t n = s.values.size();
+            if (s.values().size() < 2 || s.values().size() > 32) continue;
+            const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
+            const size_t n = s.values().size();
             for (size_t i = 0; i < n; ++i) {
                 const float x = plot.min_x + (static_cast<float>(i) / static_cast<float>(n - 1)) * plot.width();
-                const float y = map_y(s.values[i]);
+                const float y = map_y(s.values()[i]);
                 ctx.draw_rect(Rect::from_xywh(x - 3.0f, y - 3.0f, 6.0f, 6.0f), col, 3.0f, 0.0f);
             }
         }
@@ -648,17 +648,17 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
         }
         for (size_t si = 0; si < active_series.size(); ++si) {
             const auto& s = active_series[si];
-            if (s.values.size() < 2) continue;
+            if (s.values().size() < 2) continue;
             // 沿平滑采样位置线性插值圆点 Y，使圆点紧贴曲线丝滑滑动
-            const float fidx = norm_x * static_cast<float>(s.values.size() - 1);
-            const size_t i0 = std::min(s.values.size() - 1, static_cast<size_t>(std::floor(fidx)));
-            const size_t i1 = std::min(s.values.size() - 1, i0 + 1);
+            const float fidx = norm_x * static_cast<float>(s.values().size() - 1);
+            const size_t i0 = std::min(s.values().size() - 1, static_cast<size_t>(std::floor(fidx)));
+            const size_t i1 = std::min(s.values().size() - 1, i0 + 1);
             const float frac = fidx - static_cast<float>(i0);
-            const float interp_v = s.values[i0] * (1.0f - frac) + s.values[i1] * frac;
-            const Color col = ChartStyle::resolve_color(s.color, si, theme.is_dark);
+            const float interp_v = s.values()[i0] * (1.0f - frac) + s.values()[i1] * frac;
+            const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             const float cy = map_y(interp_v);
             ctx.draw_rect(Rect::from_xywh(cx - 4.5f, cy - 4.5f, 9.0f, 9.0f), col, 4.5f, 0.0f);
-            const std::string name = s.name.empty() ? ("Series " + std::to_string(si + 1)) : s.name;
+            const std::string name = s.name().empty() ? ("Series " + std::to_string(si + 1)) : s.name();
             tip.push_back(name + ": " + format_number(interp_v));
         }
         paint_tooltip_box(ctx, PointF{cx, m_hover_pos.y}, bounds(), tip, theme);
@@ -670,8 +670,8 @@ void RenderChart::paint_bar(PaintContext& ctx, const Rect& plot, const Theme& th
     size_t cat_count = m_data.x_labels.size();
     float max_v = 0.0f;
     for (const auto& s : active_series) {
-        cat_count = std::max(cat_count, s.values.size());
-        for (float v : s.values) max_v = std::max(max_v, v);
+        cat_count = std::max(cat_count, s.values().size());
+        for (float v : s.values()) max_v = std::max(max_v, v);
     }
     if (cat_count == 0 || active_series.empty()) return;
 
@@ -718,12 +718,12 @@ void RenderChart::paint_bar(PaintContext& ctx, const Rect& plot, const Theme& th
         const float gx = plot.min_x + static_cast<float>(ci) * group_w + group_pad;
         for (size_t si = 0; si < sc; ++si) {
             const auto& s = active_series[si];
-            if (ci >= s.values.size()) continue;
-            const float norm = std::clamp((s.values[ci] - y_lo) / y_span, 0.0f, 1.0f);
+            if (ci >= s.values().size()) continue;
+            const float norm = std::clamp((s.values()[ci] - y_lo) / y_span, 0.0f, 1.0f);
             const float bh = norm * plot.height();
             const float bx = gx + static_cast<float>(si) * (bar_w + inner_gap);
             const float by = plot.max_y - bh;
-            Color col = ChartStyle::resolve_color(s.color, si, theme.is_dark);
+            Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             if (hovered_cat >= 0 && static_cast<int>(ci) != hovered_cat) {
                 col.a *= 0.72f;
             }
@@ -746,9 +746,9 @@ void RenderChart::paint_bar(PaintContext& ctx, const Rect& plot, const Theme& th
         }
         for (size_t si = 0; si < sc; ++si) {
             const auto& s = active_series[si];
-            if (static_cast<size_t>(hovered_cat) < s.values.size()) {
-                const std::string name = s.name.empty() ? ("Series " + std::to_string(si + 1)) : s.name;
-                tip.push_back(name + ": " + format_number(s.values[static_cast<size_t>(hovered_cat)]));
+            if (static_cast<size_t>(hovered_cat) < s.values().size()) {
+                const std::string name = s.name().empty() ? ("Series " + std::to_string(si + 1)) : s.name();
+                tip.push_back(name + ": " + format_number(s.values()[static_cast<size_t>(hovered_cat)]));
             }
         }
         paint_tooltip_box(ctx, m_hover_pos, bounds(), tip, theme);
@@ -759,7 +759,7 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
     const auto active_slices = current_interpolated_slices();
     float total = 0.0f;
     for (const auto& sl : active_slices) {
-        if (sl.value > 0.0f) total += sl.value;
+        if (sl.value() > 0.0f) total += sl.value();
     }
     if (total <= 1e-5f) return;
 
@@ -788,8 +788,8 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
             if (ang < 0.0f) ang += kChartTwoPi;
             float acc = 0.0f;
             for (size_t i = 0; i < active_slices.size(); ++i) {
-                if (active_slices[i].value <= 0.0f) continue;
-                const float sweep = (active_slices[i].value / total) * kChartTwoPi;
+                if (active_slices[i].value() <= 0.0f) continue;
+                const float sweep = (active_slices[i].value() / total) * kChartTwoPi;
                 if (ang >= acc && ang < acc + sweep) {
                     hovered_idx = static_cast<int>(i);
                     break;
@@ -809,8 +809,8 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
     float start_ang = -kChartPi * 0.5f;
     for (size_t i = 0; i < active_slices.size(); ++i) {
         const auto& sl = active_slices[i];
-        if (sl.value <= 0.0f) continue;
-        const float sweep = (sl.value / total) * kChartTwoPi;
+        if (sl.value() <= 0.0f) continue;
+        const float sweep = (sl.value() / total) * kChartTwoPi;
         const float end_ang = start_ang + sweep;
         const float mid_ang = start_ang + sweep * 0.5f;
         const bool is_hov = (static_cast<int>(i) == hovered_idx);
@@ -828,7 +828,7 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
             p.close();
         }
 
-        Color col = ChartStyle::resolve_color(sl.color, i, theme.is_dark);
+        Color col = ChartStyle::resolve_color(sl.color(), i, theme.is_dark);
         if (hovered_idx >= 0 && !is_hov) {
             col.a *= 0.68f;
         }
@@ -845,9 +845,9 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
         if (hovered_idx >= 0 && static_cast<size_t>(hovered_idx) < active_slices.size()) {
             const auto& sl = active_slices[static_cast<size_t>(hovered_idx)];
             char pbuf[24];
-            std::snprintf(pbuf, sizeof(pbuf), "%.1f%%", (sl.value / total) * 100.0f);
+            std::snprintf(pbuf, sizeof(pbuf), "%.1f%%", (sl.value() / total) * 100.0f);
             main_txt = pbuf;
-            sub_txt = sl.label;
+            sub_txt = sl.label();
         } else {
             main_txt = format_number(total);
             sub_txt = "总计";
@@ -867,19 +867,19 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
         float ly = area.min_y + std::max(0.0f, (area.height() - list_h) * 0.5f);
         for (size_t i = 0; i < active_slices.size(); ++i) {
             const auto& sl = active_slices[i];
-            if (sl.value <= 0.0f) continue;
-            const Color col = ChartStyle::resolve_color(sl.color, i, theme.is_dark);
+            if (sl.value() <= 0.0f) continue;
+            const Color col = ChartStyle::resolve_color(sl.color(), i, theme.is_dark);
             const bool is_hov = (static_cast<int>(i) == hovered_idx);
             if (is_hov) {
                 const Color hl = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.045f};
                 ctx.draw_rect(Rect::from_xywh(lx - 6.0f, ly - 2.0f, legend_w + 4.0f, row_h), hl, 4.0f, 0.0f);
             }
             ctx.draw_rect(Rect::from_xywh(lx, ly + 4.0f, 10.0f, 10.0f), col, 3.0f, 0.0f);
-            ctx.draw_text(sl.label, PointF{lx + 16.0f, ly + 2.0f}, 11.5f,
+            ctx.draw_text(sl.label(), PointF{lx + 16.0f, ly + 2.0f}, 11.5f,
                           is_hov ? theme.colors.text_primary : theme.colors.text_secondary,
                           is_hov ? FontWeight::SemiBold : FontWeight::Regular);
             char pbuf[24];
-            std::snprintf(pbuf, sizeof(pbuf), "%.1f%%", (sl.value / total) * 100.0f);
+            std::snprintf(pbuf, sizeof(pbuf), "%.1f%%", (sl.value() / total) * 100.0f);
             const float pw = TextMeasure::measure_width(pbuf, 11.0f);
             ctx.draw_text(pbuf, PointF{area.max_x - pw - 4.0f, ly + 2.0f}, 11.0f, theme.colors.text_muted,
                           FontWeight::Regular, false, "", true);
@@ -890,8 +890,8 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
     if (m_data.show_tooltip && hovered_idx >= 0 && static_cast<size_t>(hovered_idx) < active_slices.size()) {
         const auto& sl = active_slices[static_cast<size_t>(hovered_idx)];
         char pbuf[48];
-        std::snprintf(pbuf, sizeof(pbuf), "%s (%.1f%%)", format_number(sl.value).c_str(), (sl.value / total) * 100.0f);
-        paint_tooltip_box(ctx, m_hover_pos, bounds(), {sl.label, pbuf}, theme);
+        std::snprintf(pbuf, sizeof(pbuf), "%s (%.1f%%)", format_number(sl.value()).c_str(), (sl.value() / total) * 100.0f);
+        paint_tooltip_box(ctx, m_hover_pos, bounds(), {sl.label(), pbuf}, theme);
     }
 }
 

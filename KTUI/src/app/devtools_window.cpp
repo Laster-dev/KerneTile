@@ -49,25 +49,25 @@ struct DevToolsWindowHost {
     }
 
     TreeViewNode build_tree_node(RenderBox* box, int depth) {
-        TreeViewNode tn;
-        tn.id = node_id_str(box);
-        id_to_node[tn.id] = box;
-        tn.label = std::string("<") + UiInspector::infer_node_tag(box) + ">";
-        tn.is_expanded = (depth < 3);
+        std::string nid = node_id_str(box);
+        id_to_node[nid] = box;
 
         char sz_buf[32];
         Vec2 sz = box->size();
         std::snprintf(sz_buf, sizeof(sz_buf), "%.0fx%.0f",
                       static_cast<double>(sz.x), static_cast<double>(sz.y));
-        tn.sub_columns.push_back(sz_buf);
-        tn.sub_columns.push_back(std::to_string(box->child_count()));
 
+        std::vector<TreeViewNode> children;
         for (RenderNode* c = box->first_child(); c != nullptr; c = c->next_sibling()) {
             if (auto* cbox = c->as_render_box()) {
-                tn.children.push_back(build_tree_node(cbox, depth + 1));
+                children.push_back(build_tree_node(cbox, depth + 1));
             }
         }
-        return tn;
+        return TreeViewNode(std::string("<") + UiInspector::infer_node_tag(box) + ">")
+            .id(std::move(nid))
+            .is_expanded(depth < 3)
+            .sub_columns({sz_buf, std::to_string(box->child_count())})
+            .children(std::move(children));
     }
 
     void rebuild_tree() {
@@ -246,10 +246,9 @@ void UiInspector::toggle_devtools_window(Window* target) {
     }
 
     // 使用 100% 声明式 KTUI 控件组装独立 DevTools 界面
-    WidgetPtr tree_widget = TreeView {
-        .nodes = std::move(initial_roots),
-        .selection_mode = TreeViewSelectionMode::Single,
-        .on_change = [weak_host](const std::string& id, const std::string&) {
+    WidgetPtr tree_widget = TreeView(std::move(initial_roots))
+        .selection_mode(TreeViewSelectionMode::Single)
+        .on_change([weak_host](const std::string& id, const std::string&) {
             if (auto h = weak_host.lock()) {
                 auto it = h->id_to_node.find(id);
                 if (h->target && it != h->id_to_node.end()) {
@@ -258,149 +257,125 @@ void UiInspector::toggle_devtools_window(Window* target) {
                     h->target->request_redraw();
                 }
             }
-        },
-        .columns = {
-            TreeListColumn{ .title = "控件树 (Elements)", .width = 0.0f },
-            TreeListColumn{ .title = "尺寸", .width = 92.0f },
-            TreeListColumn{ .title = "子项", .width = 52.0f }
-        }
-    }.bind_two_way(host->selected_id);
+        })
+        .columns({
+            TreeListColumn("控件树 (Elements)").width(0.0f),
+            TreeListColumn("尺寸").width(92.0f),
+            TreeListColumn("子项").width(52.0f)
+        })
+        .bind_two_way(host->selected_id);
 
     WidgetPtr content = Box {
-        .padding = EdgeInsets(12.0f),
-        .child = VStack {
-            .align_items = AlignItems::Stretch,
-            .spacing = 10.0f,
-            .children = {
-                // 1. 顶部操作工具栏
-                HStack {
-                    .align_items = AlignItems::Center,
-                    .spacing = 8.0f,
-                    .children = {
-                        Button {
-                            .text = "拾取元素 (Pick)",
-                            .variant = ButtonVariant::Accent,
-                            .on_click = [weak_host]() {
-                                if (auto h = weak_host.lock()) {
-                                    if (h->target) {
-                                        auto& tst = h->target->inspector_state();
-                                        tst.pick_mode = !tst.pick_mode;
-                                        h->pick_btn_text.set(tst.pick_mode ? "点击目标画布拾取中..." : "拾取元素 (Pick)");
-                                        if (tst.pick_mode) h->target->focus();
-                                        h->target->request_redraw();
-                                    }
-                                }
-                            }
-                        }.bind(&RenderButton::set_text, host->pick_btn_text),
-                        Button {
-                            .text = "刷新树",
-                            .on_click = [weak_host]() {
-                                if (auto h = weak_host.lock()) {
-                                    h->rebuild_tree();
-                                }
-                            }
-                        },
-                        Spacer {},
-                        ToggleSwitch {
-                            .checked = host->show_dirty_tiles.get(),
-                            .label = "脏区热力图",
-                            .on_change = [weak_host](bool on) {
-                                if (auto h = weak_host.lock()) {
-                                    if (h->target) {
-                                        auto& tst = h->target->inspector_state();
-                                        tst.show_dirty_tiles = on;
-                                        if (!on) tst.tile_heats.clear();
-                                        h->target->request_redraw();
-                                    }
-                                }
-                            }
-                        }.bind_two_way(host->show_dirty_tiles)
-                    }
-                },
-
-                // 2. 实时 FPS 与瓦片性能监测卡片
-                Box {
-                    .padding = EdgeInsets(10.0f),
-                    .theme_card = true,
-                    .child = VStack {
-                        .align_items = AlignItems::Stretch,
-                        .spacing = 5.0f,
-                        .children = {
-                            HStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 10.0f,
-                                .children = {
-                                    Text {
-                                        .text = "-- FPS",
-                                        .font_size = 18.0f,
-                                        .color = Color{0.18f, 0.80f, 0.48f, 1.0f},
-                                        .font_weight = FontWeight::SemiBold
-                                    }.bind(&RenderText::set_text, host->fps_text),
-                                    Expanded {
-                                        .child = Text {
-                                            .text = "等待帧统计...",
-                                            .font_size = 12.0f
-                                        }.bind(&RenderText::set_text, host->perf_summary)
-                                    }
-                                }
-                            },
-                            Text {
-                                .text = "脏瓦片: 0 / 0",
-                                .font_size = 11.5f
-                            }.bind(&RenderText::set_text, host->dirty_summary),
-                            HStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 8.0f,
-                                .children = {
-                                    Text { .text = "热力图例:", .font_size = 11.0f },
-                                    Box { .width = 12.0f, .height = 10.0f, .background_color = Color{0.10f, 0.86f, 0.48f, 0.90f}, .corner_radius = 2.0f },
-                                    Text { .text = "单次刷新", .font_size = 11.0f },
-                                    Box { .width = 12.0f, .height = 10.0f, .background_color = Color{1.0f, 0.65f, 0.10f, 0.92f}, .corner_radius = 2.0f },
-                                    Text { .text = "中频", .font_size = 11.0f },
-                                    Box { .width = 12.0f, .height = 10.0f, .background_color = Color{0.98f, 0.14f, 0.18f, 0.95f}, .corner_radius = 2.0f },
-                                    Text { .text = "高频热点", .font_size = 11.0f }
-                                }
+        VStack {
+            // 1. 顶部操作工具栏
+            HStack {
+                Button("拾取元素 (Pick)")
+                    .variant(ButtonVariant::Accent)
+                    .on_click([weak_host]() {
+                        if (auto h = weak_host.lock()) {
+                            if (h->target) {
+                                auto& tst = h->target->inspector_state();
+                                tst.pick_mode = !tst.pick_mode;
+                                h->pick_btn_text.set(tst.pick_mode ? "点击目标画布拾取中..." : "拾取元素 (Pick)");
+                                if (tst.pick_mode) h->target->focus();
+                                h->target->request_redraw();
                             }
                         }
-                    }
-                },
-
-                // 3. Elements 多列控件树 (使用原生 KTUI TreeView)
-                Expanded {
-                    .child = Box {
-                        .padding = EdgeInsets(4.0f),
-                        .theme_card = true,
-                        .child = tree_widget
-                    }
-                },
-
-                // 4. 选中节点盒模型与约束详情卡片
-                Box {
-                    .padding = EdgeInsets(10.0f),
-                    .theme_card = true,
-                    .child = VStack {
-                        .align_items = AlignItems::Stretch,
-                        .spacing = 4.0f,
-                        .children = {
-                            Text {
-                                .text = "未选中控件",
-                                .font_size = 12.5f,
-                                .font_weight = FontWeight::SemiBold
-                            }.bind(&RenderText::set_text, host->node_title),
-                            Text {
-                                .text = "位置: -  |  尺寸: -",
-                                .font_size = 11.5f
-                            }.bind(&RenderText::set_text, host->node_geom),
-                            Text {
-                                .text = "约束: -",
-                                .font_size = 11.5f
-                            }.bind(&RenderText::set_text, host->node_constraints)
+                    })
+                    .bind(&RenderButton::set_text, host->pick_btn_text),
+                Button("刷新树")
+                    .on_click([weak_host]() {
+                        if (auto h = weak_host.lock()) {
+                            h->rebuild_tree();
                         }
-                    }
-                }
+                    }),
+                Spacer(),
+                ToggleSwitch("脏区热力图")
+                    .checked(host->show_dirty_tiles.get())
+                    .on_change([weak_host](bool on) {
+                        if (auto h = weak_host.lock()) {
+                            if (h->target) {
+                                auto& tst = h->target->inspector_state();
+                                tst.show_dirty_tiles = on;
+                                if (!on) tst.tile_heats.clear();
+                                h->target->request_redraw();
+                            }
+                        }
+                    })
+                    .bind_two_way(host->show_dirty_tiles)
             }
+            .align_items(AlignItems::Center)
+            .spacing(8.0f),
+
+            // 2. 实时 FPS 与瓦片性能监测卡片
+            Box {
+                VStack {
+                    HStack {
+                        Text("-- FPS")
+                            .font_size(18.0f)
+                            .color(Color{0.18f, 0.80f, 0.48f, 1.0f})
+                            .font_weight(FontWeight::SemiBold)
+                            .bind(&RenderText::set_text, host->fps_text),
+                        Expanded {
+                            Text("等待帧统计...")
+                                .font_size(12.0f)
+                                .bind(&RenderText::set_text, host->perf_summary)
+                        }
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(10.0f),
+                    Text("脏瓦片: 0 / 0")
+                        .font_size(11.5f)
+                        .bind(&RenderText::set_text, host->dirty_summary),
+                    HStack {
+                        Text("热力图例:").font_size(11.0f),
+                        Box().size(12.0f, 10.0f).background_color(Color{0.10f, 0.86f, 0.48f, 0.90f}).corner_radius(2.0f),
+                        Text("单次刷新").font_size(11.0f),
+                        Box().size(12.0f, 10.0f).background_color(Color{1.0f, 0.65f, 0.10f, 0.92f}).corner_radius(2.0f),
+                        Text("中频").font_size(11.0f),
+                        Box().size(12.0f, 10.0f).background_color(Color{0.98f, 0.14f, 0.18f, 0.95f}).corner_radius(2.0f),
+                        Text("高频热点").font_size(11.0f)
+                    }
+                    .align_items(AlignItems::Center)
+                    .spacing(8.0f)
+                }
+                .align_items(AlignItems::Stretch)
+                .spacing(5.0f)
+            }
+            .padding(10.0f)
+            .theme_card(true),
+
+            // 3. Elements 多列控件树 (使用原生 KTUI TreeView)
+            Expanded {
+                Box { tree_widget }
+                    .padding(4.0f)
+                    .theme_card(true)
+            },
+
+            // 4. 选中节点盒模型与约束详情卡片
+            Box {
+                VStack {
+                    Text("未选中控件")
+                        .font_size(12.5f)
+                        .font_weight(FontWeight::SemiBold)
+                        .bind(&RenderText::set_text, host->node_title),
+                    Text("位置: -  |  尺寸: -")
+                        .font_size(11.5f)
+                        .bind(&RenderText::set_text, host->node_geom),
+                    Text("约束: -")
+                        .font_size(11.5f)
+                        .bind(&RenderText::set_text, host->node_constraints)
+                }
+                .align_items(AlignItems::Stretch)
+                .spacing(4.0f)
+            }
+            .padding(10.0f)
+            .theme_card(true)
         }
-    };
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f)
+    }
+    .padding(12.0f);
 
     dt_win->set_content(content);
     if (auto tv_node = std::static_pointer_cast<RenderTreeView>(tree_widget->render_node())) {

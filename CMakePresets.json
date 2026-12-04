@@ -1,124 +1,659 @@
 {
-  "version": 3,
-  "cmakeMinimumRequired": {
-    "major": 3,
-    "minor": 21,
-    "patch": 0
-  },
-  "configurePresets": [
-    {
-      "name": "win-default",
-      "displayName": "Windows D3D12 + CPU",
-      "description": "Default Windows build with D3D12 compute and CPU fallback",
-      "binaryDir": "${sourceDir}/build",
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Windows"
-      },
-      "cacheVariables": {
-        "KERNETILE_WINDOWS_PURE_GDI": "OFF",
-        "BUILD_TESTING": "ON"
-      }
+    "version": 3,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 21,
+        "patch": 0
     },
-    {
-      "name": "win-pure-gdi",
-      "displayName": "Windows Pure-GDI (CPU)",
-      "description": "Pure CPU + GDI backend without D3D12/DXGI",
-      "binaryDir": "${sourceDir}/build-gdi",
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Windows"
-      },
-      "cacheVariables": {
-        "KERNETILE_WINDOWS_PURE_GDI": "ON",
-        "BUILD_TESTING": "ON"
-      }
-    },
-    {
-      "name": "linux-release",
-      "displayName": "Linux (Wayland/X11 + Vulkan/CPU)",
-      "description": "Linux Ninja Release build with unit tests",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-linux",
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Linux"
-      },
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_TESTING": "ON"
-      }
-    },
-    {
-      "name": "macos-release",
-      "displayName": "macOS (Cocoa + Metal/CPU)",
-      "description": "macOS Ninja Release build with unit tests",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-macos",
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Darwin"
-      },
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_TESTING": "ON"
-      }
-    },
-    {
-      "name": "web-release",
-      "displayName": "WebAssembly (Emscripten)",
-      "description": "WebAssembly Release build (invoke via emcmake cmake --preset web-release)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-web",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_TESTING": "OFF"
-      }
-    }
-  ],
-  "buildPresets": [
-    {
-      "name": "win-default-release",
-      "displayName": "Windows D3D12 + CPU (Release)",
-      "configurePreset": "win-default",
-      "configuration": "Release"
-    },
-    {
-      "name": "win-default-debug",
-      "displayName": "Windows D3D12 + CPU (Debug)",
-      "configurePreset": "win-default",
-      "configuration": "Debug"
-    },
-    {
-      "name": "win-pure-gdi-release",
-      "displayName": "Windows Pure-GDI (Release)",
-      "configurePreset": "win-pure-gdi",
-      "configuration": "Release"
-    },
-    {
-      "name": "win-pure-gdi-debug",
-      "displayName": "Windows Pure-GDI (Debug)",
-      "configurePreset": "win-pure-gdi",
-      "configuration": "Debug"
-    },
-    {
-      "name": "linux-release",
-      "displayName": "Linux (Release)",
-      "configurePreset": "linux-release"
-    },
-    {
-      "name": "macos-release",
-      "displayName": "macOS (Release)",
-      "configurePreset": "macos-release"
-    },
-    {
-      "name": "web-release",
-      "displayName": "WebAssembly (Release)",
-      "configurePreset": "web-release"
-    }
-  ]
+    "configurePresets": [
+        {
+            "name": "base-common",
+            "hidden": true,
+            "cacheVariables": {
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "KERNETILE_BUILD_KTUI": "ON",
+                "KERNETILE_BUILD_EXAMPLES": "ON",
+                "KTUI_ENABLE_INSPECTOR": "ON",
+                "KTUI_ENABLE_SVG": "ON",
+                "KTUI_ENABLE_IMAGE_DECODER": "ON",
+                "KTUI_ENABLE_FILE_DIALOG": "ON",
+                "KTUI_ENABLE_MICA_WALLPAPER": "ON"
+            }
+        },
+        {
+            "name": "base-windows",
+            "hidden": true,
+            "inherits": "base-common",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_PURE_GDI": "OFF",
+                "KERNETILE_GPU_COMPUTE": "ON",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "base-win-vs-x64",
+            "hidden": true,
+            "inherits": "base-windows",
+            "architecture": {
+                "value": "x64",
+                "strategy": "set"
+            }
+        },
+        {
+            "name": "base-win-ninja-x64",
+            "hidden": true,
+            "inherits": "base-windows",
+            "generator": "Ninja Multi-Config",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "toolset": {
+                "value": "host=x64",
+                "strategy": "external"
+            }
+        },
+        {
+            "name": "base-win-clangcl",
+            "hidden": true,
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "clang-cl",
+                "CMAKE_LINKER": "lld-link",
+                "CMAKE_AR": "llvm-lib"
+            }
+        },
+        {
+            "name": "base-win-msvc",
+            "hidden": true,
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "cl"
+            }
+        },
+        {
+            "name": "win-default",
+            "displayName": "Windows MSVC x64 (D3D12 + CPU)",
+            "description": "默认 Windows VS 多配置：MSVC + D3D12 GPU 合成与 CPU 回退",
+            "inherits": "base-win-vs-x64",
+            "binaryDir": "${sourceDir}/build"
+        },
+        {
+            "name": "win-pure-gdi",
+            "displayName": "Windows MSVC x64 (Pure-GDI CPU)",
+            "description": "Windows VS 多配置：MSVC + 纯 CPU/GDI 后端（无 D3D12/DXGI 依赖）",
+            "inherits": "base-win-vs-x64",
+            "binaryDir": "${sourceDir}/build-gdi",
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_PURE_GDI": "ON",
+                "KERNETILE_GPU_COMPUTE": "OFF"
+            }
+        },
+        {
+            "name": "win-clangcl",
+            "displayName": "Windows Clang-CL x64 (D3D12 + CPU)",
+            "description": "Windows VS 多配置：Clang-CL (-Oz / LTO / Hybrid CRT) + D3D12",
+            "inherits": "base-win-vs-x64",
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-clangcl"
+        },
+        {
+            "name": "win-clangcl-gdi",
+            "displayName": "Windows Clang-CL x64 (Pure-GDI CPU)",
+            "description": "Windows VS 多配置：Clang-CL + 纯 CPU/GDI 后端（最小依赖体积）",
+            "inherits": "base-win-vs-x64",
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-clangcl-gdi",
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_PURE_GDI": "ON",
+                "KERNETILE_GPU_COMPUTE": "OFF"
+            }
+        },
+        {
+            "name": "win-ninja-clangcl",
+            "displayName": "Windows Ninja Clang-CL x64 (D3D12 + CPU)",
+            "description": "Ninja 多配置 + clang-cl + lld-link（高速增量编译，导出 compile_commands.json）",
+            "inherits": [
+                "base-win-ninja-x64",
+                "base-win-clangcl"
+            ],
+            "binaryDir": "${sourceDir}/build-ninja-clangcl"
+        },
+        {
+            "name": "win-ninja-clangcl-gdi",
+            "displayName": "Windows Ninja Clang-CL x64 (Pure-GDI)",
+            "description": "Ninja 多配置 + clang-cl + lld-link + 纯 CPU/GDI 后端",
+            "inherits": [
+                "base-win-ninja-x64",
+                "base-win-clangcl"
+            ],
+            "binaryDir": "${sourceDir}/build-ninja-clangcl-gdi",
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_PURE_GDI": "ON",
+                "KERNETILE_GPU_COMPUTE": "OFF"
+            }
+        },
+        {
+            "name": "win-ninja-msvc",
+            "displayName": "Windows Ninja MSVC x64 (D3D12 + CPU)",
+            "description": "Ninja 多配置 + MSVC cl.exe（高速增量编译，导出 compile_commands.json）",
+            "inherits": [
+                "base-win-ninja-x64",
+                "base-win-msvc"
+            ],
+            "binaryDir": "${sourceDir}/build-ninja-msvc"
+        },
+        {
+            "name": "win-dev-pch",
+            "displayName": "Windows 敏捷开发版 (Clang-CL + PCH + Inspector)",
+            "description": "开启 KTUI_GALLERY_PCH 预编译头与 F12 Inspector，加速 Gallery 迭代",
+            "inherits": "base-win-vs-x64",
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-dev-pch",
+            "cacheVariables": {
+                "KTUI_GALLERY_PCH": "ON",
+                "KTUI_ENABLE_INSPECTOR": "ON"
+            }
+        },
+        {
+            "name": "win-full-features",
+            "displayName": "Windows 全功能桌面版 (Clang-CL + Tray/Clipboard/Overlay)",
+            "description": "启用系统托盘、富剪贴板与 DX 外部覆盖宿主等全部桌面模块",
+            "inherits": "base-win-vs-x64",
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-full",
+            "cacheVariables": {
+                "KTUI_ENABLE_SYSTEM_TRAY": "ON",
+                "KTUI_ENABLE_RICH_CLIPBOARD": "ON",
+                "KTUI_ENABLE_DX_OVERLAY_HOST": "ON",
+                "KTUI_GALLERY_PCH": "ON"
+            }
+        },
+        {
+            "name": "win-minimal-sdk",
+            "displayName": "Windows 极简静态库 (Clang-CL + Pure-GDI 裁剪版)",
+            "description": "仅构建最小体积静态核心库：关闭 GPU/SVG/图像解码/文件框/Mica/示例与测试",
+            "inherits": "base-win-vs-x64",
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-minimal",
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_PURE_GDI": "ON",
+                "KERNETILE_GPU_COMPUTE": "OFF",
+                "KERNETILE_BUILD_EXAMPLES": "OFF",
+                "BUILD_TESTING": "OFF",
+                "KTUI_ENABLE_INSPECTOR": "OFF",
+                "KTUI_ENABLE_SVG": "OFF",
+                "KTUI_ENABLE_IMAGE_DECODER": "OFF",
+                "KTUI_ENABLE_FILE_DIALOG": "OFF",
+                "KTUI_ENABLE_MICA_WALLPAPER": "OFF"
+            }
+        },
+        {
+            "name": "win-clangcl-arm64",
+            "displayName": "Windows Clang-CL ARM64 (D3D12 + CPU)",
+            "description": "Windows ARM64 交叉编译：Clang-CL + D3D12",
+            "inherits": "base-windows",
+            "architecture": {
+                "value": "ARM64",
+                "strategy": "set"
+            },
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-clangcl-arm64"
+        },
+        {
+            "name": "win-msvc-arm64",
+            "displayName": "Windows MSVC ARM64 (D3D12 + CPU)",
+            "description": "Windows ARM64 交叉编译：MSVC + D3D12",
+            "inherits": "base-windows",
+            "architecture": {
+                "value": "ARM64",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-msvc-arm64"
+        },
+        {
+            "name": "win-clangcl-x86",
+            "displayName": "Windows Clang-CL x86 (Win32)",
+            "description": "Windows 32位 (Win32/x86) 编译：Clang-CL + D3D12",
+            "inherits": "base-windows",
+            "architecture": {
+                "value": "Win32",
+                "strategy": "set"
+            },
+            "toolset": {
+                "value": "ClangCL",
+                "strategy": "set"
+            },
+            "binaryDir": "${sourceDir}/build-clangcl-x86"
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux Clang Release (Wayland/X11 + Vulkan/CPU)",
+            "description": "Linux Ninja Clang Release build with unit tests",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-linux",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux Clang Debug (Wayland/X11 + Inspector)",
+            "description": "Linux Ninja Clang Debug build with F12 Inspector and unit tests",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-linux-debug",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "linux-gcc-release",
+            "displayName": "Linux GCC Release (Wayland/X11 + Vulkan/CPU)",
+            "description": "Linux Ninja GCC Release build with unit tests",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-linux-gcc",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_C_COMPILER": "gcc",
+                "CMAKE_CXX_COMPILER": "g++",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "linux-zig-release",
+            "displayName": "Linux Zig C++ Portable Release (glibc 2.28)",
+            "description": "Linux Ninja build using zig c++ for portable glibc targeting",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-linux-zig",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "KERNETILE_ZIG_CXX": "ON",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS Release (Cocoa + Metal/CPU)",
+            "description": "macOS Ninja Release build with unit tests",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-macos",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug (Cocoa + Inspector)",
+            "description": "macOS Ninja Debug build with F12 Inspector and unit tests",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-macos-debug",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "macos-universal",
+            "displayName": "macOS Universal Release (arm64 + x86_64)",
+            "description": "macOS Universal Binary Ninja Release build",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-macos-universal",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "web-release",
+            "displayName": "WebAssembly Release (Emscripten)",
+            "description": "WebAssembly Release build (invoke via emcmake cmake --preset web-release)",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-web",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "BUILD_TESTING": "OFF",
+                "KTUI_ENABLE_FILE_DIALOG": "OFF",
+                "KTUI_ENABLE_MICA_WALLPAPER": "OFF"
+            }
+        },
+        {
+            "name": "web-debug",
+            "displayName": "WebAssembly Debug (Emscripten)",
+            "description": "WebAssembly Debug build (invoke via emcmake cmake --preset web-debug)",
+            "inherits": "base-common",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-web-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "BUILD_TESTING": "OFF",
+                "KTUI_ENABLE_FILE_DIALOG": "OFF",
+                "KTUI_ENABLE_MICA_WALLPAPER": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "win-default-release",
+            "displayName": "Windows MSVC x64 D3D12 (Release)",
+            "configurePreset": "win-default",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-default-debug",
+            "displayName": "Windows MSVC x64 D3D12 (Debug)",
+            "configurePreset": "win-default",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-pure-gdi-release",
+            "displayName": "Windows MSVC x64 Pure-GDI (Release)",
+            "configurePreset": "win-pure-gdi",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-pure-gdi-debug",
+            "displayName": "Windows MSVC x64 Pure-GDI (Debug)",
+            "configurePreset": "win-pure-gdi",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-clangcl-release",
+            "displayName": "Windows Clang-CL x64 D3D12 (Release)",
+            "configurePreset": "win-clangcl",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-clangcl-debug",
+            "displayName": "Windows Clang-CL x64 D3D12 (Debug)",
+            "configurePreset": "win-clangcl",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-clangcl-relwithdebinfo",
+            "displayName": "Windows Clang-CL x64 D3D12 (RelWithDebInfo)",
+            "configurePreset": "win-clangcl",
+            "configuration": "RelWithDebInfo"
+        },
+        {
+            "name": "win-clangcl-gdi-release",
+            "displayName": "Windows Clang-CL x64 Pure-GDI (Release)",
+            "configurePreset": "win-clangcl-gdi",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-clangcl-gdi-debug",
+            "displayName": "Windows Clang-CL x64 Pure-GDI (Debug)",
+            "configurePreset": "win-clangcl-gdi",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-ninja-clangcl-release",
+            "displayName": "Windows Ninja Clang-CL x64 D3D12 (Release)",
+            "configurePreset": "win-ninja-clangcl",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-ninja-clangcl-debug",
+            "displayName": "Windows Ninja Clang-CL x64 D3D12 (Debug)",
+            "configurePreset": "win-ninja-clangcl",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-ninja-clangcl-gdi-release",
+            "displayName": "Windows Ninja Clang-CL x64 Pure-GDI (Release)",
+            "configurePreset": "win-ninja-clangcl-gdi",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-ninja-msvc-release",
+            "displayName": "Windows Ninja MSVC x64 D3D12 (Release)",
+            "configurePreset": "win-ninja-msvc",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-ninja-msvc-debug",
+            "displayName": "Windows Ninja MSVC x64 D3D12 (Debug)",
+            "configurePreset": "win-ninja-msvc",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-dev-pch-debug",
+            "displayName": "Windows 敏捷开发版 (Debug)",
+            "configurePreset": "win-dev-pch",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-dev-pch-release",
+            "displayName": "Windows 敏捷开发版 (Release)",
+            "configurePreset": "win-dev-pch",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-full-features-release",
+            "displayName": "Windows 全功能桌面版 (Release)",
+            "configurePreset": "win-full-features",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-minimal-sdk-release",
+            "displayName": "Windows 极简静态库 (Release)",
+            "configurePreset": "win-minimal-sdk",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-clangcl-arm64-release",
+            "displayName": "Windows Clang-CL ARM64 (Release)",
+            "configurePreset": "win-clangcl-arm64",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-msvc-arm64-release",
+            "displayName": "Windows MSVC ARM64 (Release)",
+            "configurePreset": "win-msvc-arm64",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-clangcl-x86-release",
+            "displayName": "Windows Clang-CL x86 (Release)",
+            "configurePreset": "win-clangcl-x86",
+            "configuration": "Release"
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux Clang (Release)",
+            "configurePreset": "linux-release"
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux Clang (Debug)",
+            "configurePreset": "linux-debug"
+        },
+        {
+            "name": "linux-gcc-release",
+            "displayName": "Linux GCC (Release)",
+            "configurePreset": "linux-gcc-release"
+        },
+        {
+            "name": "linux-zig-release",
+            "displayName": "Linux Zig C++ (Release)",
+            "configurePreset": "linux-zig-release"
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS (Release)",
+            "configurePreset": "macos-release"
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS (Debug)",
+            "configurePreset": "macos-debug"
+        },
+        {
+            "name": "macos-universal",
+            "displayName": "macOS Universal (Release)",
+            "configurePreset": "macos-universal"
+        },
+        {
+            "name": "web-release",
+            "displayName": "WebAssembly (Release)",
+            "configurePreset": "web-release"
+        },
+        {
+            "name": "web-debug",
+            "displayName": "WebAssembly (Debug)",
+            "configurePreset": "web-debug"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "win-default-release",
+            "displayName": "Tests: Windows MSVC x64 (Release)",
+            "configurePreset": "win-default",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "win-default-debug",
+            "displayName": "Tests: Windows MSVC x64 (Debug)",
+            "configurePreset": "win-default",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "win-clangcl-release",
+            "displayName": "Tests: Windows Clang-CL x64 (Release)",
+            "configurePreset": "win-clangcl",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "win-clangcl-debug",
+            "displayName": "Tests: Windows Clang-CL x64 (Debug)",
+            "configurePreset": "win-clangcl",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "win-ninja-clangcl-release",
+            "displayName": "Tests: Windows Ninja Clang-CL x64 (Release)",
+            "configurePreset": "win-ninja-clangcl",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "win-ninja-msvc-release",
+            "displayName": "Tests: Windows Ninja MSVC x64 (Release)",
+            "configurePreset": "win-ninja-msvc",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Tests: Linux Clang (Release)",
+            "configurePreset": "linux-release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "linux-gcc-release",
+            "displayName": "Tests: Linux GCC (Release)",
+            "configurePreset": "linux-gcc-release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "macos-release",
+            "displayName": "Tests: macOS (Release)",
+            "configurePreset": "macos-release",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
 }

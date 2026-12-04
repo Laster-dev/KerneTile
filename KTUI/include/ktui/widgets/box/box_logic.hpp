@@ -165,8 +165,7 @@ private:
 
 class BoxWidget;
 
-// C++20 指定初始化器声明式聚合体 (Box)
-struct Box : BindableMixin<Box, RenderDecoratedBox> {
+struct BoxProps {
     float width{-1.0f};
     float height{-1.0f};
     Color background_color{Color::transparent()};
@@ -201,17 +200,83 @@ struct Box : BindableMixin<Box, RenderDecoratedBox> {
     WidgetPtr child{nullptr};
     bool pointer_reveal{false};
     std::function<void()> on_click{nullptr};
-    std::optional<std::array<float, 4>> corner_radii{std::nullopt}; // {tl, tr, br, bl} 四角独立圆角
-    bool draw_bottom_border{true};                                  // 设为 false 可隐藏底边边框（用于与下方 Expander 无缝拼接）
+    std::optional<std::array<float, 4>> corner_radii{std::nullopt};
+    bool draw_bottom_border{true};
+};
+
+// SwiftUI / Flutter 风格流式链式装饰盒容器 (Box)
+// 支持 Box { child }.theme_card(true).padding(16) 或空盒 Box().size(12, 10).background(...)
+class Box : public FluentMixin<Box, RenderDecoratedBox> {
+public:
+    Box() = default;
+    explicit Box(WidgetPtr child) { m_props.child = std::move(child); }
+    Box(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_width, border_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.theme_card, theme_card, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.directional_rim, directional_rim, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_light_dir, rim_light_dir, Vec2)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_intensity, rim_intensity, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_inner_glow, rim_inner_glow, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.acrylic_grain, acrylic_grain, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_amount, grain_amount, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_scale, grain_scale, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_blur, inset_shadow_blur, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_spread, inset_shadow_spread, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_offset, inset_shadow_offset, Vec2)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_color, inset_shadow_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press, tactile_press, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press_scale, tactile_press_scale, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_tilt_shift, tactile_tilt_shift, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_inner, concentric_inner, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_min_radius, concentric_min_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.clip_content, clip_content, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_width, min_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_width, max_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_height, min_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_height, max_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, alignment, std::optional<Alignment>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, align, std::optional<Alignment>)
+    KTUI_FLUENT_PROP(Box, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.pointer_reveal, pointer_reveal, bool)
+    KTUI_FLUENT_PROP(Box, m_props.on_click, on_click, std::function<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.draw_bottom_border, draw_bottom_border, bool)
+
+    Box& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Box&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
+    Box& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; }
+    Box&& border(Color c, float w = 1.0f) && noexcept { m_props.border_color = c; m_props.border_width = w; return std::move(*this); }
+
+    Box& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Box&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    Box& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Box&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    Box& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Box&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
+    Box& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
+    Box&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    BoxProps m_props;
 };
 
 class BoxWidget : public Widget {
 public:
-    explicit BoxWidget(const Box& desc) : m_desc(desc) {}
-    explicit BoxWidget(Box&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit BoxWidget(const BoxProps& desc) : m_desc(desc) {}
+    explicit BoxWidget(BoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~BoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -222,6 +287,7 @@ public:
         }
         node->set_child_box(m_child_render_box);
         apply_props(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -242,9 +308,10 @@ public:
 
             apply_props(dec_box);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const Box& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const BoxProps& desc() const noexcept { return m_desc; }
 
 private:
     void apply_props(const std::shared_ptr<RenderDecoratedBox>& dec_box) const {
@@ -271,15 +338,15 @@ private:
         dec_box->set_draw_bottom_border(m_desc.draw_bottom_border);
     }
 
-    Box m_desc;
+    BoxProps m_desc;
     std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 KTUI_NOINLINE inline Box::operator WidgetPtr() const& {
-    return make_widget<BoxWidget>(*this);
+    return finalize_widget(make_widget<BoxWidget>(m_props));
 }
 KTUI_NOINLINE inline Box::operator WidgetPtr() && {
-    return make_widget<BoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<BoxWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

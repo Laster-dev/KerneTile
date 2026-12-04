@@ -64,15 +64,15 @@ void RenderCommandBar::paint(PaintContext& ctx) {
         }
 
         const auto& item = m_primary[slot.primary_idx];
-        if (item.is_separator) {
+        if (item.is_separator()) {
             float sx = std::round(slot.rect.min_x + slot.rect.width() * 0.5f);
             ctx.draw_rect(Rect::from_xywh(sx, 8.0f, 1.0f, std::max(8.0f, h - 16.0f)), sep_col, 0.0f, 0.0f);
             continue;
         }
 
-        bool hov = (!item.disabled && m_hovered_slot == slot.slot_idx);
-        bool prs = (!item.disabled && m_pressed_slot == slot.slot_idx);
-        bool checked = (item.is_toggle && item.checked);
+        bool hov = (!item.disabled() && m_hovered_slot == slot.slot_idx);
+        bool prs = (!item.disabled() && m_pressed_slot == slot.slot_idx);
+        bool checked = (item.is_toggle() && item.checked());
 
         if (checked) {
             Color cbg = accent;
@@ -90,35 +90,35 @@ void RenderCommandBar::paint(PaintContext& ctx) {
             ctx.draw_pointer_reveal(slot.rect, m_reveal_pos, 54.0f, surf, edge, 4.0f, 1.0f);
         }
 
-        Color fg = item.disabled ? dis_col : (checked ? accent_fg : text_col);
+        Color fg = item.disabled() ? dis_col : (checked ? accent_fg : text_col);
 
         if (m_label_position == CommandBarDefaultLabelPosition::Bottom) {
             // 上图标 + 下文字 (56px)
-            if (!item.svg_path.empty()) {
+            if (!item.svg_path().empty()) {
                 float isz = 16.0f;
                 Rect ir = Rect::from_xywh(
                     std::round(slot.rect.min_x + (slot.rect.width() - isz) * 0.5f),
                     std::round(slot.rect.min_y + 8.0f), isz, isz);
-                SvgEngine::draw_svg_path(ctx, item.svg_path, 24.0f, 24.0f, ir, fg);
+                SvgEngine::draw_svg_path(ctx, item.svg_path(), 24.0f, 24.0f, ir, fg);
             }
-            if (!item.label.empty()) {
-                Vec2 ls = TextMeasure::measure(item.label, 11.5f);
-                ctx.draw_text(item.label,
+            if (!item.label().empty()) {
+                Vec2 ls = TextMeasure::measure(item.label(), 11.5f);
+                ctx.draw_text(item.label(),
                               PointF{std::round(slot.rect.min_x + (slot.rect.width() - ls.x) * 0.5f),
                                      std::round(slot.rect.max_y - ls.y - 6.0f)},
                               11.5f, fg);
             }
         } else if (m_label_position == CommandBarDefaultLabelPosition::Collapsed) {
             // 仅图标
-            if (!item.svg_path.empty()) {
+            if (!item.svg_path().empty()) {
                 float isz = 16.0f;
                 Rect ir = Rect::from_xywh(
                     std::round(slot.rect.min_x + (slot.rect.width() - isz) * 0.5f),
                     std::round(slot.rect.min_y + (slot.rect.height() - isz) * 0.5f), isz, isz);
-                SvgEngine::draw_svg_path(ctx, item.svg_path, 24.0f, 24.0f, ir, fg);
-            } else if (!item.label.empty()) {
-                Vec2 ls = TextMeasure::measure(item.label, 12.5f);
-                ctx.draw_text(item.label,
+                SvgEngine::draw_svg_path(ctx, item.svg_path(), 24.0f, 24.0f, ir, fg);
+            } else if (!item.label().empty()) {
+                Vec2 ls = TextMeasure::measure(item.label(), 12.5f);
+                ctx.draw_text(item.label(),
                               PointF{std::round(slot.rect.min_x + (slot.rect.width() - ls.x) * 0.5f),
                                      std::round(slot.rect.min_y + (slot.rect.height() - ls.y) * 0.5f)},
                               12.5f, fg);
@@ -126,17 +126,17 @@ void RenderCommandBar::paint(PaintContext& ctx) {
         } else {
             // Right 模式：左图标 + 右文字
             float x = slot.rect.min_x + 10.0f;
-            if (!item.svg_path.empty()) {
+            if (!item.svg_path().empty()) {
                 float isz = 15.0f;
                 Rect ir = Rect::from_xywh(std::round(x),
                                           std::round(slot.rect.min_y + (slot.rect.height() - isz) * 0.5f),
                                           isz, isz);
-                SvgEngine::draw_svg_path(ctx, item.svg_path, 24.0f, 24.0f, ir, fg);
+                SvgEngine::draw_svg_path(ctx, item.svg_path(), 24.0f, 24.0f, ir, fg);
                 x += isz + 7.0f;
             }
-            if (!item.label.empty()) {
-                Vec2 ls = TextMeasure::measure(item.label, 13.0f);
-                ctx.draw_text(item.label,
+            if (!item.label().empty()) {
+                Vec2 ls = TextMeasure::measure(item.label(), 13.0f);
+                ctx.draw_text(item.label(),
                               PointF{std::round(x), std::round(slot.rect.min_y + (slot.rect.height() - ls.y) * 0.5f)},
                               13.0f, fg);
             }
@@ -145,19 +145,19 @@ void RenderCommandBar::paint(PaintContext& ctx) {
 }
 
 float RenderCommandBar::measure_primary_item(const CommandBarItem& item) const {
-    if (item.is_separator) return 11.0f;
+    if (item.is_separator()) return 11.0f;
     if (m_label_position == CommandBarDefaultLabelPosition::Collapsed) {
         return 36.0f;
     }
     if (m_label_position == CommandBarDefaultLabelPosition::Bottom) {
-        float lw = item.label.empty() ? 0.0f : std::ceil(TextMeasure::measure(item.label, 11.5f).x);
+        float lw = item.label().empty() ? 0.0f : std::ceil(TextMeasure::measure(item.label(), 11.5f).x);
         return std::max(54.0f, lw + 18.0f);
     }
     // Right
     float w = 20.0f;
-    if (!item.svg_path.empty()) w += 15.0f;
-    if (!item.svg_path.empty() && !item.label.empty()) w += 7.0f;
-    if (!item.label.empty()) w += std::ceil(TextMeasure::measure(item.label, 13.0f).x);
+    if (!item.svg_path().empty()) w += 15.0f;
+    if (!item.svg_path().empty() && !item.label().empty()) w += 7.0f;
+    if (!item.label().empty()) w += std::ceil(TextMeasure::measure(item.label(), 13.0f).x);
     return std::max(36.0f, w);
 }
 
@@ -199,7 +199,7 @@ void RenderCommandBar::rebuild_layout() {
         }
     }
     // 不让分隔线孤零零停在末尾
-    while (fit_count > 0 && m_primary[fit_count - 1].is_separator) {
+    while (fit_count > 0 && m_primary[fit_count - 1].is_separator()) {
         used_w -= widths[fit_count - 1] + (fit_count > 1 ? gap : 0.0f);
         --fit_count;
     }
@@ -227,21 +227,19 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
     // 1. 溢出的主命令
     for (size_t i = m_visible_primary_count; i < m_primary.size(); ++i) {
         const auto& p = m_primary[i];
-        if (p.is_separator) {
+        if (p.is_separator()) {
             items.push_back(MenuFlyoutItem::separator());
         } else {
-            MenuFlyoutItem mi;
-            mi.label = p.label;
-            mi.shortcut = p.shortcut;
-            mi.svg_path = p.svg_path;
-            mi.disabled = p.disabled;
-            mi.is_checkable = p.is_toggle;
-            mi.checked = p.checked;
             size_t idx = i;
-            mi.on_click = [this, idx]() {
-                if (idx < m_primary.size()) trigger_primary_item(idx);
-            };
-            items.push_back(std::move(mi));
+            items.push_back(MenuFlyoutItem(p.label())
+                .shortcut(p.shortcut())
+                .svg_path(p.svg_path())
+                .disabled(p.disabled())
+                .is_checkable(p.is_toggle())
+                .checked(p.checked())
+                .on_click([this, idx]() {
+                    if (idx < m_primary.size()) trigger_primary_item(idx);
+                }));
         }
     }
     if (!items.empty() && !m_secondary.empty()) {
@@ -249,18 +247,16 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
     }
     // 2. 二级命令
     for (const auto& s : m_secondary) {
-        if (s.is_separator) {
+        if (s.is_separator()) {
             items.push_back(MenuFlyoutItem::separator());
         } else {
-            MenuFlyoutItem mi;
-            mi.label = s.label;
-            mi.shortcut = s.shortcut;
-            mi.svg_path = s.svg_path;
-            mi.disabled = s.disabled;
-            mi.is_checkable = s.is_toggle;
-            mi.checked = s.checked;
-            mi.on_click = s.on_click;
-            items.push_back(std::move(mi));
+            items.push_back(MenuFlyoutItem(s.label())
+                .shortcut(s.shortcut())
+                .svg_path(s.svg_path())
+                .disabled(s.disabled())
+                .is_checkable(s.is_toggle())
+                .checked(s.checked())
+                .on_click(s.on_click()));
         }
     }
     if (items.empty()) return;
@@ -279,13 +275,13 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
 void RenderCommandBar::trigger_primary_item(size_t idx) {
     if (idx >= m_primary.size()) return;
     auto& item = m_primary[idx];
-    if (item.disabled || item.is_separator) return;
-    if (item.is_toggle) {
-        item.checked = !item.checked;
+    if (item.disabled() || item.is_separator()) return;
+    if (item.is_toggle()) {
+        item.checked(!item.checked());
         mark_needs_paint();
-        if (item.on_toggle) item.on_toggle(item.checked);
+        if (item.on_toggle()) item.on_toggle()(item.checked());
     }
-    if (item.on_click) item.on_click();
+    if (item.on_click()) item.on_click()();
 }
 
 void RenderCommandBar::setup_behavior() {

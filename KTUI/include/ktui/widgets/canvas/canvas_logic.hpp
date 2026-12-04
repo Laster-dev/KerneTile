@@ -42,8 +42,7 @@ private:
     bool m_dragging{false};
 };
 
-// C++20 指定初始化器声明式画布控件 (Canvas)
-struct Canvas : BindableMixin<Canvas, RenderCanvas> {
+struct CanvasProps {
     float width{-1.0f};
     float height{240.0f};
     Color background_color{Color{0.0f, 0.0f, 0.0f, -1.0f}};
@@ -60,19 +59,53 @@ struct Canvas : BindableMixin<Canvas, RenderCanvas> {
     std::function<void(const PointerEvent&, Vec2)> on_pointer_up{nullptr};
     std::function<void(const PointerEvent&, Vec2)> on_pointer_hover{nullptr};
     std::function<void()> on_pointer_exit{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式画布控件 (Canvas)
+class Canvas : public FluentMixin<Canvas, RenderCanvas> {
+public:
+    Canvas() = default;
+    explicit Canvas(std::function<void(PaintContext&, Vec2)> on_paint) {
+        m_props.on_paint = std::move(on_paint);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_width, border_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.clip_content, clip_content, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.auto_repaint_on_input, auto_repaint_on_input, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.cursor, cursor, CursorShape)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.revision, revision, uint64_t)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_paint, on_paint, std::function<void(PaintContext&, Vec2)>)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_down, on_pointer_down, std::function<void(const PointerEvent&, Vec2)>)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_move, on_pointer_move, std::function<void(const PointerEvent&, Vec2)>)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_up, on_pointer_up, std::function<void(const PointerEvent&, Vec2)>)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_hover, on_pointer_hover, std::function<void(const PointerEvent&, Vec2)>)
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_exit, on_pointer_exit, std::function<void()>)
+
+    Canvas& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Canvas&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    CanvasProps m_props;
 };
 
 class CanvasWidget : public Widget {
 public:
-    explicit CanvasWidget(const Canvas& desc) : m_desc(desc) {}
-    explicit CanvasWidget(Canvas&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit CanvasWidget(const CanvasProps& desc) : m_desc(desc) {}
+    explicit CanvasWidget(CanvasProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderCanvas>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -80,6 +113,7 @@ public:
         if (auto c = std::static_pointer_cast<RenderCanvas>(node)) {
             apply(c);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -104,10 +138,14 @@ private:
         node->set_data(d);
     }
 
-    Canvas m_desc;
+    CanvasProps m_desc;
 };
 
-inline Canvas::operator WidgetPtr() const& { return make_widget<CanvasWidget>(*this); }
-inline Canvas::operator WidgetPtr() && { return make_widget<CanvasWidget>(std::move(*this)); }
+inline Canvas::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<CanvasWidget>(m_props));
+}
+inline Canvas::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<CanvasWidget>(std::move(m_props)));
+}
 
 } // namespace ktui

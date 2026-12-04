@@ -5,6 +5,7 @@
 
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/core/fn.hpp>
+#include <ktui/widgets/widget.hpp>
 #include <string>
 #include <vector>
 
@@ -40,12 +41,39 @@ struct RadioButtonInteractiveState {
 };
 
 // 单选项描述 (通用用于 RadioGroup 与 RadioCardGroup)
-struct RadioOption {
-    std::string label;
-    int value{0};
-    std::string icon_text{""};
-    Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
-    bool disabled{false};
+class RadioOption {
+public:
+    RadioOption() = default;
+    RadioOption(int val, std::string text) {
+        m_props.label = std::move(text);
+        m_props.value = val;
+    }
+    RadioOption(std::string text, int val = 0) {
+        m_props.label = std::move(text);
+        m_props.value = val;
+    }
+
+    KTUI_FLUENT_PROP(RadioOption, m_props.label, label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.value, value, int)
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon_text, std::string)
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon, std::string)
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.disabled, disabled, bool)
+
+    [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
+    [[nodiscard]] int value() const noexcept { return m_props.value; }
+    [[nodiscard]] const std::string& icon_text() const noexcept { return m_props.icon_text; }
+    [[nodiscard]] const Fn<void(PaintContext&, Rect, Color)>& icon_painter() const noexcept { return m_props.icon_painter; }
+    [[nodiscard]] bool disabled() const noexcept { return m_props.disabled; }
+
+private:
+    struct Props {
+        std::string label;
+        int value{0};
+        std::string icon_text{""};
+        Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
+        bool disabled{false};
+    } m_props;
 };
 
 using RadioCardOption = RadioOption;

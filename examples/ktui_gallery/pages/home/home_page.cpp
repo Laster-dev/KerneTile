@@ -205,193 +205,133 @@ struct GalleryTileCard {
         const CategoryPalette pal = category_palette(category);
 
         std::vector<WidgetPtr> title_row_children;
-        title_row_children.push_back(Expanded {
-            .child = Text {
-                .text = title,
-                .font_size = 13.5f,
-                .font_weight = FontWeight::SemiBold,
-                .overflow = TextOverflow::Ellipsis
-            }
-        });
+        title_row_children.push_back(Expanded(
+            Text(title)
+                .font_size(13.5f)
+                .font_weight(FontWeight::SemiBold)
+                .overflow(TextOverflow::Ellipsis)
+        ));
         if (!badge.empty()) {
-            title_row_children.push_back(Box {
-                .background_color = pal.badge_bg,
-                .corner_radius = 9.0f,
-                .padding = EdgeInsets(2.0f, 7.0f),
-                .child = Text {
-                    .text = badge,
-                    .font_size = 10.0f,
-                    .color = pal.badge_text,
-                    .font_weight = FontWeight::SemiBold
-                }
-            });
+            title_row_children.push_back(Box(
+                Text(badge)
+                    .font_size(10.0f)
+                    .color(pal.badge_text)
+                    .font_weight(FontWeight::SemiBold)
+            )
+            .background_color(pal.badge_bg)
+            .corner_radius(9.0f)
+            .padding(2.0f, 7.0f));
         }
 
-        return Box {
-            .border_width = 1.0f,
-            .corner_radius = 8.0f,
-            .padding = EdgeInsets(14.0f, 15.0f),
-            .theme_card = true,
-            .tactile_press = true,
-            .tactile_press_scale = 0.988f,
-            .tactile_tilt_shift = 0.0f,
-            .child = HStack {
-                .align_items = AlignItems::Center,
-                .spacing = 13.0f,
-                .children = {
-                    Box {
-                        .width = 42.0f,
-                        .height = 42.0f,
-                        .background_color = pal.icon_bg,
-                        .corner_radius = 8.0f,
-                        .alignment = Alignment::center(),
-                        .child = Svg {
-                            .path = glyph_svg_path(glyph),
-                            .viewbox_size = 24.0f,
-                            .fill = true,
-                            .width = 20.0f,
-                            .height = 20.0f,
-                            .tint = pal.icon_tint
-                        }
-                    },
-                    Expanded {
-                        .child = VStack {
-                            .align_items = AlignItems::Stretch,
-                            .spacing = 4.0f,
-                            .children = {
-                                HStack {
-                                    .align_items = AlignItems::Center,
-                                    .spacing = 6.0f,
-                                    .children = std::move(title_row_children)
-                                },
-                                Text {
-                                    .text = description,
-                                    .font_size = 11.5f,
-                                    .overflow = TextOverflow::Wrap,
-                                    .role = TextRole::Secondary,
-                                    .max_lines = 2
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            .pointer_reveal = true,
-            .on_click = on_click
-        };
+        return Box(HStack {
+            Box(Svg(glyph_svg_path(glyph))
+                .viewbox_size(24.0f)
+                .fill(true)
+                .size(20.0f, 20.0f)
+                .tint(pal.icon_tint))
+                .size(42.0f, 42.0f)
+                .background_color(pal.icon_bg)
+                .corner_radius(8.0f)
+                .alignment(Alignment::center()),
+            Expanded(VStack {
+                HStack(std::move(title_row_children))
+                    .align_items(AlignItems::Center)
+                    .spacing(6.0f),
+                Text(description)
+                    .font_size(11.5f)
+                    .overflow(TextOverflow::Wrap)
+                    .role(TextRole::Secondary)
+                    .max_lines(2)
+            }
+            .align_items(AlignItems::Stretch)
+            .spacing(4.0f))
+        }
+        .align_items(AlignItems::Center)
+        .spacing(13.0f))
+        .border_width(1.0f)
+        .corner_radius(8.0f)
+        .padding(14.0f, 15.0f)
+        .theme_card(true)
+        .tactile_press(true)
+        .tactile_press_scale(0.988f)
+        .tactile_tilt_shift(0.0f)
+        .pointer_reveal(true)
+        .on_click(on_click);
     }
 };
 
 WidgetPtr make_hero_stat_pill(const char* value, const char* label) {
-    return Box {
-        .border_width = 1.0f,
-        .corner_radius = 8.0f,
-        .padding = EdgeInsets(10.0f, 14.0f),
-        .theme_card = true,
-        .min_width = 86.0f,
-        .child = VStack {
-            .align_items = AlignItems::FlexStart,
-            .spacing = 2.0f,
-            .children = {
-                Text {
-                    .text = value,
-                    .font_size = 20.0f,
-                    .font_weight = FontWeight::SemiBold,
-                    .role = TextRole::Accent
-                },
-                Text {
-                    .text = label,
-                    .font_size = 11.0f,
-                    .role = TextRole::Muted
-                }
-            }
-        }
-    };
+    return Box(VStack {
+        Text(value)
+            .font_size(20.0f)
+            .font_weight(FontWeight::SemiBold)
+            .role(TextRole::Accent),
+        Text(label)
+            .font_size(11.0f)
+            .role(TextRole::Muted)
+    }
+    .align_items(AlignItems::FlexStart)
+    .spacing(2.0f))
+    .border_width(1.0f)
+    .corner_radius(8.0f)
+    .padding(10.0f, 14.0f)
+    .theme_card(true)
+    .min_width(86.0f);
 }
 
 // 首页顶部 Fluent 2 Hero Banner（清爽微透强调色层 + 简洁指标胶囊，纯内置控件组合）
 WidgetPtr make_hero_banner(GalleryApp& app) {
-    return Box {
-        .background_color = Color{0.00f, 0.47f, 0.84f, 0.085f},
-        .border_color = Color{0.32f, 0.72f, 1.00f, 0.16f},
-        .border_width = 1.0f,
-        .corner_radius = 10.0f,
-        .padding = EdgeInsets(24.0f, 28.0f),
-        .child = HStack {
-            .align_items = AlignItems::Center,
-            .spacing = 24.0f,
-            .children = {
-                Expanded {
-                    .child = VStack {
-                        .align_items = AlignItems::FlexStart,
-                        .spacing = 10.0f,
-                        .children = {
-                            HStack {
-                                .align_items = AlignItems::Center,
-                                .spacing = 10.0f,
-                                .children = {
-                                    Text {
-                                        .text = "KTUI Gallery",
-                                        .font_size = 28.0f,
-                                        .font_weight = FontWeight::SemiBold
-                                    },
-                                    Box {
-                                        .background_color = Color{0.0f, 0.47f, 0.84f, 0.16f},
-                                        .border_color = Color{0.38f, 0.80f, 1.0f, 0.28f},
-                                        .border_width = 1.0f,
-                                        .corner_radius = 10.0f,
-                                        .padding = EdgeInsets(3.0f, 9.0f),
-                                        .child = Text {
-                                            .text = "v1.5.1 | C++20",
-                                            .font_size = 11.0f,
-                                            .font_weight = FontWeight::SemiBold,
-                                            .role = TextRole::Accent
-                                        }
-                                    }
-                                }
-                            },
-                            Text {
-                                .text = "基于 C++20 的超轻量跨平台 Fluent 2 / WinUI 3 声明式 UI 框架，涵盖原生控件、响应式布局与硬件计算渲染",
-                                .font_size = 13.0f,
-                                .overflow = TextOverflow::Wrap,
-                                .role = TextRole::Secondary
-                            },
-                            Wrap {
-                                .spacing = 8.0f,
-                                .run_spacing = 8.0f,
-                                .children = {
-                                    Button {
-                                        .text = "探索基础控件",
-                                        .variant = ButtonVariant::Accent,
-                                        .on_click = [&app]() { app.nav_selected.set("button"); }
-                                    },
-                                    Button {
-                                        .text = "外观与材质设置",
-                                        .variant = ButtonVariant::Standard,
-                                        .on_click = [&app]() { app.nav_selected.set("__settings__"); }
-                                    },
-                                    Button {
-                                        .text = "关于 KerneTile",
-                                        .variant = ButtonVariant::Subtle,
-                                        .on_click = [&app]() { app.nav_selected.set("about"); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                HStack {
-                    .align_items = AlignItems::Center,
-                    .spacing = 10.0f,
-                    .children = {
-                        make_hero_stat_pill("46", "原生控件"),
-                        make_hero_stat_pill("8", "布局容器"),
-                        make_hero_stat_pill("5", "跨平台后端")
-                    }
-                }
+    return Box(HStack {
+        Expanded(VStack {
+            HStack {
+                Text("KTUI Gallery")
+                    .font_size(28.0f)
+                    .font_weight(FontWeight::SemiBold),
+                Box(Text("v2.0.0 | C++20")
+                    .font_size(11.0f)
+                    .font_weight(FontWeight::SemiBold)
+                    .role(TextRole::Accent))
+                    .background_color(Color{0.0f, 0.47f, 0.84f, 0.16f})
+                    .border(Color{0.38f, 0.80f, 1.0f, 0.28f}, 1.0f)
+                    .corner_radius(10.0f)
+                    .padding(3.0f, 9.0f)
             }
+            .align_items(AlignItems::Center)
+            .spacing(10.0f),
+            Text("基于 C++20 的超轻量跨平台 Fluent 2 / WinUI 3 声明式 UI 框架，涵盖原生控件、响应式布局与硬件计算渲染")
+                .font_size(13.0f)
+                .overflow(TextOverflow::Wrap)
+                .role(TextRole::Secondary),
+            Wrap {
+                Button("探索基础控件")
+                    .variant(ButtonVariant::Accent)
+                    .on_click([&app]() { app.nav_selected.set("button"); }),
+                Button("外观与材质设置")
+                    .variant(ButtonVariant::Standard)
+                    .on_click([&app]() { app.nav_selected.set("__settings__"); }),
+                Button("关于 KerneTile")
+                    .variant(ButtonVariant::Subtle)
+                    .on_click([&app]() { app.nav_selected.set("about"); })
+            }
+            .spacing(8.0f)
+            .run_spacing(8.0f)
         }
-    };
+        .align_items(AlignItems::FlexStart)
+        .spacing(10.0f)),
+        HStack {
+            make_hero_stat_pill("46", "原生控件"),
+            make_hero_stat_pill("8", "布局容器"),
+            make_hero_stat_pill("5", "跨平台后端")
+        }
+        .align_items(AlignItems::Center)
+        .spacing(10.0f)
+    }
+    .align_items(AlignItems::Center)
+    .spacing(24.0f))
+    .background_color(Color{0.00f, 0.47f, 0.84f, 0.085f})
+    .border(Color{0.32f, 0.72f, 1.00f, 0.16f}, 1.0f)
+    .corner_radius(10.0f)
+    .padding(24.0f, 28.0f);
 }
 
 WidgetPtr make_tile_section(GalleryApp& app, const std::string& title,
@@ -415,140 +355,125 @@ WidgetPtr make_tile_section(GalleryApp& app, const std::string& title,
         });
     }
     return VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 10.0f,
-        .children = {
-            HStack {
-                .align_items = AlignItems::Center,
-                .spacing = 8.0f,
-                .children = {
-                    Text {
-                        .text = title,
-                        .font_size = 16.5f,
-                        .font_weight = FontWeight::SemiBold
-                    },
-                    InfoBadge {
-                        .value = static_cast<int>(items.size()),
-                        .severity = InfoBadgeSeverity::Informational
-                    }
-                }
-            },
-            Text {
-                .text = subtitle,
-                .font_size = 12.0f,
-                .overflow = TextOverflow::Wrap,
-                .role = TextRole::Muted
-            },
-            // 框架内置 ResponsiveGrid：每行至少 2 列，单卡宽超 310px 自动增列并等比收窄，铺满无留白
-            ResponsiveGrid {
-                .max_item_width = 310.0f,
-                .min_columns = 2,
-                .column_spacing = 12.0f,
-                .row_spacing = 12.0f,
-                .cell_height = 86.0f,
-                .children = std::move(cards)
-            }
+        HStack {
+            Text(title)
+                .font_size(16.5f)
+                .font_weight(FontWeight::SemiBold),
+            InfoBadge(static_cast<int>(items.size()))
+                .severity(InfoBadgeSeverity::Informational)
         }
-    };
+        .align_items(AlignItems::Center)
+        .spacing(8.0f),
+        Text(subtitle)
+            .font_size(12.0f)
+            .overflow(TextOverflow::Wrap)
+            .role(TextRole::Muted),
+        // 框架内置 ResponsiveGrid：每行至少 2 列，单卡宽超 310px 自动增列并等比收窄，铺满无留白
+        ResponsiveGrid(std::move(cards))
+            .max_item_width(310.0f)
+            .min_columns(2)
+            .spacing(12.0f)
+            .cell_height(86.0f)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(10.0f);
 }
 
 } // namespace
 
 WidgetPtr build_home_page(GalleryApp& app) {
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 24.0f,
-        .children = {
-            make_hero_banner(app),
+        make_hero_banner(app),
 
-            // 精选与最新更新
-            make_tile_section(app, "精选与最新组件", "近期新增或重点打磨的 Fluent 2 体验与原生系统能力", {
-                {"ResponsiveGrid", "无留白响应式等宽自适应网格，自动增列与收缩",       "layout_responsive_grid", TileCategory::Layout,      TileGlyph::Grid,         "New"},
-                {"Canvas 自由绘图","交互式自由绘图画布，支持手绘、几何图形与撤销",       "canvas",                 TileCategory::Media,       TileGlyph::Vector,       "New"},
-                {"Chart 数据图表", "原生波形图、折线图、柱形图与扇形/环形图可视化",      "chart",                  TileCategory::Media,       TileGlyph::Progress,     "New"},
-                {"SettingsCard",   "WinUI 3 设置卡片与可展开分组，支持图标与尾部控件",   "settings_card",          TileCategory::Layout,      TileGlyph::SettingsCard, "New"},
-                {"Image 位图动图", "内置 PNG/JPEG/BMP/GIF 解码，支持多帧动图同步播放",   "image",                  TileCategory::Media,       TileGlyph::Image,        "New"},
-                {"FileDialog",     "跨平台原生系统打开/保存文件与目录选择对话框",        "file_dialog",            TileCategory::Dialogs,     TileGlyph::Folder,       "New"}
-            }),
+        // 精选与最新更新
+        make_tile_section(app, "精选与最新组件", "近期新增或重点打磨的 Fluent 2 体验与原生系统能力", {
+            {"ResponsiveGrid", "无留白响应式等宽自适应网格，自动增列与收缩",       "layout_responsive_grid", TileCategory::Layout,      TileGlyph::Grid,         "New"},
+            {"Canvas 自由绘图","交互式自由绘图画布，支持手绘、几何图形与撤销",       "canvas",                 TileCategory::Media,       TileGlyph::Vector,       "New"},
+            {"Chart 数据图表", "原生波形图、折线图、柱形图与扇形/环形图可视化",      "chart",                  TileCategory::Media,       TileGlyph::Progress,     "New"},
+            {"SettingsCard",   "WinUI 3 设置卡片与可展开分组，支持图标与尾部控件",   "settings_card",          TileCategory::Layout,      TileGlyph::SettingsCard, "New"},
+            {"Image 位图动图", "内置 PNG/JPEG/BMP/GIF 解码，支持多帧动图同步播放",   "image",                  TileCategory::Media,       TileGlyph::Image,        "New"},
+            {"FileDialog",     "跨平台原生系统打开/保存文件与目录选择对话框",        "file_dialog",            TileCategory::Dialogs,     TileGlyph::Folder,       "New"}
+        }),
 
-            // 1. 基本输入 (10)
-            make_tile_section(app, "基本输入", "按钮、开关、复选框、单选组、下拉框与滑块等核心交互控件", {
-                {"Button",           "标准、强调、微妙与危险变体，含涟漪与触感按压", "button",            TileCategory::Input, TileGlyph::Button},
-                {"ToggleButton",     "支持按下锁定切换状态的双态按钮",               "toggle_button",     TileCategory::Input, TileGlyph::Toggle},
-                {"DropDownButton",   "点击弹出菜单浮层的下拉与拆分按钮",             "dropdown_button",   TileCategory::Input, TileGlyph::Dropdown},
-                {"SegmentedControl", "带弹簧滑块指示器的分段选择器",                 "segmented_control", TileCategory::Input, TileGlyph::Segmented},
-                {"CheckBox",         "支持勾选、未勾选与不确定三态的复选框",         "checkbox",          TileCategory::Input, TileGlyph::CheckBox},
-                {"ToggleSwitch",     "物理弹簧阻尼切换开关，支持鼠标与触控拖动",     "toggle_switch",     TileCategory::Input, TileGlyph::Toggle},
-                {"RadioButton",      "互斥单选按钮组，带缩放动画圆点",               "radio_button",      TileCategory::Input, TileGlyph::Radio},
-                {"RadioCard",        "带标题与描述的卡片式单选选择器",               "radio_card",        TileCategory::Input, TileGlyph::SettingsCard},
-                {"ComboBox",         "流畅展开下拉列表，支持键盘导航与滚动定位",     "combobox",          TileCategory::Input, TileGlyph::Dropdown},
-                {"Slider",           "连续与步进滑动条，支持悬停提示气泡与刻度",     "slider",            TileCategory::Input, TileGlyph::Slider}
-            }),
+        // 1. 基本输入 (10)
+        make_tile_section(app, "基本输入", "按钮、开关、复选框、单选组、下拉框与滑块等核心交互控件", {
+            {"Button",           "标准、强调、微妙与危险变体，含涟漪与触感按压", "button",            TileCategory::Input, TileGlyph::Button},
+            {"ToggleButton",     "支持按下锁定切换状态的双态按钮",               "toggle_button",     TileCategory::Input, TileGlyph::Toggle},
+            {"DropDownButton",   "点击弹出菜单浮层的下拉与拆分按钮",             "dropdown_button",   TileCategory::Input, TileGlyph::Dropdown},
+            {"SegmentedControl", "带弹簧滑块指示器的分段选择器",                 "segmented_control", TileCategory::Input, TileGlyph::Segmented},
+            {"CheckBox",         "支持勾选、未勾选与不确定三态的复选框",         "checkbox",          TileCategory::Input, TileGlyph::CheckBox},
+            {"ToggleSwitch",     "物理弹簧阻尼切换开关，支持鼠标与触控拖动",     "toggle_switch",     TileCategory::Input, TileGlyph::Toggle},
+            {"RadioButton",      "互斥单选按钮组，带缩放动画圆点",               "radio_button",      TileCategory::Input, TileGlyph::Radio},
+            {"RadioCard",        "带标题与描述的卡片式单选选择器",               "radio_card",        TileCategory::Input, TileGlyph::SettingsCard},
+            {"ComboBox",         "流畅展开下拉列表，支持键盘导航与滚动定位",     "combobox",          TileCategory::Input, TileGlyph::Dropdown},
+            {"Slider",           "连续与步进滑动条，支持悬停提示气泡与刻度",     "slider",            TileCategory::Input, TileGlyph::Slider}
+        }),
 
-            // 2. 布局与容器 (9)
-            make_tile_section(app, "布局与容器", "纯 C++20 双通道 Flex、流式换行、响应式网格、叠层与折叠容器", {
-                {"Flex (HStack/VStack)", "水平/垂直弹性盒布局，支持权重伸缩与间距",  "layout_flex",       TileCategory::Layout, TileGlyph::Flex},
-                {"Wrap 流式换行",        "子元素超出宽度自动折行的流式布局容器",     "layout_wrap",       TileCategory::Layout, TileGlyph::Wrap},
-                {"Grid 二维网格",         "支持像素、比例与跨列合并的二维网格布局",    "layout_grid",            TileCategory::Layout, TileGlyph::Grid},
-                {"ResponsiveGrid 自适应", "每行至少 N 列、超最大宽度自动增列无留白",   "layout_responsive_grid", TileCategory::Layout, TileGlyph::Grid, "New"},
-                {"ZStack & Positioned",  "绝对/相对定位层叠容器，适合徽章与浮层",    "layout_zstack",     TileCategory::Layout, TileGlyph::Layers},
-                {"Align & AspectRatio",  "精准对齐容器与固定宽高比约束包装器",       "layout_align",      TileCategory::Layout, TileGlyph::Wrap},
-                {"SplitView 可拖拽分隔", "可拖动分割线的双面板分栏布局",             "layout_split_view", TileCategory::Layout, TileGlyph::Split},
-                {"Visibility 显隐控制",  "动态切换可见、占位隐藏与折叠不占位状态",   "layout_visibility", TileCategory::Layout, TileGlyph::Eye},
-                {"Expander",             "带平滑展开/收起过渡动画的可折叠面板",      "expander",          TileCategory::Layout, TileGlyph::Expander},
-                {"SettingsCard",         "标准设置项卡片与 SettingsExpander 组合",   "settings_card",     TileCategory::Layout, TileGlyph::SettingsCard, "New"}
-            }),
+        // 2. 布局与容器 (9)
+        make_tile_section(app, "布局与容器", "纯 C++20 双通道 Flex、流式换行、响应式网格、叠层与折叠容器", {
+            {"Flex (HStack/VStack)", "水平/垂直弹性盒布局，支持权重伸缩与间距",  "layout_flex",       TileCategory::Layout, TileGlyph::Flex},
+            {"Wrap 流式换行",        "子元素超出宽度自动折行的流式布局容器",     "layout_wrap",       TileCategory::Layout, TileGlyph::Wrap},
+            {"Grid 二维网格",         "支持像素、比例与跨列合并的二维网格布局",    "layout_grid",            TileCategory::Layout, TileGlyph::Grid},
+            {"ResponsiveGrid 自适应", "每行至少 N 列、超最大宽度自动增列无留白",   "layout_responsive_grid", TileCategory::Layout, TileGlyph::Grid, "New"},
+            {"ZStack & Positioned",  "绝对/相对定位层叠容器，适合徽章与浮层",    "layout_zstack",     TileCategory::Layout, TileGlyph::Layers},
+            {"Align & AspectRatio",  "精准对齐容器与固定宽高比约束包装器",       "layout_align",      TileCategory::Layout, TileGlyph::Wrap},
+            {"SplitView 可拖拽分隔", "可拖动分割线的双面板分栏布局",             "layout_split_view", TileCategory::Layout, TileGlyph::Split},
+            {"Visibility 显隐控制",  "动态切换可见、占位隐藏与折叠不占位状态",   "layout_visibility", TileCategory::Layout, TileGlyph::Eye},
+            {"Expander",             "带平滑展开/收起过渡动画的可折叠面板",      "expander",          TileCategory::Layout, TileGlyph::Expander},
+            {"SettingsCard",         "标准设置项卡片与 SettingsExpander 组合",   "settings_card",     TileCategory::Layout, TileGlyph::SettingsCard, "New"}
+        }),
 
-            // 3. 文本与数值 (7)
-            make_tile_section(app, "文本与数值", "完整 IME 组合输入、选区编辑、撤销重做、自动补全与数值微调", {
-                {"Label",          "语义化排版角色、字重、省略号与多行换行文本", "label",            TileCategory::Text, TileGlyph::Text},
-                {"TextBox",        "单行编辑框，含撤销重做、剪贴板与触控手柄",   "textbox",          TileCategory::Text, TileGlyph::TextInput},
-                {"TextArea",       "多行文本编辑器，支持行号滚动与平滑光标",     "text_area",        TileCategory::Text, TileGlyph::List},
-                {"AutoSuggestBox", "带实时模糊联想与浮层候选列表的搜索输入框",   "auto_suggest_box", TileCategory::Text, TileGlyph::Search},
-                {"GhostTextBox",   "静态如文本、点击即编辑的无边框输入框",       "pro_ghost_text",   TileCategory::Text, TileGlyph::TextInput, "New"},
-                {"PasswordBox",    "支持明文窥视切换的安全密码输入框",           "password_box",     TileCategory::Text, TileGlyph::Password},
-                {"NumberBox",      "带增减微调按钮、范围限制与步进的数值框",     "number_box",       TileCategory::Text, TileGlyph::Number}
-            }),
+        // 3. 文本与数值 (7)
+        make_tile_section(app, "文本与数值", "完整 IME 组合输入、选区编辑、撤销重做、自动补全与数值微调", {
+            {"Label",          "语义化排版角色、字重、省略号与多行换行文本", "label",            TileCategory::Text, TileGlyph::Text},
+            {"TextBox",        "单行编辑框，含撤销重做、剪贴板与触控手柄",   "textbox",          TileCategory::Text, TileGlyph::TextInput},
+            {"TextArea",       "多行文本编辑器，支持行号滚动与平滑光标",     "text_area",        TileCategory::Text, TileGlyph::List},
+            {"AutoSuggestBox", "带实时模糊联想与浮层候选列表的搜索输入框",   "auto_suggest_box", TileCategory::Text, TileGlyph::Search},
+            {"GhostTextBox",   "静态如文本、点击即编辑的无边框输入框",       "pro_ghost_text",   TileCategory::Text, TileGlyph::TextInput, "New"},
+            {"PasswordBox",    "支持明文窥视切换的安全密码输入框",           "password_box",     TileCategory::Text, TileGlyph::Password},
+            {"NumberBox",      "带增减微调按钮、范围限制与步进的数值框",     "number_box",       TileCategory::Text, TileGlyph::Number}
+        }),
 
-            // 4. 集合与数据 (3)
-            make_tile_section(app, "集合与数据", "面向海量数据的高性能视口虚拟化树、列表与数据表格", {
-                {"TreeView",    "多级可展开节点树，支持复选级联与拖拽高亮",   "tree_view",    TileCategory::Collections, TileGlyph::Tree},
-                {"VirtualList", "O(1) 视口虚拟化长列表，万条数据保持高帧率",  "virtual_list", TileCategory::Collections, TileGlyph::List},
-                {"DataGrid",    "固定表头、点击排序、列宽调整与多选数据表格", "data_grid",    TileCategory::Collections, TileGlyph::Table}
-            }),
+        // 4. 集合与数据 (3)
+        make_tile_section(app, "集合与数据", "面向海量数据的高性能视口虚拟化树、列表与数据表格", {
+            {"TreeView",    "多级可展开节点树，支持复选级联与拖拽高亮",   "tree_view",    TileCategory::Collections, TileGlyph::Tree},
+            {"VirtualList", "O(1) 视口虚拟化长列表，万条数据保持高帧率",  "virtual_list", TileCategory::Collections, TileGlyph::List},
+            {"DataGrid",    "固定表头、点击排序、列宽调整与多选数据表格", "data_grid",    TileCategory::Collections, TileGlyph::Table}
+        }),
 
-            // 5. 导航、菜单与工具栏 (5)
-            make_tile_section(app, "导航、菜单与工具栏", "自适应侧边/顶部导航栏、多标签页、面包屑与命令栏", {
-                {"NavigationView", "响应式侧边/紧凑/顶部导航容器与页面过渡", "navigation_view", TileCategory::Navigation, TileGlyph::Nav},
-                {"TabView",        "可新增、关闭与拖拽重排的多标签页视图",   "tab_view",        TileCategory::Navigation, TileGlyph::Tabs},
-                {"BreadcrumbBar",  "层级路径面包屑导航，支持窄屏自动折叠",   "breadcrumb_bar",  TileCategory::Navigation, TileGlyph::Breadcrumb},
-                {"CommandBar",     "带溢出菜单折叠的 Fluent 2 顶部命令栏",   "command_bar",     TileCategory::Navigation, TileGlyph::Toolbar},
-                {"MenuFlyout",     "支持多级子菜单、分隔线与快捷键的右键菜单","menu_flyout",     TileCategory::Navigation, TileGlyph::Menu}
-            }),
+        // 5. 导航、菜单与工具栏 (5)
+        make_tile_section(app, "导航、菜单与工具栏", "自适应侧边/顶部导航栏、多标签页、面包屑与命令栏", {
+            {"NavigationView", "响应式侧边/紧凑/顶部导航容器与页面过渡", "navigation_view", TileCategory::Navigation, TileGlyph::Nav},
+            {"TabView",        "可新增、关闭与拖拽重排的多标签页视图",   "tab_view",        TileCategory::Navigation, TileGlyph::Tabs},
+            {"BreadcrumbBar",  "层级路径面包屑导航，支持窄屏自动折叠",   "breadcrumb_bar",  TileCategory::Navigation, TileGlyph::Breadcrumb},
+            {"CommandBar",     "带溢出菜单折叠的 Fluent 2 顶部命令栏",   "command_bar",     TileCategory::Navigation, TileGlyph::Toolbar},
+            {"MenuFlyout",     "支持多级子菜单、分隔线与快捷键的右键菜单","menu_flyout",     TileCategory::Navigation, TileGlyph::Menu}
+        }),
 
-            // 6. 状态、反馈与弹窗 (8)
-            make_tile_section(app, "状态、反馈与弹窗", "模态对话框、系统文件框、内联提示条、进度指示与轻提示", {
-                {"ContentDialog", "模态确认/输入对话框，支持背景遮罩与回车", "content_dialog", TileCategory::Dialogs, TileGlyph::Dialog},
-                {"FileDialog",    "调用系统原生文件打开/保存与文件夹选择器", "file_dialog",    TileCategory::Dialogs, TileGlyph::Folder, "New"},
-                {"InfoBar",       "信息、成功、警告、错误四级内联横幅提示",  "info_bar",       TileCategory::Status,  TileGlyph::Info},
-                {"InfoBadge",     "数字、圆点与图标角标，适合消息未读提醒",  "info_badge",     TileCategory::Status,  TileGlyph::Badge},
-                {"ProgressBar",   "确定进度与不确定流光动画线性进度条",      "progress_bar",   TileCategory::Status,  TileGlyph::Progress},
-                {"ProgressRing",  "平滑矢量弧线旋转加载圆环",                "progress_ring",  TileCategory::Status,  TileGlyph::Spinner},
-                {"Toast",         "支持窗口内与系统级桌面角落堆叠的通知",    "toast",          TileCategory::Status,  TileGlyph::Toast},
-                {"Tooltip",       "悬停延迟浮现、自动避让屏幕边缘的提示框",  "tooltip",        TileCategory::Status,  TileGlyph::Tooltip}
-            }),
+        // 6. 状态、反馈与弹窗 (8)
+        make_tile_section(app, "状态、反馈与弹窗", "模态对话框、系统文件框、内联提示条、进度指示与轻提示", {
+            {"ContentDialog", "模态确认/输入对话框，支持背景遮罩与回车", "content_dialog", TileCategory::Dialogs, TileGlyph::Dialog},
+            {"FileDialog",    "调用系统原生文件打开/保存与文件夹选择器", "file_dialog",    TileCategory::Dialogs, TileGlyph::Folder, "New"},
+            {"InfoBar",       "信息、成功、警告、错误四级内联横幅提示",  "info_bar",       TileCategory::Status,  TileGlyph::Info},
+            {"InfoBadge",     "数字、圆点与图标角标，适合消息未读提醒",  "info_badge",     TileCategory::Status,  TileGlyph::Badge},
+            {"ProgressBar",   "确定进度与不确定流光动画线性进度条",      "progress_bar",   TileCategory::Status,  TileGlyph::Progress},
+            {"ProgressRing",  "平滑矢量弧线旋转加载圆环",                "progress_ring",  TileCategory::Status,  TileGlyph::Spinner},
+            {"Toast",         "支持窗口内与系统级桌面角落堆叠的通知",    "toast",          TileCategory::Status,  TileGlyph::Toast},
+            {"Tooltip",       "悬停延迟浮现、自动避让屏幕边缘的提示框",  "tooltip",        TileCategory::Status,  TileGlyph::Tooltip}
+        }),
 
-            // 7. 媒体、图表与系统集成 (6)
-            make_tile_section(app, "媒体、图表与系统集成", "自由绘图画布、数据图表、位图动图、矢量图标与系统拖放", {
-                {"Canvas 自由绘图","支持画笔、直线、矩形、圆形与橡皮擦的绘图板", "canvas",         TileCategory::Media,  TileGlyph::Vector,   "New"},
-                {"Chart 数据图表", "原生波形图、柱形图、扇形图与环形图可视化",   "chart",          TileCategory::Media,  TileGlyph::Progress, "New"},
-                {"Image 位图动图", "支持 Fill/Uniform/Cover 缩放与 GIF 动图",    "image",          TileCategory::Media,  TileGlyph::Image,    "New"},
-                {"NanoSVG 矢量",   "内置无依赖 SVG 解析与高 DPI 矢量光栅化",     "svg",            TileCategory::Media,  TileGlyph::Vector},
-                {"PersonPicture",  "支持头像照片、首字母缩写与在线状态圆环",     "person_picture", TileCategory::Media,  TileGlyph::Person},
-                {"Drag & Drop",    "组件间拖拽排序与桌面文件拖入窗口回调",       "drag_drop",      TileCategory::System, TileGlyph::DragDrop, "New"}
-            })
-        }
-    });
+        // 7. 媒体、图表与系统集成 (6)
+        make_tile_section(app, "媒体、图表与系统集成", "自由绘图画布、数据图表、位图动图、矢量图标与系统拖放", {
+            {"Canvas 自由绘图","支持画笔、直线、矩形、圆形与橡皮擦的绘图板", "canvas",         TileCategory::Media,  TileGlyph::Vector,   "New"},
+            {"Chart 数据图表", "原生波形图、柱形图、扇形图与环形图可视化",   "chart",          TileCategory::Media,  TileGlyph::Progress, "New"},
+            {"Image 位图动图", "支持 Fill/Uniform/Cover 缩放与 GIF 动图",    "image",          TileCategory::Media,  TileGlyph::Image,    "New"},
+            {"NanoSVG 矢量",   "内置无依赖 SVG 解析与高 DPI 矢量光栅化",     "svg",            TileCategory::Media,  TileGlyph::Vector},
+            {"PersonPicture",  "支持头像照片、首字母缩写与在线状态圆环",     "person_picture", TileCategory::Media,  TileGlyph::Person},
+            {"Drag & Drop",    "组件间拖拽排序与桌面文件拖入窗口回调",       "drag_drop",      TileCategory::System, TileGlyph::DragDrop, "New"}
+        })
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(24.0f));
 }
 
 } // namespace gallery::pages

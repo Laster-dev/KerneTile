@@ -93,31 +93,28 @@ void test_zero_size_and_empty_collection_invariants() {
         check(node->size().x >= 0.0f && node->size().y >= 0.0f, name);
     };
 
-    verify_layout(Button{ .text = "ZeroBtn" }, "Button zero/loose layout");
-    verify_layout(Text{ .text = "Line 1\nLine 2\n中文多行边界测试" }, "Text multiline layout");
-    verify_layout(ComboBox{ .items = {}, .selected_index = -1 }, "ComboBox empty items layout");
-    verify_layout(DataGrid{ .columns = {}, .rows = {} }, "DataGrid empty layout");
-    verify_layout(TreeView{ .nodes = {} }, "TreeView empty layout");
-    verify_layout(VirtualList{ .item_count = 0 }, "VirtualList empty layout");
-    verify_layout(TabView{ .tabs = {} }, "TabView empty layout");
-    verify_layout(NavigationView{ .menu_items = {} }, "NavigationView empty layout");
+    verify_layout(Button("ZeroBtn"), "Button zero/loose layout");
+    verify_layout(Text("Line 1\nLine 2\n中文多行边界测试"), "Text multiline layout");
+    verify_layout(ComboBox().selected_index(-1), "ComboBox empty items layout");
+    verify_layout(DataGrid(), "DataGrid empty layout");
+    verify_layout(TreeView(), "TreeView empty layout");
+    verify_layout(VirtualList().item_count(0), "VirtualList empty layout");
+    verify_layout(TabView(), "TabView empty layout");
+    verify_layout(NavigationView(), "NavigationView empty layout");
 }
 
 void test_data_grid_sorting_and_selection_bounds() {
     std::cout << "[Unit] DataGrid 排序与选区边界..." << std::endl;
-    WidgetPtr w = DataGrid {
-        .columns = {
-            DataGridColumn{ .title = "Name", .width = 120.0f, .sortable = true },
-            DataGridColumn{ .title = "Score", .width = 80.0f, .sortable = true }
-        },
-        .rows = {
-            {"Charlie", "30"},
-            {"Alice", "90"},
-            {"Bob", "60"}
-        },
-        .width = 240.0f,
-        .height = 180.0f
-    };
+    WidgetPtr w = DataGrid({
+        DataGridColumn("Name").width(120.0f).sortable(true),
+        DataGridColumn("Score").width(80.0f).sortable(true)
+    }, {
+        {"Charlie", "30"},
+        {"Alice", "90"},
+        {"Bob", "60"}
+    })
+        .width(240.0f)
+        .height(180.0f);
     auto node = std::static_pointer_cast<RenderDataGrid>(w->create_render_node());
     node->layout(BoxConstraints::loose(Vec2{300.0f, 220.0f}), false);
     check(node->row_count() == 3, "DataGrid row_count == 3");
@@ -143,7 +140,7 @@ void test_state_handle_lifecycle_safety() {
     std::shared_ptr<RenderText> node;
     {
         State<std::string> local_state{"initial"};
-        w = Text { .text = "" }.bind(&RenderText::set_text, local_state);
+        w = Text("").bind(&RenderText::set_text, local_state);
         node = std::static_pointer_cast<RenderText>(w->create_render_node());
         w->set_render_node(node);
         local_state.set("updated");
@@ -163,7 +160,7 @@ void test_reactive_derived_computed() {
     check(full.get() == "Kerne-Tile", "Derived initial value computed");
 
     full.subscribe([&](const std::string&) { ++notify_count; });
-    WidgetPtr text_w = Text{ .text = "" }.bind(&RenderText::set_text, full);
+    WidgetPtr text_w = Text("").bind(&RenderText::set_text, full);
     auto node = std::static_pointer_cast<RenderText>(text_w->create_render_node());
     check(node->text() == "Kerne-Tile", "Derived binds directly to RenderText");
 

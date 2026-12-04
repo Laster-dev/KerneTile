@@ -105,13 +105,13 @@ private:
 
 WidgetPtr GalleryApp::make_card(WidgetPtr child) {
     return Box {
-        .border_width = 1.0f,
-        .corner_radius = 6.0f,
-        .padding = EdgeInsets::zero(),
-        .theme_card = true,
-        .child = make_widget<ResponsivePaddingWidget>(
+        make_widget<ResponsivePaddingWidget>(
             EdgeInsets(12.0f, 14.0f), EdgeInsets(10.0f, 10.0f), 540.0f, std::move(child))
-    };
+    }
+    .border_width(1.0f)
+    .corner_radius(6.0f)
+    .padding(EdgeInsets::zero())
+    .theme_card(true);
 }
 
 namespace {
@@ -148,7 +148,7 @@ public:
                 if (bounds().contains(ev.local_position)) {
                     Clipboard::set_text(m_copy_text);
                     m_copied_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
-                    Toast::show(ToastDesc{ .title = "已复制到剪贴板", .message = m_copy_text, .severity = ToastSeverity::Success });
+                    Toast(m_copy_text).title("已复制到剪贴板").severity(ToastSeverity::Success).show();
                 }
                 mark_needs_paint();
                 ev.stop_propagation();
@@ -217,25 +217,21 @@ WidgetPtr GalleryApp::make_page_title(const std::string& title, float font_size)
         font_size = std::min(font_size, 19.0f);
     }
     return HStack {
-        .align_items = AlignItems::Center,
-        .spacing = 8.0f,
-        .children = {
-            Flexible {
-                .child = Text {
-                    .text = title,
-                    .font_size = font_size,
-                    .font_weight = FontWeight::SemiBold,
-                    .overflow = TextOverflow::Wrap
-                }
-            },
-            make_widget<CopyIconButtonWidget>(title)
-        }
-    };
+        Flexible {
+            Text(title)
+                .font_size(font_size)
+                .font_weight(FontWeight::SemiBold)
+                .overflow(TextOverflow::Wrap)
+        },
+        make_widget<CopyIconButtonWidget>(title)
+    }
+    .align_items(AlignItems::Center)
+    .spacing(8.0f);
 }
 
 WidgetPtr GalleryApp::make_scroll_page(WidgetPtr body) {
     return ScrollView {
-        .child = make_widget<ResponsivePaddingWidget>(
+        make_widget<ResponsivePaddingWidget>(
             EdgeInsets(16.0f, 22.0f), EdgeInsets(12.0f, 12.0f), 540.0f, std::move(body))
     };
 }
@@ -246,12 +242,17 @@ WidgetPtr GalleryApp::make_full_page(WidgetPtr body) {
 }
 
 WidgetPtr GalleryApp::make_muted(const char* text, float font_size) {
-    return Text { .text = text, .font_size = font_size, .overflow = TextOverflow::Wrap }
+    return Text(text)
+        .font_size(font_size)
+        .overflow(TextOverflow::Wrap)
         .bind(&RenderText::set_color, muted_text);
 }
 
 WidgetPtr GalleryApp::make_accent(Property<std::string>& prop, float font_size, FontWeight weight) {
-    return Text { .font_size = font_size, .font_weight = weight, .overflow = TextOverflow::Wrap }
+    return Text()
+        .font_size(font_size)
+        .font_weight(weight)
+        .overflow(TextOverflow::Wrap)
         .bind(&RenderText::set_text, prop)
         .bind(&RenderText::set_color, accent_text);
 }
@@ -266,11 +267,10 @@ void GalleryApp::spawn_child_window() {
 
     auto child_win = app->create_window(child_desc);
     if (!child_win) {
-        Toast::show(ToastDesc{
-            .title = "当前为全屏单画板模式",
-            .message = "Web 端已禁用额外桌面浮窗，所有绘制均在当前画板内完成。",
-            .severity = ToastSeverity::Informational
-        });
+        Toast("Web 端已禁用额外桌面浮窗，所有绘制均在当前画板内完成。")
+            .title("当前为全屏单画板模式")
+            .severity(ToastSeverity::Informational)
+            .show();
         return;
     }
 
@@ -278,44 +278,36 @@ void GalleryApp::spawn_child_window() {
     const std::string note_text = "独立渲染与事件循环窗口 #" + std::to_string(idx);
 
     child_win->set_content(Box {
-        .padding = EdgeInsets(14.0f, 16.0f),
-        .child = VStack {
-            .align_items = AlignItems::Stretch,
-            .spacing = 10.0f,
-            .children = {
-                make_card(VStack {
-                    .spacing = 8.0f,
-                    .children = {
-                        Text { .text = note_text, .font_size = 13.5f },
-                        Text { .text = "主窗口与子窗口独立合成、共享主题与响应式状态。", .font_size = 12.0f }.bind(&RenderText::set_color, muted_text),
-                        HStack {
-                            .align_items = AlignItems::Center,
-                            .spacing = 8.0f,
-                            .children = {
-                                Button {
-                                    .text = "主计数 +1",
-                                    .variant = ButtonVariant::Accent,
-                                    .on_click = [this]() {
-                                        if (!locked.get()) {
-                                            count += 1;
-                                            refresh_count();
-                                        }
-                                    }
-                                },
-                                Button {
-                                    .text = "关闭此窗口",
-                                    .variant = ButtonVariant::Danger,
-                                    .on_click = [weak_child]() {
-                                        if (auto w = weak_child.lock()) w->close();
-                                    }
-                                }
+        VStack {
+            make_card(VStack {
+                Text(note_text).font_size(13.5f),
+                Text("主窗口与子窗口独立合成、共享主题与响应式状态。")
+                    .font_size(12.0f)
+                    .bind(&RenderText::set_color, muted_text),
+                HStack {
+                    Button("主计数 +1")
+                        .variant(ButtonVariant::Accent)
+                        .on_click([this]() {
+                            if (!locked.get()) {
+                                count += 1;
+                                refresh_count();
                             }
-                        }
-                    }
-                })
-            }
+                        }),
+                    Button("关闭此窗口")
+                        .variant(ButtonVariant::Danger)
+                        .on_click([weak_child]() {
+                            if (auto w = weak_child.lock()) w->close();
+                        })
+                }
+                .align_items(AlignItems::Center)
+                .spacing(8.0f)
+            }.spacing(8.0f))
         }
-    }.bind(&RenderDecoratedBox::set_background_color, window_bg));
+        .align_items(AlignItems::Stretch)
+        .spacing(10.0f)
+    }
+    .padding(14.0f, 16.0f)
+    .bind(&RenderDecoratedBox::set_background_color, window_bg));
     child_win->show();
 }
 
@@ -382,12 +374,11 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                            " 个文件 @(" + std::to_string(static_cast<int>(pos.x)) + ", " +
                            std::to_string(static_cast<int>(pos.y)) + ")" +
                            (loaded_img ? " — 已自动解码首个图片到 Image 预览与壁纸演示" : ""));
-        Toast::show(ToastDesc{
-            .title = "收到操作系统文件拖放",
-            .message = "共 " + std::to_string(files.size()) + " 个文件" +
-                       (loaded_img ? "（已自动加载图片预览）" : ""),
-            .severity = ToastSeverity::Informational
-        });
+        Toast("共 " + std::to_string(files.size()) + " 个文件" +
+              (loaded_img ? "（已自动加载图片预览）" : ""))
+            .title("收到操作系统文件拖放")
+            .severity(ToastSeverity::Informational)
+            .show();
     });
 
     auto build_page_by_id = [this](const std::string& page_id) -> WidgetPtr {
@@ -453,21 +444,21 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
 
     struct NavEntry { const char* id; const char* label; const char* badge; };
     auto make_cat = [](const char* id, const char* label, NavigationIcon icon, bool expanded, std::initializer_list<NavEntry> list) {
-        NavigationViewItem cat;
-        cat.id = id;
-        cat.label = label;
-        cat.icon = icon;
-        cat.expanded = expanded;
-        cat.children.reserve(list.size());
+        std::vector<NavigationViewItem> children;
+        children.reserve(list.size());
         for (const auto& e : list) {
-            cat.children.push_back(NavigationViewItem{ .id = e.id, .label = e.label });
+            NavigationViewItem child(e.id, e.label);
+            if (e.badge) child.badge(e.badge);
+            children.push_back(std::move(child));
         }
-        return cat;
+        return NavigationViewItem(id, label, icon)
+            .expanded(expanded)
+            .children(std::move(children));
     };
 
-    window->set_content(NavigationView {
-        .menu_items = {
-            NavigationViewItem{ .id = "home", .label = "主页", .icon = NavigationIcon::Home },
+    window->set_content(NavigationView()
+        .menu_items({
+            NavigationViewItem("home", "主页", NavigationIcon::Home),
             NavigationViewItem::header("控件"),
             make_cat("cat_basic_input", "基本输入", NavigationIcon::BasicInput, true, {
                 {"button",               "Button",                nullptr},
@@ -538,21 +529,21 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"password_box",       "PasswordBox",        nullptr},
                 {"number_box",         "NumberBox",          nullptr}
             })
-        },
-        .footer_items = {
-            NavigationViewItem{ .id = "about", .label = "关于 KerneTile", .icon = NavigationIcon::Info }
-        },
-        .pane_title = "KTUI Gallery",
-        .is_pane_open = true,
-        .is_pane_toggle_button_visible = true,
-        .is_back_button_visible = true,
-        .is_settings_visible = true,
-        .is_search_box_visible = true,
-        .search_placeholder = "搜索控件",
-        .open_pane_length = 236.0f,
-        .page_builder = std::move(build_page_by_id)
-    }.bind_two_way(nav_selected)
-     .bind(&RenderNavigationView::set_pane_display_mode, nav_mode));
+        })
+        .footer_items({
+            NavigationViewItem("about", "关于 KerneTile", NavigationIcon::Info)
+        })
+        .pane_title("KTUI Gallery")
+        .is_pane_open(true)
+        .is_pane_toggle_button_visible(true)
+        .is_back_button_visible(true)
+        .is_settings_visible(true)
+        .is_search_box_visible(true)
+        .search_placeholder("搜索控件")
+        .open_pane_length(236.0f)
+        .page_builder(std::move(build_page_by_id))
+        .bind_two_way(nav_selected)
+        .bind(&RenderNavigationView::set_pane_display_mode, nav_mode));
 }
 
 } // namespace gallery

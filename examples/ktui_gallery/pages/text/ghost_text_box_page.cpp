@@ -55,64 +55,48 @@ WidgetPtr build_ghost_text_box_page(GalleryApp& app) {
     };
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 14.0f,
-        .children = {
-            app.make_page_title("GhostTextBox (增量式幽灵文本补全)", 24.0f),
-            app.make_muted("GitHub Copilot 风格行内半透明补全提示：每次按 Tab 仅补全到下一个空格（逐词补全），方便随时改写后续参数，按 Esc 忽略。", 13.0f),
+        app.make_page_title("GhostTextBox (增量式幽灵文本补全)", 24.0f),
+        app.make_muted("GitHub Copilot 风格行内半透明补全提示：每次按 Tab 仅补全到下一个空格（逐词补全），方便随时改写后续参数，按 Esc 忽略。", 13.0f),
 
-            app.make_card(VStack {
-                .align_items = AlignItems::Stretch,
-                .spacing = 12.0f,
-                .children = {
-                    with_ref(GhostTextBox {
-                        .text = "SELECT ",
-                        .placeholder = "输入 SELECT / git / kubectl / docker 体验行内幽灵补全...",
-                        .suggestions = suggestions,
-                        .on_change = [status_text](const std::string& val) {
-                            status_text->set("当前输入: " + (val.empty() ? "(空)" : val));
-                        },
-                        .on_accepted = [status_text](const std::string& val) {
-                            status_text->set("✓ 已按 Tab 接受幽灵补全: " + val);
-                        }
-                    }, ref_slot),
+        app.make_card(VStack {
+            with_ref(GhostTextBox("SELECT ")
+                .placeholder("输入 SELECT / git / kubectl / docker 体验行内幽灵补全...")
+                .suggestions(suggestions)
+                .on_change([status_text](const std::string& val) {
+                    status_text->set("当前输入: " + (val.empty() ? "(空)" : val));
+                })
+                .on_accepted([status_text](const std::string& val) {
+                    status_text->set("✓ 已按 Tab 接受幽灵补全: " + val);
+                }), ref_slot),
 
-                    app.make_accent(*status_text, 12.5f, FontWeight::Medium),
+            app.make_accent(*status_text, 12.5f, FontWeight::Medium),
 
-                    HStack {
-                        .spacing = 8.0f,
-                        .children = {
-                            Button {
-                                .text = "试试 \"SELECT \"",
-                                .on_click = [ref_slot]() {
-                                    if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("SELECT ", true);
-                                }
-                            },
-                            Button {
-                                .text = "试试 \"git ch\"",
-                                .on_click = [ref_slot]() {
-                                    if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("git ch", true);
-                                }
-                            },
-                            Button {
-                                .text = "试试 \"kubectl \"",
-                                .on_click = [ref_slot]() {
-                                    if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("kubectl ", true);
-                                }
-                            },
-                            Button {
-                                .text = "Tab 逐词补全",
-                                .variant = ButtonVariant::Accent,
-                                .on_click = [ref_slot]() {
-                                    if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->accept_next_word();
-                                }
-                            }
-                        }
-                    }
-                }
-            })
+            HStack {
+                Button("试试 \"SELECT \"")
+                    .on_click([ref_slot]() {
+                        if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("SELECT ", true);
+                    }),
+                Button("试试 \"git ch\"")
+                    .on_click([ref_slot]() {
+                        if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("git ch", true);
+                    }),
+                Button("试试 \"kubectl \"")
+                    .on_click([ref_slot]() {
+                        if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->set_text("kubectl ", true);
+                    }),
+                Button("Tab 逐词补全")
+                    .variant(ButtonVariant::Accent)
+                    .on_click([ref_slot]() {
+                        if (auto b = ref_slot->lock()) static_cast<RenderGhostTextBox*>(b.get())->accept_next_word();
+                    })
+            }
+            .spacing(8.0f)
         }
-    });
+        .align_items(AlignItems::Stretch)
+        .spacing(12.0f))
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(14.0f));
 }
 
 } // namespace gallery::pages

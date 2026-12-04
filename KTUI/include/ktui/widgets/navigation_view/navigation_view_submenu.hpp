@@ -35,8 +35,8 @@ public:
     [[nodiscard]] Vec2 compute_ideal_size() const {
         float max_w = 160.0f;
         for (const auto& item : m_children) {
-            Vec2 ts = TextMeasure::measure(item.label, 13.0f);
-            float icon_w = (item.icon != NavigationIcon::None || item.icon_painter) ? 26.0f : 0.0f;
+            Vec2 ts = TextMeasure::measure(item.label(), 13.0f);
+            float icon_w = (item.icon() != NavigationIcon::None || item.icon_painter()) ? 26.0f : 0.0f;
             max_w = std::max(max_w, ts.x + icon_w + 38.0f);
         }
         float h = static_cast<float>(std::max<size_t>(1, m_children.size())) * kItemH + 8.0f;
@@ -86,8 +86,8 @@ public:
             Rect r = Rect::from_xywh(4.0f, iy + 1.0f, std::max(0.0f, size().x - 8.0f), kItemH - 2.0f);
 
             bool is_sel = (item.effective_id() == m_selected_id);
-            bool is_hov = (i == m_hovered_index && !item.disabled);
-            bool is_prs = (i == m_pressed_index && !item.disabled);
+            bool is_hov = (i == m_hovered_index && !item.disabled());
+            bool is_prs = (i == m_pressed_index && !item.disabled());
 
             if (is_prs) {
                 Color c = style.item_pressed_bg; c.a *= alpha_mul;
@@ -106,19 +106,19 @@ public:
             }
 
             float tx = r.min_x + 12.0f;
-            Color ic = item.disabled ? style.item_disabled_text : (is_sel ? style.icon_selected_color : style.icon_color);
+            Color ic = item.disabled() ? style.item_disabled_text : (is_sel ? style.icon_selected_color : style.icon_color);
             ic.a *= alpha_mul;
-            if (item.icon != NavigationIcon::None || item.icon_painter) {
+            if (item.icon() != NavigationIcon::None || item.icon_painter()) {
                 Rect ir = Rect::from_xywh(tx, std::round(iy + (kItemH - 16.0f) * 0.5f), 16.0f, 16.0f);
-                if (item.icon_painter) item.icon_painter(ctx, ir, ic);
-                else NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon, ir, ic);
+                if (item.icon_painter()) item.icon_painter()(ctx, ir, ic);
+                else NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon(), ir, ic);
                 tx += 26.0f;
             }
 
-            Color tc = item.disabled ? style.item_disabled_text : (is_sel ? style.item_selected_text : style.item_text);
+            Color tc = item.disabled() ? style.item_disabled_text : (is_sel ? style.item_selected_text : style.item_text);
             tc.a *= alpha_mul;
-            Vec2 ts = TextMeasure::measure(item.label, 13.0f);
-            ctx.draw_text(item.label, PointF{std::round(tx), std::round(iy + (kItemH - ts.y) * 0.5f)}, 13.0f, tc);
+            Vec2 ts = TextMeasure::measure(item.label(), 13.0f);
+            ctx.draw_text(item.label(), PointF{std::round(tx), std::round(iy + (kItemH - ts.y) * 0.5f)}, 13.0f, tc);
         }
         ctx.pop_clip();
     }
@@ -138,7 +138,7 @@ private:
         m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
             if (e.button != PointerButton::Primary) return false;
             int idx = hit_index(e.local_position.y);
-            return idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled;
+            return idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled();
         };
         m_tap.on_tap_down = [this](const PointerEvent& e) {
             m_arena_tap_active = true;
@@ -151,7 +151,7 @@ private:
             m_pressed_index = -1;
             if (e.is_touch()) m_hovered_index = -1;
             int idx = hit_index(e.local_position.y);
-            if (idx >= 0 && idx == pressed && !m_children[static_cast<size_t>(idx)].disabled) {
+            if (idx >= 0 && idx == pressed && !m_children[static_cast<size_t>(idx)].disabled()) {
                 if (m_on_select) m_on_select(m_children[static_cast<size_t>(idx)].effective_id());
             }
             mark_needs_paint();
@@ -190,7 +190,7 @@ private:
         on_pointer_down = [this](PointerEvent& e) {
             if (m_arena_tap_active) return;
             int idx = hit_index(e.local_position.y);
-            if (idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled) {
+            if (idx >= 0 && !m_children[static_cast<size_t>(idx)].disabled()) {
                 m_pressed_index = idx;
                 mark_needs_paint();
             }
@@ -200,7 +200,7 @@ private:
             int idx = hit_index(e.local_position.y);
             int pressed = m_pressed_index;
             m_pressed_index = -1;
-            if (idx >= 0 && idx == pressed && !m_children[static_cast<size_t>(idx)].disabled) {
+            if (idx >= 0 && idx == pressed && !m_children[static_cast<size_t>(idx)].disabled()) {
                 if (m_on_select) m_on_select(m_children[static_cast<size_t>(idx)].effective_id());
             }
             mark_needs_paint();

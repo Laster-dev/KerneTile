@@ -153,8 +153,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 Expander
-struct Expander : BindableMixin<Expander, RenderExpander> {
+struct ExpanderProps {
     std::string header{""};
     std::string subtitle{""};
     std::string svg_path{""};
@@ -165,11 +164,52 @@ struct Expander : BindableMixin<Expander, RenderExpander> {
     EdgeInsets content_padding{14.0f, 16.0f};
     WidgetPtr child{nullptr};
     Fn<void(bool)> on_expanded_changed{nullptr};
-    std::optional<std::array<float, 4>> corner_radii{std::nullopt}; // {tl, tr, br, bl} 四角独立圆角（如 {0,0,8,8} 用于与上方展示区无缝拼接）
+    std::optional<std::array<float, 4>> corner_radii{std::nullopt};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 Expander
+class Expander : public FluentMixin<Expander, RenderExpander> {
+public:
+    Expander() = default;
+    explicit Expander(std::string header) { m_props.header = std::move(header); }
+    Expander(std::string header, WidgetPtr child) {
+        m_props.header = std::move(header);
+        m_props.child = std::move(child);
+    }
+
+    KTUI_FLUENT_PROP(Expander, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP(Expander, m_props.subtitle, subtitle, std::string)
+    KTUI_FLUENT_PROP(Expander, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, is_expanded, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, expanded, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.compact, compact, bool)
+    KTUI_FLUENT_PROP(Expander, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(Expander, m_props.child, content, WidgetPtr)
+    KTUI_FLUENT_PROP(Expander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>)
+
+    Expander& content_padding(EdgeInsets pad) & noexcept { m_props.content_padding = pad; return *this; }
+    Expander&& content_padding(EdgeInsets pad) && noexcept { m_props.content_padding = pad; return std::move(*this); }
+    Expander& content_padding(float all) & noexcept { m_props.content_padding = EdgeInsets(all); return *this; }
+    Expander&& content_padding(float all) && noexcept { m_props.content_padding = EdgeInsets(all); return std::move(*this); }
+    Expander& content_padding(float v, float h) & noexcept { m_props.content_padding = EdgeInsets(v, h); return *this; }
+    Expander&& content_padding(float v, float h) && noexcept { m_props.content_padding = EdgeInsets(v, h); return std::move(*this); }
+
+    Expander& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    Expander&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ExpanderProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderExpander>& node, Property<bool>& prop, BindingGroup& bg) {
@@ -192,17 +232,19 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderExpander>& node, Prope
 
 class ExpanderWidget : public Widget {
 public:
-    explicit ExpanderWidget(const Expander& desc) : m_desc(desc) {}
-    explicit ExpanderWidget(Expander&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ExpanderWidget(const ExpanderProps& desc) : m_desc(desc) {}
+    explicit ExpanderWidget(ExpanderProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ExpanderWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderExpander>();
         if (m_desc.child) {
             m_content_box = m_desc.child->create_render_node();
+            m_desc.child->set_render_node(m_content_box);
             node->set_content_box(m_content_box);
         }
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -212,11 +254,13 @@ public:
                 if (m_content_box) m_desc.child->update_render_node(m_content_box);
                 else {
                     m_content_box = m_desc.child->create_render_node();
+                    m_desc.child->set_render_node(m_content_box);
                     ex->set_content_box(m_content_box);
                 }
             }
             apply(ex);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -229,15 +273,15 @@ private:
         ex->set_corner_radii(m_desc.corner_radii);
     }
 
-    Expander m_desc;
+    ExpanderProps m_desc;
     std::shared_ptr<RenderBox> m_content_box;
 };
 
 inline Expander::operator WidgetPtr() const& {
-    return make_widget<ExpanderWidget>(*this);
+    return finalize_widget(make_widget<ExpanderWidget>(m_props));
 }
 inline Expander::operator WidgetPtr() && {
-    return make_widget<ExpanderWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ExpanderWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

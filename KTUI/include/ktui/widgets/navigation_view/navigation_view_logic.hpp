@@ -365,8 +365,7 @@ private:
 
 namespace ktui {
 
-// C++20 指定初始化器声明式 WinUI 3 NavigationView 控件
-struct NavigationView : BindableMixin<NavigationView, RenderNavigationView> {
+struct NavigationViewProps {
     std::vector<NavigationViewItem> menu_items;
     std::vector<NavigationViewItem> footer_items;
 
@@ -396,13 +395,76 @@ struct NavigationView : BindableMixin<NavigationView, RenderNavigationView> {
     Fn<void(bool)> on_pane_toggled{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
 
-    NavigationView& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
-    NavigationView&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+// SwiftUI / Flutter 风格流式链式 WinUI 3 NavigationView 控件
+class NavigationView : public FluentMixin<NavigationView, RenderNavigationView> {
+public:
+    NavigationView() = default;
+    NavigationView(std::initializer_list<NavigationViewItem> items) {
+        m_props.menu_items.assign(items.begin(), items.end());
+    }
+    explicit NavigationView(std::vector<NavigationViewItem> items) {
+        m_props.menu_items = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP(NavigationView, m_props.menu_items, menu_items, std::vector<NavigationViewItem>)
+    KTUI_FLUENT_PROP(NavigationView, m_props.footer_items, footer_items, std::vector<NavigationViewItem>)
+    KTUI_FLUENT_PROP(NavigationView, m_props.selected_id, selected_id, std::string)
+    KTUI_FLUENT_PROP(NavigationView, m_props.pane_title, pane_title, std::string)
+    KTUI_FLUENT_PROP(NavigationView, m_props.header, header, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.pane_display_mode, pane_display_mode, NavigationPaneDisplayMode)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_open, is_pane_open, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_toggle_button_visible, is_pane_toggle_button_visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_button_visible, is_back_button_visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_enabled, is_back_enabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_settings_visible, is_settings_visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_search_box_visible, is_search_box_visible, bool)
+    KTUI_FLUENT_PROP(NavigationView, m_props.search_placeholder, search_placeholder, std::string)
+    KTUI_FLUENT_PROP(NavigationView, m_props.settings_label, settings_label, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.open_pane_length, open_pane_length, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_pane_length, compact_pane_length, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_mode_threshold_width, compact_mode_threshold_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.expanded_mode_threshold_width, expanded_mode_threshold_width, float)
+    KTUI_FLUENT_PROP(NavigationView, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(NavigationView, m_props.page_builder, page_builder, Fn<WidgetPtr(const std::string&)>)
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_change, on_change, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_back_requested, on_back_requested, Fn<void()>)
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_pane_toggled, on_pane_toggled, Fn<void(bool)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.popup_mode, popup_mode, PopupPresentationMode)
+
+    NavigationView& menu_items(std::initializer_list<NavigationViewItem> list) & {
+        m_props.menu_items.assign(list.begin(), list.end());
+        return *this;
+    }
+    NavigationView&& menu_items(std::initializer_list<NavigationViewItem> list) && {
+        m_props.menu_items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    NavigationView& footer_items(std::initializer_list<NavigationViewItem> list) & {
+        m_props.footer_items.assign(list.begin(), list.end());
+        return *this;
+    }
+    NavigationView&& footer_items(std::initializer_list<NavigationViewItem> list) && {
+        m_props.footer_items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    NavigationView& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    NavigationView&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    NavigationViewProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -455,13 +517,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderNavigationView>& node,
 
 class NavigationViewWidget : public Widget {
 public:
-    explicit NavigationViewWidget(const NavigationView& desc) : m_desc(desc) {}
-    explicit NavigationViewWidget(NavigationView&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit NavigationViewWidget(const NavigationViewProps& desc) : m_desc(desc) {}
+    explicit NavigationViewWidget(NavigationViewProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~NavigationViewWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderNavigationView>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -469,6 +532,7 @@ public:
         if (auto nav = std::static_pointer_cast<RenderNavigationView>(node)) {
             apply_desc_to_node(nav);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -499,14 +563,14 @@ private:
         }
     }
 
-    NavigationView m_desc;
+    NavigationViewProps m_desc;
 };
 
 inline NavigationView::operator WidgetPtr() const& {
-    return make_widget<NavigationViewWidget>(*this);
+    return finalize_widget(make_widget<NavigationViewWidget>(m_props));
 }
 inline NavigationView::operator WidgetPtr() && {
-    return make_widget<NavigationViewWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<NavigationViewWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

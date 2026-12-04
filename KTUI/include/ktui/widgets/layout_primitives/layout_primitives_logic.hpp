@@ -44,21 +44,40 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct Flexible : BindableMixin<Flexible, RenderFlexItem> {
+struct FlexibleProps {
     float flex_grow{0.0f};
     float flex_shrink{1.0f};
     FlexFit fit{FlexFit::Loose};
     std::optional<AlignItems> align_self{std::nullopt};
     WidgetPtr child{nullptr};
+};
+
+class Flexible : public FluentMixin<Flexible, RenderFlexItem> {
+public:
+    Flexible() = default;
+    explicit Flexible(WidgetPtr child) { m_props.child = std::move(child); }
+    Flexible(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex_grow, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_shrink, flex_shrink, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.fit, fit, FlexFit)
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.align_self, align_self, std::optional<AlignItems>)
+    KTUI_FLUENT_PROP(Flexible, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    FlexibleProps m_props;
 };
 
 class FlexibleWidget : public Widget {
 public:
-    explicit FlexibleWidget(const Flexible& desc) : m_desc(desc) {}
-    explicit FlexibleWidget(Flexible&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit FlexibleWidget(const FlexibleProps& desc) : m_desc(desc) {}
+    explicit FlexibleWidget(FlexibleProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         FlexItemData fd{m_desc.flex_grow, m_desc.flex_shrink, m_desc.fit, m_desc.align_self, m_desc.flex_grow <= 0.0f};
@@ -66,6 +85,7 @@ public:
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -85,39 +105,56 @@ public:
                 item->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    Flexible m_desc;
+    FlexibleProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline Flexible::operator WidgetPtr() const& { return make_widget<FlexibleWidget>(*this); }
-inline Flexible::operator WidgetPtr() && { return make_widget<FlexibleWidget>(std::move(*this)); }
+inline Flexible::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<FlexibleWidget>(m_props));
+}
+inline Flexible::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<FlexibleWidget>(std::move(m_props)));
+}
 
-struct Expanded {
-    float flex{1.0f};
-    std::optional<AlignItems> align_self{std::nullopt};
-    WidgetPtr child{nullptr};
+class Expanded : public FluentMixin<Expanded, RenderFlexItem> {
+public:
+    Expanded() = default;
+    explicit Expanded(WidgetPtr child) { m_child = std::move(child); }
+    Expanded(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_flex, flex, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_align_self, align_self, std::optional<AlignItems>)
+    KTUI_FLUENT_PROP(Expanded, m_child, child, WidgetPtr)
 
     operator WidgetPtr() const& {
-        return Flexible{
-            .flex_grow = flex,
-            .flex_shrink = 1.0f,
-            .fit = FlexFit::Tight,
-            .align_self = align_self,
-            .child = child
-        };
+        FlexibleProps p;
+        p.flex_grow = m_flex;
+        p.flex_shrink = 1.0f;
+        p.fit = FlexFit::Tight;
+        p.align_self = m_align_self;
+        p.child = m_child;
+        return finalize_widget(make_widget<FlexibleWidget>(p));
     }
     operator WidgetPtr() && {
-        return Flexible{
-            .flex_grow = flex,
-            .flex_shrink = 1.0f,
-            .fit = FlexFit::Tight,
-            .align_self = align_self,
-            .child = std::move(child)
-        };
+        FlexibleProps p;
+        p.flex_grow = m_flex;
+        p.flex_shrink = 1.0f;
+        p.fit = FlexFit::Tight;
+        p.align_self = m_align_self;
+        p.child = std::move(m_child);
+        return std::move(*this).finalize_widget(make_widget<FlexibleWidget>(std::move(p)));
     }
+
+private:
+    float m_flex{1.0f};
+    std::optional<AlignItems> m_align_self{std::nullopt};
+    WidgetPtr m_child{nullptr};
 };
 
 // ==================== 2. Spacer (弹性占位间隔) ====================
@@ -149,34 +186,53 @@ private:
     float m_min_length{0.0f};
 };
 
-struct Spacer {
+struct SpacerProps {
     float flex{1.0f};
     float min_length{0.0f};
+};
+
+class Spacer : public FluentMixin<Spacer, RenderSpacer> {
+public:
+    Spacer() = default;
+    explicit Spacer(float flex) noexcept { m_props.flex = flex; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.flex, flex, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.min_length, min_length, float)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    SpacerProps m_props;
 };
 
 class SpacerWidget : public Widget {
 public:
-    explicit SpacerWidget(const Spacer& desc) : m_desc(desc) {}
+    explicit SpacerWidget(const SpacerProps& desc) : m_desc(desc) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        return make_render_node<RenderSpacer>(m_desc.flex, m_desc.min_length);
+        auto node = make_render_node<RenderSpacer>(m_desc.flex, m_desc.min_length);
+        apply_bindings(node);
+        return node;
     }
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto sp = std::static_pointer_cast<RenderSpacer>(node)) {
             sp->set_params(m_desc.flex, m_desc.min_length);
         }
+        apply_bindings(node);
     }
 
 private:
-    Spacer m_desc;
+    SpacerProps m_desc;
 };
 
-inline Spacer::operator WidgetPtr() const& { return make_widget<SpacerWidget>(*this); }
-inline Spacer::operator WidgetPtr() && { return make_widget<SpacerWidget>(*this); }
+inline Spacer::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<SpacerWidget>(m_props));
+}
+inline Spacer::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<SpacerWidget>(m_props));
+}
 
 // ==================== 3. Align & Center (对齐容器) ====================
 class RenderAlign : public RenderBox {
@@ -220,26 +276,45 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct Align : BindableMixin<Align, RenderAlign> {
+struct AlignProps {
     Alignment alignment{Alignment::center()};
     float width_factor{-1.0f};
     float height_factor{-1.0f};
     WidgetPtr child{nullptr};
+};
+
+class Align : public FluentMixin<Align, RenderAlign> {
+public:
+    Align() = default;
+    explicit Align(WidgetPtr child) { m_props.child = std::move(child); }
+    Align(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, alignment, Alignment)
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, align, Alignment)
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.width_factor, width_factor, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.height_factor, height_factor, float)
+    KTUI_FLUENT_PROP(Align, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    AlignProps m_props;
 };
 
 class AlignWidget : public Widget {
 public:
-    explicit AlignWidget(const Align& desc) : m_desc(desc) {}
-    explicit AlignWidget(Align&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit AlignWidget(const AlignProps& desc) : m_desc(desc) {}
+    explicit AlignWidget(AlignProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAlign>(m_desc.alignment, m_desc.width_factor, m_desc.height_factor);
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -260,37 +335,54 @@ public:
                 a->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    Align m_desc;
+    AlignProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline Align::operator WidgetPtr() const& { return make_widget<AlignWidget>(*this); }
-inline Align::operator WidgetPtr() && { return make_widget<AlignWidget>(std::move(*this)); }
+inline Align::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<AlignWidget>(m_props));
+}
+inline Align::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<AlignWidget>(std::move(m_props)));
+}
 
-struct Center {
-    float width_factor{-1.0f};
-    float height_factor{-1.0f};
-    WidgetPtr child{nullptr};
+class Center : public FluentMixin<Center, RenderAlign> {
+public:
+    Center() = default;
+    explicit Center(WidgetPtr child) { m_child = std::move(child); }
+    Center(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_width_factor, width_factor, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_height_factor, height_factor, float)
+    KTUI_FLUENT_PROP(Center, m_child, child, WidgetPtr)
 
     operator WidgetPtr() const& {
-        return Align{
-            .alignment = Alignment::center(),
-            .width_factor = width_factor,
-            .height_factor = height_factor,
-            .child = child
-        };
+        AlignProps p;
+        p.alignment = Alignment::center();
+        p.width_factor = m_width_factor;
+        p.height_factor = m_height_factor;
+        p.child = m_child;
+        return finalize_widget(make_widget<AlignWidget>(p));
     }
     operator WidgetPtr() && {
-        return Align{
-            .alignment = Alignment::center(),
-            .width_factor = width_factor,
-            .height_factor = height_factor,
-            .child = std::move(child)
-        };
+        AlignProps p;
+        p.alignment = Alignment::center();
+        p.width_factor = m_width_factor;
+        p.height_factor = m_height_factor;
+        p.child = std::move(m_child);
+        return std::move(*this).finalize_widget(make_widget<AlignWidget>(std::move(p)));
     }
+
+private:
+    float m_width_factor{-1.0f};
+    float m_height_factor{-1.0f};
+    WidgetPtr m_child{nullptr};
 };
 
 // ==================== 4. Padding (轻量内边距包装) ====================
@@ -322,24 +414,51 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct Padding : BindableMixin<Padding, RenderPadding> {
+struct PaddingProps {
     EdgeInsets insets{EdgeInsets::zero()};
     WidgetPtr child{nullptr};
+};
+
+class Padding : public FluentMixin<Padding, RenderPadding> {
+public:
+    Padding() = default;
+    explicit Padding(WidgetPtr child) { m_props.child = std::move(child); }
+    Padding(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+    Padding(EdgeInsets pad, WidgetPtr child) {
+        m_props.insets = pad;
+        m_props.child = std::move(child);
+    }
+
+    Padding& insets(EdgeInsets pad) & noexcept { m_props.insets = pad; return *this; }
+    Padding&& insets(EdgeInsets pad) && noexcept { m_props.insets = pad; return std::move(*this); }
+    Padding& insets(float all) & noexcept { m_props.insets = EdgeInsets(all); return *this; }
+    Padding&& insets(float all) && noexcept { m_props.insets = EdgeInsets(all); return std::move(*this); }
+    Padding& insets(float v, float h) & noexcept { m_props.insets = EdgeInsets(v, h); return *this; }
+    Padding&& insets(float v, float h) && noexcept { m_props.insets = EdgeInsets(v, h); return std::move(*this); }
+    Padding& insets(float t, float r, float b, float l) & noexcept { m_props.insets = EdgeInsets(t, r, b, l); return *this; }
+    Padding&& insets(float t, float r, float b, float l) && noexcept { m_props.insets = EdgeInsets(t, r, b, l); return std::move(*this); }
+    KTUI_FLUENT_PROP(Padding, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    PaddingProps m_props;
 };
 
 class PaddingWidget : public Widget {
 public:
-    explicit PaddingWidget(const Padding& desc) : m_desc(desc) {}
-    explicit PaddingWidget(Padding&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit PaddingWidget(const PaddingProps& desc) : m_desc(desc) {}
+    explicit PaddingWidget(PaddingProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPadding>(m_desc.insets);
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -359,15 +478,20 @@ public:
                 p->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    Padding m_desc;
+    PaddingProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline Padding::operator WidgetPtr() const& { return make_widget<PaddingWidget>(*this); }
-inline Padding::operator WidgetPtr() && { return make_widget<PaddingWidget>(std::move(*this)); }
+inline Padding::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<PaddingWidget>(m_props));
+}
+inline Padding::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<PaddingWidget>(std::move(m_props)));
+}
 
 // ==================== 5. AspectRatio (固定宽高比容器) ====================
 class RenderAspectRatio : public RenderBox {
@@ -400,24 +524,44 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct AspectRatio : BindableMixin<AspectRatio, RenderAspectRatio> {
+struct AspectRatioProps {
     float ratio{16.0f / 9.0f};
     WidgetPtr child{nullptr};
+};
+
+class AspectRatio : public FluentMixin<AspectRatio, RenderAspectRatio> {
+public:
+    AspectRatio() = default;
+    explicit AspectRatio(WidgetPtr child) { m_props.child = std::move(child); }
+    AspectRatio(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+    AspectRatio(float ratio, WidgetPtr child) {
+        m_props.ratio = ratio;
+        m_props.child = std::move(child);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(AspectRatio, m_props.ratio, ratio, float)
+    KTUI_FLUENT_PROP(AspectRatio, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    AspectRatioProps m_props;
 };
 
 class AspectRatioWidget : public Widget {
 public:
-    explicit AspectRatioWidget(const AspectRatio& desc) : m_desc(desc) {}
-    explicit AspectRatioWidget(AspectRatio&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit AspectRatioWidget(const AspectRatioProps& desc) : m_desc(desc) {}
+    explicit AspectRatioWidget(AspectRatioProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAspectRatio>(m_desc.ratio);
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -437,15 +581,20 @@ public:
                 ar->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    AspectRatio m_desc;
+    AspectRatioProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline AspectRatio::operator WidgetPtr() const& { return make_widget<AspectRatioWidget>(*this); }
-inline AspectRatio::operator WidgetPtr() && { return make_widget<AspectRatioWidget>(std::move(*this)); }
+inline AspectRatio::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<AspectRatioWidget>(m_props));
+}
+inline AspectRatio::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<AspectRatioWidget>(std::move(m_props)));
+}
 
 // ==================== 6. Divider (主题自适应分隔线) ====================
 class RenderDivider : public RenderBox {
@@ -485,26 +634,44 @@ private:
     std::optional<Color> m_color{std::nullopt};
 };
 
-struct Divider {
+struct DividerProps {
     bool vertical{false};
     float thickness{1.0f};
     float length{-1.0f};
     float indent{0.0f};
     float end_indent{0.0f};
     std::optional<Color> color{std::nullopt};
+};
+
+class Divider : public FluentMixin<Divider, RenderDivider> {
+public:
+    Divider() = default;
+    explicit Divider(bool vertical) noexcept { m_props.vertical = vertical; }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.vertical, vertical, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.thickness, thickness, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.length, length, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.indent, indent, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.end_indent, end_indent, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.color, color, std::optional<Color>)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    DividerProps m_props;
 };
 
 class DividerWidget : public Widget {
 public:
-    explicit DividerWidget(const Divider& desc) : m_desc(desc) {}
+    explicit DividerWidget(const DividerProps& desc) : m_desc(desc) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        return make_render_node<RenderDivider>(
+        auto node = make_render_node<RenderDivider>(
             m_desc.vertical, m_desc.thickness, m_desc.length,
             m_desc.indent, m_desc.end_indent, m_desc.color);
+        apply_bindings(node);
+        return node;
     }
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
@@ -512,14 +679,19 @@ public:
             d->set_props(m_desc.vertical, m_desc.thickness, m_desc.length,
                          m_desc.indent, m_desc.end_indent, m_desc.color);
         }
+        apply_bindings(node);
     }
 
 private:
-    Divider m_desc;
+    DividerProps m_desc;
 };
 
-inline Divider::operator WidgetPtr() const& { return make_widget<DividerWidget>(*this); }
-inline Divider::operator WidgetPtr() && { return make_widget<DividerWidget>(*this); }
+inline Divider::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<DividerWidget>(m_props));
+}
+inline Divider::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<DividerWidget>(m_props));
+}
 
 // ==================== 7. Visibility (响应式显隐容器: Collapse / Hidden) ====================
 class RenderVisibility : public RenderBox {
@@ -585,25 +757,42 @@ private:
     std::shared_ptr<RenderBox> m_child;
 };
 
-struct Visibility : BindableMixin<Visibility, RenderVisibility> {
+struct VisibilityProps {
     bool visible{true};
     bool maintain_size{false};
     WidgetPtr child{nullptr};
+};
+
+class Visibility : public FluentMixin<Visibility, RenderVisibility> {
+public:
+    Visibility() = default;
+    explicit Visibility(WidgetPtr child) { m_props.child = std::move(child); }
+    Visibility(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.visible, visible, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.maintain_size, maintain_size, bool)
+    KTUI_FLUENT_PROP(Visibility, m_props.child, child, WidgetPtr)
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    VisibilityProps m_props;
 };
 
 class VisibilityWidget : public Widget {
 public:
-    explicit VisibilityWidget(const Visibility& desc) : m_desc(desc) {}
-    explicit VisibilityWidget(Visibility&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit VisibilityWidget(const VisibilityProps& desc) : m_desc(desc) {}
+    explicit VisibilityWidget(VisibilityProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderVisibility>(m_desc.visible, m_desc.maintain_size);
         m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
         node->set_child_box(m_child_box);
+        apply_bindings(node);
         return node;
     }
 
@@ -624,14 +813,19 @@ public:
                 v->set_child_box(nullptr);
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    Visibility m_desc;
+    VisibilityProps m_desc;
     std::shared_ptr<RenderBox> m_child_box;
 };
 
-inline Visibility::operator WidgetPtr() const& { return make_widget<VisibilityWidget>(*this); }
-inline Visibility::operator WidgetPtr() && { return make_widget<VisibilityWidget>(std::move(*this)); }
+inline Visibility::operator WidgetPtr() const& {
+    return finalize_widget(make_widget<VisibilityWidget>(m_props));
+}
+inline Visibility::operator WidgetPtr() && {
+    return std::move(*this).finalize_widget(make_widget<VisibilityWidget>(std::move(m_props)));
+}
 } // namespace ktui
  // namespace ktui

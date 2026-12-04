@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "1.4.0"
+        versionName = (project.findProperty("versionName") as String?) ?: "2.0.0"
 
         externalNativeBuild {
             cmake {

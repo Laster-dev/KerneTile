@@ -2,10 +2,10 @@
 
 #include "vstack_data.hpp"
 #include "vstack_style.hpp"
+#include <initializer_list>
 #include <ktui/tree/render_flex.hpp>
 
 namespace ktui {
-
 
 // 支持 Padding 的弹性容器渲染盒
 class RenderFlexBox : public RenderFlex {
@@ -43,28 +43,72 @@ private:
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
-class VStackWidget;
-
-// C++20 指定初始化器垂直弹性容器 (VStack)
-// 零开销原生字段 + 链式 .bind(...) 按需绑定任意属性
-struct VStack : BindableMixin<VStack, RenderFlexBox> {
+struct VStackProps {
     JustifyContent justify{JustifyContent::FlexStart};
     AlignItems align_items{AlignItems::Stretch};
-    float spacing{6.0f}; // 桌面紧凑标准间距 6px，绝不 16px/24px
+    float spacing{6.0f};
     EdgeInsets padding{EdgeInsets::zero()};
     bool reverse{false};
     std::vector<WidgetPtr> children{};
+};
+
+class VStackWidget;
+
+// SwiftUI / Flutter 风格流式链式垂直弹性容器 (VStack)
+// 直接 VStack { child1, child2 }.spacing(16.0f).padding(20.0f)
+class VStack : public FluentMixin<VStack, RenderFlexBox> {
+public:
+    VStack() = default;
+    VStack(std::initializer_list<WidgetPtr> items) {
+        m_props.children.assign(items.begin(), items.end());
+    }
+    explicit VStack(std::vector<WidgetPtr> items) {
+        m_props.children = std::move(items);
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(VStack, m_props.justify, justify, JustifyContent)
+    KTUI_FLUENT_PROP_NOEXCEPT(VStack, m_props.align_items, align, AlignItems)
+    KTUI_FLUENT_PROP_NOEXCEPT(VStack, m_props.align_items, align_items, AlignItems)
+    KTUI_FLUENT_PROP_NOEXCEPT(VStack, m_props.spacing, spacing, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VStack, m_props.reverse, reverse, bool)
+    KTUI_FLUENT_PROP(VStack, m_props.children, children, std::vector<WidgetPtr>)
+
+    VStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    VStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    VStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    VStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    VStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    VStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+    VStack& padding(float top, float right, float bottom, float left) & noexcept {
+        m_props.padding = EdgeInsets(top, right, bottom, left);
+        return *this;
+    }
+    VStack&& padding(float top, float right, float bottom, float left) && noexcept {
+        m_props.padding = EdgeInsets(top, right, bottom, left);
+        return std::move(*this);
+    }
+
+    VStack& add(WidgetPtr child) & {
+        if (child) m_props.children.push_back(std::move(child));
+        return *this;
+    }
+    VStack&& add(WidgetPtr child) && {
+        if (child) m_props.children.push_back(std::move(child));
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    VStackProps m_props;
 };
 
 // VStackWidget 包装实现
 class VStackWidget : public Widget {
 public:
-    explicit VStackWidget(const VStack& desc) : m_desc(desc) {}
-    explicit VStackWidget(VStack&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit VStackWidget(const VStackProps& desc) : m_desc(desc) {}
+    explicit VStackWidget(VStackProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~VStackWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -87,6 +131,7 @@ public:
             }
         }
         node->set_child_boxes(m_child_render_boxes);
+        apply_bindings(node);
         return node;
     }
 
@@ -115,20 +160,20 @@ public:
             }
             flex_box->set_child_boxes(m_child_render_boxes);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const VStack& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const VStackProps& desc() const noexcept { return m_desc; }
 
 private:
-    VStack m_desc;
+    VStackProps m_desc;
     std::vector<std::shared_ptr<RenderBox>> m_child_render_boxes;
 };
 
 KTUI_NOINLINE inline VStack::operator WidgetPtr() const& {
-    return make_widget<VStackWidget>(*this);
+    return finalize_widget(make_widget<VStackWidget>(m_props));
 }
 KTUI_NOINLINE inline VStack::operator WidgetPtr() && {
-    return make_widget<VStackWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<VStackWidget>(std::move(m_props)));
 }
 } // namespace ktui
- // namespace ktui

@@ -3,16 +3,11 @@
 namespace ktui {
 
 NavigationViewItem NavigationViewItem::header(std::string title) {
-    NavigationViewItem it;
-    it.kind = NavigationItemKind::Header;
-    it.label = std::move(title);
-    return it;
+    return NavigationViewItem(std::move(title)).kind(NavigationItemKind::Header);
 }
 
 NavigationViewItem NavigationViewItem::separator() {
-    NavigationViewItem it;
-    it.kind = NavigationItemKind::Separator;
-    return it;
+    return NavigationViewItem().kind(NavigationItemKind::Separator);
 }
 
 } // namespace ktui

@@ -113,8 +113,7 @@ private:
     Fn<void(float, float)> m_on_scroll;
 };
 
-// C++20 指定初始化器声明式滚动容器 (ScrollView DSL Wrapper)
-struct ScrollView : BindableMixin<ScrollView, RenderScrollView> {
+struct ScrollViewProps {
     float width{0.0f};
     float height{0.0f};
     float max_height{0.0f};
@@ -125,36 +124,73 @@ struct ScrollView : BindableMixin<ScrollView, RenderScrollView> {
     bool scroll_hairline{false};
     float hairline_fade_range{18.0f};
     Fn<void(float, float)> on_scroll{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式滚动容器 (ScrollView)
+class ScrollView : public FluentMixin<ScrollView, RenderScrollView> {
+public:
+    ScrollView() = default;
+    explicit ScrollView(WidgetPtr child) { m_props.child = std::move(child); }
+    ScrollView(std::initializer_list<WidgetPtr> items) {
+        if (items.size() > 0) m_props.child = *items.begin();
+    }
+
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.max_height, max_height, float)
+    KTUI_FLUENT_PROP(ScrollView, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.scroll_hairline, scroll_hairline, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.hairline_fade_range, hairline_fade_range, float)
+    KTUI_FLUENT_PROP(ScrollView, m_props.on_scroll, on_scroll, Fn<void(float, float)>)
+
+    ScrollView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    ScrollView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     ScrollView& rubber_band(bool enabled) & noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return *this;
     }
     ScrollView&& rubber_band(bool enabled) && noexcept {
-        rubber_band_overscroll = enabled;
+        m_props.rubber_band_overscroll = enabled;
         return std::move(*this);
     }
 
     ScrollView& feather(bool enabled, float size = 28.0f) & noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
         return *this;
     }
     ScrollView&& feather(bool enabled, float size = 28.0f) && noexcept {
-        edge_feather = enabled;
-        feather_size = size;
+        m_props.edge_feather = enabled;
+        m_props.feather_size = size;
+        return std::move(*this);
+    }
+
+    ScrollView& hairline(bool enabled, float fade_range = 18.0f) & noexcept {
+        m_props.scroll_hairline = enabled;
+        m_props.hairline_fade_range = fade_range;
+        return *this;
+    }
+    ScrollView&& hairline(bool enabled, float fade_range = 18.0f) && noexcept {
+        m_props.scroll_hairline = enabled;
+        m_props.hairline_fade_range = fade_range;
         return std::move(*this);
     }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ScrollViewProps m_props;
 };
 
 class ScrollViewWidget : public Widget {
 public:
-    explicit ScrollViewWidget(const ScrollView& desc) : m_desc(desc) {}
-    explicit ScrollViewWidget(ScrollView&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ScrollViewWidget(const ScrollViewProps& desc) : m_desc(desc) {}
+    explicit ScrollViewWidget(ScrollViewProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ScrollViewWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -165,8 +201,11 @@ public:
         node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         node->set_on_scroll(m_desc.on_scroll);
         if (m_desc.child) {
-            node->set_child_box(m_desc.child->create_render_node());
+            auto cb = m_desc.child->create_render_node();
+            m_desc.child->set_render_node(cb);
+            node->set_child_box(std::move(cb));
         }
+        apply_bindings(node);
         return node;
     }
 
@@ -181,21 +220,24 @@ public:
                 if (sv->child_box()) {
                     m_desc.child->update_render_node(sv->child_box());
                 } else {
-                    sv->set_child_box(m_desc.child->create_render_node());
+                    auto cb = m_desc.child->create_render_node();
+                    m_desc.child->set_render_node(cb);
+                    sv->set_child_box(std::move(cb));
                 }
             }
         }
+        apply_bindings(node);
     }
 
 private:
-    ScrollView m_desc;
+    ScrollViewProps m_desc;
 };
 
 inline ScrollView::operator WidgetPtr() const& {
-    return make_widget<ScrollViewWidget>(*this);
+    return finalize_widget(make_widget<ScrollViewWidget>(m_props));
 }
 inline ScrollView::operator WidgetPtr() && {
-    return make_widget<ScrollViewWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ScrollViewWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

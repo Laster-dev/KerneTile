@@ -72,8 +72,7 @@ private:
     float m_rotation{0.0f};
 };
 
-// C++20 指定初始化器声明式 SVG 组件 (支持 .src 文件 / .xml 内存字符串 / .path 路径数据)
-struct Svg : BindableMixin<Svg, RenderSvg> {
+struct SvgProps {
     std::string src{""};
     std::string xml{""};
     std::string path{""};
@@ -84,21 +83,53 @@ struct Svg : BindableMixin<Svg, RenderSvg> {
     float height{20.0f};
     Color tint{Color{0.0f, 0.0f, 0.0f, -1.0f}};
     float rotation{0.0f};
+};
+
+// SwiftUI / Flutter 风格流式链式 SVG 组件 (支持 .src() / .xml() / .path())
+class Svg : public FluentMixin<Svg, RenderSvg> {
+public:
+    Svg() = default;
+    explicit Svg(std::string path_or_src) {
+        if (!path_or_src.empty() && path_or_src.front() == '<') {
+            m_props.xml = std::move(path_or_src);
+        } else {
+            m_props.path = std::move(path_or_src);
+        }
+    }
+
+    KTUI_FLUENT_PROP(Svg, m_props.src, src, std::string)
+    KTUI_FLUENT_PROP(Svg, m_props.xml, xml, std::string)
+    KTUI_FLUENT_PROP(Svg, m_props.path, path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.viewbox_size, viewbox_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.stroke_width, stroke_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.fill, fill, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.tint, tint, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.rotation, rotation, float)
+
+    Svg& size(float s) & noexcept { m_props.width = s; m_props.height = s; return *this; }
+    Svg&& size(float s) && noexcept { m_props.width = s; m_props.height = s; return std::move(*this); }
+    Svg& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Svg&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    SvgProps m_props;
 };
 
 class SvgWidget : public Widget {
 public:
-    explicit SvgWidget(const Svg& desc) : m_desc(desc) {}
-    explicit SvgWidget(Svg&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit SvgWidget(const SvgProps& desc) : m_desc(desc) {}
+    explicit SvgWidget(SvgProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~SvgWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSvg>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -106,6 +137,7 @@ public:
         if (auto s = std::static_pointer_cast<RenderSvg>(node)) {
             apply(s);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -116,14 +148,14 @@ private:
         node->set_rotation(m_desc.rotation);
     }
 
-    Svg m_desc;
+    SvgProps m_desc;
 };
 
 inline Svg::operator WidgetPtr() const& {
-    return make_widget<SvgWidget>(*this);
+    return finalize_widget(make_widget<SvgWidget>(m_props));
 }
 inline Svg::operator WidgetPtr() && {
-    return make_widget<SvgWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<SvgWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

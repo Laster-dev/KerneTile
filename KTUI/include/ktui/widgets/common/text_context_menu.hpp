@@ -53,66 +53,52 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextM
 
     std::vector<MenuFlyoutItem> items;
     if (actions.on_undo) {
-        items.push_back(MenuFlyoutItem{
-            .label = FrameworkStrings::current().undo,
-            .shortcut = "Ctrl+Z",
-            .svg_path = kSvgUndo,
-            .disabled = !actions.can_undo,
-            .on_click = actions.on_undo
-        });
+        items.push_back(MenuFlyoutItem(FrameworkStrings::current().undo)
+            .on_click(actions.on_undo)
+            .shortcut("Ctrl+Z")
+            .svg_path(kSvgUndo)
+            .disabled(!actions.can_undo));
     }
     if (actions.on_redo) {
-        items.push_back(MenuFlyoutItem{
-            .label = FrameworkStrings::current().redo,
-            .shortcut = "Ctrl+Y",
-            .svg_path = kSvgRedo,
-            .disabled = !actions.can_redo,
-            .on_click = actions.on_redo
-        });
+        items.push_back(MenuFlyoutItem(FrameworkStrings::current().redo)
+            .on_click(actions.on_redo)
+            .shortcut("Ctrl+Y")
+            .svg_path(kSvgRedo)
+            .disabled(!actions.can_redo));
     }
     if (!items.empty()) {
         items.push_back(MenuFlyoutItem::separator());
     }
 
-    items.push_back(MenuFlyoutItem{
-        .label = FrameworkStrings::current().cut,
-        .shortcut = "Ctrl+X",
-        .svg_path = kSvgCut,
-        .disabled = !actions.can_cut || !actions.on_cut,
-        .on_click = actions.on_cut
-    });
-    items.push_back(MenuFlyoutItem{
-        .label = FrameworkStrings::current().copy,
-        .shortcut = "Ctrl+C",
-        .svg_path = kSvgCopy,
-        .disabled = !actions.can_copy || !actions.on_copy,
-        .on_click = actions.on_copy
-    });
-    items.push_back(MenuFlyoutItem{
-        .label = FrameworkStrings::current().paste,
-        .shortcut = "Ctrl+V",
-        .svg_path = kSvgPaste,
-        .disabled = !actions.can_paste || !actions.on_paste,
-        .on_click = actions.on_paste
-    });
+    items.push_back(MenuFlyoutItem(FrameworkStrings::current().cut)
+        .on_click(actions.on_cut)
+        .shortcut("Ctrl+X")
+        .svg_path(kSvgCut)
+        .disabled(!actions.can_cut || !actions.on_cut));
+    items.push_back(MenuFlyoutItem(FrameworkStrings::current().copy)
+        .on_click(actions.on_copy)
+        .shortcut("Ctrl+C")
+        .svg_path(kSvgCopy)
+        .disabled(!actions.can_copy || !actions.on_copy));
+    items.push_back(MenuFlyoutItem(FrameworkStrings::current().paste)
+        .on_click(actions.on_paste)
+        .shortcut("Ctrl+V")
+        .svg_path(kSvgPaste)
+        .disabled(!actions.can_paste || !actions.on_paste));
     if (actions.on_delete) {
-        items.push_back(MenuFlyoutItem{
-            .label = FrameworkStrings::current().del,
-            .shortcut = "Del",
-            .svg_path = kSvgDelete,
-            .disabled = !actions.can_delete,
-            .on_click = actions.on_delete
-        });
+        items.push_back(MenuFlyoutItem(FrameworkStrings::current().del)
+            .on_click(actions.on_delete)
+            .shortcut("Del")
+            .svg_path(kSvgDelete)
+            .disabled(!actions.can_delete));
     }
 
     items.push_back(MenuFlyoutItem::separator());
-    items.push_back(MenuFlyoutItem{
-        .label = FrameworkStrings::current().select_all,
-        .shortcut = "Ctrl+A",
-        .svg_path = kSvgSelectAll,
-        .disabled = !actions.can_select_all || !actions.on_select_all,
-        .on_click = actions.on_select_all
-    });
+    items.push_back(MenuFlyoutItem(FrameworkStrings::current().select_all)
+        .on_click(actions.on_select_all)
+        .shortcut("Ctrl+A")
+        .svg_path(kSvgSelectAll)
+        .disabled(!actions.can_select_all || !actions.on_select_all));
 
     Vec2 win_pos = client_pos;
     win_pos.y += win->titlebar_height();

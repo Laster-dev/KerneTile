@@ -171,9 +171,9 @@ private:
 
     void sync_expand_anim_targets(const std::vector<TreeViewNode>& list, bool snap) {
         for (const auto& n : list) {
-            if (!n.children.empty()) {
-                if (snap) set_expand_anim(n.id, n.is_expanded ? 1.0f : 0.0f);
-                sync_expand_anim_targets(n.children, snap);
+            if (!n.children().empty()) {
+                if (snap) set_expand_anim(n.id(), n.is_expanded() ? 1.0f : 0.0f);
+                sync_expand_anim_targets(n.children(), snap);
             }
         }
     }
@@ -184,15 +184,15 @@ private:
 
     static TreeViewNode* find_node(std::vector<TreeViewNode>& list, const std::string& id) {
         for (auto& n : list) {
-            if (n.id == id) return &n;
-            if (auto* sub = find_node(n.children, id)) return sub;
+            if (n.id() == id) return &n;
+            if (auto* sub = find_node(n.children(), id)) return sub;
         }
         return nullptr;
     }
 
     static void set_subtree_checked(TreeViewNode& node, bool checked) {
-        node.is_checked = checked;
-        for (auto& c : node.children) set_subtree_checked(c, checked);
+        node.is_checked(checked);
+        for (auto& c : node.children()) set_subtree_checked(c, checked);
     }
 
     static CheckState compute_check_state(const TreeViewNode& node);
@@ -230,7 +230,7 @@ private:
     void update_checkbox_hover(int row_idx, bool hovered) {
         if (m_selection_mode != TreeViewSelectionMode::Multiple) return;
         if (row_idx < 0 || row_idx >= static_cast<int>(m_rows.size())) return;
-        auto* cb = find_checkbox(m_rows[static_cast<size_t>(row_idx)].node->id);
+        auto* cb = find_checkbox(m_rows[static_cast<size_t>(row_idx)].node->id());
         if (!cb) return;
         PointerEvent pe;
         if (hovered && cb->on_pointer_enter) cb->on_pointer_enter(pe);
@@ -283,8 +283,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 WinUI 3 TreeView (支持 TreeListView 多列模式)
-struct TreeView : BindableMixin<TreeView, RenderTreeView> {
+struct TreeViewProps {
     std::vector<TreeViewNode> nodes;
     TreeViewSelectionMode selection_mode{TreeViewSelectionMode::Single};
     std::string selected_id{std::string{}};
@@ -292,16 +291,65 @@ struct TreeView : BindableMixin<TreeView, RenderTreeView> {
     float height{0.0f};
     Fn<void(const std::string&, const std::string&)> on_change{nullptr};
     Fn<void(const std::vector<std::string>&)> on_checked_changed{nullptr};
-    std::vector<TreeListColumn> columns{}; // 非空时自动启用多列 TreeListView 模式
+    std::vector<TreeListColumn> columns{};
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
     bool scroll_hairline{false};
     float hairline_fade_range{18.0f};
+};
+
+// SwiftUI / Flutter 风格流式链式 WinUI 3 TreeView (支持 TreeListView 多列模式)
+class TreeView : public FluentMixin<TreeView, RenderTreeView> {
+public:
+    TreeView() = default;
+    TreeView(std::initializer_list<TreeViewNode> list) {
+        m_props.nodes.assign(list.begin(), list.end());
+    }
+    explicit TreeView(std::vector<TreeViewNode> list) {
+        m_props.nodes = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(TreeView, m_props.nodes, nodes, std::vector<TreeViewNode>)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.selection_mode, selection_mode, TreeViewSelectionMode)
+    KTUI_FLUENT_PROP(TreeView, m_props.selected_id, selected_id, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.height, height, float)
+    KTUI_FLUENT_PROP(TreeView, m_props.on_change, on_change, Fn<void(const std::string&, const std::string&)>)
+    KTUI_FLUENT_PROP(TreeView, m_props.on_checked_changed, on_checked_changed, Fn<void(const std::vector<std::string>&)>)
+    KTUI_FLUENT_PROP(TreeView, m_props.columns, columns, std::vector<TreeListColumn>)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.scroll_hairline, scroll_hairline, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.hairline_fade_range, hairline_fade_range, float)
+
+    TreeView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    TreeView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
+
+    TreeView& nodes(std::initializer_list<TreeViewNode> list) & {
+        m_props.nodes.assign(list.begin(), list.end());
+        return *this;
+    }
+    TreeView&& nodes(std::initializer_list<TreeViewNode> list) && {
+        m_props.nodes.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    TreeView& columns(std::initializer_list<TreeListColumn> cols) & {
+        m_props.columns.assign(cols.begin(), cols.end());
+        return *this;
+    }
+    TreeView&& columns(std::initializer_list<TreeListColumn> cols) && {
+        m_props.columns.assign(cols.begin(), cols.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TreeViewProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderTreeView>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -324,13 +372,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTreeView>& node, Prope
 
 class TreeViewWidget : public Widget {
 public:
-    explicit TreeViewWidget(const TreeView& desc) : m_desc(desc) {}
-    explicit TreeViewWidget(TreeView&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TreeViewWidget(const TreeViewProps& desc) : m_desc(desc) {}
+    explicit TreeViewWidget(TreeViewProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TreeViewWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTreeView>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -338,6 +387,7 @@ public:
         if (auto n = std::static_pointer_cast<RenderTreeView>(node)) {
             apply(n);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -356,14 +406,14 @@ private:
         node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
     }
 
-    TreeView m_desc;
+    TreeViewProps m_desc;
 };
 
 inline TreeView::operator WidgetPtr() const& {
-    return make_widget<TreeViewWidget>(*this);
+    return finalize_widget(make_widget<TreeViewWidget>(m_props));
 }
 inline TreeView::operator WidgetPtr() && {
-    return make_widget<TreeViewWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TreeViewWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

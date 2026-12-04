@@ -34,17 +34,17 @@ struct GalleryApp {
     ktui::Property<bool> expander_open_1{true};
     ktui::Property<bool> expander_open_2{false};
     ktui::Property<std::vector<ktui::BreadcrumbItem>> breadcrumb_items{{
-        ktui::BreadcrumbItem{ .id = "root", .label = "此电脑" },
-        ktui::BreadcrumbItem{ .id = "d", .label = "D:\\" },
-        ktui::BreadcrumbItem{ .id = "kt", .label = "KerneTile" },
-        ktui::BreadcrumbItem{ .id = "ktui", .label = "KTUI" },
-        ktui::BreadcrumbItem{ .id = "widgets", .label = "widgets" }
+        ktui::BreadcrumbItem("此电脑").id("root"),
+        ktui::BreadcrumbItem("D:\\").id("d"),
+        ktui::BreadcrumbItem("KerneTile").id("kt"),
+        ktui::BreadcrumbItem("KTUI").id("ktui"),
+        ktui::BreadcrumbItem("widgets").id("widgets")
     }};
     ktui::Property<std::string> breadcrumb_status{"点击任意前置路径节点即可回溯，或点击重置恢复完整路径"};
     ktui::Property<std::vector<ktui::TabViewItem>> tab_items{{
-        ktui::TabViewItem{ .id = "tab_1", .header = "欢迎页", .is_closable = false },
-        ktui::TabViewItem{ .id = "tab_2", .header = "renderer.cpp", .is_closable = true },
-        ktui::TabViewItem{ .id = "tab_3", .header = "tab_view.hpp", .is_closable = true }
+        ktui::TabViewItem("欢迎页").id("tab_1").is_closable(false),
+        ktui::TabViewItem("renderer.cpp").id("tab_2").is_closable(true),
+        ktui::TabViewItem("tab_view.hpp").id("tab_3").is_closable(true)
     }};
     ktui::Property<int> tab_selected{0};
     int tab_seq{4};

@@ -55,190 +55,156 @@ WidgetPtr build_settings_page(GalleryApp& app) {
     }
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 4.0f,
-        .children = {
-            Text { .text = "设置", .font_size = 24.0f, .font_weight = FontWeight::SemiBold },
-            Box { .height = 8.0f },
+        Text("设置").font_size(24.0f).font_weight(FontWeight::SemiBold),
+        Box().height(8.0f),
 
-            // 分组一：外观与个性化
-            Text { .text = "外观与个性化", .font_size = 13.5f, .font_weight = FontWeight::SemiBold },
-            Box { .height = 4.0f },
-            SettingsCard {
-                .header = "应用主题",
-                .description = "选择深色或浅色 Fluent 2 主题，切换时触发物理径向波纹过渡",
-                .header_icon_svg = kIconPalette,
-                .child = ComboBox {
-                    .items = {"深色 (Dark)", "浅色 (Light)"},
-                    .selected_index = app.app->current_theme().is_dark ? 0 : 1,
-                    .width = 160.0f,
-                    .on_change = [&app](int idx, const std::string&) {
-                        app.app->set_theme(idx == 0 ? Theme::dark() : Theme::light());
+        // 分组一：外观与个性化
+        Text("外观与个性化").font_size(13.5f).font_weight(FontWeight::SemiBold),
+        Box().height(4.0f),
+        SettingsCard("应用主题")
+            .description("选择深色或浅色 Fluent 2 主题，切换时触发物理径向波纹过渡")
+            .header_icon_svg(kIconPalette)
+            .child(ComboBox { "深色 (Dark)", "浅色 (Light)" }
+                .selected_index(app.app->current_theme().is_dark ? 0 : 1)
+                .width(160.0f)
+                .on_change([&app](int idx, const std::string&) {
+                    app.app->set_theme(idx == 0 ? Theme::dark() : Theme::light());
+                })),
+        SettingsCard("APP 缩放")
+            .description("独立控制当前应用的整体界面缩放比例（与系统 DPI 叠加生效）")
+            .header_icon_svg(kIconZoom)
+            .child(ComboBox { "75%", "90%", "100% (默认)", "110%", "125%", "150%", "175%", "200%" }
+                .selected_index(cur_scale_idx)
+                .width(160.0f)
+                .on_change([](int idx, const std::string&) {
+                    if (idx >= 0 && idx < 8) {
+                        Window::set_global_ui_scale(kUiScales[idx]);
                     }
-                }
-            },
-            SettingsCard {
-                .header = "APP 缩放",
-                .description = "独立控制当前应用的整体界面缩放比例（与系统 DPI 叠加生效）",
-                .header_icon_svg = kIconZoom,
-                .child = ComboBox {
-                    .items = {"75%", "90%", "100% (默认)", "110%", "125%", "150%", "175%", "200%"},
-                    .selected_index = cur_scale_idx,
-                    .width = 160.0f,
-                    .on_change = [](int idx, const std::string&) {
-                        if (idx >= 0 && idx < 8) {
-                            Window::set_global_ui_scale(kUiScales[idx]);
-                        }
-                    }
-                }
-            },
-            SettingsCard {
-                .header = "窗口背景材质 (Backdrop)",
-                .description = "实时切换 Windows 11 自算云母 (Mica / Mica Alt) 或无材质纯底",
-                .header_icon_svg = kIconLayers,
-                .child = ComboBox {
-                    .items = {"无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)"},
-                    .selected_index = cur_backdrop_idx,
-                    .width = 180.0f,
-                    .on_change = [&app](int idx, const std::string&) {
-                        if (!app.window) return;
-                        if (idx == 0) app.window->set_backdrop(WindowBackdrop::None);
-                        else if (idx == 1) app.window->set_backdrop(WindowBackdrop::Mica);
-                        else app.window->set_backdrop(WindowBackdrop::MicaAlt);
-                    }
-                }
-            },
-            SettingsCard {
-                .header = "8-bit IGN 抖动去色带",
-                .description = "为云母背景与柔和渐变叠加 ±0.5 LSB 无纹理噪声抖动，消除暗色阶梯色带",
-                .header_icon_svg = kIconSparkle,
-                .child = ToggleSwitch {
-                    .checked = dither_enabled->get(),
-                    .on_change = [&app, dither_enabled](bool on) {
-                        dither_enabled->set(on);
-                        if (app.window) app.window->set_dithering_enabled(on);
-                    }
-                },
-                .enable_pointer_reveal = true
-            },
-            SettingsCard {
-                .header = "分数 DPI 物理像素吸附",
-                .description = "在 125% / 150% 缩放屏下对 1px 轴对齐边框与分割线对齐物理像素网格",
-                .header_icon_svg = kIconWindow,
-                .child = ToggleSwitch {
-                    .checked = snap_enabled->get(),
-                    .on_change = [&app, snap_enabled](bool on) {
-                        snap_enabled->set(on);
-                        if (app.window) app.window->set_pixel_snapping_enabled(on);
-                    }
-                },
-                .enable_pointer_reveal = true
-            },
+                })),
+        SettingsCard("窗口背景材质 (Backdrop)")
+            .description("实时切换 Windows 11 自算云母 (Mica / Mica Alt) 或无材质纯底")
+            .header_icon_svg(kIconLayers)
+            .child(ComboBox { "无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)" }
+                .selected_index(cur_backdrop_idx)
+                .width(180.0f)
+                .on_change([&app](int idx, const std::string&) {
+                    if (!app.window) return;
+                    if (idx == 0) app.window->set_backdrop(WindowBackdrop::None);
+                    else if (idx == 1) app.window->set_backdrop(WindowBackdrop::Mica);
+                    else app.window->set_backdrop(WindowBackdrop::MicaAlt);
+                })),
+        SettingsCard("8-bit IGN 抖动去色带")
+            .description("为云母背景与柔和渐变叠加 ±0.5 LSB 无纹理噪声抖动，消除暗色阶梯色带")
+            .header_icon_svg(kIconSparkle)
+            .child(ToggleSwitch()
+                .checked(dither_enabled->get())
+                .on_change([&app, dither_enabled](bool on) {
+                    dither_enabled->set(on);
+                    if (app.window) app.window->set_dithering_enabled(on);
+                }))
+            .pointer_reveal(true),
+        SettingsCard("分数 DPI 物理像素吸附")
+            .description("在 125% / 150% 缩放屏下对 1px 轴对齐边框与分割线对齐物理像素网格")
+            .header_icon_svg(kIconWindow)
+            .child(ToggleSwitch()
+                .checked(snap_enabled->get())
+                .on_change([&app, snap_enabled](bool on) {
+                    snap_enabled->set(on);
+                    if (app.window) app.window->set_pixel_snapping_enabled(on);
+                }))
+            .pointer_reveal(true),
 
-            Box { .height = 14.0f },
+        Box().height(14.0f),
 
-            // 分组二：导航与窗口
-            Text { .text = "导航与窗口", .font_size = 13.5f, .font_weight = FontWeight::SemiBold },
-            Box { .height = 4.0f },
+        // 分组二：导航与窗口
+        Text("导航与窗口").font_size(13.5f).font_weight(FontWeight::SemiBold),
+        Box().height(4.0f),
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-            SettingsCard {
-                .header = "NavigationView 导航栏布局",
-                .description = "调整侧边栏展开模式、紧凑态或顶部水平导航",
-                .header_icon_svg = kIconNav,
-                .child = ComboBox {
-                    .items = {
-                        "Auto (响应式自动)",
-                        "Left (左侧固定)",
-                        "LeftCompact (左侧紧凑 48px)",
-                        "LeftMinimal (极简浮层)",
-                        "Top (顶部水平导航)"
-                    },
-                    .width = 210.0f,
-                    .on_change = [&app](int idx, const std::string&) {
-                        app.nav_mode.set(static_cast<NavigationPaneDisplayMode>(idx));
-                    }
-                }.bind_two_way(app.nav_mode_idx)
-            },
-#else
-            SettingsExpander {
-                .header = "NavigationView 导航栏布局",
-                .description = "调整侧边栏展开模式、紧凑态或顶部水平导航",
-                .header_icon_svg = kIconNav,
-                .expanded = true,
-                .header_content = ComboBox {
-                    .items = {
-                        "Auto (响应式自动)",
-                        "Left (左侧固定)",
-                        "LeftCompact (左侧紧凑 48px)",
-                        "LeftMinimal (极简浮层)",
-                        "Top (顶部水平导航)"
-                    },
-                    .width = 210.0f,
-                    .on_change = [&app](int idx, const std::string&) {
-                        app.nav_mode.set(static_cast<NavigationPaneDisplayMode>(idx));
-                    }
-                }.bind_two_way(app.nav_mode_idx),
-                .items = {
-                    SettingsCard {
-                        .header = "窗口始终置顶 (Always on Top)",
-                        .description = "将 KTUI Gallery 主窗口固定在所有其他桌面窗口上方",
-                        .is_nested = true,
-                        .child = ToggleSwitch {
-                            .checked = always_on_top->get(),
-                            .on_change = [&app, always_on_top](bool on) {
-                                always_on_top->set(on);
-                                if (app.window) app.window->set_always_on_top(on);
-                            }
-                        }
-                    },
-                    SettingsCard {
-                        .header = "新建独立工具窗口",
-                        .description = "打开一个共享全局主题与响应式状态的多窗口实例",
-                        .is_click_enabled = true,
-                        .is_nested = true,
-                        .on_click = [&app]() { app.spawn_child_window(); }
-                    }
-                }
-            },
-#endif
-
-            Box { .height = 14.0f },
-
-            // 分组三：关于
-            Text { .text = "关于", .font_size = 13.5f, .font_weight = FontWeight::SemiBold },
-            Box { .height = 4.0f },
-            SettingsExpander {
-                .header = "KerneTile KTUI Gallery",
-                .description = "2D 瓦片计算着色器渲染引擎 + C++20 声明式跨平台 UI 框架",
-                .header_icon_svg = kIconInfo,
-                .expanded = false,
-                .header_content = Text { .text = "v1.6.0", .font_size = 12.5f }.bind(&RenderText::set_color, app.muted_text),
-                .items = {
-                    SettingsCard {
-                        .header = "渲染管线",
-#if defined(__ANDROID__)
-                        .description = "Vulkan Compute 16x16 瓦片分箱 + Android Canvas 文本图集 + NanoSVG 矢量光栅化",
-#elif defined(__EMSCRIPTEN__)
-                        .description = "WebGPU Compute 16x16 瓦片分箱 + 浏览器 Canvas 文本图集 + NanoSVG 矢量光栅化",
-#else
-                        .description = "Direct3D 12 Compute 16x16 瓦片分箱 + DirectWrite 文本图集 + NanoSVG 矢量光栅化",
-#endif
-                        .is_nested = true
-                    },
-                    SettingsCard {
-                        .header = "复制仓库地址",
-                        .description = "https://github.com/Laster-dev/KerneTile",
-                        .is_click_enabled = true,
-                        .is_nested = true,
-                        .on_click = []() {
-                            Clipboard::set_text("https://github.com/Laster-dev/KerneTile");
-                            Toast::show(ToastDesc{ .title = "已复制仓库链接", .message = "https://github.com/Laster-dev/KerneTile", .severity = ToastSeverity::Success });
-                        }
-                    }
-                }
+        SettingsCard("NavigationView 导航栏布局")
+            .description("调整侧边栏展开模式、紧凑态或顶部水平导航")
+            .header_icon_svg(kIconNav)
+            .child(ComboBox {
+                "Auto (响应式自动)",
+                "Left (左侧固定)",
+                "LeftCompact (左侧紧凑 48px)",
+                "LeftMinimal (极简浮层)",
+                "Top (顶部水平导航)"
             }
-        }
-    });
+            .width(210.0f)
+            .on_change([&app](int idx, const std::string&) {
+                app.nav_mode.set(static_cast<NavigationPaneDisplayMode>(idx));
+            })
+            .bind_two_way(app.nav_mode_idx)),
+#else
+        SettingsExpander("NavigationView 导航栏布局")
+            .description("调整侧边栏展开模式、紧凑态或顶部水平导航")
+            .header_icon_svg(kIconNav)
+            .expanded(true)
+            .header_content(ComboBox {
+                "Auto (响应式自动)",
+                "Left (左侧固定)",
+                "LeftCompact (左侧紧凑 48px)",
+                "LeftMinimal (极简浮层)",
+                "Top (顶部水平导航)"
+            }
+            .width(210.0f)
+            .on_change([&app](int idx, const std::string&) {
+                app.nav_mode.set(static_cast<NavigationPaneDisplayMode>(idx));
+            })
+            .bind_two_way(app.nav_mode_idx))
+            .items({
+                SettingsCard("窗口始终置顶 (Always on Top)")
+                    .description("将 KTUI Gallery 主窗口固定在所有其他桌面窗口上方")
+                    .is_nested(true)
+                    .child(ToggleSwitch()
+                        .checked(always_on_top->get())
+                        .on_change([&app, always_on_top](bool on) {
+                            always_on_top->set(on);
+                            if (app.window) app.window->set_always_on_top(on);
+                        })),
+                SettingsCard("新建独立工具窗口")
+                    .description("打开一个共享全局主题与响应式状态的多窗口实例")
+                    .is_click_enabled(true)
+                    .is_nested(true)
+                    .on_click([&app]() { app.spawn_child_window(); })
+            }),
+#endif
+
+        Box().height(14.0f),
+
+        // 分组三：关于
+        Text("关于").font_size(13.5f).font_weight(FontWeight::SemiBold),
+        Box().height(4.0f),
+        SettingsExpander("KerneTile KTUI Gallery")
+            .description("2D 瓦片计算着色器渲染引擎 + C++20 声明式跨平台 UI 框架")
+            .header_icon_svg(kIconInfo)
+            .expanded(false)
+            .header_content(Text("v2.0.0").font_size(12.5f).bind(&RenderText::set_color, app.muted_text))
+            .items({
+                SettingsCard("渲染管线")
+#if defined(__ANDROID__)
+                    .description("Vulkan Compute 16x16 瓦片分箱 + Android Canvas 文本图集 + NanoSVG 矢量光栅化")
+#elif defined(__EMSCRIPTEN__)
+                    .description("WebGPU Compute 16x16 瓦片分箱 + 浏览器 Canvas 文本图集 + NanoSVG 矢量光栅化")
+#else
+                    .description("Direct3D 12 Compute 16x16 瓦片分箱 + DirectWrite 文本图集 + NanoSVG 矢量光栅化")
+#endif
+                    .is_nested(true),
+                SettingsCard("复制仓库地址")
+                    .description("https://github.com/Laster-dev/KerneTile")
+                    .is_click_enabled(true)
+                    .is_nested(true)
+                    .on_click([]() {
+                        Clipboard::set_text("https://github.com/Laster-dev/KerneTile");
+                        Toast("https://github.com/Laster-dev/KerneTile")
+                            .title("已复制仓库链接")
+                            .severity(ToastSeverity::Success)
+                            .show();
+                    })
+            })
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(4.0f));
 }
 
 } // namespace gallery::pages

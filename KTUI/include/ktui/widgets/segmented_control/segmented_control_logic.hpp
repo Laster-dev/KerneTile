@@ -30,7 +30,7 @@ public:
                 if (ev.logical_key == LogicalKey::arrow_left) {
                     for (int step = 1; step <= n; ++step) {
                         int cand = (m_selected - step + n) % n;
-                        if (!m_items[static_cast<size_t>(cand)].disabled) {
+                        if (!m_items[static_cast<size_t>(cand)].disabled()) {
                             select(cand);
                             return KeyEventResult::Handled;
                         }
@@ -38,7 +38,7 @@ public:
                 } else if (ev.logical_key == LogicalKey::arrow_right) {
                     for (int step = 1; step <= n; ++step) {
                         int cand = (m_selected + step) % n;
-                        if (!m_items[static_cast<size_t>(cand)].disabled) {
+                        if (!m_items[static_cast<size_t>(cand)].disabled()) {
                             select(cand);
                             return KeyEventResult::Handled;
                         }
@@ -53,7 +53,7 @@ public:
         out.role = A11yRole::TabList;
         if (m_disabled) out.state |= A11yState_Disabled;
         if (m_selected >= 0 && m_selected < static_cast<int>(m_items.size())) {
-            out.value = m_items[static_cast<size_t>(m_selected)].label;
+            out.value = m_items[static_cast<size_t>(m_selected)].label();
         }
     }
 
@@ -107,7 +107,7 @@ public:
         if (m_disabled || m_items.empty()) return;
         int max_idx = std::max(0, static_cast<int>(m_items.size()) - 1);
         int clamped = std::clamp(idx, 0, max_idx);
-        if (m_items[static_cast<size_t>(clamped)].disabled) return;
+        if (m_items[static_cast<size_t>(clamped)].disabled()) return;
         if (clamped != m_selected) {
             m_selected = clamped;
             mark_needs_paint();
@@ -195,7 +195,7 @@ public:
     }
 };
 
-struct SegmentedControl : BindableMixin<SegmentedControl, RenderSegmentedControl> {
+struct SegmentedControlProps {
     std::vector<SegmentedItem> items;
     int selected_index{0};
     float width{0.0f};
@@ -203,13 +203,48 @@ struct SegmentedControl : BindableMixin<SegmentedControl, RenderSegmentedControl
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     Fn<void(int)> on_change{nullptr};
     bool disabled{false};
+};
 
-    SegmentedControl& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
-    SegmentedControl&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+class SegmentedControl : public FluentMixin<SegmentedControl, RenderSegmentedControl> {
+public:
+    SegmentedControl() = default;
+    SegmentedControl(std::initializer_list<SegmentedItem> list) {
+        m_props.items.assign(list.begin(), list.end());
+    }
+    explicit SegmentedControl(std::vector<SegmentedItem> list) {
+        m_props.items = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(SegmentedControl, m_props.items, items, std::vector<SegmentedItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.selected_index, selected_index, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP(SegmentedControl, m_props.on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.disabled, disabled, bool)
+
+    SegmentedControl& items(std::initializer_list<SegmentedItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    SegmentedControl&& items(std::initializer_list<SegmentedItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    SegmentedControl& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    SegmentedControl&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    SegmentedControlProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderSegmentedControl>& node, Property<int>& prop, BindingGroup& bg) {
@@ -232,13 +267,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderSegmentedControl>& nod
 
 class SegmentedControlWidget : public Widget {
 public:
-    explicit SegmentedControlWidget(const SegmentedControl& desc) : m_desc(desc) {}
-    explicit SegmentedControlWidget(SegmentedControl&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit SegmentedControlWidget(const SegmentedControlProps& desc) : m_desc(desc) {}
+    explicit SegmentedControlWidget(SegmentedControlProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~SegmentedControlWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSegmentedControl>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -246,6 +282,7 @@ public:
         if (auto n = std::static_pointer_cast<RenderSegmentedControl>(node)) {
             apply(n);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -256,14 +293,14 @@ private:
         node->set_disabled(m_desc.disabled);
     }
 
-    SegmentedControl m_desc;
+    SegmentedControlProps m_desc;
 };
 
 inline SegmentedControl::operator WidgetPtr() const& {
-    return make_widget<SegmentedControlWidget>(*this);
+    return finalize_widget(make_widget<SegmentedControlWidget>(m_props));
 }
 inline SegmentedControl::operator WidgetPtr() && {
-    return make_widget<SegmentedControlWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<SegmentedControlWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

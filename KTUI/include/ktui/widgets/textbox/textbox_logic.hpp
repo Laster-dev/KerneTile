@@ -571,14 +571,13 @@ namespace ktui {
 
 class TextBoxWidget;
 
-// C++20 指定初始化器声明式单行文本框 (TextBox DSL Wrapper - 零开销原生字段 + 链式 .bind/.bind_two_way)
-struct TextBox : BindableMixin<TextBox, RenderTextBox> {
+struct TextBoxProps {
     std::string text{""};
     std::string placeholder{""};
 
-    float height{0.0f};           // 0 表示按主题解析默认值 28px
-    float corner_radius{-1.0f};   // 负值表示按主题解析默认值，0.0f 表示显式直角
-    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)}; // 负值代表采用主题解析默认值
+    float height{0.0f};
+    float corner_radius{-1.0f};
+    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)};
     Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color focused_border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
@@ -590,20 +589,58 @@ struct TextBox : BindableMixin<TextBox, RenderTextBox> {
     bool is_read_only{false};
     bool disabled{false};
     bool show_reveal_button{false};
-    bool smooth_caret{true};   // 默认启用平滑弹簧光标 + 呼吸渐变闪烁，可手动关闭
-    bool inset_shadow{false};  // 可选内凹微阴影质感
+    bool smooth_caret{true};
+    bool inset_shadow{false};
 
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_submit{nullptr};
 
-    // 内建幽灵文本补全参数（替代独立 GhostTextBox 控件）
     std::vector<std::string> ghost_suggestions{};
     Fn<std::string(const std::string&)> ghost_predictor{nullptr};
     Fn<void(const std::string&)> on_ghost_accepted{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式单行文本框 (TextBox)
+class TextBox : public FluentMixin<TextBox, RenderTextBox> {
+public:
+    TextBox() = default;
+    explicit TextBox(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(TextBox, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(TextBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.focused_border_color, focused_border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.text_color, text_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.placeholder_color, placeholder_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_password, is_password, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, is_read_only, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, read_only, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.show_reveal_button, show_reveal_button, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.smooth_caret, smooth_caret, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP(TextBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(TextBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(TextBox, m_props.ghost_suggestions, ghost_suggestions, std::vector<std::string>)
+    KTUI_FLUENT_PROP(TextBox, m_props.ghost_predictor, ghost_predictor, Fn<std::string(const std::string&)>)
+    KTUI_FLUENT_PROP(TextBox, m_props.on_ghost_accepted, on_ghost_accepted, Fn<void(const std::string&)>)
+
+    TextBox& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    TextBox&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    TextBox& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    TextBox&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    TextBox& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    TextBox&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TextBoxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderTextBox>& node, Property<std::string>& prop, BindingGroup& bg) {
@@ -629,13 +666,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderTextBox>& node, Proper
 // TextBoxWidget 声明式包装组件
 class TextBoxWidget : public Widget {
 public:
-    explicit TextBoxWidget(const TextBox& desc) : m_desc(desc) {}
-    explicit TextBoxWidget(TextBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TextBoxWidget(const TextBoxProps& desc) : m_desc(desc) {}
+    explicit TextBoxWidget(TextBoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TextBoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTextBox>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -643,9 +681,10 @@ public:
         if (auto box = std::static_pointer_cast<RenderTextBox>(node)) {
             apply_desc_to_node(box);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const TextBox& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const TextBoxProps& desc() const noexcept { return m_desc; }
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderTextBox>& node) {
@@ -681,14 +720,14 @@ private:
         }
     }
 
-    TextBox m_desc;
+    TextBoxProps m_desc;
 };
 
 inline TextBox::operator WidgetPtr() const& {
-    return make_widget<TextBoxWidget>(*this);
+    return finalize_widget(make_widget<TextBoxWidget>(m_props));
 }
 inline TextBox::operator WidgetPtr() && {
-    return make_widget<TextBoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TextBoxWidget>(std::move(m_props)));
 }
 
 // ==================== 100% 向后兼容别名 & 轻量语法糖 ====================
@@ -697,34 +736,40 @@ using RenderTextInput = RenderTextBox;
 using TextInputWidget = TextBoxWidget;
 using RenderGhostTextBox = RenderTextBox;
 
-struct GhostTextBox : BindableMixin<GhostTextBox, RenderTextBox> {
-    std::string text{""};
-    std::string placeholder{FrameworkStrings::current().ghost_placeholder};
-    std::vector<std::string> suggestions{};
-    Fn<std::string(const std::string&)> predictor{nullptr};
-    Fn<void(const std::string&)> on_change{nullptr};
-    Fn<void(const std::string&)> on_accepted{nullptr};
+class GhostTextBox : public FluentMixin<GhostTextBox, RenderTextBox> {
+public:
+    GhostTextBox() = default;
+    explicit GhostTextBox(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_suggestions, suggestions, std::vector<std::string>)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_predictor, predictor, Fn<std::string(const std::string&)>)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_ghost_accepted, on_accepted, Fn<void(const std::string&)>)
+
+    GhostTextBox& suggestions(std::initializer_list<std::string> list) & {
+        m_props.ghost_suggestions.assign(list.begin(), list.end());
+        return *this;
+    }
+    GhostTextBox&& suggestions(std::initializer_list<std::string> list) && {
+        m_props.ghost_suggestions.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const& {
-        TextBox tb;
-        tb.text = text;
-        tb.placeholder = placeholder;
-        tb.on_change = on_change;
-        tb.ghost_suggestions = suggestions;
-        tb.ghost_predictor = predictor;
-        tb.on_ghost_accepted = on_accepted;
-        return static_cast<WidgetPtr>(std::move(tb));
+        return finalize_widget(make_widget<TextBoxWidget>(m_props));
     }
     operator WidgetPtr() && {
-        TextBox tb;
-        tb.text = std::move(text);
-        tb.placeholder = std::move(placeholder);
-        tb.on_change = std::move(on_change);
-        tb.ghost_suggestions = std::move(suggestions);
-        tb.ghost_predictor = std::move(predictor);
-        tb.on_ghost_accepted = std::move(on_accepted);
-        return static_cast<WidgetPtr>(std::move(tb));
+        return std::move(*this).finalize_widget(make_widget<TextBoxWidget>(std::move(m_props)));
     }
+
+private:
+    TextBoxProps m_props = [] {
+        TextBoxProps p;
+        p.placeholder = FrameworkStrings::current().ghost_placeholder;
+        return p;
+    }();
 };
 
 } // namespace ktui

@@ -47,7 +47,7 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
 }
 
 void RenderDataGrid::sort_by_column(size_t col_idx) {
-    if (col_idx >= m_columns.size() || !m_columns[col_idx].sortable) return;
+    if (col_idx >= m_columns.size() || !m_columns[col_idx].sortable()) return;
     if (m_sort_col == static_cast<int>(col_idx)) {
         if (m_sort_dir == DataGridSortDirection::Ascending) m_sort_dir = DataGridSortDirection::Descending;
         else if (m_sort_dir == DataGridSortDirection::Descending) {
@@ -65,7 +65,7 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
         std::iota(m_order.begin(), m_order.end(), size_t{0});
     } else {
         bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
-        bool num = m_columns[col_idx].numeric;
+        bool num = m_columns[col_idx].numeric();
         std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
             const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmpty;
             const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmpty;
@@ -152,15 +152,15 @@ void RenderDataGrid::paint(PaintContext& ctx) {
             Color drag_dim = resolved_style.accent;
             drag_dim.a = theme.is_dark ? 0.14f : 0.10f;
             ctx.draw_rect(hr, drag_dim, 0.0f, 0.0f);
-        } else if (static_cast<int>(c) == m_hovered_col && m_hover_divider < 0 && m_resizing_col < 0 && m_dragging_col < 0 && m_columns[c].sortable) {
+        } else if (static_cast<int>(c) == m_hovered_col && m_hover_divider < 0 && m_resizing_col < 0 && m_dragging_col < 0 && m_columns[c].sortable()) {
             ctx.draw_rect(hr, theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
         }
         bool has_sort_icon = (m_sort_col == static_cast<int>(c) && m_sort_dir != DataGridSortDirection::None);
         float title_max_w = std::max(0.0f, hr.width() - (has_sort_icon ? 34.0f : 20.0f));
         ctx.push_clip(Rect::from_xywh(hr.min_x + 8.0f, hr.min_y, std::max(0.0f, hr.width() - 16.0f), hr.height()));
         std::string htext = (m_cell_overflow == DataGridCellOverflow::Ellipsis)
-            ? truncate_with_ellipsis(m_columns[c].title, title_max_w, 12.5f)
-            : m_columns[c].title;
+            ? truncate_with_ellipsis(m_columns[c].title(), title_max_w, 12.5f)
+            : m_columns[c].title();
         Vec2 ts = TextMeasure::measure(htext, 12.5f);
         Color hc_col = (m_sort_col == static_cast<int>(c)) ? resolved_style.accent : head_c;
         if (is_drag_src) hc_col.a *= 0.45f;
@@ -203,9 +203,9 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         gbg.a = 0.92f;
         ctx.draw_rect(gr, gbg, 4.0f, 0.0f);
         ctx.draw_rect(gr, resolved_style.accent, 4.0f, 1.0f);
-        Vec2 gts = TextMeasure::measure(m_columns[static_cast<size_t>(m_dragging_col)].title, 12.5f);
+        Vec2 gts = TextMeasure::measure(m_columns[static_cast<size_t>(m_dragging_col)].title(), 12.5f);
         ctx.push_clip(Rect::from_xywh(gr.min_x + 6.0f, gr.min_y, std::max(0.0f, gr.width() - 12.0f), gr.height()));
-        ctx.draw_text(m_columns[static_cast<size_t>(m_dragging_col)].title,
+        ctx.draw_text(m_columns[static_cast<size_t>(m_dragging_col)].title(),
                       PointF{gr.min_x + 10.0f, std::round(gr.min_y + (gr.height() - gts.y) * 0.5f)},
                       12.5f, text_c);
         ctx.pop_clip();
@@ -397,9 +397,9 @@ void RenderDataGrid::compute_column_widths() {
     float fixed_sum = 0.0f;
     int flex_cnt = 0;
     for (size_t i : vis_cols) {
-        if (m_columns[i].width > 0.0f) {
-            m_col_widths[i] = m_columns[i].width;
-            fixed_sum += m_columns[i].width;
+        if (m_columns[i].width() > 0.0f) {
+            m_col_widths[i] = m_columns[i].width();
+            fixed_sum += m_columns[i].width();
         } else {
             ++flex_cnt;
         }
@@ -407,7 +407,7 @@ void RenderDataGrid::compute_column_widths() {
     if (flex_cnt > 0) {
         float flex_w = std::max(80.0f, (avail - fixed_sum) / static_cast<float>(flex_cnt));
         for (size_t i : vis_cols) {
-            if (m_columns[i].width <= 0.0f) m_col_widths[i] = flex_w;
+            if (m_columns[i].width() <= 0.0f) m_col_widths[i] = flex_w;
         }
     }
 }
@@ -475,12 +475,11 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
     items.reserve(m_columns.size() + 2);
     for (size_t i = 0; i < m_columns.size(); ++i) {
         bool is_vis = m_col_visible[i];
-        items.push_back(MenuFlyoutItem{
-            .label = m_columns[i].title,
-            .is_checkable = true,
-            .checked = is_vis,
-            .disabled = (is_vis && vis_cnt <= 1),
-            .on_click = [this, i]() {
+        items.push_back(MenuFlyoutItem(m_columns[i].title())
+            .is_checkable(true)
+            .checked(is_vis)
+            .disabled(is_vis && vis_cnt <= 1)
+            .on_click([this, i]() {
                 if (i >= m_col_visible.size()) return;
                 size_t cur_vis = 0;
                 for (bool v : m_col_visible) if (v) ++cur_vis;
@@ -488,21 +487,18 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
                 m_col_visible[i] = !m_col_visible[i];
                 if (!m_user_resized) compute_column_widths();
                 mark_needs_paint();
-            }
-        });
+            }));
     }
     items.push_back(MenuFlyoutItem::separator());
-    items.push_back(MenuFlyoutItem{
-        .label = "重置列顺序与显隐",
-        .on_click = [this]() {
+    items.push_back(MenuFlyoutItem("重置列顺序与显隐")
+        .on_click([this]() {
             m_col_order.resize(m_columns.size());
             std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
             m_col_visible.assign(m_columns.size(), true);
             m_user_resized = false;
             compute_column_widths();
             mark_needs_paint();
-        }
-    });
+        }));
     MenuFlyout::show_at(std::move(items), global_pos);
 }
 

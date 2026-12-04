@@ -7,16 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-04
+
+### Breaking Changes
+- **全面迁移至 SwiftUI / Flutter 风格流式链式 DSL**：
+  - 移除所有控件与数据项结构体原有的 C++20 指定初始化器聚合构建用法（如 `Button { .text = ... }`、`VStack { .children = { ... } }`）。
+  - 统一规范为：最核心 1 个参数进构造函数，容器直接使用 `{ child1, child2 }` 写入子控件，其余全部属性与 `.bind(...)` / `.bind_two_way(...)` 均采用完全无序的 `.属性(值)` 链式写法。
+  - 全量重写 `KTUI/include` 全部控件及数据项、`KTUI/src` 内部实现、`tests/` 全部单测与 E2E 用例、`examples/ktui_gallery` 全部 52 个演示页（含实时代码与 `.source_code` 源码展示文本）、`scripts/amalgamate.py` 示例、文档及 `ktui` Skill。
+
+### Added
+- 新增零包装按需链式绑定基础设施：`FluentMixin<Derived, RenderT>` + 基类 `Widget` 惰性 `std::unique_ptr<BindingStorageBase> m_binding_storage`，未调用 `.bind()` 时零额外堆分配，调用 `.bind()` 时消除旧版双层 `BoundWidget` 包装开销。
+- 升级 `KTUI_FLUENT_PROP` / `KTUI_FLUENT_PROP_NOEXCEPT` 为可变参数宏，原生支持含逗号的模板参数类型（如 `std::optional<std::array<float, 4>>`、`std::vector<...>` 等）。
+- 大幅扩充 [CMakePresets.json](CMakePresets.json)：提供 Windows MSVC / Clang-CL / Ninja、Pure-GDI、ARM64/x86 交叉编译、`win-dev-pch`、`win-full-features`、`win-minimal-sdk`、Linux Clang/GCC/Zig、macOS Universal 及 WebAssembly 等完整构建/测试预设，并将 `CMakeUserPresets.json` 加入 `.gitignore`。
+
 ### Changed
-- 收敛 `KTUI/src` 为 `PRIVATE` include 目录，新增公共 Android 桥接头文件 `KTUI/include/ktui/pal/android_bridge.hpp`。
-- 将 45 个核心控件的非模板方法实现分三批拆出至 `KTUI/src/widgets/*.cpp`（共 18,053 行），控件头文件从 36,382 行缩减至 19,376 行（单文件公共头 `kernetile.hpp` 体积缩减 ~35%），同步接入 `KTUI/CMakeLists.txt` 与 `scripts/amalgamate.py`。
-- 抽离 `ImageBuffer` / `ImageFrame` 至 `KTUI/include/ktui/presentation/image_buffer.hpp`，消除 `presentation` 层对 `widgets` 层的反向依赖。
-- 将 `linux_backend` 与 `web_backend` 的实现从 `.hpp` 迁移至 `.cpp`，与其余 PAL 后端保持一致。
-- Windows 外部 DirectX 叠层宿主（`dx_overlay_host` / `d3d12_overlay_host`）改为通过 `KTUI_ENABLE_DX_OVERLAY_HOST`（默认 `OFF`）按需编译。
-- 统一 Android 工程包名为 `com.kernetile.gallery`、默认版本号同步至 `1.4.0`，并重新启用 Release Lint 检查。
-- 补齐 `CMakePresets.json` 跨平台预设（Windows Debug、Linux、macOS、WebAssembly）与可选 `KERNETILE_INSTALL` 安装规则。
-- 规范 `KTUI/README.md` 命名与文档内容，修复 CI Metal 着色器路径与拆仓后文档路径。
-- 新增 `.editorconfig`、`.clang-format`、`.clang-tidy`、`CONTRIBUTING.md` 与 `CHANGELOG.md`。
+- 精修 `ToggleSwitch` 凹槽内阴影视觉表现，并完善 `ToggleButton`、`RadioButton`、`RadioCard`、`ComboBox`、`Slider` 等基础输入控件页面的双向绑定与样式展示。
+- 同步更新 `README.md`、`KTUI/README.md`、`CONTRIBUTING.md`、`dist/amalgamation/README.md` 与 `skills/ktui/SKILL.md`，版本号统一同步至 `v2.0.0`。
+
+### Removed
+- 彻底移除底层与控件样式中所有液态（Liquid）样式及流体过渡动画分支。
+
+### Fixed
+- 修复 GitHub Actions `Release (Gallery & SDK)` 流水线中 MSVC `/O2` 编译单文件模块 `kernetile.ixx` 触发 COFF 节数上限（`fatal error C1128`）的问题，为其补充 `/bigobj` 编译参数。
+
+## [1.6.0] - 2026-12-04
+
+### Added
+- 新增 2D `Canvas` 自由绘图控件与 `Chart`（折线 / 柱状 / 饼图 / 环形 / 实时波形）图表控件。
+- 新增应用级 DPI 缩放（App Scaling）、统一触控长按识别与实时窗口调整重绘。
+
+## [1.5.1] - 2026-12-03
+
+### Added & Fixed
+- 新增 `PopupPresentationMode`（默认 `InWindow`，可选 `OsWindow` 独立浮窗），修复 OS 浮窗在外部点击、失焦、Esc 与宿主窗口移动时的生命周期关闭逻辑。
+- 修复单文件模块 `kernetile.ixx` 全局模块片段缺失 `<fstream>` 头文件问题。
+
+## [1.5.0] - 2026-12-02
+
+### Changed
+- 同步 `KerneTile-Core v1.5.0`：接入 UAX #14 英文按词折行与中文避头尾标点，完善单文件合并中 `dwrite_3.h` 引入支持。
 
 ## [1.4.0]
 

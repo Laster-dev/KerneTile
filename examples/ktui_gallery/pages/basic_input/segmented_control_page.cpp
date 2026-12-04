@@ -28,14 +28,14 @@ constexpr const char* kAlignRightSvg =
 
 WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::string& subtitle) {
     return VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 4.0f,
-        .children = {
-            app.make_page_title(title, 22.0f),
-            Text { .text = subtitle, .font_size = 12.5f, .overflow = TextOverflow::Wrap }
-                .bind(&RenderText::set_color, app.muted_text)
-        }
-    };
+        app.make_page_title(title, 22.0f),
+        Text(subtitle)
+            .font_size(12.5f)
+            .overflow(TextOverflow::Wrap)
+            .bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(4.0f);
 }
 
 } // namespace
@@ -60,134 +60,124 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
     app.seg_status.set(std::string("输出：") + kModes[std::clamp(app.seg_idx.get(), 0, 2)]);
 
     return app.make_scroll_page(VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 20.0f,
-        .children = {
-            page_header(app, "分段选择器 (SegmentedControl)",
-                        "Fluent 2 分段选择器，内置指数阻尼平滑滑动胶囊、键盘左右切换、图标/纯图标分段、单项与整体禁用态，以及可选凹槽内阴影。"),
+        page_header(app, "分段选择器 (SegmentedControl)",
+                    "Fluent 2 分段选择器，内置指数阻尼平滑滑动胶囊、键盘左右切换、图标/纯图标分段、单项与整体禁用态，以及可选凹槽内阴影。"),
 
-            ControlExample {
-                .title = "基础文本分段选择器",
-                .content = SegmentedControl {
-                    .items = {
-                        SegmentedItem{ .label = "列表" },
-                        SegmentedItem{ .label = "网格" },
-                        SegmentedItem{ .label = "详情" }
-                    },
-                    .width = 270.0f,
-                    .on_change = [&app](int idx) {
-                        if (idx >= 0 && idx < 3) {
-                            app.seg_status.set(std::string("输出：") + kModes[idx]);
-                        }
-                    }
-                }.bind_two_way(app.seg_idx)
-                 .bind(&RenderSegmentedControl::set_disabled, simple_disabled),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, app.seg_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .options = Checkbox { .label = "禁用控件" }.bind_two_way(simple_disabled),
-                .source_code = R"(SegmentedControl {
-    .items = {
-        SegmentedItem{ .label = "列表" },
-        SegmentedItem{ .label = "网格" },
-        SegmentedItem{ .label = "详情" }
-    },
-    .width = 270.0f,
-    .on_change = [](int idx) { /* 切换视图 */ }
+        ControlExample {
+            .title = "基础文本分段选择器",
+            .content = SegmentedControl {
+                SegmentedItem("列表"),
+                SegmentedItem("网格"),
+                SegmentedItem("详情")
+            }
+            .width(270.0f)
+            .on_change([&app](int idx) {
+                if (idx >= 0 && idx < 3) {
+                    app.seg_status.set(std::string("输出：") + kModes[idx]);
+                }
+            })
+            .bind_two_way(app.seg_idx)
+            .bind(&RenderSegmentedControl::set_disabled, simple_disabled),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, app.seg_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .options = Checkbox("禁用控件").bind_two_way(simple_disabled),
+            .source_code = R"(SegmentedControl {
+    SegmentedItem("列表"),
+    SegmentedItem("网格"),
+    SegmentedItem("详情")
 }
+.width(270.0f)
+.on_change([](int idx) { /* 切换视图 */ })
 .bind_two_way(selected_idx)                                // 双向绑定默认主值：selected_index
 .bind(&RenderSegmentedControl::set_disabled, is_disabled)  // 显式绑定可用性)"
-            },
+        },
 
-            ControlExample {
-                .title = "图标与文字分段选择器",
-                .content = SegmentedControl {
-                    .items = {
-                        SegmentedItem{ .label = "列表", .svg_path = kListSvg },
-                        SegmentedItem{ .label = "网格", .svg_path = kGridSvg },
-                        SegmentedItem{ .label = "详情", .svg_path = kDetailsSvg }
-                    },
-                    .on_change = [icon_text_status](int idx) {
-                        if (idx >= 0 && idx < 3) {
-                            icon_text_status->set(std::string("输出：") + kModes[idx]);
-                        }
-                    }
-                }.bind_two_way(icon_text_idx),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, icon_text_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .source_code = R"(SegmentedControl {
-    .items = {
-        SegmentedItem{ .label = "列表", .svg_path = kListSvg },
-        SegmentedItem{ .label = "网格", .svg_path = kGridSvg },
-        SegmentedItem{ .label = "详情", .svg_path = kDetailsSvg }
-    },
-    .on_change = [](int idx) { /* 切换视图 */ }
-})"
-            },
-
-            ControlExample {
-                .title = "纯图标分段选择器",
-                .content = SegmentedControl {
-                    .items = {
-                        SegmentedItem{ .label = "", .svg_path = kAlignLeftSvg },
-                        SegmentedItem{ .label = "", .svg_path = kAlignCenterSvg },
-                        SegmentedItem{ .label = "", .svg_path = kAlignRightSvg }
-                    },
-                    .on_change = [align_status](int idx) {
-                        if (idx >= 0 && idx < 3) {
-                            align_status->set(std::string("输出：") + kAligns[idx]);
-                        }
-                    }
-                }.bind_two_way(align_idx),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, align_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .source_code = R"(SegmentedControl {
-    .items = {
-        SegmentedItem{ .label = "", .svg_path = kAlignLeftSvg },
-        SegmentedItem{ .label = "", .svg_path = kAlignCenterSvg },
-        SegmentedItem{ .label = "", .svg_path = kAlignRightSvg }
-    }
-})"
-            },
-
-            ControlExample {
-                .title = "凹槽内阴影样式",
-                .content = SegmentedControl {
-                    .items = {
-                        SegmentedItem{ .label = "按日" },
-                        SegmentedItem{ .label = "按周" },
-                        SegmentedItem{ .label = "按月" },
-                        SegmentedItem{ .label = "按年" }
-                    },
-                    .selected_index = 1,
-                    .width = 300.0f,
-                    .inset_shadow = true,
-                    .on_change = [fx_status](int idx) {
-                        if (idx >= 0 && idx < 4) {
-                            fx_status->set(std::string("输出：") + kRanges[idx]);
-                        }
-                    }
-                }.bind_two_way(fx_idx)
-                 .bind(&RenderSegmentedControl::set_inset_shadow, fx_inset),
-                .output = Text { .font_size = 12.5f }
-                    .bind(&RenderText::set_text, fx_status)
-                    .bind(&RenderText::set_color, app.muted_text),
-                .options = Checkbox { .label = "启用凹槽内阴影" }.bind_two_way(fx_inset),
-                .source_code = R"(SegmentedControl {
-    .items = {
-        SegmentedItem{ .label = "按日" },
-        SegmentedItem{ .label = "按周" },
-        SegmentedItem{ .label = "按月" },
-        SegmentedItem{ .label = "按年" }
-    },
-    .inset_shadow = true
-}
-.bind(&RenderSegmentedControl::set_inset_shadow, enable_inset) // 显式绑定凹槽内阴影)"
+        ControlExample {
+            .title = "图标与文字分段选择器",
+            .content = SegmentedControl {
+                SegmentedItem("列表", kListSvg),
+                SegmentedItem("网格", kGridSvg),
+                SegmentedItem("详情", kDetailsSvg)
             }
+            .on_change([icon_text_status](int idx) {
+                if (idx >= 0 && idx < 3) {
+                    icon_text_status->set(std::string("输出：") + kModes[idx]);
+                }
+            })
+            .bind_two_way(icon_text_idx),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, icon_text_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .source_code = R"(SegmentedControl {
+    SegmentedItem("列表", kListSvg),
+    SegmentedItem("网格", kGridSvg),
+    SegmentedItem("详情", kDetailsSvg)
+}
+.on_change([](int idx) { /* 切换视图 */ }))"
+        },
+
+        ControlExample {
+            .title = "纯图标分段选择器",
+            .content = SegmentedControl {
+                SegmentedItem("", kAlignLeftSvg),
+                SegmentedItem("", kAlignCenterSvg),
+                SegmentedItem("", kAlignRightSvg)
+            }
+            .on_change([align_status](int idx) {
+                if (idx >= 0 && idx < 3) {
+                    align_status->set(std::string("输出：") + kAligns[idx]);
+                }
+            })
+            .bind_two_way(align_idx),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, align_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .source_code = R"(SegmentedControl {
+    SegmentedItem("", kAlignLeftSvg),
+    SegmentedItem("", kAlignCenterSvg),
+    SegmentedItem("", kAlignRightSvg)
+})"
+        },
+
+        ControlExample {
+            .title = "凹槽内阴影样式",
+            .content = SegmentedControl {
+                SegmentedItem("按日"),
+                SegmentedItem("按周"),
+                SegmentedItem("按月"),
+                SegmentedItem("按年")
+            }
+            .selected_index(1)
+            .width(300.0f)
+            .inset_shadow(true)
+            .on_change([fx_status](int idx) {
+                if (idx >= 0 && idx < 4) {
+                    fx_status->set(std::string("输出：") + kRanges[idx]);
+                }
+            })
+            .bind_two_way(fx_idx)
+            .bind(&RenderSegmentedControl::set_inset_shadow, fx_inset),
+            .output = Text()
+                .font_size(12.5f)
+                .bind(&RenderText::set_text, fx_status)
+                .bind(&RenderText::set_color, app.muted_text),
+            .options = Checkbox("启用凹槽内阴影").bind_two_way(fx_inset),
+            .source_code = R"(SegmentedControl {
+    SegmentedItem("按日"),
+    SegmentedItem("按周"),
+    SegmentedItem("按月"),
+    SegmentedItem("按年")
+}
+.inset_shadow(true)
+.bind(&RenderSegmentedControl::set_inset_shadow, enable_inset) // 显式绑定凹槽内阴影)"
         }
-    });
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(20.0f));
 }
 
 } // namespace gallery::pages

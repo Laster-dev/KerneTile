@@ -310,25 +310,20 @@ private:
 WidgetPtr make_cpp_code_view(const std::string& source_code) {
     auto copy_label = std::make_shared<Property<std::string>>("复制");
     return HStack {
-        .align_items = AlignItems::FlexStart,
-        .spacing = 12.0f,
-        .children = {
-            Expanded {
-                .flex = 1.0f,
-                .child = make_widget<CppCodeBlockWidget>(source_code, 12.5f)
-            },
-            Button {
-                .variant = ButtonVariant::Subtle,
-                .size = ButtonSize::Compact,
-                .on_click = [source_code, copy_label]() {
-                    Clipboard::set_text(source_code);
-                    copy_label->set("已复制");
-                },
-                .svg_path = kCopyIconPath,
-                .image_size = 13.0f
-            }.bind(&RenderButton::set_text, copy_label)
-        }
-    };
+        Expanded { make_widget<CppCodeBlockWidget>(source_code, 12.5f) }.flex(1.0f),
+        Button()
+            .variant(ButtonVariant::Subtle)
+            .size(ButtonSize::Compact)
+            .on_click([source_code, copy_label]() {
+                Clipboard::set_text(source_code);
+                copy_label->set("已复制");
+            })
+            .svg_path(kCopyIconPath)
+            .image_size(13.0f)
+            .bind(&RenderButton::set_text, copy_label)
+    }
+    .align_items(AlignItems::FlexStart)
+    .spacing(12.0f);
 }
 
 WidgetPtr build_control_example_widget(const ControlExample& desc) {
@@ -343,78 +338,60 @@ WidgetPtr build_control_example_widget(const ControlExample& desc) {
             row_children.push_back(desc.content);
         }
         if (desc.output) {
-            row_children.push_back(Expanded {
-                .flex = 1.0f,
-                .child = Box {
-                    .alignment = Alignment::center_right(),
-                    .child = desc.output
-                }
-            });
+            row_children.push_back(
+                Expanded {
+                    Box { desc.output }.alignment(Alignment::center_right())
+                }.flex(1.0f));
         } else if (desc.options) {
-            row_children.push_back(Expanded {
-                .flex = 1.0f,
-                .child = Box {}
-            });
+            row_children.push_back(Expanded { Box() }.flex(1.0f));
         }
         if (desc.options) {
             row_children.push_back(desc.options);
         }
-        stage_inner = HStack {
-            .align_items = AlignItems::Center,
-            .spacing = 20.0f,
-            .children = std::move(row_children)
-        };
+        stage_inner = HStack(std::move(row_children))
+            .align_items(AlignItems::Center)
+            .spacing(20.0f);
     } else {
-        stage_inner = desc.content ? desc.content : WidgetPtr(Box {});
+        stage_inner = desc.content ? desc.content : WidgetPtr(Box());
     }
 
     // 2. 上方展示区矩形（有源码区时：左上右上圆角、下方直角、不绘制底边线）
-    WidgetPtr stage_box = Box {
-        .border_width = 1.0f,
-        .padding = desc.content_padding,
-        .theme_card = true,
-        .child = std::move(stage_inner),
-        .corner_radii = has_source
+    WidgetPtr stage_box = Box { std::move(stage_inner) }
+        .border_width(1.0f)
+        .padding(desc.content_padding)
+        .theme_card(true)
+        .corner_radii(has_source
             ? std::array<float, 4>{r, r, 0.0f, 0.0f}
-            : std::array<float, 4>{r, r, r, r},
-        .draw_bottom_border = !has_source
-    };
+            : std::array<float, 4>{r, r, r, r})
+        .draw_bottom_border(!has_source);
 
     // 3. 无缝拼接上方展示区与下方 Expander 源码区（spacing = 0，默认高度）
     std::vector<WidgetPtr> card_parts;
     card_parts.push_back(std::move(stage_box));
     if (has_source) {
-        card_parts.push_back(Expander {
-            .header = desc.source_header,
-            .is_expanded = desc.source_expanded,
-            .content_padding = EdgeInsets(14.0f, 18.0f),
-            .child = make_cpp_code_view(desc.source_code),
-            .corner_radii = std::array<float, 4>{0.0f, 0.0f, r, r}
-        });
+        card_parts.push_back(Expander(desc.source_header)
+            .is_expanded(desc.source_expanded)
+            .content_padding(EdgeInsets(14.0f, 18.0f))
+            .child(make_cpp_code_view(desc.source_code))
+            .corner_radii(std::array<float, 4>{0.0f, 0.0f, r, r}));
     }
 
-    WidgetPtr body = VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 0.0f,
-        .children = std::move(card_parts)
-    };
+    WidgetPtr body = VStack(std::move(card_parts))
+        .align_items(AlignItems::Stretch)
+        .spacing(0.0f);
 
     if (desc.title.empty()) {
         return body;
     }
 
     return VStack {
-        .align_items = AlignItems::Stretch,
-        .spacing = 8.0f,
-        .children = {
-            Text {
-                .text = desc.title,
-                .font_size = 14.0f,
-                .font_weight = FontWeight::SemiBold
-            },
-            std::move(body)
-        }
-    };
+        Text(desc.title)
+            .font_size(14.0f)
+            .font_weight(FontWeight::SemiBold),
+        std::move(body)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(8.0f);
 }
 
 } // namespace

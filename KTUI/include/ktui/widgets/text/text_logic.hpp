@@ -125,9 +125,7 @@ private:
 
 class TextWidget;
 
-// C++20 指定初始化器文本控件 (Text)
-// 零开销原生字段 + 链式 .bind(...) 按需绑定任意属性
-struct Text : BindableMixin<Text, RenderText> {
+struct TextProps {
     std::string text{""};
     float font_size{13.0f}; // 桌面 IDE 基准字阶 (13px)
     Color color{Color{0.0f, 0.0f, 0.0f, -1.0f}};
@@ -137,17 +135,37 @@ struct Text : BindableMixin<Text, RenderText> {
     std::string font_family{""};
     TextRole role{TextRole::Primary};
     uint32_t max_lines{0};
+};
+
+// SwiftUI / Flutter 风格流式链式文本控件 (Text)
+// 用法: Text("提示信息").font_size(12.5f).overflow(TextOverflow::Wrap).color(...)
+class Text : public FluentMixin<Text, RenderText> {
+public:
+    Text() = default;
+    explicit Text(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(Text, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.color, color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_weight, font_weight, FontWeight)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.overflow, overflow, TextOverflow)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.tabular_nums, tabular_nums, bool)
+    KTUI_FLUENT_PROP(Text, m_props.font_family, font_family, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.role, role, TextRole)
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.max_lines, max_lines, uint32_t)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    TextProps m_props;
 };
 
 // TextWidget 包装实现
 class TextWidget : public Widget {
 public:
-    explicit TextWidget(const Text& desc) : m_desc(desc) {}
-    explicit TextWidget(Text&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit TextWidget(const TextProps& desc) : m_desc(desc) {}
+    explicit TextWidget(TextProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~TextWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -157,6 +175,7 @@ public:
             m_desc.tabular_nums, m_desc.font_family);
         node->set_role(m_desc.role);
         node->set_max_lines(m_desc.max_lines);
+        apply_bindings(node);
         return node;
     }
 
@@ -172,19 +191,20 @@ public:
             text_box->set_role(m_desc.role);
             text_box->set_max_lines(m_desc.max_lines);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const Text& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const TextProps& desc() const noexcept { return m_desc; }
 
 private:
-    Text m_desc;
+    TextProps m_desc;
 };
 
 KTUI_NOINLINE inline Text::operator WidgetPtr() const& {
-    return make_widget<TextWidget>(*this);
+    return finalize_widget(make_widget<TextWidget>(m_props));
 }
 KTUI_NOINLINE inline Text::operator WidgetPtr() && {
-    return make_widget<TextWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<TextWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

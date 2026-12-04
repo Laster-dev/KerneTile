@@ -150,7 +150,7 @@ public:
         out.role = A11yRole::ComboBox;
         out.name = m_data.placeholder;
         if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
-            out.value = m_data.items[static_cast<size_t>(m_data.selected_index)].label;
+            out.value = m_data.items[static_cast<size_t>(m_data.selected_index)].label();
         }
         if (m_state.is_disabled) out.state |= A11yState_Disabled;
         out.state |= m_state.is_open ? A11yState_Expanded : A11yState_Collapsed;
@@ -158,7 +158,7 @@ public:
 
     [[nodiscard]] std::string selected_label() const {
         if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
-            return m_data.items[static_cast<size_t>(m_data.selected_index)].label;
+            return m_data.items[static_cast<size_t>(m_data.selected_index)].label();
         }
         return "";
     }
@@ -250,8 +250,7 @@ private:
     std::chrono::steady_clock::time_point m_last_dismiss_time;
 };
 
-// C++20 指定初始化器声明式下拉选择框控件 (ComboBox DSL Wrapper)
-struct ComboBox : BindableMixin<ComboBox, RenderComboBox> {
+struct ComboBoxProps {
     std::vector<ComboBoxItem> items;
     int selected_index{-1};
     std::string placeholder{FrameworkStrings::current().select_placeholder};
@@ -266,10 +265,55 @@ struct ComboBox : BindableMixin<ComboBox, RenderComboBox> {
 
     Fn<void(int, const std::string&)> on_change{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
+
+// SwiftUI / Flutter 风格流式链式下拉选择框控件 (ComboBox)
+class ComboBox : public FluentMixin<ComboBox, RenderComboBox> {
+public:
+    ComboBox() = default;
+    ComboBox(std::initializer_list<ComboBoxItem> list) {
+        m_props.items.assign(list.begin(), list.end());
+    }
+    explicit ComboBox(std::vector<ComboBoxItem> list) {
+        m_props.items = std::move(list);
+    }
+
+    KTUI_FLUENT_PROP(ComboBox, m_props.items, items, std::vector<ComboBoxItem>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.selected_index, selected_index, int)
+    KTUI_FLUENT_PROP(ComboBox, m_props.placeholder, placeholder, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.item_height, item_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_visible_items, max_visible_items, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_dropdown_height, max_dropdown_height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(ComboBox, m_props.on_change, on_change, Fn<void(int, const std::string&)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.popup_mode, popup_mode, PopupPresentationMode)
+
+    ComboBox& items(std::initializer_list<ComboBoxItem> list) & {
+        m_props.items.assign(list.begin(), list.end());
+        return *this;
+    }
+    ComboBox&& items(std::initializer_list<ComboBoxItem> list) && {
+        m_props.items.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
+    ComboBox& pointer_reveal(bool enabled) & noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return *this;
+    }
+    ComboBox&& pointer_reveal(bool enabled) && noexcept {
+        m_props.enable_pointer_reveal = enabled;
+        return std::move(*this);
+    }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ComboBoxProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Property<int>& prop, BindingGroup& bg) {
@@ -294,13 +338,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Prope
 
 class ComboBoxWidget : public Widget {
 public:
-    explicit ComboBoxWidget(const ComboBox& desc) : m_desc(desc) {}
-    explicit ComboBoxWidget(ComboBox&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ComboBoxWidget(const ComboBoxProps& desc) : m_desc(desc) {}
+    explicit ComboBoxWidget(ComboBoxProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ComboBoxWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderComboBox>();
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -308,6 +353,7 @@ public:
         if (auto cb = std::static_pointer_cast<RenderComboBox>(node)) {
             apply_desc_to_node(cb);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -324,14 +370,14 @@ private:
         node->set_on_change(m_desc.on_change);
     }
 
-    ComboBox m_desc;
+    ComboBoxProps m_desc;
 };
 
 inline ComboBox::operator WidgetPtr() const& {
-    return make_widget<ComboBoxWidget>(*this);
+    return finalize_widget(make_widget<ComboBoxWidget>(m_props));
 }
 inline ComboBox::operator WidgetPtr() && {
-    return make_widget<ComboBoxWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ComboBoxWidget>(std::move(m_props)));
 }
 
 } // namespace ktui

@@ -432,22 +432,21 @@ class ButtonWidget;
 
 namespace ktui {
 
-struct Button : BindableMixin<Button, RenderButton> {
+struct ButtonProps {
     std::string text{""};
     std::string icon{""};
     ButtonVariant variant{ButtonVariant::Standard};
     ButtonSize size{ButtonSize::Normal};
 
-    // 显式覆盖样式参数 (若指定则优先于变体默认值，实现 100% 自由定制与向下兼容)
     float height{0.0f};
-    float corner_radius{-1.0f};                   // 负值代表采用主题解析默认值，0.0f 代表显式直角
-    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)}; // 负值代表采用主题/尺寸解析默认值
-    Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}}; // r < 0 代表未显式指定
+    float corner_radius{-1.0f};
+    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)};
+    Color background_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color hover_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color active_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color text_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
     Color border_color{Color{-1.0f, -1.0f, -1.0f, -1.0f}};
-    float border_width{-1.0f};                    // 负值代表采用主题解析默认值
+    float border_width{-1.0f};
     float font_size{0.0f};
 
     Fn<void()> on_click{nullptr};
@@ -464,7 +463,6 @@ struct Button : BindableMixin<Button, RenderButton> {
     bool checked{false};
     Fn<void(bool)> on_checked_change{nullptr};
 
-    // 精修扩展：多格式图形源 (SVG XML/File、PNG/JPG/BMP/GIF/ICO 位图)、图文排布、长内容自动换行、自定义子组件插槽
     std::string svg_xml{""};
     std::string svg_file{""};
     bool svg_preserve_color{false};
@@ -477,20 +475,76 @@ struct Button : BindableMixin<Button, RenderButton> {
     bool text_wrap{false};
     float max_width{-1.0f};
     WidgetPtr child{nullptr};
+};
 
-    Button& pointer_reveal(bool enabled) & noexcept { enable_pointer_reveal = enabled; return *this; }
-    Button&& pointer_reveal(bool enabled) && noexcept { enable_pointer_reveal = enabled; return std::move(*this); }
+// SwiftUI / Flutter 风格流式链式按钮控件 (Button)
+class Button : public FluentMixin<Button, RenderButton> {
+public:
+    Button() = default;
+    explicit Button(std::string text) { m_props.text = std::move(text); }
+
+    KTUI_FLUENT_PROP(Button, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP(Button, m_props.icon, icon, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.variant, variant, ButtonVariant)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.size, size, ButtonSize)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.background_color, background_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.hover_color, hover_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.active_color, active_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_color, text_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_width, border_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP(Button, m_props.on_click, on_click, Fn<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.loading, loading, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.focusable, focusable, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.enable_ripple, enable_ripple, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press, tactile_press, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press_scale, tactile_press_scale, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_tilt_shift, tactile_tilt_shift, float)
+    KTUI_FLUENT_PROP(Button, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.toggleable, toggleable, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.checked, checked, bool)
+    KTUI_FLUENT_PROP(Button, m_props.on_checked_change, on_checked_change, Fn<void(bool)>)
+    KTUI_FLUENT_PROP(Button, m_props.svg_xml, svg_xml, std::string)
+    KTUI_FLUENT_PROP(Button, m_props.svg_file, svg_file, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.svg_preserve_color, svg_preserve_color, bool)
+    KTUI_FLUENT_PROP(Button, m_props.image, image, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(Button, m_props.image_src, image_src, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_size, image_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_corner_radius, image_corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_placement, icon_placement, ButtonIconPlacement)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_gap, icon_gap, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_wrap, text_wrap, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.max_width, max_width, float)
+    KTUI_FLUENT_PROP(Button, m_props.child, child, WidgetPtr)
+
+    Button& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Button&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    Button& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Button&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    Button& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Button&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
+    Button& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
+    Button&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
+
+    Button& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    Button&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    ButtonProps m_props;
 };
 
 // ButtonWidget 声明式包装组件
 class ButtonWidget : public Widget {
 public:
-    explicit ButtonWidget(const Button& desc) : m_desc(desc) {}
-    explicit ButtonWidget(Button&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ButtonWidget(const ButtonProps& desc) : m_desc(desc) {}
+    explicit ButtonWidget(ButtonProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ButtonWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
@@ -501,6 +555,7 @@ public:
         }
         node->set_child_box(m_child_render_box);
         apply_desc_to_node(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -520,9 +575,10 @@ public:
             }
             apply_desc_to_node(btn);
         }
+        apply_bindings(node);
     }
 
-    [[nodiscard]] const Button& desc() const noexcept { return m_desc; }
+    [[nodiscard]] const ButtonProps& desc() const noexcept { return m_desc; }
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderButton>& node) {
@@ -575,15 +631,15 @@ private:
         node->mark_needs_layout();
     }
 
-    Button m_desc;
+    ButtonProps m_desc;
     std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 KTUI_NOINLINE inline Button::operator WidgetPtr() const& {
-    return make_widget<ButtonWidget>(*this);
+    return finalize_widget(make_widget<ButtonWidget>(m_props));
 }
 KTUI_NOINLINE inline Button::operator WidgetPtr() && {
-    return make_widget<ButtonWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ButtonWidget>(std::move(m_props)));
 }
 
 // ==================== 双向绑定与 ToggleButton 轻量语法糖 ====================
@@ -608,93 +664,57 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderButton>& node, Propert
     });
 }
 
-struct ToggleButton : BindableMixin<ToggleButton, RenderButton> {
-    bool checked{false};
-    std::string text;
-    std::string svg_path;
-    bool disabled{false};
-    std::optional<bool> enable_pointer_reveal{std::nullopt};
-    bool tactile_press{false};
-    Fn<void(bool)> on_change{nullptr};
+class ToggleButton : public FluentMixin<ToggleButton, RenderButton> {
+public:
+    ToggleButton() = default;
+    explicit ToggleButton(std::string text) { m_props.text = std::move(text); }
 
-    // 精修扩展（保持原有指定初始化器 100% 向后兼容）
-    ButtonSize size{ButtonSize::Normal};
-    float height{0.0f};
-    float corner_radius{-1.0f};
-    EdgeInsets padding{EdgeInsets(-1.0f, -1.0f)};
-    float font_size{0.0f};
-    std::string svg_xml{""};
-    std::string svg_file{""};
-    bool svg_preserve_color{false};
-    std::shared_ptr<ImageBuffer> image{};
-    std::string image_src{""};
-    float image_size{0.0f};
-    float image_corner_radius{0.0f};
-    ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
-    float icon_gap{-1.0f};
-    bool text_wrap{false};
-    float max_width{-1.0f};
-    WidgetPtr child{nullptr};
+    KTUI_FLUENT_PROP(ToggleButton, m_props.text, text, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.checked, checked, bool)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_path, svg_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.tactile_press, tactile_press, bool)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.on_checked_change, on_change, Fn<void(bool)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.size, size, ButtonSize)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.font_size, font_size, float)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_xml, svg_xml, std::string)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_file, svg_file, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.svg_preserve_color, svg_preserve_color, bool)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.image_src, image_src, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_size, image_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_corner_radius, image_corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_gap, icon_gap, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.text_wrap, text_wrap, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.max_width, max_width, float)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.child, child, WidgetPtr)
+
+    ToggleButton& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ToggleButton&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
+    ToggleButton& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ToggleButton&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
+    ToggleButton& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    ToggleButton&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
+
+    ToggleButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    ToggleButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const& {
-        Button b;
-        b.text = text;
-        b.size = size;
-        b.height = height;
-        b.corner_radius = corner_radius;
-        b.padding = padding;
-        b.font_size = font_size;
-        b.svg_path = svg_path;
-        b.svg_xml = svg_xml;
-        b.svg_file = svg_file;
-        b.svg_preserve_color = svg_preserve_color;
-        b.image = image;
-        b.image_src = image_src;
-        b.image_size = image_size;
-        b.image_corner_radius = image_corner_radius;
-        b.icon_placement = icon_placement;
-        b.icon_gap = icon_gap;
-        b.text_wrap = text_wrap;
-        b.max_width = max_width;
-        b.child = child;
-        b.disabled = disabled;
-        b.enable_pointer_reveal = enable_pointer_reveal;
-        b.tactile_press = tactile_press;
+        ButtonProps b = m_props;
         b.toggleable = true;
-        b.checked = checked;
-        b.on_checked_change = on_change;
-        return static_cast<WidgetPtr>(std::move(b));
+        return finalize_widget(make_widget<ButtonWidget>(std::move(b)));
     }
 
     operator WidgetPtr() && {
-        Button b;
-        b.text = std::move(text);
-        b.size = size;
-        b.height = height;
-        b.corner_radius = corner_radius;
-        b.padding = padding;
-        b.font_size = font_size;
-        b.svg_path = std::move(svg_path);
-        b.svg_xml = std::move(svg_xml);
-        b.svg_file = std::move(svg_file);
-        b.svg_preserve_color = svg_preserve_color;
-        b.image = std::move(image);
-        b.image_src = std::move(image_src);
-        b.image_size = image_size;
-        b.image_corner_radius = image_corner_radius;
-        b.icon_placement = icon_placement;
-        b.icon_gap = icon_gap;
-        b.text_wrap = text_wrap;
-        b.max_width = max_width;
-        b.child = std::move(child);
-        b.disabled = disabled;
-        b.enable_pointer_reveal = enable_pointer_reveal;
-        b.tactile_press = tactile_press;
-        b.toggleable = true;
-        b.checked = checked;
-        b.on_checked_change = std::move(on_change);
-        return static_cast<WidgetPtr>(std::move(b));
+        m_props.toggleable = true;
+        return std::move(*this).finalize_widget(make_widget<ButtonWidget>(std::move(m_props)));
     }
+
+private:
+    ButtonProps m_props;
 };
 
 } // namespace ktui

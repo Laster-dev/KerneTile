@@ -55,283 +55,385 @@ struct BindingGroup {
     }
 };
 
-// ==================== 零开销按需链式绑定系统 (Zero-Cost Fluent Binding) ====================
-// 1. 控件结构体只存原生 C++ 字段，零 Bindable<T> 包装、零非平凡析构膨胀
-// 2. 未调用 .bind(...) / .bind_two_way(...) 的属性和控件完全不实例化绑定模板（二进制 0 字节开销）
-// 3. 任意控件的任意 RenderNode 属性（成员 setter / lambda / 转换器 / 双向绑定）均可按需链式绑定
+// ==================== 零包装按需无序链式绑定系统 (Zero-Wrapper Fluent Binding) ====================
+// 1. 控件只存原生字段 + 1 个可空 shared_ptr<BindingHookList>（未调用 .bind() 时为 nullptr，0 堆分配）
+// 2. .bind(...) 与 .bind_two_way(...) 返回 Derived& / Derived&&，可写在链式调用的任意位置（完全无序）
+// 3. 消除双层 BoundWidget 堆分配与虚函数转发，带绑定控件内存与分配次数显著低于旧版
 
-// 非模板类型擦除绑定包装器：所有控件共用唯一一份 BoundWidget 虚表与实现，零按控件模板膨胀
-class BoundWidget final : public Widget {
+using BindingHookFn = Fn<void(const std::shared_ptr<RenderBox>&, BindingGroup&)>;
+using BindingHookList = std::vector<BindingHookFn>;
+
+class WidgetBindingStorage final : public BindingStorageBase {
 public:
-    using HookFn = Fn<void(const std::shared_ptr<RenderBox>&, BindingGroup&)>;
+    explicit WidgetBindingStorage(std::shared_ptr<BindingHookList> hooks)
+        : m_hooks(std::move(hooks)) {}
 
-    explicit BoundWidget(WidgetPtr inner) : m_inner(std::move(inner)) {}
-    ~BoundWidget() override = default;
-
-    void add_hook(HookFn hook) {
-        if (hook) m_hooks.push_back(std::move(hook));
-    }
-
-    std::shared_ptr<RenderBox> create_render_node() override {
-        auto node = m_inner ? m_inner->create_render_node() : nullptr;
-        apply_hooks(node);
-        return node;
-    }
-
-    void update_render_node(std::shared_ptr<RenderBox> node) override {
-        if (m_inner) m_inner->update_render_node(node);
-        apply_hooks(node);
-    }
-
-private:
-    void apply_hooks(const std::shared_ptr<RenderBox>& node) {
-        m_bindings.clear();
-        if (node) {
-            for (const auto& hook : m_hooks) {
-                hook(node, m_bindings);
+    void apply(const std::shared_ptr<RenderBox>& node) override {
+        m_group.clear();
+        if (m_hooks && node) {
+            for (const auto& hook : *m_hooks) {
+                if (hook) hook(node, m_group);
             }
         }
     }
 
-    WidgetPtr m_inner;
-    std::vector<HookFn> m_hooks;
-    BindingGroup m_bindings;
+private:
+    std::shared_ptr<BindingHookList> m_hooks;
+    BindingGroup m_group;
 };
 
-template <typename RenderT>
-class BoundWidgetBuilder {
+template <typename Derived, typename RenderT>
+class FluentMixin {
 public:
-    explicit BoundWidgetBuilder(WidgetPtr inner)
-        : m_widget(std::static_pointer_cast<BoundWidget>(make_widget<BoundWidget>(std::move(inner)))) {}
-
     // 1. 成员 setter + Property<T> 单向绑定: .bind(&RenderText::set_text, app.title)
     template <typename Setter, typename T,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, const Property<T>& prop) {
-        Property<T>* p = &const_cast<Property<T>&>(prop);
-        auto alive = p->alive_token();
-        m_widget->add_hook([setter, p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
-            auto node = std::static_pointer_cast<RenderT>(raw);
-            ((*node).*setter)(p->get());
-            std::weak_ptr<RenderT> weak = node;
-            bg.subscribe(*p, [weak, setter](const T& v) {
-                if (auto n = weak.lock()) ((*n).*setter)(v);
-            });
-        });
-        return *this;
+    Derived& bind(Setter setter, const Property<T>& prop) & {
+        add_hook(make_setter_hook(setter, prop));
+        return self();
     }
-
-    // 1b. 成员 setter + shared_ptr<Property<T>> / State<T> 生命周期安全单向绑定
     template <typename Setter, typename T,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, std::shared_ptr<Property<T>> prop) {
-        if (!prop) return *this;
-        m_widget->add_hook([setter, p = std::move(prop)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            auto node = std::static_pointer_cast<RenderT>(raw);
-            ((*node).*setter)(p->get());
-            std::weak_ptr<RenderT> weak = node;
-            bg.subscribe(*p, [weak, setter](const T& v) {
-                if (auto n = weak.lock()) ((*n).*setter)(v);
-            });
-        });
-        return *this;
+    Derived&& bind(Setter setter, const Property<T>& prop) && {
+        add_hook(make_setter_hook(setter, prop));
+        return move_self();
     }
 
     template <typename Setter, typename T,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, const State<T>& state) {
+    Derived& bind(Setter setter, std::shared_ptr<Property<T>> prop) & {
+        if (prop) add_hook(make_setter_shared_hook(setter, std::move(prop)));
+        return self();
+    }
+    template <typename Setter, typename T,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter setter, std::shared_ptr<Property<T>> prop) && {
+        if (prop) add_hook(make_setter_shared_hook(setter, std::move(prop)));
+        return move_self();
+    }
+
+    template <typename Setter, typename T,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived& bind(Setter setter, const State<T>& state) & {
         return bind(setter, state.shared());
+    }
+    template <typename Setter, typename T,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter setter, const State<T>& state) && {
+        return std::move(*this).bind(setter, state.shared());
     }
 
     // 2. 成员 setter + Property<T> + 转换器: .bind(&RenderText::set_text, app.count, [](int v){ ... })
     template <typename Setter, typename T, typename Converter,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, const Property<T>& prop, Converter&& converter) {
-        Property<T>* p = &const_cast<Property<T>&>(prop);
-        auto alive = p->alive_token();
-        m_widget->add_hook(
-            [setter, p, alive = std::move(alive), conv = std::forward<Converter>(converter)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                if (auto guard = alive.lock(); !guard || !*guard) return;
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                ((*node).*setter)(conv(p->get()));
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, setter, conv](const T& v) {
-                    if (auto n = weak.lock()) ((*n).*setter)(conv(v));
-                });
-            });
-        return *this;
+    Derived& bind(Setter setter, const Property<T>& prop, Converter&& converter) & {
+        add_hook(make_converter_hook(setter, prop, std::forward<Converter>(converter)));
+        return self();
+    }
+    template <typename Setter, typename T, typename Converter,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter setter, const Property<T>& prop, Converter&& converter) && {
+        add_hook(make_converter_hook(setter, prop, std::forward<Converter>(converter)));
+        return move_self();
     }
 
     template <typename Setter, typename T, typename Converter,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, std::shared_ptr<Property<T>> prop, Converter&& converter) {
-        if (!prop) return *this;
-        m_widget->add_hook(
-            [setter, p = std::move(prop), conv = std::forward<Converter>(converter)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                ((*node).*setter)(conv(p->get()));
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, setter, conv](const T& v) {
-                    if (auto n = weak.lock()) ((*n).*setter)(conv(v));
-                });
-            });
-        return *this;
+    Derived& bind(Setter setter, std::shared_ptr<Property<T>> prop, Converter&& converter) & {
+        if (prop) add_hook(make_converter_shared_hook(setter, std::move(prop), std::forward<Converter>(converter)));
+        return self();
+    }
+    template <typename Setter, typename T, typename Converter,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter setter, std::shared_ptr<Property<T>> prop, Converter&& converter) && {
+        if (prop) add_hook(make_converter_shared_hook(setter, std::move(prop), std::forward<Converter>(converter)));
+        return move_self();
     }
 
     template <typename Setter, typename T, typename Converter,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
-    BoundWidgetBuilder& bind(Setter setter, const State<T>& state, Converter&& converter) {
+    Derived& bind(Setter setter, const State<T>& state, Converter&& converter) & {
         return bind(setter, state.shared(), std::forward<Converter>(converter));
+    }
+    template <typename Setter, typename T, typename Converter,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter setter, const State<T>& state, Converter&& converter) && {
+        return std::move(*this).bind(setter, state.shared(), std::forward<Converter>(converter));
     }
 
     // 3. 通用 Lambda 绑定任意属性/多属性: .bind(app.prop, [](RenderT& n, const T& v){ ... })
     template <typename T, typename Applier>
-    BoundWidgetBuilder& bind(const Property<T>& prop, Applier&& applier) {
-        Property<T>* p = &const_cast<Property<T>&>(prop);
-        auto alive = p->alive_token();
-        m_widget->add_hook(
-            [p, alive = std::move(alive), fn = std::forward<Applier>(applier)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                if (auto guard = alive.lock(); !guard || !*guard) return;
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                fn(*node, p->get());
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, fn](const T& v) {
-                    if (auto n = weak.lock()) fn(*n, v);
-                });
-            });
-        return *this;
+    Derived& bind(const Property<T>& prop, Applier&& applier) & {
+        add_hook(make_applier_hook(prop, std::forward<Applier>(applier)));
+        return self();
+    }
+    template <typename T, typename Applier>
+    Derived&& bind(const Property<T>& prop, Applier&& applier) && {
+        add_hook(make_applier_hook(prop, std::forward<Applier>(applier)));
+        return move_self();
     }
 
     template <typename T, typename Applier>
-    BoundWidgetBuilder& bind(std::shared_ptr<Property<T>> prop, Applier&& applier) {
-        if (!prop) return *this;
-        m_widget->add_hook(
-            [p = std::move(prop), fn = std::forward<Applier>(applier)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                fn(*node, p->get());
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, fn](const T& v) {
-                    if (auto n = weak.lock()) fn(*n, v);
-                });
-            });
-        return *this;
+    Derived& bind(std::shared_ptr<Property<T>> prop, Applier&& applier) & {
+        if (prop) add_hook(make_applier_shared_hook(std::move(prop), std::forward<Applier>(applier)));
+        return self();
+    }
+    template <typename T, typename Applier>
+    Derived&& bind(std::shared_ptr<Property<T>> prop, Applier&& applier) && {
+        if (prop) add_hook(make_applier_shared_hook(std::move(prop), std::forward<Applier>(applier)));
+        return move_self();
     }
 
     template <typename T, typename Applier>
-    BoundWidgetBuilder& bind(const State<T>& state, Applier&& applier) {
+    Derived& bind(const State<T>& state, Applier&& applier) & {
         return bind(state.shared(), std::forward<Applier>(applier));
+    }
+    template <typename T, typename Applier>
+    Derived&& bind(const State<T>& state, Applier&& applier) && {
+        return std::move(*this).bind(state.shared(), std::forward<Applier>(applier));
     }
 
     // 4. 输入控件默认主值双向绑定: .bind_two_way(app.checked)
     // 通过 ADL 调用各控件按需定义的 ktui_bind_two_way(node, prop, bg)，未调用则零实例化
     template <typename T>
-    BoundWidgetBuilder& bind_two_way(Property<T>& prop) {
-        Property<T>* p = &prop;
-        auto alive = p->alive_token();
-        m_widget->add_hook([p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
-            ktui_bind_two_way(std::static_pointer_cast<RenderT>(raw), *p, bg);
-        });
-        return *this;
+    Derived& bind_two_way(Property<T>& prop) & {
+        add_hook(make_two_way_hook(prop));
+        return self();
+    }
+    template <typename T>
+    Derived&& bind_two_way(Property<T>& prop) && {
+        add_hook(make_two_way_hook(prop));
+        return move_self();
     }
 
     template <typename T>
-    BoundWidgetBuilder& bind_two_way(std::shared_ptr<Property<T>> prop) {
-        if (!prop) return *this;
-        m_widget->add_hook([p = std::move(prop)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            ktui_bind_two_way(std::static_pointer_cast<RenderT>(raw), *p, bg);
-        });
-        return *this;
+    Derived& bind_two_way(std::shared_ptr<Property<T>> prop) & {
+        if (prop) add_hook(make_two_way_shared_hook(std::move(prop)));
+        return self();
+    }
+    template <typename T>
+    Derived&& bind_two_way(std::shared_ptr<Property<T>> prop) && {
+        if (prop) add_hook(make_two_way_shared_hook(std::move(prop)));
+        return move_self();
     }
 
     template <typename T>
-    BoundWidgetBuilder& bind_two_way(const State<T>& state) {
+    Derived& bind_two_way(const State<T>& state) & {
         return bind_two_way(state.shared());
+    }
+    template <typename T>
+    Derived&& bind_two_way(const State<T>& state) && {
+        return std::move(*this).bind_two_way(state.shared());
     }
 
     // 5. 通用显式双向绑定: .bind_two_way(setter, attach_change, prop)
     template <typename Setter, typename ChangeAttacher, typename T>
-    BoundWidgetBuilder& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, Property<T>& prop) {
-        Property<T>* p = &prop;
-        auto alive = p->alive_token();
-        m_widget->add_hook(
-            [p, alive = std::move(alive), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
-                const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                if (auto guard = alive.lock(); !guard || !*guard) return;
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                s(*node, p->get());
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, s](const T& v) {
-                    if (auto n = weak.lock()) s(*n, v);
-                });
-                a(*node, [p, alive](const T& v) {
-                    if (auto guard = alive.lock(); guard && *guard) {
-                        p->set(v);
-                    }
-                });
-            });
-        return *this;
+    Derived& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, Property<T>& prop) & {
+        add_hook(make_explicit_two_way_hook(
+            std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), prop));
+        return self();
+    }
+    template <typename Setter, typename ChangeAttacher, typename T>
+    Derived&& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, Property<T>& prop) && {
+        add_hook(make_explicit_two_way_hook(
+            std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), prop));
+        return move_self();
     }
 
     template <typename Setter, typename ChangeAttacher, typename T>
-    BoundWidgetBuilder& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, std::shared_ptr<Property<T>> prop) {
-        if (!prop) return *this;
-        m_widget->add_hook(
-            [p = std::move(prop), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
-                const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-                auto node = std::static_pointer_cast<RenderT>(raw);
-                s(*node, p->get());
-                std::weak_ptr<RenderT> weak = node;
-                bg.subscribe(*p, [weak, s](const T& v) {
-                    if (auto n = weak.lock()) s(*n, v);
-                });
-                a(*node, [p](const T& v) { p->set(v); });
-            });
-        return *this;
+    Derived& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, std::shared_ptr<Property<T>> prop) & {
+        if (prop) {
+            add_hook(make_explicit_two_way_shared_hook(
+                std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), std::move(prop)));
+        }
+        return self();
+    }
+    template <typename Setter, typename ChangeAttacher, typename T>
+    Derived&& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, std::shared_ptr<Property<T>> prop) && {
+        if (prop) {
+            add_hook(make_explicit_two_way_shared_hook(
+                std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), std::move(prop)));
+        }
+        return move_self();
     }
 
     template <typename Setter, typename ChangeAttacher, typename T>
-    BoundWidgetBuilder& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, const State<T>& state) {
+    Derived& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, const State<T>& state) & {
         return bind_two_way(std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), state.shared());
     }
+    template <typename Setter, typename ChangeAttacher, typename T>
+    Derived&& bind_two_way(Setter&& setter, ChangeAttacher&& attach_change, const State<T>& state) && {
+        return std::move(*this).bind_two_way(
+            std::forward<Setter>(setter), std::forward<ChangeAttacher>(attach_change), state.shared());
+    }
 
-    operator WidgetPtr() const { return m_widget; }
+protected:
+    WidgetPtr finalize_widget(WidgetPtr w) const& {
+        if (w && m_bind_hooks && !m_bind_hooks->empty()) {
+            w->set_binding_storage(std::make_unique<WidgetBindingStorage>(m_bind_hooks));
+        }
+        return w;
+    }
+
+    WidgetPtr finalize_widget(WidgetPtr w) && {
+        if (w && m_bind_hooks && !m_bind_hooks->empty()) {
+            w->set_binding_storage(std::make_unique<WidgetBindingStorage>(std::move(m_bind_hooks)));
+        }
+        return w;
+    }
 
 private:
-    std::shared_ptr<BoundWidget> m_widget;
-};
+    Derived& self() noexcept { return static_cast<Derived&>(*this); }
+    Derived&& move_self() noexcept { return static_cast<Derived&&>(*this); }
 
-// 空基类 CRTP 混入 (0 字节开销，保持 C++20 聚合指定初始化器完全兼容)
-template <typename Derived, typename RenderT>
-struct BindableMixin {
-    template <typename... Args>
-    BoundWidgetBuilder<RenderT> bind(Args&&... args) && {
-        BoundWidgetBuilder<RenderT> builder(static_cast<Derived&&>(*this));
-        builder.bind(std::forward<Args>(args)...);
-        return builder;
+    void add_hook(BindingHookFn hook) {
+        if (!hook) return;
+        if (!m_bind_hooks) {
+            m_bind_hooks = std::make_shared<BindingHookList>();
+        } else if (m_bind_hooks.use_count() > 1) {
+            m_bind_hooks = std::make_shared<BindingHookList>(*m_bind_hooks);
+        }
+        m_bind_hooks->push_back(std::move(hook));
     }
 
-    template <typename... Args>
-    BoundWidgetBuilder<RenderT> bind(Args&&... args) const& {
-        BoundWidgetBuilder<RenderT> builder(static_cast<const Derived&>(*this));
-        builder.bind(std::forward<Args>(args)...);
-        return builder;
+    template <typename Setter, typename T>
+    static BindingHookFn make_setter_hook(Setter setter, const Property<T>& prop) {
+        Property<T>* p = &const_cast<Property<T>&>(prop);
+        auto alive = p->alive_token();
+        return [setter, p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            if (auto guard = alive.lock(); !guard || !*guard) return;
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            ((*node).*setter)(p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, setter](const T& v) {
+                if (auto n = weak.lock()) ((*n).*setter)(v);
+            });
+        };
     }
 
-    template <typename... Args>
-    BoundWidgetBuilder<RenderT> bind_two_way(Args&&... args) && {
-        BoundWidgetBuilder<RenderT> builder(static_cast<Derived&&>(*this));
-        builder.bind_two_way(std::forward<Args>(args)...);
-        return builder;
+    template <typename Setter, typename T>
+    static BindingHookFn make_setter_shared_hook(Setter setter, std::shared_ptr<Property<T>> prop) {
+        return [setter, p = std::move(prop)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            ((*node).*setter)(p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, setter](const T& v) {
+                if (auto n = weak.lock()) ((*n).*setter)(v);
+            });
+        };
     }
 
-    template <typename... Args>
-    BoundWidgetBuilder<RenderT> bind_two_way(Args&&... args) const& {
-        BoundWidgetBuilder<RenderT> builder(static_cast<const Derived&>(*this));
-        builder.bind_two_way(std::forward<Args>(args)...);
-        return builder;
+    template <typename Setter, typename T, typename Converter>
+    static BindingHookFn make_converter_hook(Setter setter, const Property<T>& prop, Converter&& converter) {
+        Property<T>* p = &const_cast<Property<T>&>(prop);
+        auto alive = p->alive_token();
+        return [setter, p, alive = std::move(alive), conv = std::forward<Converter>(converter)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            if (auto guard = alive.lock(); !guard || !*guard) return;
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            ((*node).*setter)(conv(p->get()));
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, setter, conv](const T& v) {
+                if (auto n = weak.lock()) ((*n).*setter)(conv(v));
+            });
+        };
     }
+
+    template <typename Setter, typename T, typename Converter>
+    static BindingHookFn make_converter_shared_hook(Setter setter, std::shared_ptr<Property<T>> prop, Converter&& converter) {
+        return [setter, p = std::move(prop), conv = std::forward<Converter>(converter)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            ((*node).*setter)(conv(p->get()));
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, setter, conv](const T& v) {
+                if (auto n = weak.lock()) ((*n).*setter)(conv(v));
+            });
+        };
+    }
+
+    template <typename T, typename Applier>
+    static BindingHookFn make_applier_hook(const Property<T>& prop, Applier&& applier) {
+        Property<T>* p = &const_cast<Property<T>&>(prop);
+        auto alive = p->alive_token();
+        return [p, alive = std::move(alive), fn = std::forward<Applier>(applier)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            if (auto guard = alive.lock(); !guard || !*guard) return;
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            fn(*node, p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, fn](const T& v) {
+                if (auto n = weak.lock()) fn(*n, v);
+            });
+        };
+    }
+
+    template <typename T, typename Applier>
+    static BindingHookFn make_applier_shared_hook(std::shared_ptr<Property<T>> prop, Applier&& applier) {
+        return [p = std::move(prop), fn = std::forward<Applier>(applier)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            fn(*node, p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, fn](const T& v) {
+                if (auto n = weak.lock()) fn(*n, v);
+            });
+        };
+    }
+
+    template <typename T>
+    static BindingHookFn make_two_way_hook(Property<T>& prop) {
+        Property<T>* p = &prop;
+        auto alive = p->alive_token();
+        return [p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            if (auto guard = alive.lock(); !guard || !*guard) return;
+            ktui_bind_two_way(std::static_pointer_cast<RenderT>(raw), *p, bg);
+        };
+    }
+
+    template <typename T>
+    static BindingHookFn make_two_way_shared_hook(std::shared_ptr<Property<T>> prop) {
+        return [p = std::move(prop)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            ktui_bind_two_way(std::static_pointer_cast<RenderT>(raw), *p, bg);
+        };
+    }
+
+    template <typename Setter, typename ChangeAttacher, typename T>
+    static BindingHookFn make_explicit_two_way_hook(Setter&& setter, ChangeAttacher&& attach_change, Property<T>& prop) {
+        Property<T>* p = &prop;
+        auto alive = p->alive_token();
+        return [p, alive = std::move(alive), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            if (auto guard = alive.lock(); !guard || !*guard) return;
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            s(*node, p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, s](const T& v) {
+                if (auto n = weak.lock()) s(*n, v);
+            });
+            a(*node, [p, alive](const T& v) {
+                if (auto guard = alive.lock(); guard && *guard) {
+                    p->set(v);
+                }
+            });
+        };
+    }
+
+    template <typename Setter, typename ChangeAttacher, typename T>
+    static BindingHookFn make_explicit_two_way_shared_hook(Setter&& setter, ChangeAttacher&& attach_change, std::shared_ptr<Property<T>> prop) {
+        return [p = std::move(prop), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
+                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
+            auto node = std::static_pointer_cast<RenderT>(raw);
+            s(*node, p->get());
+            std::weak_ptr<RenderT> weak = node;
+            bg.subscribe(*p, [weak, s](const T& v) {
+                if (auto n = weak.lock()) s(*n, v);
+            });
+            a(*node, [p](const T& v) { p->set(v); });
+        };
+    }
+
+    std::shared_ptr<BindingHookList> m_bind_hooks;
 };
 
 // 保留传统独立绑定辅助函数 (供 TwoWayBinding / OneWayBinding / ConverterBinding 单元测试使用)

@@ -87,10 +87,10 @@ void RenderComboBoxPopup::paint(PaintContext& ctx) {
 
         const auto& item = m_items[static_cast<size_t>(i)];
         const bool item_selected = (i == m_selected_index);
-        const bool item_hovered = (i == m_hovered_index && !item.disabled &&
+        const bool item_hovered = (i == m_hovered_index && !item.disabled() &&
                                    !m_scroll_ctrl.scrollbar().is_hovered() &&
                                    !m_scroll_ctrl.is_scrollbar_dragging());
-        const bool item_pressed = (i == m_pressed_index && !item.disabled);
+        const bool item_pressed = (i == m_pressed_index && !item.disabled());
 
         Rect item_rect = Rect::from_xywh(pad, iy + 1.0f, item_w, std::max(0.0f, m_item_height - 2.0f));
 
@@ -119,12 +119,12 @@ void RenderComboBoxPopup::paint(PaintContext& ctx) {
         }
 
         // 选项文本
-        Color text_col = item.disabled ? style.item_disabled_text : style.item_text;
+        Color text_col = item.disabled() ? style.item_disabled_text : style.item_text;
         text_col.a *= alpha_mul;
-        Vec2 text_sz = TextMeasure::measure(item.label, style.font_size);
+        Vec2 text_sz = TextMeasure::measure(item.label(), style.font_size);
         float tx = pad + 11.0f;
         float ty = iy + (m_item_height - text_sz.y) * 0.5f;
-        ctx.draw_text(item.label, PointF{tx, ty}, style.font_size, text_col);
+        ctx.draw_text(item.label(), PointF{tx, ty}, style.font_size, text_col);
     }
 
     ctx.pop_clip();
@@ -164,7 +164,7 @@ void RenderComboBoxPopup::setup_behavior() {
         if (e.button != PointerButton::Primary || m_closing) return false;
         if (m_scroll_ctrl.hit_test_scrollbar(e.local_position, e.device_kind)) return false;
         int idx = hit_test_item_index(e.local_position.y);
-        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
+        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled();
     };
     m_item_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -177,7 +177,7 @@ void RenderComboBoxPopup::setup_behavior() {
         m_pressed_index = -1;
         if (e.is_touch()) m_hovered_index = -1;
         int idx = hit_test_item_index(e.local_position.y);
-        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled()) {
             if (m_on_select) m_on_select(idx);
         } else {
             mark_needs_paint();
@@ -256,7 +256,7 @@ void RenderComboBoxPopup::setup_behavior() {
             return;
         }
         int idx = hit_test_item_index(e.local_position.y);
-        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled()) {
             m_pressed_index = idx;
             mark_needs_paint();
         }
@@ -273,7 +273,7 @@ void RenderComboBoxPopup::setup_behavior() {
         int idx = hit_test_item_index(e.local_position.y);
         int pressed = m_pressed_index;
         m_pressed_index = -1;
-        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && idx == pressed && !m_items[static_cast<size_t>(idx)].disabled()) {
             if (m_on_select) {
                 m_on_select(idx);
             }
@@ -337,7 +337,7 @@ void RenderComboBox::set_selected_index(int idx, bool notify) {
     if (clamped < -1 || clamped >= static_cast<int>(m_data.items.size())) {
         clamped = m_data.items.empty() ? -1 : std::clamp(clamped, -1, static_cast<int>(m_data.items.size()) - 1);
     }
-    if (clamped >= 0 && m_data.items[static_cast<size_t>(clamped)].disabled) {
+    if (clamped >= 0 && m_data.items[static_cast<size_t>(clamped)].disabled()) {
         return;
     }
     if (m_data.selected_index != clamped) {
@@ -519,7 +519,7 @@ void RenderComboBox::paint(PaintContext& ctx) {
     const bool has_selection =
         (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size()));
     const std::string& display_text = has_selection
-        ? m_data.items[static_cast<size_t>(m_data.selected_index)].label
+        ? m_data.items[static_cast<size_t>(m_data.selected_index)].label()
         : m_data.placeholder;
     Color text_col = has_selection ? style.text : style.placeholder_text;
 
@@ -552,7 +552,7 @@ void RenderComboBox::step_selection(int delta) {
     int cur = m_data.selected_index;
     for (int tries = 0; tries < count; ++tries) {
         cur = std::clamp(cur + delta, 0, count - 1);
-        if (!m_data.items[static_cast<size_t>(cur)].disabled) {
+        if (!m_data.items[static_cast<size_t>(cur)].disabled()) {
             set_selected_index(cur, true);
             return;
         }

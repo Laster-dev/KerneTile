@@ -27,11 +27,11 @@ void RenderSegmentedControl::perform_layout() {
     item_widths.reserve(m_items.size());
     float ideal_w = 4.0f;
     for (const auto& it : m_items) {
-        const bool has_label = !it.label.empty();
-        const bool has_icon = !it.svg_path.empty();
+        const bool has_label = !it.label().empty();
+        const bool has_icon = !it.svg_path().empty();
         float w_item = 40.0f;
         if (has_label) {
-            float iw = 28.0f + TextMeasure::measure_width(it.label, 13.0f);
+            float iw = 28.0f + TextMeasure::measure_width(it.label(), 13.0f);
             if (has_icon) iw += 20.0f;
             w_item = std::max(64.0f, std::ceil(iw));
         } else if (has_icon) {
@@ -178,7 +178,7 @@ void RenderSegmentedControl::paint(PaintContext& ctx) {
 
     // 4. Hover / Press 柔和背景反馈
     if (!m_disabled && m_hovered >= 0 && m_hovered != m_selected && m_hovered < static_cast<int>(m_items.size()) &&
-        !m_items[static_cast<size_t>(m_hovered)].disabled) {
+        !m_items[static_cast<size_t>(m_hovered)].disabled()) {
         Color hbg = (m_pressed == m_hovered) ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
         ctx.draw_rect(segment_rect(m_hovered), hbg, 4.0f, 0.0f);
     }
@@ -216,21 +216,21 @@ void RenderSegmentedControl::paint(PaintContext& ctx) {
         Rect sr = segment_rect(idx);
         const auto& it = m_items[i];
         bool is_sel = (idx == m_selected);
-        bool item_dis = m_disabled || it.disabled;
+        bool item_dis = m_disabled || it.disabled();
         Color tc = item_dis ? disabled_c : (is_sel ? active_c : (idx == m_hovered ? hover_c : idle_c));
-        const bool has_icon = !it.svg_path.empty();
-        const bool has_label = !it.label.empty();
-        Vec2 ts = has_label ? TextMeasure::measure(it.label, 13.0f) : Vec2{0.0f, 0.0f};
+        const bool has_icon = !it.svg_path().empty();
+        const bool has_label = !it.label().empty();
+        Vec2 ts = has_label ? TextMeasure::measure(it.label(), 13.0f) : Vec2{0.0f, 0.0f};
         float content_w = ts.x + (has_icon ? (has_label ? 20.0f : 14.0f) : 0.0f);
         float sx = std::round(sr.min_x + std::max(4.0f, (sr.width() - content_w) * 0.5f));
         ctx.push_clip(sr, 4.0f);
         if (has_icon) {
             Rect ir = Rect::from_xywh(sx, std::round(sr.min_y + (sr.height() - 14.0f) * 0.5f), 14.0f, 14.0f);
-            SvgEngine::draw_svg_path(ctx, it.svg_path, 24.0f, 24.0f, ir, tc);
+            SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, ir, tc);
             sx += 20.0f;
         }
         if (has_label) {
-            ctx.draw_text(it.label, PointF{sx, std::round(sr.min_y + (sr.height() - ts.y) * 0.5f)}, 13.0f, tc,
+            ctx.draw_text(it.label(), PointF{sx, std::round(sr.min_y + (sr.height() - ts.y) * 0.5f)}, 13.0f, tc,
                           is_sel ? FontWeight::SemiBold : FontWeight::Regular);
         }
         ctx.pop_clip();
@@ -241,7 +241,7 @@ void RenderSegmentedControl::setup_behavior() {
     m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
         if (m_disabled || e.button != PointerButton::Primary) return false;
         int idx = hit_segment(e.local_position);
-        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled;
+        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled();
     };
     m_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -298,7 +298,7 @@ void RenderSegmentedControl::setup_behavior() {
     on_pointer_hover = [this](PointerEvent& e) {
         if (m_disabled) return;
         int h = hit_segment(e.local_position);
-        if (h >= 0 && m_items[static_cast<size_t>(h)].disabled) h = -1;
+        if (h >= 0 && m_items[static_cast<size_t>(h)].disabled()) h = -1;
         bool dirty = (h != m_hovered);
         m_hovered = h;
         if (e.device_kind != PointerDeviceKind::Touch &&
@@ -329,7 +329,7 @@ void RenderSegmentedControl::setup_behavior() {
         if (m_disabled || m_arena_tap_active) return;
         if (e.button != PointerButton::Primary) return;
         int idx = hit_segment(e.local_position);
-        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled) {
+        if (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled()) {
             m_pressed = idx;
             if (e.device_kind != PointerDeviceKind::Touch) {
                 select(idx);

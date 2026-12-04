@@ -105,13 +105,12 @@ private:
     float m_border_width{0.0f};
 };
 
-// C++20 指定初始化器声明式 Image 组件
-struct Image : BindableMixin<Image, RenderImage> {
+struct ImageProps {
     std::shared_ptr<ImageBuffer> source{};
-    std::string src{""};       // 通用图片路径 (PNG / JPG / JPEG / BMP / GIF 含动图)
-    std::string bmp_path{""};  // 兼容旧字段
-    uint32_t max_dim{2048};    // 超大壁纸自动降采样最大边长 (0 = 不缩放)
-    bool auto_play{true};      // GIF 动图自动播放开关
+    std::string src{""};
+    std::string bmp_path{""};
+    uint32_t max_dim{2048};
+    bool auto_play{true};
     float width{0.0f};
     float height{0.0f};
     ImageStretch stretch{ImageStretch::Uniform};
@@ -120,20 +119,51 @@ struct Image : BindableMixin<Image, RenderImage> {
     float opacity{1.0f};
     Color border_color{0.0f, 0.0f, 0.0f, 0.0f};
     float border_width{0.0f};
+};
+
+// SwiftUI / Flutter 风格流式链式 Image 组件
+class Image : public FluentMixin<Image, RenderImage> {
+public:
+    Image() = default;
+    explicit Image(std::string src) { m_props.src = std::move(src); }
+    explicit Image(std::shared_ptr<ImageBuffer> source) { m_props.source = std::move(source); }
+
+    KTUI_FLUENT_PROP(Image, m_props.source, source, std::shared_ptr<ImageBuffer>)
+    KTUI_FLUENT_PROP(Image, m_props.src, src, std::string)
+    KTUI_FLUENT_PROP(Image, m_props.bmp_path, bmp_path, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.max_dim, max_dim, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.auto_play, auto_play, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.height, height, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.stretch, stretch, ImageStretch)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.corner_radius, corner_radius, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.tint, tint, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.opacity, opacity, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_color, border_color, Color)
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_width, border_width, float)
+
+    Image& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Image&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
+    Image& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; }
+    Image&& border(Color c, float w = 1.0f) && noexcept { m_props.border_color = c; m_props.border_width = w; return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
+
+private:
+    ImageProps m_props;
 };
 
 class ImageWidget : public Widget {
 public:
-    explicit ImageWidget(const Image& desc) : m_desc(desc) {}
-    explicit ImageWidget(Image&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit ImageWidget(const ImageProps& desc) : m_desc(desc) {}
+    explicit ImageWidget(ImageProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~ImageWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderImage>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -141,6 +171,7 @@ public:
         if (auto img = std::static_pointer_cast<RenderImage>(node)) {
             apply(img);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -163,15 +194,15 @@ private:
         img->set_border(m_desc.border_color, m_desc.border_width);
     }
 
-    Image m_desc;
+    ImageProps m_desc;
 };
 
 inline Image::operator WidgetPtr() const& {
-    return make_widget<ImageWidget>(*this);
+    return finalize_widget(make_widget<ImageWidget>(m_props));
 }
 
 inline Image::operator WidgetPtr() && {
-    return make_widget<ImageWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<ImageWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui

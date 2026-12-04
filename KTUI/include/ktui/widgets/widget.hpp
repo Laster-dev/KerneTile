@@ -14,13 +14,40 @@
 #endif
 #endif
 
+// 零拷贝双引用限定链式属性宏（确保右值临时链式结尾触发 operator WidgetPtr() &&）
+#define KTUI_FLUENT_PROP(Derived, Member, Method, ...)                      \
+    Derived& Method(__VA_ARGS__ v)& {                                       \
+        Member = std::move(v);                                              \
+        return *this;                                                       \
+    }                                                                       \
+    Derived&& Method(__VA_ARGS__ v)&& {                                     \
+        Member = std::move(v);                                              \
+        return std::move(*this);                                            \
+    }
+
+#define KTUI_FLUENT_PROP_NOEXCEPT(Derived, Member, Method, ...)             \
+    Derived& Method(__VA_ARGS__ v) & noexcept {                             \
+        Member = v;                                                         \
+        return *this;                                                       \
+    }                                                                       \
+    Derived&& Method(__VA_ARGS__ v) && noexcept {                           \
+        Member = v;                                                         \
+        return std::move(*this);                                            \
+    }
+
 namespace ktui {
 
 class Widget;
 using WidgetPtr = std::shared_ptr<Widget>;
 
+// 惰性绑定存储抽象底座（未调用 .bind() 时为 nullptr，0 额外堆分配）
+struct BindingStorageBase {
+    virtual ~BindingStorageBase() = default;
+    virtual void apply(const std::shared_ptr<RenderBox>& node) = 0;
+};
+
 // KTUI 声明式组件核心抽象基类 (Widget)
-// 彻底解耦“声明式结构体描述”、“交互行为 (Behavior)”与“保留式场景图 (RenderBox)”
+// 彻底解耦“流式链式 DSL 描述”、“交互行为 (Behavior)”与“保留式场景图 (RenderBox)”
 class Widget {
 public:
     virtual ~Widget() = default;
@@ -40,11 +67,22 @@ public:
         m_render_node = node;
     }
 
+    void set_binding_storage(std::unique_ptr<BindingStorageBase> storage) noexcept {
+        m_binding_storage = std::move(storage);
+    }
+
 protected:
+    void apply_bindings(const std::shared_ptr<RenderBox>& node) {
+        if (m_binding_storage && node) {
+            m_binding_storage->apply(node);
+        }
+    }
+
     std::weak_ptr<RenderBox> m_render_node;
+    std::unique_ptr<BindingStorageBase> m_binding_storage;
 };
 
-// 共享单一 std::_Ref_count<Widget> 控制块，消除 50+ 种 XxxWidget/BoundWidget 重复控制块虚表膨胀
+// 共享单一 std::_Ref_count<Widget> 控制块，消除 50+ 种 XxxWidget 重复控制块虚表膨胀
 template <typename W, typename... Args>
 [[nodiscard]] inline WidgetPtr make_widget(Args&&... args) {
     return WidgetPtr(static_cast<Widget*>(new W(std::forward<Args>(args)...)));

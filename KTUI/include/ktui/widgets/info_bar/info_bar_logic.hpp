@@ -83,8 +83,7 @@ public:
     }
 };
 
-// C++20 指定初始化器声明式 InfoBar 控件
-struct InfoBar : BindableMixin<InfoBar, RenderInfoBar> {
+struct InfoBarProps {
     std::string title{""};
     std::string message{""};
     InfoBarSeverity severity{InfoBarSeverity::Informational};
@@ -93,10 +92,30 @@ struct InfoBar : BindableMixin<InfoBar, RenderInfoBar> {
     std::string action_text{""};
     Fn<void()> on_action{nullptr};
     Fn<void()> on_close{nullptr};
+};
+
+// SwiftUI / Flutter 风格流式链式 InfoBar 控件
+class InfoBar : public FluentMixin<InfoBar, RenderInfoBar> {
+public:
+    InfoBar() = default;
+    explicit InfoBar(std::string message) { m_props.message = std::move(message); }
+
+    KTUI_FLUENT_PROP(InfoBar, m_props.title, title, std::string)
+    KTUI_FLUENT_PROP(InfoBar, m_props.message, message, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.severity, severity, InfoBarSeverity)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, is_open, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, open, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, is_closable, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, closable, bool)
+    KTUI_FLUENT_PROP(InfoBar, m_props.action_text, action_text, std::string)
+    KTUI_FLUENT_PROP(InfoBar, m_props.on_action, on_action, Fn<void()>)
+    KTUI_FLUENT_PROP(InfoBar, m_props.on_close, on_close, Fn<void()>)
 
     operator WidgetPtr() const&;
-
     operator WidgetPtr() &&;
+
+private:
+    InfoBarProps m_props;
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderInfoBar>& node, Property<bool>& prop, BindingGroup& bg) {
@@ -119,13 +138,14 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderInfoBar>& node, Proper
 
 class InfoBarWidget : public Widget {
 public:
-    explicit InfoBarWidget(const InfoBar& desc) : m_desc(desc) {}
-    explicit InfoBarWidget(InfoBar&& desc) noexcept : m_desc(std::move(desc)) {}
+    explicit InfoBarWidget(const InfoBarProps& desc) : m_desc(desc) {}
+    explicit InfoBarWidget(InfoBarProps&& desc) noexcept : m_desc(std::move(desc)) {}
     ~InfoBarWidget() override = default;
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderInfoBar>();
         apply(node);
+        apply_bindings(node);
         return node;
     }
 
@@ -133,6 +153,7 @@ public:
         if (auto ib = std::static_pointer_cast<RenderInfoBar>(node)) {
             apply(ib);
         }
+        apply_bindings(node);
     }
 
 private:
@@ -149,14 +170,14 @@ private:
         node->set_data(d);
     }
 
-    InfoBar m_desc;
+    InfoBarProps m_desc;
 };
 
 inline InfoBar::operator WidgetPtr() const& {
-    return make_widget<InfoBarWidget>(*this);
+    return finalize_widget(make_widget<InfoBarWidget>(m_props));
 }
 inline InfoBar::operator WidgetPtr() && {
-    return make_widget<InfoBarWidget>(std::move(*this));
+    return std::move(*this).finalize_widget(make_widget<InfoBarWidget>(std::move(m_props)));
 }
 } // namespace ktui
  // namespace ktui
