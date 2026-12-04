@@ -482,80 +482,30 @@ public:
         push_primitive(prim);
     }
 
-    void draw_metaball(
-        math::Rect rect_a,
-        float radius_a,
-        math::Rect rect_b,
-        float radius_b,
-        float smooth_k,
-        math::Color color_a,
-        math::Color color_b = {},
-        bool two_tone = false,
-        float border_width = 0.0f) override
-    {
-        const float k = std::max(smooth_k, 0.0f);
-        const float pad = k * 0.5f + 2.0f + std::max(0.0f, border_width) * 0.5f;
-        const float bx0 = std::min(rect_a.min_x, rect_b.min_x) - pad;
-        const float by0 = std::min(rect_a.min_y, rect_b.min_y) - pad;
-        const float bx1 = std::max(rect_a.max_x, rect_b.max_x) + pad;
-        const float by1 = std::max(rect_a.max_y, rect_b.max_y) + pad;
-        const float bw = bx1 - bx0;
-        const float bh = by1 - by0;
-        if (bw <= 0.001f || bh <= 0.001f) return;
-        const float max_a = two_tone ? std::max(color_a.a, color_b.a) : color_a.a;
-        if (max_a <= 0.0005f) return;
-
-        auto pack_unorm16 = [](float v) noexcept -> uint16_t {
-            return static_cast<uint16_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
-        };
-        auto q6 = [](float v) noexcept -> uint32_t {
-            return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 63.0f)) & 63u;
-        };
-
-        core::UiPrimitive prim{};
-        prim.min_x = bx0;
-        prim.min_y = by0;
-        prim.max_x = bx1;
-        prim.max_y = by1;
-
-        prim.radius_top_left = rect_a.min_x;
-        prim.radius_top_right = rect_a.min_y;
-        prim.radius_bottom_right = rect_a.max_x;
-        prim.radius_bottom_left = rect_a.max_y;
-
-        prim.atlas_u0 = pack_unorm16((rect_b.min_x - bx0) / bw);
-        prim.atlas_v0 = pack_unorm16((rect_b.min_y - by0) / bh);
-        prim.atlas_u1 = pack_unorm16((rect_b.max_x - bx0) / bw);
-        prim.atlas_v1 = pack_unorm16((rect_b.max_y - by0) / bh);
-
-        prim.color_r = color_a.r * color_a.a;
-        prim.color_g = color_a.g * color_a.a;
-        prim.color_b = color_a.b * color_a.a;
-        prim.color_a = color_a.a;
-
-        prim.border_width = std::max(0.0f, border_width);
-        prim.shadow_blur = k;
-        prim.shadow_spread = std::max(0.0f, radius_a);
-        prim.shadow_offset_x = std::max(0.0f, radius_b);
-        if (two_tone) {
-            const uint32_t pk = q6(color_b.r) | (q6(color_b.g) << 6u) | (q6(color_b.b) << 12u) | (q6(color_b.a) << 18u);
-            prim.shadow_offset_y = static_cast<float>(pk + 1u);
-        } else {
-            prim.shadow_offset_y = -1.0f;
-        }
-        prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsMetaball);
-        if (border_width > 0.0f) {
-            prim.flags |= static_cast<uint16_t>(core::PrimitiveFlags::HasBorder);
-        }
-        push_primitive(prim);
-    }
-
     void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,
         float radius,
         math::Color color,
         float corner_radius = 0.0f,
+        float border_width = 0.0f,
+        float edge_intensity = 1.0f) override
+    {
+        draw_pointer_reveal_rounded(
+            widget_bounds, cursor_pos, radius, color,
+            corner_radius, corner_radius, corner_radius, corner_radius,
+            border_width, edge_intensity);
+    }
+
+    void draw_pointer_reveal_rounded(
+        math::Rect widget_bounds,
+        math::Vec2 cursor_pos,
+        float radius,
+        math::Color color,
+        float radius_tl,
+        float radius_tr,
+        float radius_br,
+        float radius_bl,
         float border_width = 0.0f,
         float edge_intensity = 1.0f) override
     {
@@ -570,7 +520,7 @@ public:
         const math::Rect clamped = radius_box.intersection(widget_bounds);
         if (clamped.is_empty()) return;
 
-        m_clip_stack.push_clip(widget_bounds, corner_radius, core::kClipFlagRevealBounds);
+        m_clip_stack.push_clip(widget_bounds, 0.0f, core::kClipFlagRevealBounds);
 
         core::UiPrimitive prim{};
         prim.min_x = clamped.min_x;
@@ -578,10 +528,10 @@ public:
         prim.max_x = clamped.max_x;
         prim.max_y = clamped.max_y;
 
-        prim.radius_top_left = corner_radius;
-        prim.radius_top_right = corner_radius;
-        prim.radius_bottom_right = corner_radius;
-        prim.radius_bottom_left = corner_radius;
+        prim.radius_top_left = radius_tl;
+        prim.radius_top_right = radius_tr;
+        prim.radius_bottom_right = radius_br;
+        prim.radius_bottom_left = radius_bl;
 
         prim.color_r = color.r * color.a;
         prim.color_g = color.g * color.a;
@@ -1228,8 +1178,7 @@ private:
         constexpr uint16_t kSkipMask =
             static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
             static_cast<uint16_t>(core::PrimitiveFlags::IsIcon) |
-            static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal) |
-            static_cast<uint16_t>(core::PrimitiveFlags::IsMetaball);
+            static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal);
         if ((p.flags & kSkipMask) != 0) return;
 
         const bool is_gradient = (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasLinearGradient)) != 0;

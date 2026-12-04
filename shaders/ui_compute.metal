@@ -354,7 +354,6 @@ kernel void compose(
                             Clip c = clips[clip_idx];
                             if ((c.flags & 1u) != 0u) {
                                 eval_bounds = c.bounds;
-                                eval_radii = float4(c.radius);
                             }
                         }
                         float d = box_distance(p, eval_bounds, eval_radii);
@@ -419,43 +418,6 @@ kernel void compose(
                     float erfv = erf_approx(float2(d_in * inv_s, 0.0f)).x;
                     float inset_a = clamp(0.5f * (1.0f + erfv), 0.0f, 1.0f) * cov_outer;
                     source = prim.color * inset_a;
-                }
-            } else if ((prim.flags_clip & 16384u) != 0u && (prim.flags_clip & 16u) == 0u) {
-                float4 a_bounds = prim.radii;
-                float4 b_norm = float4(
-                    float(prim.uv_min & 65535u),
-                    float(prim.uv_min >> 16u),
-                    float(prim.uv_max & 65535u),
-                    float(prim.uv_max >> 16u)
-                ) / 65535.0f;
-                float4 b_bounds = float4(
-                    mix(prim.bounds.x, prim.bounds.z, b_norm.x),
-                    mix(prim.bounds.y, prim.bounds.w, b_norm.y),
-                    mix(prim.bounds.x, prim.bounds.z, b_norm.z),
-                    mix(prim.bounds.y, prim.bounds.w, b_norm.w)
-                );
-                float ra = max(prim.effects.z, 0.0f);
-                float rb = max(prim.effects.w, 0.0f);
-                float dA = box_distance(p, a_bounds, float4(ra));
-                float dB = box_distance(p, b_bounds, float4(rb));
-                float k = max(prim.effects.y, 0.0f);
-                float h = (k > 0.001f) ? clamp(0.5f + 0.5f * (dB - dA) / k, 0.0f, 1.0f) : ((dA <= dB) ? 1.0f : 0.0f);
-                float d_fused = mix(dB, dA, h) - k * h * (1.0f - h);
-                if (prim.effects.x > 0.0f) {
-                    float hb = prim.effects.x * 0.5f;
-                    d_fused = abs(d_fused + hb) - hb;
-                }
-                float cov = clamp(0.5f - d_fused, 0.0f, 1.0f);
-                if (cov > 0.0001f) {
-                    float4 base_col = prim.color;
-                    if (prim.shadow_y > 0.5f) {
-                        uint pk = uint(round(prim.shadow_y)) - 1u;
-                        float ab = float((pk >> 18u) & 63u) / 63.0f;
-                        float3 srgb_b = float3(float(pk & 63u), float((pk >> 6u) & 63u), float((pk >> 12u) & 63u)) / 63.0f;
-                        float4 col_b = float4(srgb_b * ab, ab);
-                        base_col = lerp_oklab_premul(col_b, prim.color, h);
-                    }
-                    source = base_col * cov;
                 }
             } else if ((prim.flags_clip & 64u) != 0u && (prim.flags_clip & 16u) == 0u) {
                 float cov = coverage(p, prim, atlas, atlas_sampler);

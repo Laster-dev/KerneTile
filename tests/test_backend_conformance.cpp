@@ -921,8 +921,8 @@ void test_warp_parity_directional_rim_and_oklab_gradient(WarpComputeRunner& warp
     KT_CHECK(comp.ssim >= 0.999);
 }
 
-void test_warp_parity_acrylic_inset_metaballs(WarpComputeRunner& warp) {
-    std::cout << "[Test 7] Testing CPU vs D3D12 WARP Parity: Acrylic Grain, Inset Shadow, and Metaballs..." << std::endl;
+void test_warp_parity_acrylic_and_inset(WarpComputeRunner& warp) {
+    std::cout << "[Test 7] Testing CPU vs D3D12 WARP Parity: Acrylic Grain and Inset Shadow..." << std::endl;
     const uint32_t w = 256, h = 128;
     const TileGrid grid(w, h);
     TileBinner binner;
@@ -947,32 +947,13 @@ void test_warp_parity_acrylic_inset_metaballs(WarpComputeRunner& warp) {
     inset.shadow_offset_y = 2.5f;
     inset.flags = static_cast<uint16_t>(PrimitiveFlags::HasInsetShadow);
 
-    // 3. Two-tone OkLab Metaball Pair
-    UiPrimitive mb{};
-    mb.min_x = 40.0f; mb.min_y = 64.0f; mb.max_x = 216.0f; mb.max_y = 124.0f;
-    mb.radius_top_left = 60.0f; mb.radius_top_right = 76.0f;
-    mb.radius_bottom_right = 124.0f; mb.radius_bottom_left = 112.0f;
-    const float bw = mb.max_x - mb.min_x, bh = mb.max_y - mb.min_y;
-    mb.atlas_u0 = pack_unorm16((134.0f - mb.min_x) / bw);
-    mb.atlas_v0 = pack_unorm16((76.0f - mb.min_y) / bh);
-    mb.atlas_u1 = pack_unorm16((186.0f - mb.min_x) / bw);
-    mb.atlas_v1 = pack_unorm16((112.0f - mb.min_y) / bh);
-    mb.color_r = 0.0f; mb.color_g = 0.48f; mb.color_b = 0.98f; mb.color_a = 0.98f;
-    mb.shadow_blur = 24.0f;
-    mb.shadow_spread = 18.0f;
-    mb.shadow_offset_x = 18.0f;
-    auto q6 = [](float v) -> uint32_t { return static_cast<uint32_t>(std::lround(v * 63.0f)) & 63u; };
-    uint32_t pk = q6(1.0f) | (q6(0.25f) << 6u) | (q6(0.60f) << 12u) | (q6(0.95f) << 18u);
-    mb.shadow_offset_y = static_cast<float>(pk + 1u);
-    mb.flags = static_cast<uint16_t>(PrimitiveFlags::IsMetaball);
-
-    std::vector<UiPrimitive> prims = {acrylic, inset, mb};
+    std::vector<UiPrimitive> prims = {acrylic, inset};
     auto bin_res = binner.bin_primitives(grid, prims);
     auto cpu_fb = render_cpu(w, h, prims, bin_res, {}, false, {}, false);
     auto gpu_fb = warp.render(w, h, prims, bin_res.indices, bin_res.headers, {}, false, {}, false);
 
     const auto comp = ImageCompare::compare_rgba8(cpu_fb.data(), gpu_fb.data(), w, h);
-    std::cout << "  -> Acrylic + Inset + Metaballs CPU vs WARP: max_lsb_diff=" << comp.max_lsb_diff
+    std::cout << "  -> Acrylic + Inset CPU vs WARP: max_lsb_diff=" << comp.max_lsb_diff
               << ", ssim=" << comp.ssim << std::endl;
     KT_CHECK(comp.max_lsb_diff <= 1);
     KT_CHECK(comp.ssim >= 0.999);
@@ -1035,7 +1016,7 @@ int main() {
     test_warp_parity_r2_pixel_snapping(warp);
     test_warp_parity_r3_pointer_reveal(warp);
     test_warp_parity_directional_rim_and_oklab_gradient(warp);
-    test_warp_parity_acrylic_inset_metaballs(warp);
+    test_warp_parity_acrylic_and_inset(warp);
     test_warp_parity_feathered_clip(warp);
 #else
     std::cout << "[INFO] D3D12 WARP parity tests skipped (non-Windows or Pure-GDI/no-compute build)." << std::endl;

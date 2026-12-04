@@ -213,21 +213,6 @@ public:
         (void)rect; (void)shadow_color; (void)corner_radius; (void)blur_sigma; (void)spread; (void)offset;
     }
 
-    // 灵动岛式液态融合 (SDF Smooth-Minimum Metaballs)
-    virtual void draw_metaball(
-        math::Rect rect_a,
-        float radius_a,
-        math::Rect rect_b,
-        float radius_b,
-        float smooth_k,
-        math::Color color_a,
-        math::Color color_b = {},
-        bool two_tone = false,
-        float border_width = 0.0f) {
-        (void)rect_a; (void)radius_a; (void)rect_b; (void)radius_b; (void)smooth_k;
-        (void)color_a; (void)color_b; (void)two_tone; (void)border_width;
-    }
-
     virtual void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,
@@ -238,6 +223,23 @@ public:
         float edge_intensity = 1.0f) {
         (void)widget_bounds; (void)cursor_pos; (void)radius; (void)color;
         (void)corner_radius; (void)border_width; (void)edge_intensity;
+    }
+
+    virtual void draw_pointer_reveal_rounded(
+        math::Rect widget_bounds,
+        math::Vec2 cursor_pos,
+        float radius,
+        math::Color color,
+        float radius_tl,
+        float radius_tr,
+        float radius_br,
+        float radius_bl,
+        float border_width = 0.0f,
+        float edge_intensity = 1.0f) {
+        const float max_r = (radius_tl > radius_tr ? radius_tl : radius_tr);
+        const float max_b = (radius_br > radius_bl ? radius_br : radius_bl);
+        draw_pointer_reveal(widget_bounds, cursor_pos, radius, color,
+                            max_r > max_b ? max_r : max_b, border_width, edge_intensity);
     }
 
     // R8 Alpha 蒙版缓存绘制 (供 NanoSVG 矢量图标等光栅化至 DynamicAtlas 后单图元极速着色渲染)

@@ -396,7 +396,6 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                             Clip c = clips[clip_idx];
                             if ((c.flags & 1u) != 0u) {
                                 eval_bounds = c.bounds;
-                                eval_radii = c.radius.xxxx;
                             }
                         }
                         float d = box_distance(p, eval_bounds, eval_radii);
@@ -462,44 +461,6 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                     float erfv = erf_approx(float2(d_in * inv_s, 0.0)).x;
                     float inset_a = saturate(0.5 * (1.0 + erfv)) * cov_outer;
                     source = prim.color * inset_a;
-                }
-            } else if ((prim.flags_clip & 16384u) != 0u && (prim.flags_clip & 16u) == 0u) {
-                source = float4(0, 0, 0, 0);
-                float4 a_bounds = prim.radii;
-                float4 b_norm = float4(
-                    float(prim.uv_min & 65535u),
-                    float(prim.uv_min >> 16u),
-                    float(prim.uv_max & 65535u),
-                    float(prim.uv_max >> 16u)
-                ) / 65535.0;
-                float4 b_bounds = float4(
-                    lerp(prim.bounds.x, prim.bounds.z, b_norm.x),
-                    lerp(prim.bounds.y, prim.bounds.w, b_norm.y),
-                    lerp(prim.bounds.x, prim.bounds.z, b_norm.z),
-                    lerp(prim.bounds.y, prim.bounds.w, b_norm.w)
-                );
-                float ra = max(prim.effects.z, 0.0);
-                float rb = max(prim.effects.w, 0.0);
-                float dA = box_distance(p, a_bounds, ra.xxxx);
-                float dB = box_distance(p, b_bounds, rb.xxxx);
-                float k = max(prim.effects.y, 0.0);
-                float h = (k > 0.001) ? saturate(0.5 + 0.5 * (dB - dA) / k) : ((dA <= dB) ? 1.0 : 0.0);
-                float d_fused = lerp(dB, dA, h) - k * h * (1.0 - h);
-                if (prim.effects.x > 0.0) {
-                    float hb = prim.effects.x * 0.5;
-                    d_fused = abs(d_fused + hb) - hb;
-                }
-                float cov = saturate(0.5 - d_fused);
-                if (cov > 0.0001) {
-                    float4 base_col = prim.color;
-                    if (prim.shadow_y > 0.5) {
-                        uint pk = uint(round(prim.shadow_y)) - 1u;
-                        float ab = float((pk >> 18u) & 63u) / 63.0;
-                        float3 srgb_b = float3(float(pk & 63u), float((pk >> 6u) & 63u), float((pk >> 12u) & 63u)) / 63.0;
-                        float4 col_b = float4(srgb_b * ab, ab);
-                        base_col = lerp_oklab_premul(col_b, prim.color, h);
-                    }
-                    source = base_col * cov;
                 }
             } else [branch] if ((prim.flags_clip & 64u) != 0u && (prim.flags_clip & 16u) == 0u) {
                 float cov = coverage(p, prim);

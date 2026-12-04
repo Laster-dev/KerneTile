@@ -427,7 +427,6 @@ void render_tile_range(
         bool is_rim{false};
         bool is_acrylic{false};
         bool is_inset{false};
-        bool is_metaball{false};
         bool apply_font_gamma{false};
         bool full_tile_cover{false}; // 内接无圆角矩形完全覆盖本 16x16 瓦片 (cov == 1.0)
         float inv_pw{0.0f}, inv_ph{0.0f};
@@ -513,18 +512,15 @@ void render_tile_range(
                                  !is_glyph && !is_icon;
         const bool is_inset = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow)) != 0) &&
                               !is_glyph && !is_icon;
-        const bool is_metaball = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsMetaball)) != 0) &&
-                                 !is_glyph && !is_icon;
         const bool is_gradient = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasLinearGradient)) != 0) &&
                                  !is_glyph && !is_icon && !is_reveal && !is_rim &&
-                                 !is_acrylic && !is_backdrop && !is_inset && !is_metaball;
+                                 !is_acrylic && !is_backdrop && !is_inset;
         p.is_glyph = is_glyph;
         p.is_icon = is_icon;
         p.is_reveal = is_reveal;
         p.is_rim = is_rim;
         p.is_acrylic = is_acrylic;
         p.is_inset = is_inset;
-        p.is_metaball = is_metaball;
         p.is_gradient = is_gradient;
         p.is_oklab_gradient = is_gradient &&
                               ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::OkLabGradient)) != 0);
@@ -551,7 +547,7 @@ void render_tile_range(
         }
 
         if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
-            !is_acrylic && !is_backdrop && !is_inset && !is_metaball && prim.shadow_blur > 0.0f) {
+            !is_acrylic && !is_backdrop && !is_inset && prim.shadow_blur > 0.0f) {
             p.has_shadow = true;
             p.s_min_x = prim.min_x - prim.shadow_spread + prim.shadow_offset_x;
             p.s_min_y = prim.min_y - prim.shadow_spread + prim.shadow_offset_y;
@@ -585,7 +581,7 @@ void render_tile_range(
                 p.dax = ax1 - p.ax0;
                 p.day = ay1 - p.ay0;
             }
-        } else if (!is_gradient && !is_reveal && !is_rim && !is_acrylic && !is_inset && !is_metaball &&
+        } else if (!is_gradient && !is_reveal && !is_rim && !is_acrylic && !is_inset &&
                    clip_mode == 0 && !p.has_shadow && prim.border_width <= 0.0f) {
             // 判定是否完全覆盖本 16x16 瓦片 (内缩 max_r + 0.5px 保证所有像素 SDF <= -0.5 -> cov == 1.0)
             const float margin = p.max_r + 0.5f;
@@ -969,7 +965,7 @@ void render_tile_range(
 
         // 通道 D: 无圆角无描边无阴影轴对齐矩形极速通道 (零 sqrt、零四象限分支)
         if (!prep.is_gradient && !prep.is_reveal && !prep.is_rim &&
-            !prep.is_acrylic && !prep.is_inset && !prep.is_metaball &&
+            !prep.is_acrylic && !prep.is_inset &&
             prep.max_r <= 0.0f && prim.border_width <= 0.0f && !prep.has_shadow) {
             const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
@@ -1049,7 +1045,9 @@ void render_tile_range(
                     if (dist_r >= reveal_radius) continue;
                     const float u = std::clamp(1.0f - dist_r * inv_radius, 0.0f, 1.0f);
                     const float radial = u * u;
-                    const float eval_r = use_clip_bounds ? clip_r : ((p_x > prep.center_x) ? r_right : r_left);
+                    const float eval_r = (p_y > eval_cy)
+                        ? ((p_x > eval_cx) ? prim.radius_bottom_right : prim.radius_bottom_left)
+                        : ((p_x > eval_cx) ? prim.radius_top_right : prim.radius_top_left);
                     float dist = eval_squircle_box_distance(std::abs(p_x - eval_cx), abs_dy, eval_hx, eval_hy, eval_r);
                     if (is_edge) {
                         dist = std::abs(dist + half_b) - half_b;
@@ -1213,107 +1211,6 @@ void render_tile_range(
                     tile_r[idx] = cr * inset_a + tile_r[idx] * one_minus_sa;
                     tile_g[idx] = cg * inset_a + tile_g[idx] * one_minus_sa;
                     tile_b[idx] = cb * inset_a + tile_b[idx] * one_minus_sa;
-                    tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
-                }
-            }
-            continue;
-        }
-
-        // 通道 Metaball: 灵动岛式液态融合 (SDF Smooth-Minimum Metaballs)
-        if (prep.is_metaball) {
-            const float ax0 = prim.radius_top_left;
-            const float ay0 = prim.radius_top_right;
-            const float ax1 = prim.radius_bottom_right;
-            const float ay1 = prim.radius_bottom_left;
-            const float acx = (ax0 + ax1) * 0.5f;
-            const float acy = (ay0 + ay1) * 0.5f;
-            const float ahw = std::max(0.0f, (ax1 - ax0) * 0.5f);
-            const float ahh = std::max(0.0f, (ay1 - ay0) * 0.5f);
-
-            const float pw = prim.max_x - prim.min_x;
-            const float ph = prim.max_y - prim.min_y;
-            const float bx0 = prim.min_x + (static_cast<float>(prim.atlas_u0) * (1.0f / 65535.0f)) * pw;
-            const float by0 = prim.min_y + (static_cast<float>(prim.atlas_v0) * (1.0f / 65535.0f)) * ph;
-            const float bx1 = prim.min_x + (static_cast<float>(prim.atlas_u1) * (1.0f / 65535.0f)) * pw;
-            const float by1 = prim.min_y + (static_cast<float>(prim.atlas_v1) * (1.0f / 65535.0f)) * ph;
-            const float bcx = (bx0 + bx1) * 0.5f;
-            const float bcy = (by0 + by1) * 0.5f;
-            const float bhw = std::max(0.0f, (bx1 - bx0) * 0.5f);
-            const float bhh = std::max(0.0f, (by1 - by0) * 0.5f);
-
-            const float ra = std::max(prim.shadow_spread, 0.0f);
-            const float rb = std::max(prim.shadow_offset_x, 0.0f);
-            const float k = std::max(prim.shadow_blur, 0.0f);
-            const float bw = prim.border_width;
-            const float half_bw = bw * 0.5f;
-
-            const bool two_tone = (prim.shadow_offset_y > 0.5f);
-            math::OkLab meta_lab_a{}, meta_lab_b{};
-            float ba_srgb = prim.color_a;
-            if (two_tone) {
-                const uint32_t pk = static_cast<uint32_t>(std::lround(prim.shadow_offset_y)) - 1u;
-                ba_srgb = static_cast<float>((pk >> 18u) & 63u) * (1.0f / 63.0f);
-                const math::Color s_b{
-                    static_cast<float>(pk & 63u) * (1.0f / 63.0f),
-                    static_cast<float>((pk >> 6u) & 63u) * (1.0f / 63.0f),
-                    static_cast<float>((pk >> 12u) & 63u) * (1.0f / 63.0f),
-                    ba_srgb
-                };
-                const math::Color s_a = (prim.color_a > 1e-4f)
-                    ? math::Color{std::clamp(prim.color_r / prim.color_a, 0.0f, 1.0f),
-                                  std::clamp(prim.color_g / prim.color_a, 0.0f, 1.0f),
-                                  std::clamp(prim.color_b / prim.color_a, 0.0f, 1.0f), prim.color_a}
-                    : math::Color{0.0f, 0.0f, 0.0f, 0.0f};
-                const math::Color eff_a = (s_a.a <= 1e-4f && s_b.a > 1e-4f) ? s_b : s_a;
-                const math::Color eff_b = (s_b.a <= 1e-4f && s_a.a > 1e-4f) ? s_a : s_b;
-                meta_lab_a = math::srgb_to_oklab(eff_a);
-                meta_lab_b = math::srgb_to_oklab(eff_b);
-            }
-
-            const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
-            for (uint32_t ly = ly0; ly < ly1; ++ly) {
-                const float p_y = tile_f_start_y + static_cast<float>(ly) + 0.5f;
-                const uint32_t row_off = ly * 16u;
-                const float ady = std::abs(p_y - acy);
-                const float bdy = std::abs(p_y - bcy);
-                for (uint32_t lx = lx0; lx < lx1; ++lx) {
-                    const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
-                    const float clip_a = need_clip ? eval_clip_alpha(p_x, p_y, prim.clip_index, clip_rects) : 1.0f;
-                    if (clip_a <= 0.0001f) continue;
-
-                    const float dA = eval_squircle_box_distance(std::abs(p_x - acx), ady, ahw, ahh, ra);
-                    const float dB = eval_squircle_box_distance(std::abs(p_x - bcx), bdy, bhw, bhh, rb);
-                    const float h = (k > 0.001f)
-                        ? std::clamp(0.5f + 0.5f * (dB - dA) / k, 0.0f, 1.0f)
-                        : ((dA <= dB) ? 1.0f : 0.0f);
-                    float d_fused = dB + (dA - dB) * h - k * h * (1.0f - h);
-                    if (bw > 0.0f) {
-                        d_fused = std::abs(d_fused + half_bw) - half_bw;
-                    }
-                    const float cov = evaluate_coverage(d_fused) * clip_a;
-                    if (cov <= 0.0001f) continue;
-
-                    float sr, sg, sb, sa_base;
-                    if (two_tone) {
-                        sa_base = std::clamp(ba_srgb + (ca - ba_srgb) * h, 0.0f, 1.0f);
-                        const math::OkLab mid_lab{
-                            meta_lab_b.L + (meta_lab_a.L - meta_lab_b.L) * h,
-                            meta_lab_b.a + (meta_lab_a.a - meta_lab_b.a) * h,
-                            meta_lab_b.b + (meta_lab_a.b - meta_lab_b.b) * h
-                        };
-                        const math::Color mid_srgb = math::oklab_to_srgb(mid_lab, sa_base);
-                        sr = mid_srgb.r * sa_base;
-                        sg = mid_srgb.g * sa_base;
-                        sb = mid_srgb.b * sa_base;
-                    } else {
-                        sr = cr; sg = cg; sb = cb; sa_base = ca;
-                    }
-                    const float sa = sa_base * cov;
-                    const float one_minus_sa = 1.0f - sa;
-                    const uint32_t idx = row_off + lx;
-                    tile_r[idx] = sr * cov + tile_r[idx] * one_minus_sa;
-                    tile_g[idx] = sg * cov + tile_g[idx] * one_minus_sa;
-                    tile_b[idx] = sb * cov + tile_b[idx] * one_minus_sa;
                     tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
                 }
             }

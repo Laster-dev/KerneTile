@@ -67,14 +67,9 @@ const BinningResult& TileBinner::bin_primitives(
         const bool is_acrylic = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasAcrylicGrain)) != 0;
         const bool is_backdrop = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0;
         const bool is_inset = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow)) != 0;
-        const bool is_metaball = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsMetaball)) != 0;
         float max_alpha = prim.color_a;
         if (is_gradient || is_rim) {
             max_alpha = std::max(prim.color_a, static_cast<float>(prim.atlas_v1) * (1.0f / 65535.0f));
-        } else if (is_metaball && prim.shadow_offset_y > 0.5f) {
-            const uint32_t pk = static_cast<uint32_t>(prim.shadow_offset_y - 0.5f);
-            const float alpha_b = static_cast<float>((pk >> 18u) & 63u) * (1.0f / 63.0f);
-            max_alpha = std::max(prim.color_a, alpha_b);
         }
         if (max_alpha <= 0.0005f) {
             m_prim_meta[prim_id] = meta;
@@ -88,7 +83,7 @@ const BinningResult& TileBinner::bin_primitives(
 
         // 若包含软阴影，外扩 3 倍 sigma + spread (跳过复用效果字段的特殊图元，避免触发误扩)
         if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
-            !is_acrylic && !is_backdrop && !is_inset && !is_metaball &&
+            !is_acrylic && !is_backdrop && !is_inset &&
             (prim.shadow_blur > 0.0f || prim.shadow_spread > 0.0f)) {
             float pad = prim.shadow_blur * 3.0f + prim.shadow_spread;
             effective_min_x = std::min(effective_min_x, prim.min_x + prim.shadow_offset_x - pad);
@@ -132,8 +127,7 @@ const BinningResult& TileBinner::bin_primitives(
                             static_cast<uint16_t>(core::PrimitiveFlags::HasDirectionalRim) |
                             static_cast<uint16_t>(core::PrimitiveFlags::HasAcrylicGrain) |
                             static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter) |
-                            static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow) |
-                            static_cast<uint16_t>(core::PrimitiveFlags::IsMetaball))) &&
+                            static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow))) &&
             !clip_has_radius &&
             prim.color_a >= 0.999f &&
             prim.border_width <= 0.0f &&

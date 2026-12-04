@@ -121,12 +121,6 @@ struct CornerRadii {
     return std::abs(d) - stroke_width * 0.5f;
 }
 
-// 多项式平滑最小值算子
-[[nodiscard]] inline float smooth_min(float a, float b, float k) noexcept {
-    float h = std::max(k - std::abs(a - b), 0.0f) / k;
-    return std::min(a, b) - h * h * k * 0.25f;
-}
-
 // 亚像素抗锯齿覆盖率计算 (1 像素过渡带)
 [[nodiscard]] inline float evaluate_coverage(float d) noexcept {
     return std::clamp(0.5f - d, 0.0f, 1.0f);

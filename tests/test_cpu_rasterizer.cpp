@@ -444,8 +444,8 @@ void test_directional_rim_and_oklab_gradient_cpu() {
     std::cout << "  -> Directional Fresnel Rim & OkLab Gradient CPU PASSED." << std::endl;
 }
 
-void test_acrylic_grain_inset_shadow_metaballs_cpu() {
-    std::cout << "[Test 6] Testing Zero-Texture Acrylic Grain, Analytic Inset Shadow, and Metaballs CPU..." << std::endl;
+void test_acrylic_grain_and_inset_shadow_cpu() {
+    std::cout << "[Test 6] Testing Zero-Texture Acrylic Grain and Analytic Inset Shadow CPU..." << std::endl;
     const uint32_t width = 128;
     const uint32_t height = 64;
     TileGrid grid(width, height);
@@ -509,31 +509,7 @@ void test_acrylic_grain_inset_shadow_metaballs_cpu() {
         KT_CHECK(a_top_inner > a_bot_inner);
     }
 
-    // 3. Smooth-Minimum Metaballs form a continuous liquid neck between separated capsules
-    {
-        UiPrimitive mb{};
-        mb.min_x = 8.0f; mb.min_y = 8.0f; mb.max_x = 112.0f; mb.max_y = 56.0f;
-        mb.radius_top_left = 20.0f; mb.radius_top_right = 22.0f;
-        mb.radius_bottom_right = 54.0f; mb.radius_bottom_left = 42.0f; // A: [20,22,54,42]
-        const float bw = mb.max_x - mb.min_x, bh = mb.max_y - mb.min_y;
-        mb.atlas_u0 = pack_unorm16((62.0f - mb.min_x) / bw);
-        mb.atlas_v0 = pack_unorm16((22.0f - mb.min_y) / bh);
-        mb.atlas_u1 = pack_unorm16((96.0f - mb.min_x) / bw);
-        mb.atlas_v1 = pack_unorm16((42.0f - mb.min_y) / bh); // B: [62,22,96,42], gap=8px
-        mb.color_r = 0.1f; mb.color_g = 0.6f; mb.color_b = 1.0f; mb.color_a = 1.0f;
-        mb.shadow_blur = 24.0f;     // k = 24px
-        mb.shadow_spread = 10.0f;   // ra = 10px
-        mb.shadow_offset_x = 10.0f; // rb = 10px
-        mb.shadow_offset_y = -1.0f;
-        mb.flags = static_cast<uint16_t>(PrimitiveFlags::IsMetaball);
-        auto fb = render_one(mb);
-        // Midpoint x=58, y=32 between A(54) and B(62) should have liquid bridge coverage!
-        KT_CHECK(fb[(32u * width + 58u) * 4 + 3] > 100);
-        // Far away x=10, y=10 should remain transparent
-        KT_CHECK(fb[(10u * width + 10u) * 4 + 3] == 0);
-    }
-
-    std::cout << "  -> Acrylic Grain, Inset Shadow, Metaballs CPU PASSED." << std::endl;
+    std::cout << "  -> Acrylic Grain and Inset Shadow CPU PASSED." << std::endl;
 }
 
 void test_feathered_clip_cpu() {
@@ -638,7 +614,7 @@ int main() {
     test_ign_dithering_and_linear_gradient();
     test_pointer_reveal_cpu();
     test_directional_rim_and_oklab_gradient_cpu();
-    test_acrylic_grain_inset_shadow_metaballs_cpu();
+    test_acrylic_grain_and_inset_shadow_cpu();
     test_feathered_clip_cpu();
     test_many_primitives_per_tile_with_rounded_clip();
 

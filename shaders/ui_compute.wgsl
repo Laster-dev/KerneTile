@@ -352,7 +352,6 @@ fn compose(@builtin(workgroup_id) group: vec3u,
                             let c = clips[clip_idx];
                             if ((c.flags & 1u) != 0u) {
                                 eval_bounds = c.bounds;
-                                eval_radii = vec4f(c.radius);
                             }
                         }
                         var d = box_distance(p, eval_bounds, eval_radii);
@@ -419,44 +418,6 @@ fn compose(@builtin(workgroup_id) group: vec3u,
                     let erfv = erf_approx(vec2f(d_in * inv_s, 0.0)).x;
                     let inset_a = clamp(0.5 * (1.0 + erfv), 0.0, 1.0) * cov_outer;
                     source = prim.color * inset_a;
-                }
-            } else if ((prim.flags_clip & 16384u) != 0u && (prim.flags_clip & 16u) == 0u) {
-                source = vec4f(0.0);
-                let a_bounds = prim.radii;
-                let b_norm = vec4f(
-                    f32(prim.uv_min & 65535u),
-                    f32(prim.uv_min >> 16u),
-                    f32(prim.uv_max & 65535u),
-                    f32(prim.uv_max >> 16u)
-                ) / 65535.0;
-                let b_bounds = vec4f(
-                    mix(prim.bounds.x, prim.bounds.z, b_norm.x),
-                    mix(prim.bounds.y, prim.bounds.w, b_norm.y),
-                    mix(prim.bounds.x, prim.bounds.z, b_norm.z),
-                    mix(prim.bounds.y, prim.bounds.w, b_norm.w)
-                );
-                let ra = max(prim.effects.z, 0.0);
-                let rb = max(prim.effects.w, 0.0);
-                let dA = box_distance(p, a_bounds, vec4f(ra));
-                let dB = box_distance(p, b_bounds, vec4f(rb));
-                let k = max(prim.effects.y, 0.0);
-                let h = select(select(0.0, 1.0, dA <= dB), clamp(0.5 + 0.5 * (dB - dA) / k, 0.0, 1.0), k > 0.001);
-                var d_fused = mix(dB, dA, h) - k * h * (1.0 - h);
-                if (prim.effects.x > 0.0) {
-                    let hb = prim.effects.x * 0.5;
-                    d_fused = abs(d_fused + hb) - hb;
-                }
-                let cov = clamp(0.5 - d_fused, 0.0, 1.0);
-                if (cov > 0.0001) {
-                    var base_col = prim.color;
-                    if (prim.shadow_y > 0.5) {
-                        let pk = u32(round(prim.shadow_y)) - 1u;
-                        let ab = f32((pk >> 18u) & 63u) / 63.0;
-                        let srgb_b = vec3f(f32(pk & 63u), f32((pk >> 6u) & 63u), f32((pk >> 12u) & 63u)) / 63.0;
-                        let col_b = vec4f(srgb_b * ab, ab);
-                        base_col = lerp_oklab_premul(col_b, prim.color, h);
-                    }
-                    source = base_col * cov;
                 }
             } else if ((prim.flags_clip & 64u) != 0u && (prim.flags_clip & 16u) == 0u) {
                 let cov = coverage(p, prim);
