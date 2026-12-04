@@ -55,34 +55,7 @@ fn box_distance(p: vec2f, bounds: vec4f, radii: vec4f) -> f32 {
     let min_half = min(half_size.x, half_size.y);
     let r = clamp(raw_r, 0.0, min_half);
     let q2 = ad - half_size + r;
-    let d_circle = length(max(q2, vec2f(0.0))) + min(max(q2.x, q2.y), 0.0) - r;
-    if (r <= 0.001) {
-        return d_circle;
-    }
-
-    let ratio = r / max(min_half, 1e-4);
-    let squircle_t = clamp((0.90 - ratio) * 4.0, 0.0, 1.0);
-    if (squircle_t <= 0.001) {
-        return d_circle;
-    }
-
-    let r_eff = min(min_half, r * 1.35);
-    let q4 = ad - half_size + r_eff;
-    var d_squircle: f32;
-    if (q4.x > 0.0 && q4.y > 0.0) {
-        let uv = q4 / r_eff;
-        let uv2 = uv * uv;
-        let uv4 = uv2 * uv2;
-        let s4 = uv4.x + uv4.y;
-        let s2 = sqrt(s4);
-        let d4 = sqrt(s2);
-        let denom = s2 * d4;
-        let grad = select(1.0, sqrt(uv4.x * uv2.x + uv4.y * uv2.y) / denom, denom > 1e-6);
-        d_squircle = (d4 - 1.0) * r_eff / max(grad, 0.5);
-    } else {
-        d_squircle = max(q4.x, q4.y) - r_eff;
-    }
-    return mix(d_circle, d_squircle, squircle_t);
+    return length(max(q2, vec2f(0.0))) + min(max(q2.x, q2.y), 0.0) - r;
 }
 
 fn clip_coverage(p: vec2f, first_clip: u32) -> f32 {
@@ -90,8 +63,15 @@ fn clip_coverage(p: vec2f, first_clip: u32) -> f32 {
     var current = first_clip;
     for (var depth = 0u; depth < 64u && current != 65535u && current < arrayLength(&clips); depth++) {
         let clip = clips[current];
-        if (box_distance(p, clip.bounds, vec4f(clip.radius)) > 0.0) {
+        if (any(p < clip.bounds.xy) || any(p > clip.bounds.zw)) {
             return 0.0;
+        }
+        if (clip.radius > 0.001) {
+            let cd = box_distance(p, clip.bounds, vec4f(clip.radius));
+            if (cd >= 0.5) {
+                return 0.0;
+            }
+            alpha *= clamp(0.5 - cd, 0.0, 1.0);
         }
         if ((clip.flags & 6u) != 0u) {
             if ((clip.flags & 2u) != 0u) {

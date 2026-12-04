@@ -160,56 +160,18 @@ inline int32_t fast_floor_i32(float x) noexcept {
     return i - (x < static_cast<float>(i) ? 1 : 0);
 }
 
-// Apple G2 连续曲率超椭圆圆角 SDF (与 HLSL/WGSL box_distance 严格逐像素一致)
+// 精确欧氏圆角矩形 SDF (|grad| == 1.0，与 HLSL/WGSL/Metal box_distance 及 Windows 11 DWM DWMWCP_ROUND 严格一致)
 inline float eval_squircle_box_distance(float abs_dx, float abs_dy,
                                         float half_w, float half_h,
                                         float raw_r) noexcept {
     const float min_half = std::min(half_w, half_h);
     const float r = std::clamp(raw_r, 0.0f, min_half);
-    if (r <= 0.001f) {
-        const float qx = abs_dx - half_w;
-        const float qy = abs_dy - half_h;
-        const float out_len = (qx > 0.0f && qy > 0.0f)
-            ? std::sqrt(qx * qx + qy * qy)
-            : std::max(0.0f, std::max(qx, qy));
-        return std::min(std::max(qx, qy), 0.0f) + out_len;
-    }
-
-    const float ratio = r / std::max(min_half, 1e-4f);
-    const float squircle_t = std::clamp((0.90f - ratio) * 4.0f, 0.0f, 1.0f);
-
     const float qx2 = abs_dx - half_w + r;
     const float qy2 = abs_dy - half_h + r;
     const float out2 = (qx2 > 0.0f && qy2 > 0.0f)
         ? std::sqrt(qx2 * qx2 + qy2 * qy2)
         : std::max(0.0f, std::max(qx2, qy2));
-    const float d_circle = std::min(std::max(qx2, qy2), 0.0f) + out2 - r;
-
-    if (squircle_t <= 0.001f) {
-        return d_circle;
-    }
-
-    const float r_eff = std::min(min_half, r * 1.35f);
-    const float qx4 = abs_dx - half_w + r_eff;
-    const float qy4 = abs_dy - half_h + r_eff;
-    float d_squircle;
-    if (qx4 > 0.0f && qy4 > 0.0f) {
-        const float inv_r = 1.0f / r_eff;
-        const float u = qx4 * inv_r;
-        const float v = qy4 * inv_r;
-        const float u2 = u * u, v2 = v * v;
-        const float u4 = u2 * u2, v4 = v2 * v2;
-        const float s4 = u4 + v4;
-        const float s2 = std::sqrt(s4);
-        const float d4 = std::sqrt(s2);
-        const float denom = s2 * d4;
-        const float grad = (denom > 1e-6f) ? (std::sqrt(u4 * u2 + v4 * v2) / denom) : 1.0f;
-        d_squircle = (d4 - 1.0f) * r_eff / std::max(grad, 0.5f);
-    } else {
-        d_squircle = std::max(qx4, qy4) - r_eff;
-    }
-
-    return d_circle + (d_squircle - d_circle) * squircle_t;
+    return std::min(std::max(qx2, qy2), 0.0f) + out2 - r;
 }
 
 // 单点级联裁剪与渐隐羽化系数计算 (0.0 = 剔除, 0..1 = 列表边缘平滑衰减系数)
@@ -224,14 +186,16 @@ inline float eval_clip_alpha(float p_x, float p_y, uint16_t first_clip,
         if (p_x < clip.min_x || p_x > clip.max_x || p_y < clip.min_y || p_y > clip.max_y) {
             return 0.0f;
         }
-        if (clip.corner_radius > 0.0f) {
+        if (clip.corner_radius > 0.001f) {
             float ccx = (clip.min_x + clip.max_x) * 0.5f;
             float ccy = (clip.min_y + clip.max_y) * 0.5f;
             float chx = (clip.max_x - clip.min_x) * 0.5f;
             float chy = (clip.max_y - clip.min_y) * 0.5f;
-            if (eval_squircle_box_distance(std::abs(p_x - ccx), std::abs(p_y - ccy), chx, chy, clip.corner_radius) > 0.0f) {
+            const float cd = eval_squircle_box_distance(std::abs(p_x - ccx), std::abs(p_y - ccy), chx, chy, clip.corner_radius);
+            if (cd >= 0.5f) {
                 return 0.0f;
             }
+            alpha *= std::clamp(0.5f - cd, 0.0f, 1.0f);
         }
         if ((clip.flags & 6u) != 0u) {
             if ((clip.flags & core::kClipFlagFeatherTop) != 0u) {

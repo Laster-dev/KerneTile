@@ -241,26 +241,30 @@ public:
         out.height = static_cast<uint32_t>(h);
         out.r8_alpha.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
 
-        const float max_dist_sq = (half_w + 1.0f) * (half_w + 1.0f);
-        for (int32_t py = 0; py < h; ++py) {
-            const float cy = static_cast<float>(iy0 + py) + 0.5f;
-            uint8_t* row = out.r8_alpha.data() + static_cast<size_t>(py) * static_cast<size_t>(w);
-            for (int32_t px = 0; px < w; ++px) {
-                const float cx = static_cast<float>(ix0 + px) + 0.5f;
-                float best_d2 = max_dist_sq;
-                for (const auto& s : segs) {
+        const float max_dist = half_w + 1.0f;
+        const float max_dist_sq = max_dist * max_dist;
+        for (const auto& s : segs) {
+            const int32_t sx0 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(std::min(s.x0, s.x1) - max_dist)) - ix0);
+            const int32_t sx1 = std::min<int32_t>(w - 1, static_cast<int32_t>(std::ceil(std::max(s.x0, s.x1) + max_dist)) - ix0);
+            const int32_t sy0 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(std::min(s.y0, s.y1) - max_dist)) - iy0);
+            const int32_t sy1 = std::min<int32_t>(h - 1, static_cast<int32_t>(std::ceil(std::max(s.y0, s.y1) + max_dist)) - iy0);
+            for (int32_t py = sy0; py <= sy1; ++py) {
+                const float cy = static_cast<float>(iy0 + py) + 0.5f;
+                uint8_t* row = out.r8_alpha.data() + static_cast<size_t>(py) * static_cast<size_t>(w);
+                for (int32_t px = sx0; px <= sx1; ++px) {
+                    const float cx = static_cast<float>(ix0 + px) + 0.5f;
                     const float rx = cx - s.x0;
                     const float ry = cy - s.y0;
                     const float t = (s.inv_len2 > 0.0f) ? std::clamp((rx * s.dx + ry * s.dy) * s.inv_len2, 0.0f, 1.0f) : 0.0f;
                     const float ex = rx - s.dx * t;
                     const float ey = ry - s.dy * t;
                     const float d2 = ex * ex + ey * ey;
-                    if (d2 < best_d2) best_d2 = d2;
-                }
-                if (best_d2 < max_dist_sq) {
-                    const float dist = std::sqrt(best_d2) - half_w;
-                    const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
-                    row[px] = static_cast<uint8_t>(std::lround(cov * 255.0f));
+                    if (d2 < max_dist_sq) {
+                        const float dist = std::sqrt(d2) - half_w;
+                        const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
+                        const uint8_t a = static_cast<uint8_t>(std::lround(cov * 255.0f));
+                        if (a > row[px]) row[px] = a;
+                    }
                 }
             }
         }

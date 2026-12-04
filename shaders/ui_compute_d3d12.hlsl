@@ -62,34 +62,7 @@ float box_distance(float2 p, float4 bounds, float4 radii) {
     float min_half = min(half_size.x, half_size.y);
     float r = clamp(raw_r, 0.0, min_half);
     float2 q2 = ad - half_size + r;
-    float d_circle = length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - r;
-    float result = d_circle;
-    [branch]
-    if (r > 0.001) {
-        float ratio = r / max(min_half, 1e-4);
-        float squircle_t = saturate((0.90 - ratio) * 4.0);
-        [branch]
-        if (squircle_t > 0.001) {
-            float r_eff = min(min_half, r * 1.35);
-            float2 q4 = ad - half_size + r_eff;
-            float d_squircle;
-            if (q4.x > 0.0 && q4.y > 0.0) {
-                float2 uv = q4 / r_eff;
-                float2 uv2 = uv * uv;
-                float2 uv4 = uv2 * uv2;
-                float s4 = uv4.x + uv4.y;
-                float s2 = sqrt(s4);
-                float d4 = sqrt(s2);
-                float denom = s2 * d4;
-                float grad = (denom > 1e-6) ? (sqrt(uv4.x * uv2.x + uv4.y * uv2.y) / denom) : 1.0;
-                d_squircle = (d4 - 1.0) * r_eff / max(grad, 0.5);
-            } else {
-                d_squircle = max(q4.x, q4.y) - r_eff;
-            }
-            result = lerp(d_circle, d_squircle, squircle_t);
-        }
-    }
-    return result;
+    return length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - r;
 }
 
 // Abramowitz & Stegun 7.1.27 四阶有理近似 (与 CpuTileRasterizer::erf_approx 严格一致，无 exp() 开销，最大误差 ~0.21 LSB)
@@ -280,7 +253,9 @@ float clip_coverage(float2 p, uint index) {
         if (any(p < clip.bounds.xy) || any(p > clip.bounds.zw)) return 0.0;
         [branch]
         if (clip.radius > 0.001) {
-            if (box_distance(p, clip.bounds, clip.radius.xxxx) > 0) return 0.0;
+            float cd = box_distance(p, clip.bounds, clip.radius.xxxx);
+            if (cd >= 0.5) return 0.0;
+            alpha *= saturate(0.5 - cd);
         }
         [branch]
         if ((clip.flags & 6u) != 0u) {
