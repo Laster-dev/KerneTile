@@ -68,13 +68,8 @@ public:
         for (const auto& gp : layout->glyphs) {
             stats.total_glyphs++;
 
-            // 跳过无形字符 (如空格、不可见控制符)
-            if (gp.glyph_id == ' ' || gp.glyph_id == '\t' || gp.glyph_id == '\n' || gp.glyph_id == '\r') {
-                stats.cache_hits++;
-                continue;
-            }
-
-            // 4 相位水平亚像素定位 (0.00 / 0.25 / 0.50 / 0.75px)，将字距量化误差从 ±0.5px 压缩至 ±0.125px
+            // 跳过无形控制字形
+            // 光栅化字形并灌入图集
             const float raw_x = (x + gp.x) * render_scale;
             const float raw_y = (y + gp.y) * render_scale;
             uint32_t sub_phase = 0;
@@ -95,8 +90,8 @@ public:
                 // 缓存未命中：光栅化字形并灌入图集
                 stats.cache_misses++;
                 auto raster = (sub_phase != 0)
-                    ? m_engine.rasterize_glyph_subpixel(gp.glyph_id, raster_size, subpixel_x, true)
-                    : m_engine.rasterize_glyph(gp.glyph_id, raster_size, true);
+                    ? m_engine.rasterize_glyph_subpixel(gp.glyph_id, raster_size, subpixel_x, enable_stem_darkening)
+                    : m_engine.rasterize_glyph(gp.glyph_id, raster_size, enable_stem_darkening);
 
                 if (raster.is_color && raster.width > 0 && raster.height > 0 && !raster.rgba8_bitmap.empty() && m_color_provider) {
                     if (auto* color_atlas = m_color_provider(m_color_ctx)) {

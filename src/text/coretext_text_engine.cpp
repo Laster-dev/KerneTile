@@ -573,6 +573,7 @@ private:
         const bool ok = CTFontManagerRegisterGraphicsFont(cg_font.get(), &err);
         if (err) CFRelease(err);
         if (!ok) return false;
+        m_registered_cg_fonts.push_back(cg_font);
         CFRef<CTFontRef> probe(CTFontCreateWithGraphicsFont(cg_font.get(), 16.0, nullptr, nullptr));
         if (probe && !family_alias.empty()) {
             CFRef<CFStringRef> real_fam(CTFontCopyFamilyName(probe.get()));
@@ -600,6 +601,7 @@ private:
         CFRef<CTFontRef> font = create_resolved_ct_font(size, resolved_family, weight, italic, tabular);
         if (m_font_cache.size() >= 256) {
             m_font_cache.clear();
+            m_tab_advance_cache.clear();
         }
         auto [it, _] = m_font_cache.emplace(key, std::move(font));
         return it->second.get();
@@ -707,7 +709,22 @@ private:
         }
     }
 
+    ~CoreTextEngine() override {
+        m_glyphs.clear();
+        m_glyph_lookup.clear();
+        m_font_cache.clear();
+        for (const auto& cg : m_registered_cg_fonts) {
+            if (cg) {
+                CFErrorRef err = nullptr;
+                CTFontManagerUnregisterGraphicsFont(cg.get(), &err);
+                if (err) CFRelease(err);
+            }
+        }
+        m_registered_cg_fonts.clear();
+    }
+
     std::unordered_map<uint64_t, CFRef<CTFontRef>> m_font_cache;
+    std::vector<CFRef<CGFontRef>> m_registered_cg_fonts;
     std::unordered_map<std::string, std::string> m_custom_family_aliases;
     std::unordered_map<std::string, uint32_t> m_canonical_font_ids;
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;

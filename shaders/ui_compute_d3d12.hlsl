@@ -18,7 +18,11 @@ KT_BINDING(2) StructuredBuffer<Tile> tiles : register(t2);
 KT_BINDING(3) StructuredBuffer<Clip> clips : register(t3);
 KT_BINDING(4) Texture2D<float> atlas : register(t4);
 KT_BINDING(5) SamplerState atlas_sampler : register(s0);
+#if defined(KT_VULKAN)
+KT_BINDING(6) RWTexture2D<unorm float4> output : register(u0);
+#else
 KT_BINDING(6) RWTexture2D<float4> output : register(u0);
+#endif
 KT_BINDING(7) cbuffer Frame : register(b0) {
     uint2 extent;
     uint tile_count, groups_x, clip_count, mica_enabled, render_flags, pad1;

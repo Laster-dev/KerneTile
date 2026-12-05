@@ -47,7 +47,7 @@ public:
         res_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         res_desc.Flags = flags;
 
-        throw_if_failed(
+        const bool ok = throw_if_failed(
             device->CreateCommittedResource(
                 &heap_props,
                 D3D12_HEAP_FLAG_NONE,
@@ -58,14 +58,14 @@ public:
             "CreateCommittedResource for Buffer failed"
         );
 
-        if (desc.usage == BufferUsage::Upload) {
+        if (ok && m_resource && desc.usage == BufferUsage::Upload) {
             D3D12_RANGE read_range{0, 0};
             throw_if_failed(m_resource->Map(0, &read_range, &m_mapped_ptr), "Map Upload buffer failed");
         }
     }
 
     ~D3D12Buffer() override {
-        if (m_mapped_ptr && m_desc.usage == BufferUsage::Upload) {
+        if (m_resource && m_mapped_ptr && m_desc.usage == BufferUsage::Upload) {
             D3D12_RANGE written_range{0, m_desc.size_bytes};
             m_resource->Unmap(0, &written_range);
             m_mapped_ptr = nullptr;
@@ -73,15 +73,18 @@ public:
     }
 
     [[nodiscard]] void* map() override {
+        if (!m_resource) return nullptr;
         if (!m_mapped_ptr) {
             D3D12_RANGE read_range{0, m_desc.size_bytes};
-            throw_if_failed(m_resource->Map(0, &read_range, &m_mapped_ptr), "Map buffer failed");
+            if (!throw_if_failed(m_resource->Map(0, &read_range, &m_mapped_ptr), "Map buffer failed")) {
+                m_mapped_ptr = nullptr;
+            }
         }
         return m_mapped_ptr;
     }
 
     void unmap() override {
-        if (m_mapped_ptr && m_desc.usage != BufferUsage::Upload) {
+        if (m_resource && m_mapped_ptr && m_desc.usage != BufferUsage::Upload) {
             D3D12_RANGE written_range{0, 0};
             m_resource->Unmap(0, &written_range);
             m_mapped_ptr = nullptr;

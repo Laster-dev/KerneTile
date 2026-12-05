@@ -55,6 +55,9 @@ void measure_jni(const std::string& utf8, float size, float out_values[3]) {
     }
 
     jstring jtext = env->NewStringUTF(utf8.c_str());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     if (jtext) {
         auto jarr = static_cast<jfloatArray>(
             env->CallStaticObjectMethod(g_bridge_class, g_measure_method, jtext, static_cast<jfloat>(size)));
@@ -65,6 +68,7 @@ void measure_jni(const std::string& utf8, float size, float out_values[3]) {
             env->DeleteLocalRef(jarr);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
+            if (jarr) env->DeleteLocalRef(jarr);
         }
         env->DeleteLocalRef(jtext);
     }
@@ -81,7 +85,13 @@ FontRasterResult raster_jni(const std::string& utf8, float size) {
     }
 
     jstring jtext = env->NewStringUTF(utf8.c_str());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     jintArray jbox = env->NewIntArray(4);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     if (jtext && jbox) {
         auto jbytes = static_cast<jbyteArray>(
             env->CallStaticObjectMethod(g_bridge_class, g_raster_method, jtext, static_cast<jfloat>(size), jbox));
@@ -89,18 +99,23 @@ FontRasterResult raster_jni(const std::string& utf8, float size) {
             jint box[4]{0, 0, 0, 0};
             env->GetIntArrayRegion(jbox, 0, 4, box);
             const jsize len = env->GetArrayLength(jbytes);
-            if (box[0] > 0 && box[1] > 0 && len >= box[0] * box[1]) {
-                result.width = static_cast<uint32_t>(box[0]);
-                result.height = static_cast<uint32_t>(box[1]);
-                result.bearing_x = box[2];
-                result.bearing_y = box[3];
-                result.r8_bitmap.resize(static_cast<size_t>(box[0]) * static_cast<size_t>(box[1]));
-                env->GetByteArrayRegion(jbytes, 0, static_cast<jsize>(result.r8_bitmap.size()),
-                                        reinterpret_cast<jbyte*>(result.r8_bitmap.data()));
+            if (box[0] > 0 && box[1] > 0) {
+                const int64_t required_bytes = static_cast<int64_t>(box[0]) * static_cast<int64_t>(box[1]);
+                if (required_bytes > 0 && static_cast<int64_t>(len) >= required_bytes &&
+                    required_bytes <= static_cast<int64_t>(16u * 1024u * 1024u)) {
+                    result.width = static_cast<uint32_t>(box[0]);
+                    result.height = static_cast<uint32_t>(box[1]);
+                    result.bearing_x = box[2];
+                    result.bearing_y = box[3];
+                    result.r8_bitmap.resize(static_cast<size_t>(required_bytes));
+                    env->GetByteArrayRegion(jbytes, 0, static_cast<jsize>(result.r8_bitmap.size()),
+                                            reinterpret_cast<jbyte*>(result.r8_bitmap.data()));
+                }
             }
             env->DeleteLocalRef(jbytes);
         } else if (env->ExceptionCheck()) {
             env->ExceptionClear();
+            if (jbytes) env->DeleteLocalRef(jbytes);
         }
     }
     if (jbox) env->DeleteLocalRef(jbox);
@@ -112,9 +127,20 @@ FontRasterResult raster_jni(const std::string& utf8, float size) {
 class AndroidTextEngine final : public ITextEngine {
 public:
     FontMetrics get_metrics(float size, std::string_view, uint16_t, bool) override {
+        const uint32_t size_key = static_cast<uint32_t>(std::max(0L, std::lround(size * 100.0f)));
+        const bool bridge_ready = (g_bridge_class != nullptr);
+        if (bridge_ready) {
+            if (auto it = m_metrics_cache.find(size_key); it != m_metrics_cache.end()) {
+                return it->second;
+            }
+        }
         float values[3]{};
         measure_jni("M", size, values);
-        return {size, values[1], -values[2], values[1] + values[2]};
+        const FontMetrics metrics{size, values[1], -values[2], values[1] + values[2]};
+        if (bridge_ready) {
+            m_metrics_cache.emplace(size_key, metrics);
+        }
+        return metrics;
     }
 
     TextLayoutResult shape_text(std::string_view text, float size, std::string_view family, uint16_t font_weight, bool italic, bool tabular_nums = false) override {
@@ -122,9 +148,24 @@ public:
         result.metrics = get_metrics(size, family, font_weight, italic);
         result.total_height = result.metrics.line_height;
         const auto stops = grapheme_boundaries(text);
+        const uint32_t size_key = static_cast<uint32_t>(std::max(0L, std::lround(size * 100.0f)));
+        const bool bridge_ready = (g_bridge_class != nullptr);
+        auto get_cluster_advance = [&](uint32_t glyph_id, const std::string& cluster) -> float {
+            const uint64_t cache_key = (static_cast<uint64_t>(size_key) << 32u) | static_cast<uint64_t>(glyph_id);
+            if (bridge_ready) {
+                if (auto it = m_cluster_advance_cache.find(cache_key); it != m_cluster_advance_cache.end()) {
+                    return it->second;
+                }
+            }
+            float values[3]{};
+            measure_jni(cluster, size, values);
+            if (bridge_ready) {
+                m_cluster_advance_cache.emplace(cache_key, values[0]);
+            }
+            return values[0];
+        };
         auto get_tabular_digit_advance = [&]() {
-            const uint32_t size_key = static_cast<uint32_t>(std::max(0L, std::lround(size * 100.0f)));
-            if (g_bridge_class != nullptr) {
+            if (bridge_ready) {
                 if (auto cache_it = m_tab_advance_cache.find(size_key); cache_it != m_tab_advance_cache.end()) {
                     return cache_it->second;
                 }
@@ -136,18 +177,20 @@ public:
                 measure_jni(buf, size, dv);
                 max_w = std::max(max_w, dv[0]);
             }
-            if (g_bridge_class != nullptr) {
+            if (bridge_ready) {
                 m_tab_advance_cache.emplace(size_key, max_w);
             }
             return max_w;
         };
+        result.glyphs.reserve(stops.size() > 0 ? stops.size() - 1 : 0);
+        result.carets.reserve(stops.size());
+        std::string cluster;
         for (size_t i = 1; i < stops.size(); ++i) {
             const auto offset = stops[i - 1];
-            const std::string cluster(text.substr(offset, stops[i] - offset));
+            cluster.assign(text.data() + offset, stops[i] - offset);
             auto [it, inserted] = m_ids.try_emplace(cluster, glyph_base + static_cast<uint32_t>(m_clusters.size()));
             if (inserted) m_clusters.push_back(cluster);
-            float values[3]{};
-            measure_jni(cluster, size, values);
+            const float cluster_w = get_cluster_advance(it->second, cluster);
             result.carets.push_back({offset, result.total_width});
             GlyphPlacement glyph{};
             glyph.glyph_id = it->second;
@@ -155,12 +198,12 @@ public:
             glyph.cluster = offset;
             if (tabular_nums && cluster.size() == 1 && cluster[0] >= '0' && cluster[0] <= '9') {
                 const float tab_w = get_tabular_digit_advance();
-                const float advance = std::max(tab_w, values[0]);
-                glyph.x = result.total_width + (advance - values[0]) * 0.5f;
+                const float advance = std::max(tab_w, cluster_w);
+                glyph.x = result.total_width + (advance - cluster_w) * 0.5f;
                 glyph.advance_x = advance;
             } else {
                 glyph.x = result.total_width;
-                glyph.advance_x = values[0];
+                glyph.advance_x = cluster_w;
             }
             result.glyphs.push_back(glyph);
             result.total_width += glyph.advance_x;
@@ -184,6 +227,8 @@ private:
     static constexpr uint32_t glyph_base = 1u << 31;
     std::unordered_map<std::string, uint32_t> m_ids;
     std::vector<std::string> m_clusters;
+    std::unordered_map<uint32_t, FontMetrics> m_metrics_cache;
+    std::unordered_map<uint64_t, float> m_cluster_advance_cache;
     std::unordered_map<uint32_t, float> m_tab_advance_cache;
 };
 

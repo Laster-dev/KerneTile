@@ -47,6 +47,14 @@ public:
 
     ~SystemTextEngine() override {
         for (const auto& path : m_temp_font_files) {
+    ~SystemTextEngine() override {
+        m_glyphs.clear();
+        m_glyph_lookup.clear();
+        if (m_fontconfig_lib) {
+            dlclose(m_fontconfig_lib);
+            m_fontconfig_lib = nullptr;
+        }
+        for (const auto& path : m_temp_font_files) {
             std::remove(path.c_str());
         }
     }
@@ -54,10 +62,12 @@ public:
     bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
         (void)family_alias;
         if (font_bytes.empty()) return false;
-        void* fc = dlopen("libfontconfig.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (!fc) return false;
+        if (!m_fontconfig_lib) {
+            m_fontconfig_lib = dlopen("libfontconfig.so.1", RTLD_LAZY | RTLD_LOCAL);
+        }
+        if (!m_fontconfig_lib) return false;
         using FcAddFileFn = int (*)(void*, const unsigned char*);
-        auto add_file = reinterpret_cast<FcAddFileFn>(dlsym(fc, "FcConfigAppFontAddFile"));
+        auto add_file = reinterpret_cast<FcAddFileFn>(dlsym(m_fontconfig_lib, "FcConfigAppFontAddFile"));
         if (!add_file) return false;
         char tmpl[] = "/tmp/kernetile_font_XXXXXX.ttf";
         int fd = mkstemps(tmpl, 4);
@@ -218,6 +228,7 @@ private:
     GObjectPtr<PangoContext> m_context{pango_font_map_create_context(pango_cairo_font_map_get_default()), unref<PangoContext>};
     std::vector<Glyph> m_glyphs;
     std::vector<std::string> m_temp_font_files;
+    void* m_fontconfig_lib{nullptr};
 };
 } // namespace
 

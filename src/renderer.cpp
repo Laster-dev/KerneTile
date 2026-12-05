@@ -69,7 +69,14 @@ public:
             m_gpu_full_frame = true;
         }
         if (m_color_atlas && (m_color_atlas->has_overflowed() || m_color_atlas->get_utilization() >= 0.92)) {
-            m_color_atlas->reset();
+            const bool overflowed = m_color_atlas->has_overflowed();
+            const uint32_t cur_sz = m_color_atlas->get_width();
+            if (overflowed && cur_sz < 4096u) {
+                const uint32_t next_sz = std::min(4096u, cur_sz * 2u);
+                m_color_atlas = std::make_unique<atlas::DynamicAtlas>(next_sz, next_sz, atlas::AtlasFormat::RGBA8_UNORM);
+            } else {
+                m_color_atlas->reset();
+            }
             m_image_cache.clear();
             if (m_text_streamer) {
                 m_text_streamer->clear_color_cache();
@@ -97,7 +104,10 @@ public:
     void push_primitive(const core::UiPrimitive& prim) override {
         core::UiPrimitive p = prim;
         if (p.clip_index == core::INVALID_INDEX_U16 && m_clip_stack.depth() > 0) {
-            p.clip_index = static_cast<uint16_t>(m_clip_stack.current_clip_index());
+            const uint32_t ci = m_clip_stack.current_clip_index();
+            if (ci < core::INVALID_INDEX_U16) {
+                p.clip_index = static_cast<uint16_t>(ci);
+            }
         }
         if (m_config.enable_pixel_snapping) {
             snap_primitive_in_place(p);
@@ -648,16 +658,19 @@ public:
             auto reg = m_color_atlas->allocate_and_upload(img_width, img_height, rgba8_pixels,
                                                           static_cast<size_t>(img_width) * 4u, true);
             if (!reg.has_value()) {
-                // 若当帧彩色图集空间不足，重建/扩容后重试一次
+                // 若当帧彩色图集空间不足，倍增扩容后重试，避免原地 reset 覆盖同帧已提交的图像槽位
                 uint32_t cur_sz = m_color_atlas->get_width();
                 uint32_t req_sz = std::max(img_width + 2, img_height + 2);
-                uint32_t new_sz = std::min(4096u, std::max(cur_sz, req_sz));
+                uint32_t new_sz = std::min(4096u, std::max(cur_sz * 2u, req_sz));
                 if (new_sz > cur_sz) {
                     m_color_atlas = std::make_unique<atlas::DynamicAtlas>(new_sz, new_sz, atlas::AtlasFormat::RGBA8_UNORM);
                 } else {
                     m_color_atlas->reset();
                 }
                 m_image_cache.clear();
+                if (m_text_streamer) {
+                    m_text_streamer->clear_color_cache();
+                }
                 m_dirty_tracker.reset();
                 m_gpu_full_frame = true;
                 reg = m_color_atlas->allocate_and_upload(img_width, img_height, rgba8_pixels,
@@ -809,7 +822,7 @@ public:
         m_compute_window = nullptr;
         m_compute_display = nullptr;
         m_external_mode = ExternalOverlayMode::D3D9;
-        m_backend = compute::create_external_d3d9(target);
+        m_backend = m_config.force_cpu_fallback ? nullptr : compute::create_external_d3d9(target);
         m_d3d9_rgba_buffer.clear();
         m_gpu_full_frame = true;
         m_gpu_active = false;

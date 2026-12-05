@@ -30,6 +30,18 @@ void PointerPipeline::push_raw_event(const PointerEvent& ev) {
             track.velocity_y = inst_vy * 0.7 + track.velocity_y * 0.3;
         }
     }
+
+    // 压缩清理已释放且队列已空的失效指针轨道，避免长时触控泄漏
+    if (m_tracks.size() > 32) {
+        for (auto it = m_tracks.begin(); it != m_tracks.end(); ) {
+            if (!it->second.active && it->second.coalesced_events.empty() && it->first != ev.pointer_id) {
+                it = m_tracks.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+}
 }
 
 std::vector<PointerEvent> PointerPipeline::flush_coalesced_events(uint32_t pointer_id) {

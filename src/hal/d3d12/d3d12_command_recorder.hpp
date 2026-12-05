@@ -209,18 +209,22 @@ public:
         auto* d3d_swapchain = static_cast<D3D12Swapchain*>(&swapchain);
         auto* d3d_offscreen = const_cast<D3D12Texture*>(static_cast<const D3D12Texture*>(&src_offscreen));
         auto* back_buffer = d3d_swapchain->get_current_back_buffer();
+        if (!back_buffer || !back_buffer->get_native_resource() || !d3d_offscreen->get_native_resource()) {
+            return;
+        }
 
         // 1. 屏障转换: 离屏纹理 -> PixelShaderResource; 交换链后备缓冲 -> RenderTarget
         resource_barrier(*d3d_offscreen, d3d_offscreen->get_current_state(), ResourceState::PixelShaderResource);
-        resource_barrier(*back_buffer, back_buffer->get_current_state(), ResourceState::UnorderedAccess); // 临时借用过渡
-
+        const D3D12_RESOURCE_STATES prev_bb_state = to_d3d12_resource_states(back_buffer->get_current_state());
         D3D12_RESOURCE_BARRIER rtv_barrier{};
         rtv_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         rtv_barrier.Transition.pResource = back_buffer->get_native_resource();
         rtv_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        rtv_barrier.Transition.StateBefore = to_d3d12_resource_states(back_buffer->get_current_state());
-        rtv_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        m_cmd_list->ResourceBarrier(1, &rtv_barrier);
+        if (prev_bb_state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            rtv_barrier.Transition.StateBefore = prev_bb_state;
+            rtv_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            m_cmd_list->ResourceBarrier(1, &rtv_barrier);
+        }
 
         // 2. 设置图形管线与视口
         m_cmd_list->SetGraphicsRootSignature(m_graphics_root_sig);

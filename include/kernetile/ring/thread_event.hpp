@@ -45,7 +45,9 @@ public:
     void notify() noexcept {
         m_notify_count.fetch_add(1, std::memory_order_relaxed);
 #if defined(_WIN32)
-        SetEvent(m_event);
+        if (m_event != nullptr) {
+            SetEvent(m_event);
+        }
 #else
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -59,6 +61,7 @@ public:
     // timeout_ms = 0xFFFFFFFF 表示无限等待
     bool wait(uint32_t timeout_ms = 0xFFFFFFFF) noexcept {
 #if defined(_WIN32)
+        if (m_event == nullptr) return false;
         DWORD res = WaitForSingleObject(m_event, timeout_ms == 0xFFFFFFFF ? INFINITE : timeout_ms);
         return res == WAIT_OBJECT_0;
 #else

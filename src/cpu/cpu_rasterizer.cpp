@@ -1026,9 +1026,6 @@ void render_tile_range(
                 if (p_y < prim.min_y || p_y > prim.max_y) continue;
                 const uint32_t row_off = ly * 16u;
                 const float dy_r = p_y - cursor_y;
-                const bool y_gt = (p_y > prep.center_y);
-                const float r_left = y_gt ? prep.r_bl : prep.r_tl;
-                const float r_right = y_gt ? prep.r_br : prep.r_tr;
                 const float eval_cy = use_clip_bounds ? clip_cy : prep.center_y;
                 const float eval_cx = use_clip_bounds ? clip_cx : prep.center_x;
                 const float eval_hx = use_clip_bounds ? clip_hx : prep.half_w;
@@ -1398,6 +1395,7 @@ void render_tile_range(
 
 void apply_backdrop_blur_prim(
     const core::UiPrimitive& prim,
+    std::span<const core::ClipRect> clip_rects,
     uint32_t width,
     uint32_t height,
     uint8_t* dst_framebuffer)
@@ -1496,6 +1494,7 @@ void apply_backdrop_blur_prim(
     const float inv_ta_safe = (prim.color_a > 0.001f) ? (1.0f / prim.color_a) : 0.0f;
     const float tint_luma = (prim.color_r * 0.299f + prim.color_g * 0.587f + prim.color_b * 0.114f) * inv_ta_safe;
     constexpr float kInv255 = 1.0f / 255.0f;
+    const bool need_clip = (prim.clip_index != core::INVALID_INDEX_U16 && !clip_rects.empty());
 
     for (int py = by0; py < by1; ++py) {
         const float py_c = static_cast<float>(py) + 0.5f;
@@ -1507,22 +1506,25 @@ void apply_backdrop_blur_prim(
             const float px_c = static_cast<float>(px) + 0.5f;
             const float dx = px_c - cx;
             const float raw_r = (dx >= 0.0f) ? ((dy >= 0.0f) ? rbr : rtr) : ((dy >= 0.0f) ? rbl : rtl);
-            const float cov = std::clamp(0.5f - eval_squircle_box_distance(std::abs(dx), ady, hw, hh, raw_r), 0.0f, 1.0f);
+            float cov = std::clamp(0.5f - eval_squircle_box_distance(std::abs(dx), ady, hw, hh, raw_r), 0.0f, 1.0f);
+            if (need_clip && cov > 0.001f) {
+                cov *= eval_clip_alpha(px_c, py_c, prim.clip_index, clip_rects);
+            }
             if (cov > 0.001f) {
                 const float br = static_cast<float>(blur_row[0]) * kInv255;
                 const float bg = static_cast<float>(blur_row[1]) * kInv255;
                 const float bb = static_cast<float>(blur_row[2]) * kInv255;
                 const float ba = static_cast<float>(blur_row[3]) * kInv255;
-                const float bg_luma = br * 0.299f + bg * 0.587f + bb * 0.114f;
-                const float lshift = (tint_luma - bg_luma) * 0.55f;
-                const float lr = std::clamp(br + lshift, 0.0f, 1.0f);
-                const float lg = std::clamp(bg + lshift, 0.0f, 1.0f);
-                const float lb = std::clamp(bb + lshift, 0.0f, 1.0f);
-                const float grain = eval_acrylic_grain(px_c, py_c, 1.0f) * 0.015f;
-                const float fr = std::clamp(prim.color_r + lr * inv_tint_a + grain, 0.0f, 1.0f);
-                const float fg = std::clamp(prim.color_g + lg * inv_tint_a + grain, 0.0f, 1.0f);
-                const float fb = std::clamp(prim.color_b + lb * inv_tint_a + grain, 0.0f, 1.0f);
-                const float fa = prim.color_a + ba * inv_tint_a;
+                const float bg_luma = (ba > 0.001f) ? ((br * 0.299f + bg * 0.587f + bb * 0.114f) / ba) : 0.0f;
+                const float lshift = (tint_luma - bg_luma) * 0.55f * ba;
+                const float lr = std::clamp(br + lshift, 0.0f, ba);
+                const float lg = std::clamp(bg + lshift, 0.0f, ba);
+                const float lb = std::clamp(bb + lshift, 0.0f, ba);
+                const float fa = std::clamp(prim.color_a + ba * inv_tint_a, 0.0f, 1.0f);
+                const float grain = eval_acrylic_grain(px_c, py_c, 1.0f) * 0.015f * fa;
+                const float fr = std::clamp(prim.color_r + lr * inv_tint_a + grain, 0.0f, fa);
+                const float fg = std::clamp(prim.color_g + lg * inv_tint_a + grain, 0.0f, fa);
+                const float fb = std::clamp(prim.color_b + lb * inv_tint_a + grain, 0.0f, fa);
                 const float inv_c = 1.0f - cov;
                 const float dr = static_cast<float>(dst_row[0]) * kInv255;
                 const float dg = static_cast<float>(dst_row[1]) * kInv255;
@@ -1630,18 +1632,24 @@ void CpuTileRasterizer::render(
         return;
     }
 
-    // Pass 1: 渲染背景场景图元 (prim_id < first_backdrop_id)
-    dispatch_tiles(0u, first_backdrop_id, false);
-
-    // Pass 2: 对所有背景毛玻璃弹出层区域执行 DualKawaseBlur 高质量重度模糊与圆角合成
-    for (uint32_t i = first_backdrop_id; i < static_cast<uint32_t>(params.primitives.size()); ++i) {
+    // 多层背景模糊依次分段合成：在每个 IsBackdropFilter 图元前落盘先序背景，再执行局部模糊并继续后续层
+    uint32_t seg_start = 0u;
+    bool load_dst = false;
+    const uint32_t prim_count = static_cast<uint32_t>(params.primitives.size());
+    for (uint32_t i = first_backdrop_id; i < prim_count; ++i) {
         if ((params.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-            apply_backdrop_blur_prim(params.primitives[i], params.width, params.height, dst_framebuffer);
+            if (i > seg_start) {
+                dispatch_tiles(seg_start, i, load_dst);
+                load_dst = true;
+            }
+            apply_backdrop_blur_prim(params.primitives[i], params.clip_rects, params.width, params.height, dst_framebuffer);
+            load_dst = true;
+            seg_start = i + 1u;
         }
     }
-
-    // Pass 3: 在重度模糊毛玻璃底板之上合成弹出层前景（边框、高光、文字、列表项）
-    dispatch_tiles(first_backdrop_id + 1u, UINT32_MAX, true);
+    if (seg_start < prim_count) {
+        dispatch_tiles(seg_start, UINT32_MAX, load_dst);
+    }
 }
 
 } // namespace kernetile::cpu

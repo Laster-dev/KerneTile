@@ -7,9 +7,11 @@
 
 #include "kernetile/text/font_engine.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -61,10 +63,277 @@ struct Glyph {
     UINT16 index;
 };
 
+// 动态加载 dwrite.dll，避免系统缺少平台更新时直接崩溃
+HRESULT call_dwrite_create_factory(DWRITE_FACTORY_TYPE type, REFIID iid, IUnknown** out) noexcept {
+    using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+    static HMODULE s_mod = LoadLibraryW(L"dwrite.dll");
+    static FnDWriteCreateFactory s_fn = s_mod
+        ? reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(s_mod, "DWriteCreateFactory"))
+        : nullptr;
+    if (!s_fn || !out) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    return s_fn(type, iid, out);
+}
+
+std::wstring extract_first_family_name(IDWriteFontCollection* coll) {
+    if (!coll || coll->GetFontFamilyCount() == 0) return {};
+    ComPtr<IDWriteFontFamily> ff;
+    ComPtr<IDWriteLocalizedStrings> names;
+    if (SUCCEEDED(coll->GetFontFamily(0, &ff)) && ff &&
+        SUCCEEDED(ff->GetFamilyNames(&names)) && names && names->GetCount() > 0) {
+        UINT32 len = 0;
+        if (SUCCEEDED(names->GetStringLength(0, &len)) && len > 0) {
+            std::wstring real_family(len + 1, L'\0');
+            if (SUCCEEDED(names->GetString(0, real_family.data(), len + 1))) {
+                real_family.resize(len);
+                return real_family;
+            }
+        }
+    }
+    return {};
+}
+
+// Win7/8/8.1 (IDWriteFactory v1) 内存字体流与集合加载器
+class Win7MemoryFontFileStream final : public IDWriteFontFileStream {
+public:
+    explicit Win7MemoryFontFileStream(std::shared_ptr<const std::vector<uint8_t>> data) noexcept
+        : m_data(std::move(data)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteFontFileStream)) {
+            *out = static_cast<IDWriteFontFileStream*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return m_ref.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG prev = m_ref.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev == 1) delete this;
+        return prev - 1;
+    }
+
+    HRESULT STDMETHODCALLTYPE ReadFileFragment(
+        void const** fragmentStart, UINT64 fileOffset, UINT64 fragmentSize, void** fragmentContext) override {
+        if (!fragmentStart || !fragmentContext) return E_POINTER;
+        *fragmentStart = nullptr;
+        *fragmentContext = nullptr;
+        if (!m_data || fileOffset > m_data->size() || fragmentSize > (m_data->size() - fileOffset)) {
+            return E_FAIL;
+        }
+        *fragmentStart = m_data->data() + static_cast<size_t>(fileOffset);
+        return S_OK;
+    }
+    void STDMETHODCALLTYPE ReleaseFileFragment(void*) override {}
+    HRESULT STDMETHODCALLTYPE GetFileSize(UINT64* fileSize) override {
+        if (!fileSize) return E_POINTER;
+        *fileSize = m_data ? static_cast<UINT64>(m_data->size()) : 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetLastWriteTime(UINT64* lastWriteTime) override {
+        if (!lastWriteTime) return E_POINTER;
+        *lastWriteTime = 0;
+        return E_NOTIMPL;
+    }
+
+private:
+    ~Win7MemoryFontFileStream() = default;
+    std::atomic<ULONG> m_ref{1};
+    std::shared_ptr<const std::vector<uint8_t>> m_data;
+};
+
+class Win7MemoryFontFileLoader final : public IDWriteFontFileLoader {
+public:
+    Win7MemoryFontFileLoader() noexcept { InitializeCriticalSection(&m_cs); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteFontFileLoader)) {
+            *out = static_cast<IDWriteFontFileLoader*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return m_ref.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG prev = m_ref.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev == 1) delete this;
+        return prev - 1;
+    }
+
+    uint32_t add_buffer(std::shared_ptr<const std::vector<uint8_t>> buf) {
+        EnterCriticalSection(&m_cs);
+        const uint32_t idx = static_cast<uint32_t>(m_buffers.size());
+        m_buffers.push_back(std::move(buf));
+        LeaveCriticalSection(&m_cs);
+        return idx;
+    }
+
+    HRESULT STDMETHODCALLTYPE CreateStreamFromKey(
+        void const* fontFileReferenceKey, UINT32 fontFileReferenceKeySize,
+        IDWriteFontFileStream** fontFileStream) override {
+        if (!fontFileStream) return E_POINTER;
+        *fontFileStream = nullptr;
+        if (!fontFileReferenceKey || fontFileReferenceKeySize != sizeof(uint32_t)) {
+            return E_INVALIDARG;
+        }
+        uint32_t idx = 0;
+        std::memcpy(&idx, fontFileReferenceKey, sizeof(idx));
+        std::shared_ptr<const std::vector<uint8_t>> data;
+        EnterCriticalSection(&m_cs);
+        if (idx < m_buffers.size()) data = m_buffers[idx];
+        LeaveCriticalSection(&m_cs);
+        if (!data) return E_INVALIDARG;
+        *fontFileStream = new Win7MemoryFontFileStream(std::move(data));
+        return S_OK;
+    }
+
+private:
+    ~Win7MemoryFontFileLoader() { DeleteCriticalSection(&m_cs); }
+    std::atomic<ULONG> m_ref{1};
+    CRITICAL_SECTION m_cs{};
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> m_buffers;
+};
+
+class Win7MemoryFontFileEnumerator final : public IDWriteFontFileEnumerator {
+public:
+    Win7MemoryFontFileEnumerator(IDWriteFactory* factory,
+                                 Win7MemoryFontFileLoader* file_loader,
+                                 std::vector<uint32_t> keys) noexcept
+        : m_factory(factory), m_file_loader(file_loader), m_keys(std::move(keys)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteFontFileEnumerator)) {
+            *out = static_cast<IDWriteFontFileEnumerator*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return m_ref.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG prev = m_ref.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev == 1) delete this;
+        return prev - 1;
+    }
+
+    HRESULT STDMETHODCALLTYPE MoveNext(BOOL* hasCurrentFile) override {
+        if (!hasCurrentFile) return E_POINTER;
+        m_current.Reset();
+        const size_t next = static_cast<size_t>(m_index + 1);
+        if (next >= m_keys.size()) {
+            *hasCurrentFile = FALSE;
+            return S_OK;
+        }
+        m_index = static_cast<int32_t>(next);
+        const uint32_t key = m_keys[next];
+        HRESULT hr = m_factory->CreateCustomFontFileReference(
+            &key, sizeof(key), m_file_loader.Get(), &m_current);
+        *hasCurrentFile = (SUCCEEDED(hr) && m_current) ? TRUE : FALSE;
+        return hr;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetCurrentFontFile(IDWriteFontFile** fontFile) override {
+        if (!fontFile) return E_POINTER;
+        if (!m_current) {
+            *fontFile = nullptr;
+            return E_FAIL;
+        }
+        *fontFile = m_current.Get();
+        m_current->AddRef();
+        return S_OK;
+    }
+
+private:
+    ~Win7MemoryFontFileEnumerator() = default;
+    std::atomic<ULONG> m_ref{1};
+    ComPtr<IDWriteFactory> m_factory;
+    ComPtr<Win7MemoryFontFileLoader> m_file_loader;
+    std::vector<uint32_t> m_keys;
+    int32_t m_index{-1};
+    ComPtr<IDWriteFontFile> m_current;
+};
+
+class Win7MemoryFontCollectionLoader final : public IDWriteFontCollectionLoader {
+public:
+    explicit Win7MemoryFontCollectionLoader(Win7MemoryFontFileLoader* file_loader) noexcept
+        : m_file_loader(file_loader) {
+        InitializeCriticalSection(&m_cs);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteFontCollectionLoader)) {
+            *out = static_cast<IDWriteFontCollectionLoader*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return m_ref.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG prev = m_ref.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev == 1) delete this;
+        return prev - 1;
+    }
+
+    uint32_t register_snapshot(std::vector<uint32_t> keys) {
+        EnterCriticalSection(&m_cs);
+        const uint32_t epoch = ++m_epoch;
+        m_snapshots[epoch] = std::move(keys);
+        LeaveCriticalSection(&m_cs);
+        return epoch;
+    }
+
+    HRESULT STDMETHODCALLTYPE CreateEnumeratorFromKey(
+        IDWriteFactory* factory, void const* collectionKey, UINT32 collectionKeySize,
+        IDWriteFontFileEnumerator** fontFileEnumerator) override {
+        if (!fontFileEnumerator) return E_POINTER;
+        *fontFileEnumerator = nullptr;
+        if (!factory || !collectionKey || collectionKeySize != sizeof(uint32_t)) {
+            return E_INVALIDARG;
+        }
+        uint32_t epoch = 0;
+        std::memcpy(&epoch, collectionKey, sizeof(epoch));
+        std::vector<uint32_t> keys;
+        EnterCriticalSection(&m_cs);
+        if (auto it = m_snapshots.find(epoch); it != m_snapshots.end()) {
+            keys = it->second;
+        }
+        LeaveCriticalSection(&m_cs);
+        if (keys.empty()) return E_INVALIDARG;
+        *fontFileEnumerator = new Win7MemoryFontFileEnumerator(factory, m_file_loader.Get(), std::move(keys));
+        return S_OK;
+    }
+
+private:
+    ~Win7MemoryFontCollectionLoader() { DeleteCriticalSection(&m_cs); }
+    std::atomic<ULONG> m_ref{1};
+    CRITICAL_SECTION m_cs{};
+    ComPtr<Win7MemoryFontFileLoader> m_file_loader;
+    uint32_t m_epoch{0};
+    std::unordered_map<uint32_t, std::vector<uint32_t>> m_snapshots;
+};
+
 class SystemTextEngine final : public ITextEngine {
 public:
     SystemTextEngine() : m_font(system_font()) {
-        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        if (SUCCEEDED(call_dwrite_create_factory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
             reinterpret_cast<IUnknown**>(m_factory.GetAddressOf()))) && m_factory) {
             m_factory.As(&m_factory2);
             m_factory.As(&m_factory5);
@@ -73,13 +342,31 @@ public:
     }
 
     ~SystemTextEngine() override {
+        m_glyphs.clear();
+        m_glyph_lookup.clear();
+        m_custom_collection.Reset();
+        m_custom_font_files.clear();
         if (m_factory5 && m_mem_loader) {
             (void)m_factory5->UnregisterFontFileLoader(m_mem_loader.Get());
+            m_mem_loader.Reset();
         }
+        if (m_factory && m_v1_collection_loader) {
+            (void)m_factory->UnregisterFontCollectionLoader(m_v1_collection_loader.Get());
+            m_v1_collection_loader.Reset();
+        }
+        if (m_factory && m_v1_file_loader) {
+            (void)m_factory->UnregisterFontFileLoader(m_v1_file_loader.Get());
+            m_v1_file_loader.Reset();
+        }
+        m_v1_keys.clear();
+        m_owned_font_buffers.clear();
     }
 
     bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes) override {
-        if (!m_factory5 || font_bytes.empty()) return false;
+        if (!m_factory || font_bytes.empty()) return false;
+        if (!m_factory5) {
+            return register_font_memory_v1(family_alias, font_bytes);
+        }
         if (!m_mem_loader) {
             if (FAILED(m_factory5->CreateInMemoryFontFileLoader(&m_mem_loader)) || !m_mem_loader) {
                 return false;
@@ -116,26 +403,58 @@ public:
         if (SUCCEEDED(m_factory5->CreateFontSetBuilder(&probe_builder)) && probe_builder &&
             SUCCEEDED(probe_builder->AddFontFile(font_file.Get())) &&
             SUCCEEDED(probe_builder->CreateFontSet(&probe_set)) && probe_set &&
-            SUCCEEDED(m_factory5->CreateFontCollectionFromFontSet(probe_set.Get(), &probe_coll)) &&
-            probe_coll && probe_coll->GetFontFamilyCount() > 0) {
-            ComPtr<IDWriteFontFamily> ff;
-            ComPtr<IDWriteLocalizedStrings> names;
-            if (SUCCEEDED(probe_coll->GetFontFamily(0, &ff)) && ff &&
-                SUCCEEDED(ff->GetFamilyNames(&names)) && names && names->GetCount() > 0) {
-                UINT32 len = 0;
-                if (SUCCEEDED(names->GetStringLength(0, &len)) && len > 0) {
-                    real_family.resize(len + 1, L'\0');
-                    if (SUCCEEDED(names->GetString(0, real_family.data(), len + 1))) {
-                        real_family.resize(len);
-                    } else {
-                        real_family.clear();
-                    }
-                }
-            }
+            SUCCEEDED(m_factory5->CreateFontCollectionFromFontSet(probe_set.Get(), &probe_coll))) {
+            real_family = extract_first_family_name(probe_coll.Get());
         }
 
         m_owned_font_buffers.push_back(std::move(buf));
         m_custom_font_files.push_back(std::move(font_file));
+        m_custom_collection = std::move(collection);
+        if (!family_alias.empty() && !real_family.empty()) {
+            m_custom_family_aliases[std::string(family_alias)] = real_family;
+        }
+        m_metrics_cache.clear();
+        return true;
+    }
+
+    bool register_font_memory_v1(std::string_view family_alias, std::span<const uint8_t> font_bytes) {
+        if (!m_factory || font_bytes.empty()) return false;
+        if (!m_v1_file_loader) {
+            m_v1_file_loader.Attach(new Win7MemoryFontFileLoader());
+            if (FAILED(m_factory->RegisterFontFileLoader(m_v1_file_loader.Get()))) {
+                m_v1_file_loader.Reset();
+                return false;
+            }
+        }
+        if (!m_v1_collection_loader) {
+            m_v1_collection_loader.Attach(new Win7MemoryFontCollectionLoader(m_v1_file_loader.Get()));
+            if (FAILED(m_factory->RegisterFontCollectionLoader(m_v1_collection_loader.Get()))) {
+                m_v1_collection_loader.Reset();
+                return false;
+            }
+        }
+
+        auto shared_buf = std::make_shared<std::vector<uint8_t>>(font_bytes.begin(), font_bytes.end());
+        const uint32_t key = m_v1_file_loader->add_buffer(shared_buf);
+
+        std::vector<uint32_t> next_keys = m_v1_keys;
+        next_keys.push_back(key);
+        const uint32_t coll_epoch = m_v1_collection_loader->register_snapshot(next_keys);
+        ComPtr<IDWriteFontCollection> collection;
+        if (FAILED(m_factory->CreateCustomFontCollection(
+                m_v1_collection_loader.Get(), &coll_epoch, sizeof(coll_epoch), &collection)) || !collection) {
+            return false;
+        }
+
+        std::wstring real_family;
+        const uint32_t probe_epoch = m_v1_collection_loader->register_snapshot({key});
+        ComPtr<IDWriteFontCollection> probe_coll;
+        if (SUCCEEDED(m_factory->CreateCustomFontCollection(
+                m_v1_collection_loader.Get(), &probe_epoch, sizeof(probe_epoch), &probe_coll))) {
+            real_family = extract_first_family_name(probe_coll.Get());
+        }
+
+        m_v1_keys = std::move(next_keys);
         m_custom_collection = std::move(collection);
         if (!family_alias.empty() && !real_family.empty()) {
             m_custom_family_aliases[std::string(family_alias)] = real_family;
@@ -343,6 +662,7 @@ public:
         }
 
         // 回退路径 (无 IDWriteFactory2): 使用中心子像素 G 通道，避免 (R+G+B)/3 盒式平均带来的额外水平模糊
+        if (!m_factory) return {};
         ComPtr<IDWriteGlyphRunAnalysis> analysis;
         if (FAILED(m_factory->CreateGlyphRunAnalysis(&run, 1.0f, nullptr,
             DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, subpixel_x, 0, &analysis))) return {};
@@ -669,8 +989,11 @@ private:
     ComPtr<IDWriteFactory2> m_factory2;
     ComPtr<IDWriteFactory5> m_factory5;
     ComPtr<IDWriteInMemoryFontFileLoader> m_mem_loader;
-    ComPtr<IDWriteFontCollection1> m_custom_collection;
+    ComPtr<IDWriteFontCollection> m_custom_collection;
     std::vector<std::unique_ptr<std::vector<uint8_t>>> m_owned_font_buffers;
+    ComPtr<Win7MemoryFontFileLoader> m_v1_file_loader;
+    ComPtr<Win7MemoryFontCollectionLoader> m_v1_collection_loader;
+    std::vector<uint32_t> m_v1_keys;
     std::vector<ComPtr<IDWriteFontFile>> m_custom_font_files;
     std::unordered_map<std::string, std::wstring> m_custom_family_aliases;
     ComPtr<IDWriteGdiInterop> m_gdi;

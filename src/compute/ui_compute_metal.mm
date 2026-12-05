@@ -198,9 +198,6 @@ public:
                 dispatch_semaphore_signal(m_inflight_sem);
                 return false;
             }
-            upload_r8_atlas(frame);
-            upload_rgba8_atlas(frame);
-
             id<CAMetalDrawable> drawable = [m_layer nextDrawable];
             if (!drawable) {
                 dispatch_semaphore_signal(m_inflight_sem);
@@ -212,6 +209,8 @@ public:
                 dispatch_semaphore_signal(m_inflight_sem);
                 return false;
             }
+            upload_r8_atlas(cmd, slot_idx, frame);
+            upload_rgba8_atlas(cmd, slot_idx, frame);
 
             uint32_t backdrop_split = 0xFFFFFFFFu;
             for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
@@ -417,7 +416,7 @@ private:
         return m_scene_tex && m_blur_a_tex && m_blur_b_tex;
     }
 
-    void upload_r8_atlas(const Frame& frame) {
+    void upload_r8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
         if (frame.atlas.empty() || frame.atlas_width == 0 || frame.atlas_height == 0) return;
         const bool recreate = !m_atlas_tex || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
@@ -426,75 +425,117 @@ private:
                                                                                          height:frame.atlas_height
                                                                                       mipmapped:NO];
             desc.usage = MTLTextureUsageShaderRead;
-            desc.storageMode = MTLStorageModeShared;
+            desc.storageMode = MTLStorageModePrivate;
             m_atlas_tex = [m_device newTextureWithDescriptor:desc];
             m_atlas_w = frame.atlas_width;
             m_atlas_h = frame.atlas_height;
-            if (m_atlas_tex) {
-                [m_atlas_tex replaceRegion:MTLRegionMake2D(0, 0, frame.atlas_width, frame.atlas_height)
-                               mipmapLevel:0
-                                 withBytes:frame.atlas.data()
-                               bytesPerRow:frame.atlas_width];
-            }
-            return;
         }
-        for (const auto& rect : frame.atlas_updates) {
+        if (!m_atlas_tex) return;
+        const atlas::RectU32 full{0, 0, frame.atlas_width, frame.atlas_height};
+        const auto rects = recreate ? std::span(&full, 1) : frame.atlas_updates;
+        if (rects.empty()) return;
+
+        size_t total = 0;
+        for (const auto& rect : rects) {
             if (rect.w == 0 || rect.h == 0 ||
-                rect.x + rect.w > frame.atlas_width ||
-                rect.y + rect.h > frame.atlas_height) {
-                continue;
-            }
-            const uint8_t* ptr = frame.atlas.data() + static_cast<size_t>(rect.y) * frame.atlas_width + rect.x;
-            [m_atlas_tex replaceRegion:MTLRegionMake2D(rect.x, rect.y, rect.w, rect.h)
-                           mipmapLevel:0
-                             withBytes:ptr
-                           bytesPerRow:frame.atlas_width];
-            if (rect.x == 0 && rect.y == 0 && rect.w == frame.atlas_width && rect.h == frame.atlas_height) {
-                break;
-            }
+                rect.x + rect.w > frame.atlas_width || rect.y + rect.h > frame.atlas_height) continue;
+            total += static_cast<size_t>(rect.w) * rect.h;
+            if (rect.x == 0 && rect.y == 0 && rect.w == frame.atlas_width && rect.h == frame.atlas_height) break;
         }
+        if (total == 0) return;
+        id<MTLBuffer> stage = ensure_staging_buffer(slot_idx, 4, total);
+        if (!stage) return;
+        auto* dst_bytes = static_cast<uint8_t*>([stage contents]);
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        size_t offset = 0;
+        for (const auto& rect : rects) {
+            if (rect.w == 0 || rect.h == 0 ||
+                rect.x + rect.w > frame.atlas_width || rect.y + rect.h > frame.atlas_height) continue;
+            for (uint32_t row = 0; row < rect.h; ++row) {
+                const uint8_t* src = frame.atlas.data() + static_cast<size_t>(rect.y + row) * frame.atlas_width + rect.x;
+                std::memcpy(dst_bytes + offset + static_cast<size_t>(row) * rect.w, src, rect.w);
+            }
+            [blit copyFromBuffer:stage
+                    sourceOffset:offset
+               sourceBytesPerRow:rect.w
+             sourceBytesPerImage:static_cast<NSUInteger>(rect.w) * rect.h
+                      sourceSize:MTLSizeMake(rect.w, rect.h, 1)
+                       toTexture:m_atlas_tex
+                destinationSlice:0
+                destinationLevel:0
+               destinationOrigin:MTLOriginMake(rect.x, rect.y, 0)];
+            offset += static_cast<size_t>(rect.w) * rect.h;
+            if (rect.x == 0 && rect.y == 0 && rect.w == frame.atlas_width && rect.h == frame.atlas_height) break;
+        }
+        [blit endEncoding];
     }
 
-    void upload_rgba8_atlas(const Frame& frame) {
+    void upload_rgba8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
         if (frame.color_atlas.empty() || frame.color_atlas_width == 0 || frame.color_atlas_height == 0) return;
         const bool recreate = !m_color_atlas_tex ||
                               m_color_atlas_w != frame.color_atlas_width ||
                               m_color_atlas_h != frame.color_atlas_height;
-        const size_t row_bytes = static_cast<size_t>(frame.color_atlas_width) * 4u;
         if (recreate) {
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                                           width:frame.color_atlas_width
                                                                                          height:frame.color_atlas_height
                                                                                       mipmapped:NO];
             desc.usage = MTLTextureUsageShaderRead;
-            desc.storageMode = MTLStorageModeShared;
+            desc.storageMode = MTLStorageModePrivate;
             m_color_atlas_tex = [m_device newTextureWithDescriptor:desc];
             m_color_atlas_w = frame.color_atlas_width;
             m_color_atlas_h = frame.color_atlas_height;
-            if (m_color_atlas_tex) {
-                [m_color_atlas_tex replaceRegion:MTLRegionMake2D(0, 0, frame.color_atlas_width, frame.color_atlas_height)
-                                     mipmapLevel:0
-                                       withBytes:frame.color_atlas.data()
-                                     bytesPerRow:row_bytes];
-            }
-            return;
         }
-        for (const auto& rect : frame.color_atlas_updates) {
+        if (!m_color_atlas_tex) return;
+        const atlas::RectU32 full{0, 0, frame.color_atlas_width, frame.color_atlas_height};
+        const auto rects = recreate ? std::span(&full, 1) : frame.color_atlas_updates;
+        if (rects.empty()) return;
+
+        size_t total = 0;
+        for (const auto& rect : rects) {
             if (rect.w == 0 || rect.h == 0 ||
-                rect.x + rect.w > frame.color_atlas_width ||
-                rect.y + rect.h > frame.color_atlas_height) {
-                continue;
-            }
-            const uint8_t* ptr = frame.color_atlas.data() +
-                                 (static_cast<size_t>(rect.y) * frame.color_atlas_width + rect.x) * 4u;
-            [m_color_atlas_tex replaceRegion:MTLRegionMake2D(rect.x, rect.y, rect.w, rect.h)
-                                 mipmapLevel:0
-                                   withBytes:ptr
-                                 bytesPerRow:row_bytes];
-            if (rect.x == 0 && rect.y == 0 && rect.w == frame.color_atlas_width && rect.h == frame.color_atlas_height) {
-                break;
-            }
+                rect.x + rect.w > frame.color_atlas_width || rect.y + rect.h > frame.color_atlas_height) continue;
+            total += static_cast<size_t>(rect.w) * rect.h * 4u;
+            if (rect.x == 0 && rect.y == 0 && rect.w == frame.color_atlas_width && rect.h == frame.color_atlas_height) break;
         }
+        if (total == 0) return;
+        id<MTLBuffer> stage = ensure_staging_buffer(slot_idx, 5, total);
+        if (!stage) return;
+        auto* dst_bytes = static_cast<uint8_t*>([stage contents]);
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        size_t offset = 0;
+        for (const auto& rect : rects) {
+            if (rect.w == 0 || rect.h == 0 ||
+                rect.x + rect.w > frame.color_atlas_width || rect.y + rect.h > frame.color_atlas_height) continue;
+            const size_t row_bytes = static_cast<size_t>(rect.w) * 4u;
+            for (uint32_t row = 0; row < rect.h; ++row) {
+                const uint8_t* src = frame.color_atlas.data() +
+                    (static_cast<size_t>(rect.y + row) * frame.color_atlas_width + rect.x) * 4u;
+                std::memcpy(dst_bytes + offset + static_cast<size_t>(row) * row_bytes, src, row_bytes);
+            }
+            [blit copyFromBuffer:stage
+                    sourceOffset:offset
+               sourceBytesPerRow:row_bytes
+             sourceBytesPerImage:row_bytes * rect.h
+                      sourceSize:MTLSizeMake(rect.w, rect.h, 1)
+                       toTexture:m_color_atlas_tex
+                destinationSlice:0
+                destinationLevel:0
+               destinationOrigin:MTLOriginMake(rect.x, rect.y, 0)];
+            offset += row_bytes * rect.h;
+            if (rect.x == 0 && rect.y == 0 && rect.w == frame.color_atlas_width && rect.h == frame.color_atlas_height) break;
+        }
+        [blit endEncoding];
+    }
+
+    id<MTLBuffer> ensure_staging_buffer(size_t slot_idx, size_t buf_idx, size_t size) {
+        id<MTLBuffer> buf = m_slot_buffers[slot_idx][buf_idx];
+        if (!buf || [buf length] < size) {
+            const size_t cap = std::max<size_t>(4096u, (size + 4095u) & ~size_t(4095u));
+            buf = [m_device newBufferWithLength:cap options:MTLResourceStorageModeShared];
+            m_slot_buffers[slot_idx][buf_idx] = buf;
+        }
+        return buf;
     }
 
     id<MTLDevice> m_device{nil};
@@ -514,7 +555,7 @@ private:
     id<MTLTexture> m_blur_a_tex{nil};
     id<MTLTexture> m_blur_b_tex{nil};
 
-    std::array<std::array<id<MTLBuffer>, 4>, kFramesInFlight> m_slot_buffers{};
+    std::array<std::array<id<MTLBuffer>, 6>, kFramesInFlight> m_slot_buffers{};
     dispatch_semaphore_t m_inflight_sem{nil};
     size_t m_frame_slot{0};
 

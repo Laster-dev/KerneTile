@@ -48,9 +48,9 @@ public:
         VkCommandBuffer cmd{};
         VkFence in_flight{};
         VkSemaphore acquired{};
-        VkSemaphore finished{};
         VkDescriptorSet descriptors{};
         std::array<Buffer, 7> buffers{};
+        std::vector<Image> retired_images;
     };
 
     ~VulkanBackend() override {
@@ -61,10 +61,13 @@ public:
             destroy(m_color_atlas);
             for (auto& slot : m_slots) {
                 for (auto& buffer : slot.buffers) destroy(buffer);
+                for (auto& img : slot.retired_images) destroy(img);
                 if (slot.in_flight) vkDestroyFence(m_device, slot.in_flight, nullptr);
                 if (slot.acquired) vkDestroySemaphore(m_device, slot.acquired, nullptr);
-                if (slot.finished) vkDestroySemaphore(m_device, slot.finished, nullptr);
                 if (slot.pool) vkDestroyCommandPool(m_device, slot.pool, nullptr);
+            }
+            for (VkSemaphore sem : m_present_semaphores) {
+                if (sem) vkDestroySemaphore(m_device, sem, nullptr);
             }
             if (m_swapchain) vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);
             vkDestroySampler(m_device, m_sampler, nullptr);
@@ -140,8 +143,6 @@ public:
             if (m_failed) return;
             check(vkCreateSemaphore(m_device, &semaphore, nullptr, &slot.acquired), "Vulkan acquire semaphore");
             if (m_failed) return;
-            check(vkCreateSemaphore(m_device, &semaphore, nullptr, &slot.finished), "Vulkan present semaphore");
-            if (m_failed) return;
         }
         create_pipeline();
     }
@@ -154,6 +155,8 @@ public:
         if (!check(vkWaitForFences(m_device, 1, &slot.in_flight, VK_TRUE, UINT64_MAX), "Wait Vulkan frame fence")) {
             return false;
         }
+        for (auto& img : slot.retired_images) destroy(img);
+        slot.retired_images.clear();
         if (!m_swapchain || frame.width != m_width || frame.height != m_height || m_recreate) {
             if (!check(vkDeviceWaitIdle(m_device), "Wait Vulkan resize")) return false;
             resize(frame);
@@ -168,7 +171,7 @@ public:
             acquire = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
         }
         if (!check(acquire, "Acquire Vulkan backbuffer") ||
-            !check(vkResetFences(m_device, 1, &slot.in_flight), "Reset Vulkan frame fence") ||
+            index >= m_backbuffers.size() || index >= m_present_semaphores.size() ||
             !check(vkResetCommandPool(m_device, slot.pool, 0), "Reset Vulkan command pool")) {
             return false;
         }
@@ -176,21 +179,41 @@ public:
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if (!check(vkBeginCommandBuffer(m_cmd, &begin), "Begin Vulkan frame")) return false;
-        if (!frame.tiles.empty()) compose(slot, frame);
+        if (!frame.tiles.empty()) {
+            compose(slot, frame);
+        } else if (m_output.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+            transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       0, VK_ACCESS_TRANSFER_WRITE_BIT);
+            VkClearColorValue zero{};
+            VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(m_cmd, m_output.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+            m_output.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        }
         transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                   VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         m_output.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         const auto back = m_backbuffers[index];
         transition(back, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkImageBlit blit{};
-        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.srcOffsets[1] = {static_cast<int>(frame.width), static_cast<int>(frame.height), 1};
-        blit.dstOffsets[1] = {static_cast<int>(m_extent.width), static_cast<int>(m_extent.height), 1};
-        vkCmdBlitImage(m_cmd, m_output.handle, m_output.layout, back,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+        if (frame.width == m_extent.width && frame.height == m_extent.height && m_swapchain_format == output_format) {
+            VkImageCopy copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.extent = {m_extent.width, m_extent.height, 1};
+            vkCmdCopyImage(m_cmd, m_output.handle, m_output.layout, back,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        } else {
+            VkImageBlit blit{};
+            blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcOffsets[1] = {static_cast<int>(frame.width), static_cast<int>(frame.height), 1};
+            blit.dstOffsets[1] = {static_cast<int>(m_extent.width), static_cast<int>(m_extent.height), 1};
+            vkCmdBlitImage(m_cmd, m_output.handle, m_output.layout, back,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+        }
         transition(back, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                    VK_ACCESS_TRANSFER_WRITE_BIT, 0);
         if (!check(vkEndCommandBuffer(m_cmd), "End Vulkan frame")) return false;
+        if (!check(vkResetFences(m_device, 1, &slot.in_flight), "Reset Vulkan frame fence")) {
+            return false;
+        }
 
         const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -198,22 +221,29 @@ public:
         submit.pWaitSemaphores = &slot.acquired;
         submit.pWaitDstStageMask = &wait;
         submit.pCommandBuffers = &m_cmd;
-        submit.pSignalSemaphores = &slot.finished;
+        VkSemaphore finished_sem = m_present_semaphores[index];
+        submit.pSignalSemaphores = &finished_sem;
         if (!check(vkQueueSubmit(m_queue, 1, &submit, slot.in_flight), "Submit Vulkan frame")) return false;
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         present.waitSemaphoreCount = present.swapchainCount = 1;
-        present.pWaitSemaphores = &slot.finished;
+        present.pWaitSemaphores = &finished_sem;
         present.pSwapchains = &m_swapchain;
         present.pImageIndices = &index;
         const auto status = vkQueuePresentKHR(m_queue, &present);
+#if defined(__ANDROID__)
+        // Android SurfaceFlinger 在录屏、自适应刷新率或 preTransform 差异下会每帧返回 SUBOPTIMAL，
+        // 若因此重建交换链会引发每帧 vkDeviceWaitIdle 严重掉帧；仅 OUT_OF_DATE 时重建。
+        m_recreate = (status == VK_ERROR_OUT_OF_DATE_KHR);
+#else
         m_recreate = status == VK_ERROR_OUT_OF_DATE_KHR || status == VK_SUBOPTIMAL_KHR;
+#endif
         if (!m_recreate && !check(status, "Present Vulkan frame")) return false;
         m_frame_slot = (m_frame_slot + 1) % kFramesInFlight;
         return true;
     }
 
 private:
-    static constexpr VkFormat output_format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    static constexpr VkFormat output_format = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr std::array<VkDescriptorType, 9> descriptor_types{
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -232,7 +262,7 @@ private:
             if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
             VkFormatProperties output{};
             vkGetPhysicalDeviceFormatProperties(device, output_format, &output);
-            constexpr auto flags = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT;
+            constexpr auto flags = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
             if ((output.optimalTilingFeatures & flags) != flags) continue;
             uint32_t families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(device, &families, nullptr);
@@ -319,12 +349,18 @@ private:
         std::vector<VkSurfaceFormatKHR> formats(count);
         check(vkGetPhysicalDeviceSurfaceFormatsKHR(m_physical, m_surface, &count, formats.data()), "Read Vulkan formats");
         auto selected = std::find_if(formats.begin(), formats.end(), [&](auto format) {
-            VkFormatProperties properties{};
-            vkGetPhysicalDeviceFormatProperties(m_physical, format.format, &properties);
-            return (format.format == VK_FORMAT_B8G8R8A8_UNORM || format.format == VK_FORMAT_R8G8B8A8_UNORM) &&
-                (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
+            return format.format == VK_FORMAT_R8G8B8A8_UNORM;
         });
+        if (selected == formats.end()) {
+            selected = std::find_if(formats.begin(), formats.end(), [&](auto format) {
+                VkFormatProperties properties{};
+                vkGetPhysicalDeviceFormatProperties(m_physical, format.format, &properties);
+                return (format.format == VK_FORMAT_B8G8R8A8_UNORM || format.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+                    (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
+            });
+        }
         if (selected == formats.end()) { m_failed = true; return; }
+        m_swapchain_format = selected->format;
         m_extent = caps.currentExtent;
         if (m_extent.width == UINT32_MAX)
             m_extent = {std::clamp(frame.width, caps.minImageExtent.width, caps.maxImageExtent.width),
@@ -354,6 +390,14 @@ private:
         check(vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, nullptr), "Count Vulkan backbuffers");
         m_backbuffers.resize(count);
         check(vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, m_backbuffers.data()), "Read Vulkan backbuffers");
+        for (VkSemaphore sem : m_present_semaphores) {
+            if (sem) vkDestroySemaphore(m_device, sem, nullptr);
+        }
+        m_present_semaphores.resize(count, VK_NULL_HANDLE);
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (uint32_t i = 0; i < count; ++i) {
+            check(vkCreateSemaphore(m_device, &semaphore, nullptr, &m_present_semaphores[i]), "Vulkan present semaphore");
+        }
         m_recreate = false;
         m_width = frame.width;
         m_height = frame.height;
@@ -448,8 +492,8 @@ private:
         const bool recreate = !m_atlas.handle || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             if (m_atlas.handle) {
-                vkDeviceWaitIdle(m_device);
-                destroy(m_atlas);
+                slot.retired_images.push_back(m_atlas);
+                m_atlas = Image{};
             }
             image(m_atlas, frame.atlas_width, frame.atlas_height, VK_FORMAT_R8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -462,6 +506,7 @@ private:
         size_t total = 0;
         std::vector<VkBufferImageCopy> regions;
         for (const auto& rect : rects) {
+            if (rect.w == 0 || rect.h == 0) continue;
             VkBufferImageCopy region{};
             region.bufferOffset = total;
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -470,13 +515,22 @@ private:
             regions.push_back(region);
             total += (size_t(rect.w) * rect.h + 3) & ~size_t(3);
         }
+        if (regions.empty() || total == 0) {
+            if (recreate && m_atlas.handle) {
+                m_atlas.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                transition(m_atlas.handle, VK_IMAGE_LAYOUT_UNDEFINED, m_atlas.layout, 0, VK_ACCESS_SHADER_READ_BIT);
+            }
+            return;
+        }
         auto& buffer = upload(slot, 5, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, total);
-        for (size_t i = 0; i < rects.size(); ++i) {
-            const auto& rect = rects[i];
-            auto* dest = static_cast<uint8_t*>(buffer.bytes) + regions[i].bufferOffset;
-            for (uint32_t row = 0; row < rect.h; ++row) {
-                const auto* source = frame.atlas.data() + size_t(rect.y + row) * frame.atlas_width + rect.x;
-                std::memcpy(dest + size_t(row) * rect.w, source, rect.w);
+        if (!buffer.bytes) return;
+        for (size_t i = 0; i < regions.size(); ++i) {
+            const auto& reg = regions[i];
+            auto* dest = static_cast<uint8_t*>(buffer.bytes) + reg.bufferOffset;
+            for (uint32_t row = 0; row < reg.imageExtent.height; ++row) {
+                const auto* source = frame.atlas.data() +
+                    size_t(reg.imageOffset.y + row) * frame.atlas_width + reg.imageOffset.x;
+                std::memcpy(dest + size_t(row) * reg.imageExtent.width, source, reg.imageExtent.width);
             }
         }
         transition(m_atlas.handle, m_atlas.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -494,8 +548,8 @@ private:
         const bool recreate = !m_color_atlas.handle || m_color_atlas_w != ca_w || m_color_atlas_h != ca_h;
         if (recreate) {
             if (m_color_atlas.handle) {
-                vkDeviceWaitIdle(m_device);
-                destroy(m_color_atlas);
+                slot.retired_images.push_back(m_color_atlas);
+                m_color_atlas = Image{};
             }
             image(m_color_atlas, ca_w, ca_h, VK_FORMAT_R8G8B8A8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -572,6 +626,7 @@ private:
             const bool uniform = i == 4;
             const auto required = std::max<size_t>(input[i].size(), 4);
             auto& buffer = upload(slot, i, uniform ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, required);
+            if (!buffer.bytes) return;
             if (!input[i].empty()) std::memcpy(buffer.bytes, input[i].data(), input[i].size());
             buffers[i] = {buffer.handle, 0, required};
             writes[uniform ? 7 : i].pBufferInfo = &buffers[i];
@@ -600,8 +655,10 @@ private:
     VkQueue m_queue{};
     uint32_t m_family{};
     VkSwapchainKHR m_swapchain{};
+    VkFormat m_swapchain_format{VK_FORMAT_UNDEFINED};
     VkExtent2D m_extent{};
     std::vector<VkImage> m_backbuffers;
+    std::vector<VkSemaphore> m_present_semaphores;
     VkCommandBuffer m_cmd{};
     std::array<FrameSlot, kFramesInFlight> m_slots{};
     size_t m_frame_slot{0};

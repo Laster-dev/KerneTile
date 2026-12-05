@@ -12,7 +12,7 @@
 #else
 #include "ui_compute_shader.hpp"
 #include "ui_overlay_blit_shader.hpp"
-#include <d3dcompiler.h>
+#include "d3d_dynamic_compiler.hpp"
 #endif
 
 #include <d3d11.h>
@@ -76,7 +76,7 @@ public:
             capture_state(backup);
         }
 
-        ID3D11RenderTargetView* target_rtv = resolve_target_rtv(params, backup);
+        ComPtr<ID3D11RenderTargetView> target_rtv = resolve_target_rtv(params, backup);
         if (!target_rtv) {
             if (params.save_and_restore_state) restore_state(backup);
             return false;
@@ -92,9 +92,14 @@ public:
                 if (params.save_and_restore_state) restore_state(backup);
                 return false;
             }
+            m_output_needs_clear = false;
+        } else if (m_output_needs_clear && m_output_uav) {
+            const float zeros[4]{0.0f, 0.0f, 0.0f, 0.0f};
+            m_ctx->ClearUnorderedAccessViewFloat(m_output_uav.Get(), zeros);
+            m_output_needs_clear = false;
         }
 
-        overlay_blit(frame.width, frame.height, target_rtv);
+        overlay_blit(frame.width, frame.height, target_rtv.Get());
 
         if (params.save_and_restore_state) {
             restore_state(backup);
@@ -110,7 +115,7 @@ private:
     };
 
     struct CachedRtv {
-        ID3D11Texture2D* tex{nullptr};
+        ComPtr<ID3D11Texture2D> tex;
         ComPtr<ID3D11RenderTargetView> rtv;
     };
 
@@ -218,14 +223,14 @@ private:
         m_ctx->CSSetSamplers(0, 1, &csmp0);
     }
 
-    ID3D11RenderTargetView* resolve_target_rtv(const ExternalD3D11DrawParams& params, const StateBackup& backup) {
+    ComPtr<ID3D11RenderTargetView> resolve_target_rtv(const ExternalD3D11DrawParams& params, const StateBackup& backup) {
         if (params.rtv) {
-            return static_cast<ID3D11RenderTargetView*>(params.rtv);
+            return ComPtr<ID3D11RenderTargetView>(static_cast<ID3D11RenderTargetView*>(params.rtv));
         }
         if (params.back_buffer) {
             auto* tex = static_cast<ID3D11Texture2D*>(params.back_buffer);
             for (const auto& entry : m_rtv_cache) {
-                if (entry.tex == tex) return entry.rtv.Get();
+                if (entry.tex.Get() == tex) return entry.rtv;
             }
             if (m_rtv_cache.size() >= 8) {
                 m_rtv_cache.clear();
@@ -234,15 +239,15 @@ private:
             if (!check_hr(m_device->CreateRenderTargetView(tex, nullptr, &created), "CreateRenderTargetView (D3D11 overlay) failed")) {
                 return nullptr;
             }
-            m_rtv_cache.push_back(CachedRtv{tex, created});
-            return created.Get();
+            m_rtv_cache.push_back(CachedRtv{ComPtr<ID3D11Texture2D>(tex), created});
+            return created;
         }
         if (params.save_and_restore_state) {
-            return backup.rtvs[0].Get();
+            return backup.rtvs[0];
         }
         ComPtr<ID3D11RenderTargetView> cur;
         m_ctx->OMGetRenderTargets(1, &cur, nullptr);
-        return cur.Get();
+        return cur;
     }
 
     bool init_pipelines() {
@@ -259,13 +264,13 @@ private:
         ps_ptr = ui_overlay_ps_dxbc;   ps_len = sizeof(ui_overlay_ps_dxbc);
 #else
         ComPtr<ID3DBlob> cs_blob, vs_blob, ps_blob, err_blob;
-        if (!check_hr(D3DCompile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+        if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
                                  nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                                  &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
-        if (!check_hr(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
                                  "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob), "Compile D3D11 VS failed")) return false;
-        if (!check_hr(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
                                  "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob), "Compile D3D11 PS failed")) return false;
         cs_ptr = cs_blob->GetBufferPointer(); cs_len = cs_blob->GetBufferSize();
@@ -345,6 +350,7 @@ private:
             if (!create_rw_tex(cap_w, cap_h, m_output, m_output_uav, m_output_srv)) return false;
             m_output_w = cap_w;
             m_output_h = cap_h;
+            m_output_needs_clear = true;
             m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
         }
         const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
@@ -636,6 +642,7 @@ private:
     uint32_t m_blur_w{0}, m_blur_h{0};
     uint32_t m_blur_idle_frames{0};
     std::vector<CachedRtv> m_rtv_cache;
+    bool m_output_needs_clear{true};
     bool m_ready{false};
 };
 

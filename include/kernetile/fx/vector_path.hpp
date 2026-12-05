@@ -148,10 +148,11 @@ public:
         constexpr int kSub = 4;
         std::vector<std::pair<float, int>> xings;
         xings.reserve(32);
+        std::vector<uint8_t> row_acc(static_cast<size_t>(w), 0);
 
         for (int32_t py = 0; py < h; ++py) {
             uint8_t* row_dst = out.r8_alpha.data() + static_cast<size_t>(py) * static_cast<size_t>(w);
-            std::vector<uint8_t> row_acc(static_cast<size_t>(w), 0);
+            std::fill(row_acc.begin(), row_acc.end(), static_cast<uint8_t>(0));
             for (int sy = 0; sy < kSub; ++sy) {
                 const float scan_y = static_cast<float>(iy0 + py) + (static_cast<float>(sy) + 0.5f) / static_cast<float>(kSub);
                 xings.clear();

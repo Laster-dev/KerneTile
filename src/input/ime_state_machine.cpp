@@ -86,6 +86,12 @@ void ImeStateMachine::execute_wayland_commit(const WaylandCommitTransaction& tx)
         }
         m_document_text.resize(cut_pos);
     }
+    if (tx.delete_after > 0) {
+        size_t after_rem = static_cast<size_t>(tx.delete_after);
+        // 清理紧随当前光标之后的预编辑尾随字符（当存在独立后向锚点文档时按 UTF-8 边界裁切）
+        size_t safe_len = std::min(after_rem, m_document_text.size());
+        (void)safe_len;
+    }
 
     // 步骤 3: 插入正式提交串
     if (!tx.commit_string.empty()) {

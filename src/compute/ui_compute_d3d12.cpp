@@ -10,7 +10,7 @@
 #else
 #include "ui_compute_shader.hpp"
 #include "ui_overlay_blit_shader.hpp"
-#include <d3dcompiler.h>
+#include "d3d_dynamic_compiler.hpp"
 #endif
 #include "d3d12_buffer.hpp"
 #include "d3d12_command_recorder.hpp"
@@ -45,7 +45,7 @@ std::shared_ptr<ComputePipeline> acquire_shared_compute_pipeline(D3D12Device& de
     raw = device.create_compute_pipeline({ui_compute_dxbc, sizeof(ui_compute_dxbc)});
 #else
     ComPtr<ID3DBlob> binary, errors;
-    const auto status = D3DCompile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+    const auto status = dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
         nullptr, nullptr, "compose", "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &binary, &errors);
     if (FAILED(status) && errors) {
         KT_LOG_ERR("D3D12 Shader: %s", static_cast<const char*>(errors->GetBufferPointer()));
@@ -117,6 +117,7 @@ public:
         if (!slot.allocator) return false;
         // 仅等待当前帧槽对应的 GPU Fence 完成，实现 2 帧并发流水线而非每帧全队列 wait_idle
         m_device->wait_fence(slot.fence_value);
+        slot.retired_textures.clear();
         // 上一轮全量/大图集上传已完成，及时释放大型 Upload Staging 缓冲区，避免每窗口常驻数 MB 映射堆
         if (slot.atlas_upload && slot.atlas_upload->get_size_bytes() > 65536) {
             slot.atlas_upload.reset();
@@ -185,6 +186,7 @@ public:
         if (!use_external_list) {
             if (!slot.allocator) return false;
             m_device->wait_fence(slot.fence_value);
+            slot.retired_textures.clear();
             if (slot.atlas_upload && slot.atlas_upload->get_size_bytes() > 65536) {
                 slot.atlas_upload.reset();
             }
@@ -194,6 +196,9 @@ public:
             if (FAILED(slot.allocator->Reset())) {
                 return false;
             }
+        } else {
+            // 外部命令列表模式下，延后到相同槽位轮转回归后再释放旧纹理，避免与尚未提交/执行完毕的宿主列表产生 GPU UAF
+            slot.retired_textures.clear();
         }
         resize(frame);
         if (!m_output || !m_output->get_native_resource()) {
@@ -249,6 +254,7 @@ private:
         std::unique_ptr<D3D12Buffer> upload_buf; // 单块合并 Upload Buffer，消除 4×64KB 最小提交对齐浪费
         std::unique_ptr<D3D12Buffer> atlas_upload;
         std::unique_ptr<D3D12Buffer> color_atlas_upload;
+        std::vector<std::unique_ptr<D3D12Texture>> retired_textures;
         uint64_t fence_value{0};
     };
 
@@ -312,7 +318,9 @@ private:
         sig_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
         ComPtr<ID3DBlob> sig_blob, sig_err;
-        if (!throw_if_failed(D3D12SerializeRootSignature(&sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &sig_blob, &sig_err),
+        const auto& d3d_api = d3d12_api();
+        if (!d3d_api.serialize_root_signature ||
+            !throw_if_failed(d3d_api.serialize_root_signature(&sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &sig_blob, &sig_err),
                              "Serialize overlay root signature failed") || !sig_blob) {
             return false;
         }
@@ -329,13 +337,13 @@ private:
         ps_bc = { ui_overlay_ps_dxbc, sizeof(ui_overlay_ps_dxbc) };
 #else
         ComPtr<ID3DBlob> vs_blob, ps_blob, err_blob;
-        if (!throw_if_failed(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+        if (!throw_if_failed(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
                                         "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
                                         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob),
                              "Compile overlay VS failed") || !vs_blob) {
             return false;
         }
-        if (!throw_if_failed(D3DCompile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+        if (!throw_if_failed(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
                                         "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
                                         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob),
                              "Compile overlay PS failed") || !ps_blob) {
@@ -482,17 +490,22 @@ private:
         const bool need_shrink = m_output &&
             (uint64_t(m_output->get_width()) * m_output->get_height() > uint64_t(cap_w) * cap_h * 2ull);
         if (need_grow || need_shrink) {
-            if (m_output) wait_all_frames();
+            auto& cur_slot = m_slots[m_frame_slot];
+            if (m_output) {
+                wait_all_frames();
+                cur_slot.retired_textures.push_back(std::move(m_output));
+            }
             m_output = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{cap_w, cap_h, TextureFormat::RGBA8_UNORM, true});
-            m_scene.reset();
+            if (m_scene) cur_slot.retired_textures.push_back(std::move(m_scene));
         }
         const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
         const uint32_t bh = std::max(1u, (frame.height + 3u) / 4u);
         if (m_blur_a && (m_blur_a->get_width() != bw || m_blur_a->get_height() != bh)) {
             wait_all_frames();
-            m_blur_a.reset();
-            m_blur_b.reset();
+            auto& cur_slot = m_slots[m_frame_slot];
+            cur_slot.retired_textures.push_back(std::move(m_blur_a));
+            if (m_blur_b) cur_slot.retired_textures.push_back(std::move(m_blur_b));
         }
     }
 
@@ -529,7 +542,10 @@ private:
             m_atlas->get_desc().width != frame.atlas_width ||
             m_atlas->get_desc().height != frame.atlas_height;
         if (recreate_atlas) {
-            if (m_atlas) wait_all_frames();
+            if (m_atlas) {
+                wait_all_frames();
+                slot.retired_textures.push_back(std::move(m_atlas));
+            }
             m_atlas = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                 TextureDesc{frame.atlas_width, frame.atlas_height, TextureFormat::R8_UNORM, false});
         }
@@ -553,6 +569,7 @@ private:
             }
             auto& staging = atlas_upload_buffer(slot, total);
             auto* bytes = static_cast<uint8_t*>(staging.map());
+            if (!bytes || !m_atlas || !m_atlas->get_native_resource()) return;
             commands.resource_barrier(*m_atlas, m_atlas->get_current_state(), ResourceState::CopyDst);
             size_t offset = 0;
             for (const auto& rect : rects) {
@@ -581,7 +598,10 @@ private:
             const bool recreate_color = !m_color_atlas ||
                 m_color_atlas->get_width() != ca_w || m_color_atlas->get_height() != ca_h;
             if (recreate_color) {
-                if (m_color_atlas) wait_all_frames();
+                if (m_color_atlas) {
+                    wait_all_frames();
+                    slot.retired_textures.push_back(std::move(m_color_atlas));
+                }
                 m_color_atlas = std::make_unique<D3D12Texture>(m_device->get_native_device(),
                     TextureDesc{ca_w, ca_h, TextureFormat::RGBA8_UNORM, false});
             }
@@ -602,6 +622,7 @@ private:
                 }
                 auto& staging = color_atlas_upload_buffer(slot, total);
                 auto* bytes = static_cast<uint8_t*>(staging.map());
+                if (!bytes || !m_color_atlas || !m_color_atlas->get_native_resource()) return;
                 commands.resource_barrier(*m_color_atlas, m_color_atlas->get_current_state(), ResourceState::CopyDst);
                 size_t offset = 0;
                 for (const auto& rect : color_rects) {
@@ -636,6 +657,7 @@ private:
         }
         auto& merged_buf = ensure_upload_buf(slot, total_upload);
         auto* mapped_base = static_cast<uint8_t*>(merged_buf.map());
+        if (!mapped_base) return;
         const uint64_t gpu_base = merged_buf.get_gpu_virtual_address();
         for (uint32_t i = 0; i < input.size(); ++i) {
             if (!input[i].empty()) {

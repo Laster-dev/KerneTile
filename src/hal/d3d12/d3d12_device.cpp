@@ -12,16 +12,28 @@
 namespace kernetile::hal::d3d12 {
 
 D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void* target_window) {
+    const auto& api = d3d12_api();
+    if (!api.available()) {
+        KT_LOG_INFO("[D3D12] d3d12.dll or dxgi.dll unavailable, falling back to CPU/GDI renderer.");
+        return;
+    }
+
     UINT dxgi_flags = 0;
 #ifdef _DEBUG
     ComPtr<ID3D12Debug> debug_controller;
-    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug_controller)))) {
+    if (api.get_debug_interface && SUCCEEDED(api.get_debug_interface(IID_PPV_ARGS(&debug_controller)))) {
         debug_controller->EnableDebugLayer();
         dxgi_flags |= DXGI_CREATE_FACTORY_DEBUG;
     }
 #endif
 
-    if (!throw_if_failed(CreateDXGIFactory2(dxgi_flags, IID_PPV_ARGS(&m_factory)), "CreateDXGIFactory2 failed")) return;
+    HRESULT factory_hr = E_NOINTERFACE;
+    if (api.create_dxgi_factory2) {
+        factory_hr = api.create_dxgi_factory2(dxgi_flags, IID_PPV_ARGS(&m_factory));
+    } else if (api.create_dxgi_factory1) {
+        factory_hr = api.create_dxgi_factory1(IID_PPV_ARGS(&m_factory));
+    }
+    if (!throw_if_failed(factory_hr, "CreateDXGIFactory failed")) return;
 
     // 适配器选择
     if (prefer_warp) {
@@ -49,7 +61,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
                         output.Reset();
                     }
                     if (owns_monitor &&
-                        SUCCEEDED(D3D12CreateDevice(cand.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
+                        SUCCEEDED(api.create_device(cand.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
                         m_adapter = cand;
                         break;
                     }
@@ -63,7 +75,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
                 DXGI_ADAPTER_DESC1 desc{};
                 m_adapter->GetDesc1(&desc);
                 if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
-                    if (SUCCEEDED(D3D12CreateDevice(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
+                    if (SUCCEEDED(api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
                         break;
                     }
                 }
@@ -85,7 +97,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
     m_device_name = name_buf;
 
     if (!throw_if_failed(
-        D3D12CreateDevice(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)),
+        api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)),
         "D3D12CreateDevice failed"
     )) return;
 
@@ -122,7 +134,9 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
         init_blit_pso();
     }
     init_command_signature();
-    m_valid = true;
+    m_valid = (m_compute_root_signature != nullptr) &&
+              (!init_blit || (m_graphics_root_signature != nullptr && m_blit_pso != nullptr)) &&
+              (m_dispatch_cmd_signature != nullptr);
 }
 
 D3D12Device::D3D12Device(ID3D12Device* external_device, ID3D12CommandQueue* external_queue)
@@ -158,6 +172,8 @@ D3D12Device::~D3D12Device() {
 }
 
 void D3D12Device::init_root_signatures() {
+    const auto& api = d3d12_api();
+    if (!m_device || !api.serialize_root_signature) return;
     // 1. 计算根签名 (Compute Root Signature)
     // 参数 0: Root SRV (t0: UiPrimitives)
     // 参数 1: Root SRV (t1: TileIndices)
@@ -241,7 +257,7 @@ void D3D12Device::init_root_signatures() {
     ComPtr<ID3DBlob> serialized_sig;
     ComPtr<ID3DBlob> error_blob;
     if (throw_if_failed(
-            D3D12SerializeRootSignature(&compute_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
+            api.serialize_root_signature(&compute_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
             "Serialize Compute Root Signature failed") && serialized_sig) {
         throw_if_failed(
             m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_compute_root_signature)),
@@ -274,7 +290,7 @@ void D3D12Device::init_root_signatures() {
     serialized_sig.Reset();
     error_blob.Reset();
     if (throw_if_failed(
-            D3D12SerializeRootSignature(&gfx_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
+            api.serialize_root_signature(&gfx_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_sig, &error_blob),
             "Serialize Graphics Root Signature failed") && serialized_sig) {
         throw_if_failed(
             m_device->CreateRootSignature(0, serialized_sig->GetBufferPointer(), serialized_sig->GetBufferSize(), IID_PPV_ARGS(&m_graphics_root_signature)),
@@ -407,9 +423,12 @@ std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_han
 }
 
 void D3D12Device::submit(std::unique_ptr<CommandRecorder> recorder) {
+    if (!recorder || !m_queue) return;
     std::lock_guard<std::mutex> lock(m_queue_mutex);
     auto* d3d_rec = static_cast<D3D12CommandRecorder*>(recorder.get());
-    ID3D12CommandList* lists[] = { d3d_rec->get_native_list() };
+    ID3D12CommandList* raw_list = d3d_rec ? d3d_rec->get_native_list() : nullptr;
+    if (!raw_list) return;
+    ID3D12CommandList* lists[] = { raw_list };
     m_queue->ExecuteCommandLists(1, lists);
 }
 
@@ -417,7 +436,9 @@ uint64_t D3D12Device::signal_fence() {
     if (!m_queue || !m_fence) return 0;
     std::lock_guard<std::mutex> lock(m_queue_mutex);
     m_fence_value++;
-    throw_if_failed(m_queue->Signal(m_fence.Get(), m_fence_value), "Queue Signal failed");
+    if (!throw_if_failed(m_queue->Signal(m_fence.Get(), m_fence_value), "Queue Signal failed")) {
+        return 0;
+    }
     return m_fence_value;
 }
 
@@ -426,8 +447,15 @@ void D3D12Device::wait_fence(uint64_t value) {
     if (m_fence->GetCompletedValue() < value) {
         std::lock_guard<std::mutex> lock(m_queue_mutex);
         if (m_fence->GetCompletedValue() < value) {
-            throw_if_failed(m_fence->SetEventOnCompletion(value, m_fence_event), "SetEventOnCompletion failed");
-            WaitForSingleObject(m_fence_event, INFINITE);
+            if (!throw_if_failed(m_fence->SetEventOnCompletion(value, m_fence_event), "SetEventOnCompletion failed")) {
+                return;
+            }
+            const DWORD wait_res = WaitForSingleObject(m_fence_event, 5000);
+            if (wait_res != WAIT_OBJECT_0) {
+                const HRESULT removed = m_device ? m_device->GetDeviceRemovedReason() : E_FAIL;
+                KT_LOG_ERR("D3D12: wait_fence timeout/error (res=%lu, removed=0x%08lX)",
+                           static_cast<unsigned long>(wait_res), static_cast<unsigned long>(removed));
+            }
         }
     }
 }

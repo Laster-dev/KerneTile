@@ -39,23 +39,25 @@ public:
             sd.Scaling = DXGI_SCALING_STRETCH;
             hr = factory->CreateSwapChainForHwnd(queue, hwnd, &sd, nullptr, nullptr, &swapchain1);
         }
-        throw_if_failed(hr, "CreateSwapChainForHwnd failed");
-
-        throw_if_failed(swapchain1.As(&m_swapchain), "Query IDXGISwapChain3 failed");
+        if (!throw_if_failed(hr, "CreateSwapChainForHwnd failed") || !swapchain1) return;
+        if (!throw_if_failed(swapchain1.As(&m_swapchain), "Query IDXGISwapChain3 failed") || !m_swapchain) return;
 
         // 创建 RTV 描述符堆
         D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc{};
         rtv_heap_desc.NumDescriptors = BUFFER_COUNT;
         rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        throw_if_failed(device->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&m_rtv_heap)), "Create RTV heap failed");
+        if (!throw_if_failed(device->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&m_rtv_heap)), "Create RTV heap failed") || !m_rtv_heap) {
+            m_swapchain.Reset();
+            return;
+        }
         m_rtv_descriptor_size = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
         create_render_target_views();
     }
 
     void resize(uint32_t width, uint32_t height) override {
-        if (width == 0 || height == 0) return;
+        if (width == 0 || height == 0 || !m_swapchain || !m_rtv_heap) return;
         m_width = width;
         m_height = height;
 
@@ -64,20 +66,22 @@ public:
             m_back_buffers[i].reset();
         }
 
-        throw_if_failed(
-            m_swapchain->ResizeBuffers(
-                BUFFER_COUNT,
-                width,
-                height,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                0),
-            "ResizeBuffers failed"
-        );
+        if (!throw_if_failed(
+                m_swapchain->ResizeBuffers(
+                    BUFFER_COUNT,
+                    width,
+                    height,
+                    DXGI_FORMAT_R8G8B8A8_UNORM,
+                    0),
+                "ResizeBuffers failed")) {
+            return;
+        }
 
         create_render_target_views();
     }
 
     void present(bool vsync) override {
+        if (!m_swapchain) return;
         throw_if_failed(m_swapchain->Present(vsync ? 1 : 0, 0), "Swapchain Present failed");
         m_current_buffer_index = m_swapchain->GetCurrentBackBufferIndex();
     }
@@ -86,10 +90,13 @@ public:
     [[nodiscard]] uint32_t get_height() const noexcept override { return m_height; }
 
     [[nodiscard]] D3D12Texture* get_current_back_buffer() const noexcept {
-        return m_back_buffers[m_swapchain->GetCurrentBackBufferIndex()].get();
+        if (!m_swapchain || m_back_buffers.empty()) return nullptr;
+        uint32_t idx = m_swapchain->GetCurrentBackBufferIndex();
+        return (idx < m_back_buffers.size()) ? m_back_buffers[idx].get() : nullptr;
     }
 
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE get_current_rtv_handle() const noexcept {
+        if (!m_swapchain || !m_rtv_heap) return D3D12_CPU_DESCRIPTOR_HANDLE{0};
         uint32_t idx = m_swapchain->GetCurrentBackBufferIndex();
         D3D12_CPU_DESCRIPTOR_HANDLE handle = m_rtv_heap->GetCPUDescriptorHandleForHeapStart();
         handle.ptr += idx * m_rtv_descriptor_size;
@@ -98,13 +105,18 @@ public:
 
 private:
     void create_render_target_views() {
+        if (!m_swapchain || !m_rtv_heap) return;
         m_current_buffer_index = m_swapchain->GetCurrentBackBufferIndex();
         D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle = m_rtv_heap->GetCPUDescriptorHandleForHeapStart();
 
         m_back_buffers.resize(BUFFER_COUNT);
         for (uint32_t i = 0; i < BUFFER_COUNT; ++i) {
             ComPtr<ID3D12Resource> back_buffer;
-            throw_if_failed(m_swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffer)), "GetBuffer for Swapchain failed");
+            if (!throw_if_failed(m_swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffer)), "GetBuffer for Swapchain failed") || !back_buffer) {
+                m_back_buffers[i].reset();
+                rtv_handle.ptr += m_rtv_descriptor_size;
+                continue;
+            }
 
             m_device->CreateRenderTargetView(back_buffer.Get(), nullptr, rtv_handle);
 
