@@ -98,18 +98,22 @@ WidgetPtr build_dropdown_button_page(GalleryApp& app) {
             .content = DropDownButton("邮件")
                 .items(make_email_items(dd_status))
                 .bind(&RenderDropDownButton::set_disabled, dd_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, dd_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, dd_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用按钮").bind_two_way(dd_disabled),
             .source_code = R"(DropDownButton("邮件")
     .items({
-        MenuFlyoutItem("发送").shortcut("Ctrl+Enter").on_click([]() {}),
-        MenuFlyoutItem("回复").shortcut("Ctrl+R").on_click([]() {}),
-        MenuFlyoutItem("全部回复").shortcut("Ctrl+Shift+R").on_click([]() {})
+        MenuFlyoutItem("发送").shortcut("Ctrl+Enter").svg_path(kSendSvg)
+            .on_click([dd_status]() { dd_status->set("输出：已点击 发送"); }),
+        MenuFlyoutItem("回复").shortcut("Ctrl+R").svg_path(kReplySvg)
+            .on_click([dd_status]() { dd_status->set("输出：已点击 回复"); }),
+        MenuFlyoutItem("全部回复").shortcut("Ctrl+Shift+R").svg_path(kReplySvg)
+            .on_click([dd_status]() { dd_status->set("输出：已点击 全部回复"); })
     })
-    .bind(&RenderDropDownButton::set_disabled, is_disabled) // 显式绑定可用性)"
+    .bind(&RenderDropDownButton::set_disabled, dd_disabled))"
         },
 
         // 2. 纯图标下拉按钮
@@ -118,13 +122,21 @@ WidgetPtr build_dropdown_button_page(GalleryApp& app) {
             .content = DropDownButton("")
                 .svg_path(kMailSvg)
                 .items(make_email_items(icon_dd_status)),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, icon_dd_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, icon_dd_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(DropDownButton("")
     .svg_path(kMailSvg)
-    .items({ /* 菜单项列表 */ }))"
+    .items({
+        MenuFlyoutItem("发送").shortcut("Ctrl+Enter").svg_path(kSendSvg)
+            .on_click([icon_dd_status]() { icon_dd_status->set("输出：已点击 发送"); }),
+        MenuFlyoutItem("回复").shortcut("Ctrl+R").svg_path(kReplySvg)
+            .on_click([icon_dd_status]() { icon_dd_status->set("输出：已点击 回复"); }),
+        MenuFlyoutItem("全部回复").shortcut("Ctrl+Shift+R").svg_path(kReplySvg)
+            .on_click([icon_dd_status]() { icon_dd_status->set("输出：已点击 全部回复"); })
+    }))"
         },
 
         // 3. 图标与文字下拉按钮（动态 items_builder 实时同步勾选状态）
@@ -163,20 +175,34 @@ WidgetPtr build_dropdown_button_page(GalleryApp& app) {
                             .on_click([file_dd_status]() { file_dd_status->set("输出：删除项目"); })
                     };
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, file_dd_status)
-                .bind(&RenderText::set_color, app.muted_text),
-            .source_code = R"(// 使用 items_builder 可在每次展开菜单时实时同步勾选项状态
-DropDownButton("文件")
+                .bind(&RenderTextBlock::set_text, file_dd_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .source_code = R"ktui(DropDownButton("文件")
     .svg_path(kSaveSvg)
-    .items_builder([&]() {
-        return std::vector<MenuFlyoutItem>{
-            MenuFlyoutItem("保存文件").shortcut("Ctrl+S").svg_path(kSaveSvg),
+    .items_builder([&app, file_dd_status]() -> std::vector<MenuFlyoutItem> {
+        return {
+            MenuFlyoutItem("保存文件").shortcut("Ctrl+S").svg_path(kSaveSvg)
+                .on_click([file_dd_status]() { file_dd_status->set("输出：保存文件 (Ctrl+S)"); }),
+            MenuFlyoutItem("复制内容").shortcut("Ctrl+C").svg_path(kCopySvg)
+                .on_click([file_dd_status]() { file_dd_status->set("输出：复制内容 (Ctrl+C)"); }),
+            MenuFlyoutItem("导出并分享").shortcut("Ctrl+Shift+E").svg_path(kShareSvg)
+                .on_click([file_dd_status]() { file_dd_status->set("输出：导出并分享"); }),
             MenuFlyoutItem::separator(),
-            MenuFlyoutItem("自动保存").is_checkable(true).checked(auto_save)
+            MenuFlyoutItem("自动保存").is_checkable(true).checked(app.menu_auto_save.get())
+                .on_click([&app, file_dd_status]() {
+                    bool next = !app.menu_auto_save.get();
+                    app.menu_auto_save.set(next);
+                    file_dd_status->set(next ? "输出：自动保存已开启" : "输出：自动保存已关闭");
+                }),
+            MenuFlyoutItem("只读保护（已禁用）").disabled(true),
+            MenuFlyoutItem::separator(),
+            MenuFlyoutItem("删除项目").shortcut("Del").svg_path(kDeleteSvg)
+                .on_click([file_dd_status]() { file_dd_status->set("输出：删除项目"); })
         };
-    }))"
+    }))ktui"
         },
 
         // 4. 拆分按钮（标准/强调样式 + 禁用实时切换）
@@ -203,10 +229,11 @@ DropDownButton("文件")
                 })
                 .bind(&RenderSplitButton::set_accent, split_accent)
                 .bind(&RenderSplitButton::set_disabled, split_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, split_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, split_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = VStack {
                 Checkbox("强调样式").bind_two_way(split_accent),
                 Checkbox("禁用按钮").bind_two_way(split_disabled)
@@ -217,12 +244,16 @@ DropDownButton("文件")
     .svg_path(kSaveSvg)
     .accent(true)
     .items({
-        MenuFlyoutItem("另存为...").shortcut("Ctrl+Shift+S"),
-        MenuFlyoutItem("导出并分享")
+        MenuFlyoutItem("另存为...").shortcut("Ctrl+Shift+S").svg_path(kSaveSvg)
+            .on_click([split_status]() { split_status->set("输出：菜单 -> 另存为..."); }),
+        MenuFlyoutItem("复制路径").shortcut("Ctrl+C").svg_path(kCopySvg)
+            .on_click([split_status]() { split_status->set("输出：菜单 -> 复制路径"); }),
+        MenuFlyoutItem("导出并分享").svg_path(kShareSvg)
+            .on_click([split_status]() { split_status->set("输出：菜单 -> 导出并分享"); })
     })
-    .on_click([]() { /* 主保存操作 */ })
-    .bind(&RenderSplitButton::set_accent, use_accent)       // 显式绑定强调色样式
-    .bind(&RenderSplitButton::set_disabled, is_disabled)    // 显式绑定可用性)"
+    .on_click([split_status]() { split_status->set("输出：主操作 -> 立即保存"); })
+    .bind(&RenderSplitButton::set_accent, split_accent)
+    .bind(&RenderSplitButton::set_disabled, split_disabled))"
         },
 
         // 5. 自定义内容拆分按钮（颜色选择器）
@@ -258,17 +289,40 @@ DropDownButton("文件")
                     }
                     return items;
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, color_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, color_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(SplitButton("")
-    .on_click([&]() { apply_color(current_color); })
+    .on_click([active_color_name, color_status]() {
+        color_status->set("输出：已应用颜色 " + *active_color_name);
+    })
     .child(Box()
         .size(24.0f, 18.0f)
+        .background_color(active_color->get())
+        .border(Color{0.0f, 0.0f, 0.0f, 0.22f}, 1.0f)
         .corner_radius(3.0f)
-        .bind(&RenderDecoratedBox::set_background_color, current_color))
-    .items_builder([&]() { /* 单选色板菜单项 */ }))"
+        .bind(&RenderDecoratedBox::set_background_color, active_color))
+    .items_builder([palette, active_color, active_color_name, color_status]() {
+        std::vector<MenuFlyoutItem> items;
+        for (const auto& entry : *palette) {
+            items.push_back(MenuFlyoutItem(entry.name)
+                .checked(*active_color_name == entry.name)
+                .is_radio(true)
+                .trailing_widget(Box()
+                    .size(14.0f, 14.0f)
+                    .background_color(entry.color)
+                    .border(Color{0.0f, 0.0f, 0.0f, 0.20f}, 1.0f)
+                    .corner_radius(3.0f))
+                .on_click([entry, active_color, active_color_name, color_status]() {
+                    *active_color_name = entry.name;
+                    active_color->set(entry.color);
+                    color_status->set("输出：当前颜色 " + entry.name);
+                }));
+        }
+        return items;
+    }))"
         }
     }
     .align_items(AlignItems::Stretch)

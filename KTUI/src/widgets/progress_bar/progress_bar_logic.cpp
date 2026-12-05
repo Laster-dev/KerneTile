@@ -125,13 +125,13 @@ void RenderProgressBar::update_animations() {
     dt = std::clamp(dt, 0.0f, 0.05f);
 
     bool animating = false;
-    if (m_data.indeterminate) {
+    if (m_data.indeterminate && !m_state.is_disabled) {
         m_phase += dt; // 2.0s 循环周期
         if (m_phase >= 2.0f) {
             m_phase = std::fmod(m_phase, 2.0f);
         }
         animating = true;
-    } else {
+    } else if (!m_data.indeterminate) {
         float diff = m_data.value - m_displayed_val;
         if (std::abs(diff) > 0.001f) {
             m_displayed_val += diff * std::min(1.0f, dt * 26.0f);

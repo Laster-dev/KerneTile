@@ -64,6 +64,13 @@ public:
     void set_tabs(const std::vector<TabViewItem>& tabs) { set_tabs_value(tabs); }
     void set_tabs_value(const std::vector<TabViewItem>& tabs);
 
+    void set_add_tab_button_visible(bool visible) {
+        if (m_show_add_button != visible) {
+            m_show_add_button = visible;
+            mark_needs_layout();
+        }
+    }
+
     void set_selected_index(int idx) { set_selected_index_value(idx); }
     void set_selected_index_value(int idx) {
         int clamped = m_tabs.empty() ? -1 : std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);

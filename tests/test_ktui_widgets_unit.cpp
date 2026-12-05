@@ -1,10 +1,12 @@
 #include "test_common.hpp"
 #include <ktui/ktui.hpp>
 #include <ktui/tree/reconciliation.hpp>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace ktui;
@@ -305,6 +307,424 @@ void test_transform_and_opacity_scopes() {
     check(ctx.current_transform().is_identity(), "TransformScope restores identity on exit");
 }
 
+void test_text_block_selection_and_zstack_alignment() {
+    std::cout << "[Test] TextBlock selection/clipboard & ZStack bounded alignment..." << std::endl;
+
+    // 1. TextBlock 排版、选区、双击选词、Ctrl+A / Ctrl+C 与禁用选区
+    {
+        std::string last_sel;
+        WidgetPtr w = TextBlock("Hello KerneTile 世界\nSecond line sample")
+            .font_size(14.0f)
+            .bold(true)
+            .italic(true)
+            .underline(true)
+            .strikethrough(true)
+            .overflow(TextOverflow::Wrap)
+            .text_alignment(TextAlignment::Left)
+            .is_text_selection_enabled(true)
+            .on_selection_changed([&](const std::string& s) { last_sel = s; });
+
+        auto node = std::static_pointer_cast<RenderTextBlock>(w->create_render_node());
+        check(node != nullptr && node->is_focusable, "Selectable TextBlock is focusable");
+        check(node->cursor_shape == CursorShape::IBeam, "Selectable TextBlock uses IBeam cursor");
+
+        node->layout(BoxConstraints::loose(Vec2{360.0f, 300.0f}), false);
+        check(node->size().x > 0.0f && node->size().y > 24.0f, "Multi-line TextBlock has positive layout size");
+
+        // Ctrl+A & Ctrl+C
+        Clipboard::set_text("");
+        KeyEvent ka{};
+        ka.type = PlatformEventType::KeyDown;
+        ka.logical_key = LogicalKey::key_a;
+        ka.modifiers.ctrl = true;
+        InputMessage ctrl_a;
+        ctrl_a.kind = InputMessageKind::Keyboard;
+        ctrl_a.key_event = &ka;
+        check(node->handle_input_message(ctrl_a) == InputMessageResult::Handled, "Ctrl+A handled");
+        check(node->has_selection() && node->selected_text() == node->text(), "Ctrl+A selects full text");
+        check(last_sel == node->text(), "on_selection_changed receives full text");
+
+        KeyEvent kc{};
+        kc.type = PlatformEventType::KeyDown;
+        kc.logical_key = LogicalKey::key_c;
+        kc.modifiers.ctrl = true;
+        InputMessage ctrl_c;
+        ctrl_c.kind = InputMessageKind::Keyboard;
+        ctrl_c.key_event = &kc;
+        check(node->handle_input_message(ctrl_c) == InputMessageResult::Handled, "Ctrl+C handled");
+        check(Clipboard::get_text() == node->text(), "Ctrl+C writes selected text to clipboard");
+
+        KeyEvent ke{};
+        ke.type = PlatformEventType::KeyDown;
+        ke.logical_key = LogicalKey::escape;
+        InputMessage esc;
+        esc.kind = InputMessageKind::Keyboard;
+        esc.key_event = &ke;
+        check(node->handle_input_message(esc) == InputMessageResult::Handled, "Esc clears selection");
+        check(!node->has_selection() && last_sel.empty(), "Selection cleared on Esc");
+
+        // 鼠标拖选与禁用选中隔离
+        PointerEvent p_down{};
+        p_down.kind_tag = PointerEventKind::Down;
+        p_down.type = PlatformEventType::PointerDown;
+        p_down.button = PointerButton::Primary;
+        p_down.device_kind = PointerDeviceKind::Mouse;
+        p_down.position = PointF{2.0f, 8.0f};
+        p_down.local_position = PointF{2.0f, 8.0f};
+        InputMessage m_down;
+        m_down.kind = InputMessageKind::Pointer;
+        m_down.pointer = &p_down;
+        node->handle_input_message(m_down);
+
+        PointerEvent p_move{};
+        p_move.kind_tag = PointerEventKind::Move;
+        p_move.type = PlatformEventType::PointerMove;
+        p_move.button = PointerButton::Primary;
+        p_move.device_kind = PointerDeviceKind::Mouse;
+        p_move.position = PointF{120.0f, 8.0f};
+        p_move.local_position = PointF{120.0f, 8.0f};
+        InputMessage m_move;
+        m_move.kind = InputMessageKind::Pointer;
+        m_move.pointer = &p_move;
+        node->handle_input_message(m_move);
+        check(node->has_selection() && !node->selected_text().empty(), "Mouse drag selects non-empty text");
+
+        PointerEvent p_up{};
+        p_up.kind_tag = PointerEventKind::Up;
+        p_up.type = PlatformEventType::PointerUp;
+        p_up.button = PointerButton::Primary;
+        p_up.device_kind = PointerDeviceKind::Mouse;
+        p_up.position = PointF{120.0f, 8.0f};
+        p_up.local_position = PointF{120.0f, 8.0f};
+        InputMessage m_up;
+        m_up.kind = InputMessageKind::Pointer;
+        m_up.pointer = &p_up;
+        node->handle_input_message(m_up);
+
+        // 连续两次点击选中整词 "Hello"
+        PointerEvent d1{};
+        d1.kind_tag = PointerEventKind::Down;
+        d1.type = PlatformEventType::PointerDown;
+        d1.button = PointerButton::Primary;
+        d1.device_kind = PointerDeviceKind::Mouse;
+        d1.position = PointF{10.0f, 8.0f};
+        d1.local_position = PointF{10.0f, 8.0f};
+        InputMessage md1;
+        md1.kind = InputMessageKind::Pointer;
+        md1.pointer = &d1;
+        node->handle_input_message(md1);
+        node->handle_input_message(md1);
+        check(node->selected_text() == "Hello", "Double-click selects whole word 'Hello'");
+
+        node->set_is_text_selection_enabled(false);
+        check(!node->is_focusable && !node->has_selection(), "Disabling selection clears selection and focusable flag");
+    }
+
+    // 2. ZStack 显式 .height() 配合九宫格 BottomLeft 与 StackFit::Expand
+    {
+        WidgetPtr tile = Box().size(100.0f, 30.0f);
+        WidgetPtr badge = Positioned(Box().size(40.0f, 20.0f)).right(6.0f).bottom(6.0f);
+        WidgetPtr z = ZStack { tile, badge }
+            .height(140.0f)
+            .padding(10.0f)
+            .alignment(Alignment::bottom_left());
+
+        auto z_node = std::static_pointer_cast<RenderZStack>(z->create_render_node());
+        auto tile_node = tile->render_node();
+        auto badge_node = badge->render_node();
+        check(z_node && tile_node && badge_node, "ZStack and children created");
+
+        z_node->layout(BoxConstraints{400.0f, 400.0f, 0.0f, 140.0f}, false);
+        check(std::abs(z_node->size().x - 400.0f) < 0.5f && std::abs(z_node->size().y - 140.0f) < 0.5f,
+              "ZStack respects explicit height(140)");
+        // inner_size = {380, 120}, tile = {100, 30}, BottomLeft => offset = {10, 10 + (120 - 30)} = {10, 100}
+        check(std::abs(tile_node->offset().x - 10.0f) < 0.5f && std::abs(tile_node->offset().y - 100.0f) < 0.5f,
+              "ZStack BottomLeft places non-positioned child at bottom of 140px stage");
+        // Positioned badge at right(6).bottom(6) => {10 + (380 - 6 - 40), 10 + (120 - 6 - 20)} = {344, 104}
+        check(std::abs(badge_node->offset().x - 344.0f) < 0.5f && std::abs(badge_node->offset().y - 104.0f) < 0.5f,
+              "Positioned badge stays anchored at bottom-right corner");
+
+        z_node->set_fit(StackFit::Expand);
+        z_node->layout(BoxConstraints{400.0f, 400.0f, 0.0f, 140.0f}, false);
+        check(std::abs(tile_node->size().x - 380.0f) < 0.5f && std::abs(tile_node->size().y - 120.0f) < 0.5f,
+              "StackFit::Expand stretches non-positioned child to inner_size");
+        check(std::abs(badge_node->size().x - 40.0f) < 0.5f && std::abs(badge_node->size().y - 20.0f) < 0.5f,
+              "StackFit::Expand leaves Positioned child size unchanged");
+    }
+}
+
+void test_media_widgets_property_bindings() {
+    std::cout << "[TEST] Media widgets single-property setters & bindings..." << std::endl;
+
+    // 1. Svg 属性绑定（dimensions, fill, stroke_width, preserve_color）
+    {
+        WidgetPtr w = Svg("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='8' fill='#10B981'/></svg>")
+            .preserve_color(true)
+            .size(48.0f);
+        auto node = std::static_pointer_cast<RenderSvg>(w->create_render_node());
+        check(node != nullptr, "RenderSvg node created");
+        node->set_dimensions(64.0f, 64.0f);
+        node->set_fill(false);
+        node->set_stroke_width(2.0f);
+        node->set_preserve_color(false);
+        node->layout(BoxConstraints{0.0f, 200.0f, 0.0f, 200.0f}, false);
+        check(std::abs(node->size().x - 64.0f) < 0.5f && std::abs(node->size().y - 64.0f) < 0.5f,
+              "RenderSvg set_dimensions updates layout size");
+    }
+
+    // 2. PersonPicture 单属性绑定（display_name, initials, diameter, presence）
+    {
+        WidgetPtr w = PersonPicture("Jane Doe").diameter(52.0f).presence(PersonPresence::Available);
+        auto node = std::static_pointer_cast<RenderPersonPicture>(w->create_render_node());
+        check(node && node->initials() == "JD", "PersonPicture initial extraction 'JD'");
+        node->set_display_name("Lin Siyuan");
+        check(node->initials() == "LS", "PersonPicture set_display_name updates initials to 'LS'");
+        node->set_initials("KT");
+        node->set_display_name("Another Name");
+        check(node->initials() == "KT", "Explicit initials are preserved across set_display_name");
+        node->set_initials("");
+        check(node->initials() == "AN", "Clearing explicit initials restores auto-extraction");
+        node->set_diameter(80.0f);
+        node->set_presence(PersonPresence::Busy);
+        node->layout(BoxConstraints{0.0f, 200.0f, 0.0f, 200.0f}, false);
+        check(std::abs(node->size().x - 80.0f) < 0.5f && std::abs(node->size().y - 80.0f) < 0.5f,
+              "RenderPersonPicture set_diameter updates layout size");
+    }
+
+    // 3. Chart 单属性绑定（donut_ratio, show_grid, show_points, y_range）
+    {
+        WidgetPtr w = Chart(ChartType::Donut)
+            .slices({ChartSlice("A", 3.0f), ChartSlice("B", 7.0f)})
+            .height(200.0f);
+        auto node = std::static_pointer_cast<RenderChart>(w->create_render_node());
+        check(node != nullptr, "RenderChart node created");
+        node->set_donut_ratio(0.72f);
+        node->set_show_grid(false);
+        node->set_show_points(true);
+        node->set_y_range(0.0f, 100.0f);
+        node->layout(BoxConstraints{300.0f, 300.0f, 0.0f, 400.0f}, false);
+        check(std::abs(node->size().x - 300.0f) < 0.5f && std::abs(node->size().y - 200.0f) < 0.5f,
+              "RenderChart lays out with height(200)");
+    }
+
+    // 4. CommandBar, TabView & BreadcrumbBar 新增单属性绑定验证
+    {
+        WidgetPtr cb_w = CommandBar({CommandBarItem("保存")}).width(400.0f);
+        auto cb_node = std::static_pointer_cast<RenderCommandBar>(cb_w->create_render_node());
+        check(cb_node != nullptr, "RenderCommandBar node created");
+        cb_node->set_default_label_position(CommandBarDefaultLabelPosition::Bottom);
+        cb_node->layout(BoxConstraints{0.0f, 800.0f, 0.0f, 200.0f}, false);
+        check(std::abs(cb_node->size().x - 400.0f) < 0.5f && std::abs(cb_node->size().y - 56.0f) < 0.5f,
+              "RenderCommandBar Bottom mode height is 56px");
+        cb_node->set_width(240.0f);
+        cb_node->set_default_label_position(CommandBarDefaultLabelPosition::Collapsed);
+        cb_node->layout(BoxConstraints{0.0f, 800.0f, 0.0f, 200.0f}, false);
+        check(std::abs(cb_node->size().x - 240.0f) < 0.5f && std::abs(cb_node->size().y - 40.0f) < 0.5f,
+              "RenderCommandBar set_width & Collapsed mode layout correctly");
+
+        WidgetPtr tv_w = TabView({TabViewItem("Tab1").id("t1")}).height(180.0f);
+        auto tv_node = std::static_pointer_cast<RenderTabView>(tv_w->create_render_node());
+        check(tv_node != nullptr, "RenderTabView node created");
+        tv_node->set_add_tab_button_visible(false);
+        tv_node->layout(BoxConstraints{320.0f, 320.0f, 0.0f, 400.0f}, false);
+        check(std::abs(tv_node->size().y - 180.0f) < 0.5f, "RenderTabView maintains height(180)");
+
+        WidgetPtr bb_w = BreadcrumbBar({BreadcrumbItem("root").id("r"), BreadcrumbItem("dir").id("d")}).font_size(14.0f);
+        auto bb_node = std::static_pointer_cast<RenderBreadcrumbBar>(bb_w->create_render_node());
+        check(bb_node != nullptr && bb_node->full_path("/") == "root/dir", "RenderBreadcrumbBar created");
+        bb_node->set_font_size(18.0f);
+        bb_node->layout(BoxConstraints{0.0f, 400.0f, 0.0f, 100.0f}, false);
+        check(bb_node->size().x > 0.0f && bb_node->size().y > 0.0f, "RenderBreadcrumbBar lays out after set_font_size");
+    }
+
+    // 5. InfoBadge, InfoBar & Tooltip 新增单属性绑定验证
+    {
+        WidgetPtr ib_w = InfoBadge(105).max_value(99).severity(InfoBadgeSeverity::Critical);
+        auto ib_node = std::static_pointer_cast<RenderInfoBadge>(ib_w->create_render_node());
+        check(ib_node && ib_node->formatted_text() == "99+", "InfoBadge formats 105 with max_value(99) as '99+'");
+        ib_node->set_max_value(199);
+        ib_node->set_severity(InfoBadgeSeverity::Success);
+        check(ib_node->formatted_text() == "105", "InfoBadge set_max_value(199) updates formatted_text to '105'");
+        ib_node->set_value(-1);
+        check(ib_node->formatted_text().empty(), "InfoBadge dot mode (-1) has empty formatted_text");
+
+        WidgetPtr bar_w = InfoBar("Init").title("T").is_closable(true);
+        auto bar_node = std::static_pointer_cast<RenderInfoBar>(bar_w->create_render_node());
+        check(bar_node && bar_node->is_open(), "RenderInfoBar created open");
+        bar_node->set_is_closable(false);
+        bar_node->set_title("Updated");
+        bar_node->set_message("New message");
+        bar_node->set_severity(InfoBarSeverity::Warning);
+        check(bar_node->severity() == InfoBarSeverity::Warning, "RenderInfoBar severity updated");
+
+        WidgetPtr tip_w = Tooltip(Box().size(40.0f, 24.0f)).text("Old Tip").delay_sec(0.4f);
+        auto tip_node = std::static_pointer_cast<RenderTooltipArea>(tip_w->create_render_node());
+        check(tip_node && tip_node->text() == "Old Tip", "Tooltip initialized text");
+        tip_node->set_text("New Tip");
+        tip_node->set_delay_sec(0.15f);
+        check(tip_node->text() == "New Tip", "RenderTooltipArea set_text updated");
+    }
+
+    // 6. 回归测试：ZStack 包裹尺寸、ProgressRing 底轨开关、Tooltip 多行折行、shared_ptr<Property> 跨作用域绑定
+    {
+        WidgetPtr btn_box = Box().size(120.0f, 40.0f);
+        WidgetPtr badge = Positioned(Box().size(16.0f, 16.0f)).right(0.0f).top(0.0f);
+        WidgetPtr zs = ZStack { btn_box, badge };
+        auto zs_node = std::static_pointer_cast<RenderZStack>(zs->create_render_node());
+        auto badge_node = badge->render_node();
+        zs_node->layout(BoxConstraints{0.0f, 800.0f, 0.0f, 400.0f}, false);
+        check(std::abs(zs_node->size().x - 120.0f) < 0.5f && std::abs(zs_node->size().y - 40.0f) < 0.5f,
+              "ZStack Loose with Positioned wraps non-positioned child size (120x40), not max_width(800)");
+        check(std::abs(badge_node->offset().x - 104.0f) < 0.5f && std::abs(badge_node->offset().y - 0.0f) < 0.5f,
+              "Positioned badge anchors tightly to right edge of wrapped ZStack (x=104)");
+
+        ProgressRingData pr_data{};
+        pr_data.indeterminate = false;
+        pr_data.value = 0.58f;
+        pr_data.show_track = false;
+        auto pr_style = ProgressRingStyleResolver::resolve(pr_data, ProgressRingInteractiveState{}, Theme::dark());
+        check(!pr_style.show_track, "ProgressRingStyleResolver respects show_track=false in determinate mode");
+
+        RenderTooltipPopup long_tip("即使控件靠近宿主窗口边缘，也可突破主窗口绘制完整 ToolTip 提示文案并且自动多行折行展示");
+        Vec2 tip_sz = long_tip.compute_ideal_size();
+        check(tip_sz.x <= 320.0f + 0.5f && tip_sz.y > 38.0f,
+              "RenderTooltipPopup wraps long text into multi-line height within 320px width");
+
+        WidgetPtr info_w;
+        WidgetPtr toggle_w;
+        {
+            auto local_closable = std::make_shared<Property<bool>>(true);
+            info_w = InfoBar("Body").is_closable(true).bind(&RenderInfoBar::set_is_closable, local_closable);
+            toggle_w = ToggleSwitch().bind_two_way(local_closable);
+            local_closable->set(false);
+        }
+        auto info_node = std::static_pointer_cast<RenderInfoBar>(info_w->create_render_node());
+        auto toggle_node = toggle_w->create_render_node();
+        check(info_node && !info_node->is_closable() && toggle_node,
+              "shared_ptr<Property<bool>> binding stays alive and applies false to RenderInfoBar");
+    }
+}
+
+void test_nav_scroll_click_progress_ring_sdf_and_state_binding() {
+    std::cout << "[Unit] NavigationView 滚动首击、ProgressRing SDF 与 State<T> 绑定回归..." << std::endl;
+
+    // 1. NavigationView 首次滚动左侧栏后指针点击不应跳回原点选错页面
+    {
+        std::vector<NavigationViewItem> items;
+        for (int i = 0; i < 20; ++i) {
+            items.emplace_back("item_" + std::to_string(i), "Item " + std::to_string(i), NavigationIcon::Home);
+        }
+        State<std::string> selected{"item_0"};
+        WidgetPtr nav_w = NavigationView(items)
+            .pane_display_mode(NavigationPaneDisplayMode::Left)
+            .is_pane_open(true)
+            .is_search_box_visible(false)
+            .bind_two_way(selected);
+
+        auto nav_node = std::static_pointer_cast<RenderNavigationView>(nav_w->create_render_node());
+        nav_node->layout(BoxConstraints::tight(Vec2{800.0f, 260.0f}), false);
+
+        PaintContext headless_ctx(nullptr);
+        // 推进初始展开动画至稳态 (RenderNavigationView 使用 steady_clock 推进展开动画)
+        for (int f = 0; f < 20; ++f) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            nav_node->paint(headless_ctx);
+        }
+
+        EventDispatcher disp;
+        FocusManager focus_mgr;
+
+        FrameClock::global().enable_virtual_time(0.0);
+
+        for (int k = 0; k < 4; ++k) {
+            PointerScrollEvent wheel;
+            wheel.position = PointF{60.0f, 120.0f};
+            wheel.local_position = PointF{60.0f, 120.0f};
+            wheel.delta = PointF{0.0f, 120.0f};
+            disp.dispatch_pointer_event(nav_node.get(), wheel);
+        }
+        for (int f = 0; f < 24; ++f) {
+            FrameClock::global().advance_virtual(0.016f);
+            nav_node->paint(headless_ctx);
+        }
+
+        // 模拟 Window::PointerDown 先以 keyboard_initiated=false 请求焦点，再分发 Tap 事件
+        focus_mgr.request_focus(nav_node.get(), false);
+
+        PointerDownEvent down;
+        down.pointer = 1;
+        down.button = PointerButton::Primary;
+        down.buttons = PointerButtons::kPrimary;
+        down.position = PointF{60.0f, 120.0f};
+        down.local_position = PointF{60.0f, 120.0f};
+        disp.dispatch_pointer_event(nav_node.get(), down);
+
+        PointerUpEvent up;
+        up.pointer = 1;
+        up.button = PointerButton::Primary;
+        up.buttons = PointerButtons::kNone;
+        up.position = PointF{60.0f, 120.0f};
+        up.local_position = PointF{60.0f, 120.0f};
+        disp.dispatch_pointer_event(nav_node.get(), up);
+
+        FrameClock::global().disable_virtual_time();
+
+        const std::string picked = selected.get();
+        check(picked != "item_0" && picked != "item_1" && picked != "item_2" && picked != "item_3",
+              "Pointer focus after initial menu scroll preserves scroll offset and selects scrolled item");
+    }
+
+    // 2. ProgressRing 解析圆形 SDF 抗锯齿光栅验证 (1 个 draw_image 图元 + 平滑半透明 AA 边缘 + 同心底轨/弧线)
+    {
+        auto renderer = kernetile::KerneTileRenderer::create(kernetile::RendererConfig{
+            .width = 64,
+            .height = 64,
+            .atlas_size = 512,
+            .color_atlas_size = 256,
+            .force_cpu_fallback = true,
+        });
+        RenderProgressRing ring;
+        ring.set_indeterminate(false);
+        ring.set_value(0.5f, false);
+        ring.set_ring_size(48.0f);
+        ring.set_stroke_width(4.0f);
+        ring.set_show_track(true);
+        ring.layout(BoxConstraints::tight(Vec2{48.0f, 48.0f}), false);
+
+        PaintContext ctx(renderer.get());
+        renderer->begin_frame();
+        ring.paint(ctx);
+        renderer->end_frame();
+
+        check(ctx.primitive_count() == 1, "ProgressRing emits 1 unified analytic SDF draw_image primitive");
+
+        std::vector<uint8_t> rgba(64u * 64u * 4u, 0);
+        renderer->render_to_rgba8(rgba.data());
+        auto alpha_at = [&](uint32_t x, uint32_t y) {
+            return rgba[(static_cast<size_t>(y) * 64u + x) * 4u + 3u];
+        };
+        // 圆环中心 (24,24) 必须完全透明，外环右侧弧 (x=46, y=24) 应有高不透明度
+        check(alpha_at(24, 24) == 0, "ProgressRing center pixel remains transparent");
+        check(alpha_at(46, 24) > 200, "ProgressRing right arc midpoint rendered solidly");
+    }
+
+    // 3. State<T> 跨作用域持久化生命周期与双向绑定验证
+    {
+        WidgetPtr toggle_w;
+        WidgetPtr bar_w;
+        {
+            State<bool> flag{true};
+            toggle_w = ToggleSwitch().bind_two_way(flag);
+            bar_w = InfoBar("Notice").bind(&RenderInfoBar::set_is_closable, flag);
+            flag.set(false);
+        }
+        auto bar_node = std::static_pointer_cast<RenderInfoBar>(bar_w->create_render_node());
+        auto tog_node = toggle_w->create_render_node();
+        check(bar_node && !bar_node->is_closable() && tog_node,
+              "State<bool> outlives builder scope and keeps one-way and two-way bindings active");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -323,6 +743,9 @@ int main() {
     test_uax14_word_wrap_and_kinsoku();
     test_deferred_unmount_and_repaint_boundary();
     test_transform_and_opacity_scopes();
+    test_text_block_selection_and_zstack_alignment();
+    test_media_widgets_property_bindings();
+    test_nav_scroll_click_progress_ring_sdf_and_state_binding();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

@@ -52,18 +52,24 @@ WidgetPtr build_slider_page(GalleryApp& app) {
                 })
                 .bind_two_way(app.slider_val)
                 .bind(&RenderSlider::set_disabled, std_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, std_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, std_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用滑块").bind_two_way(std_disabled),
             .source_code = R"(Slider()
     .range(0.0f, 100.0f)
     .step(1.0f)
     .width(260.0f)
-    .on_change([](float v) { /* 处理数值变化 */ })
-    .bind_two_way(slider_val)                       // 双向绑定默认主值：value (float)
-    .bind(&RenderSlider::set_disabled, is_disabled) // 显式绑定可用性)"
+    .on_change([&app, std_status](float v) {
+        const int iv = static_cast<int>(std::round(v));
+        app.slider_text.set("调节数值 (滑块): " + std::to_string(iv) + "%");
+        app.progress_norm.set(v / 100.0f);
+        std_status->set("输出：" + std::to_string(iv) + "%");
+    })
+    .bind_two_way(app.slider_val)
+    .bind(&RenderSlider::set_disabled, std_disabled))"
         },
 
         ControlExample {
@@ -77,16 +83,20 @@ WidgetPtr build_slider_page(GalleryApp& app) {
                 .on_change([tick_status](float v) {
                     tick_status->set("输出：" + std::to_string(static_cast<int>(std::round(v))) + "（步进 10）");
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, tick_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, tick_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(Slider(40.0f)
     .range(0.0f, 100.0f)
     .step(10.0f)
     .width(260.0f)
     .tick_frequency(10.0f)
-    .show_ticks(true))"
+    .show_ticks(true)
+    .on_change([tick_status](float v) {
+        tick_status->set("输出：" + std::to_string(static_cast<int>(std::round(v))) + "（步进 10）");
+    }))"
         },
 
         ControlExample {
@@ -103,17 +113,23 @@ WidgetPtr build_slider_page(GalleryApp& app) {
                         std::to_string(static_cast<int>(std::round(s))) + " - " +
                         std::to_string(static_cast<int>(std::round(e))));
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, range_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, range_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(Slider()
     .range(0.0f, 100.0f)
+    .step(1.0f)
     .width(260.0f)
     .tick_frequency(20.0f)
     .show_ticks(true)
     .range_values(20.0f, 75.0f)
-    .on_range_changed([](float start, float end) { /* 区间变更 */ }))"
+    .on_range_changed([range_status](float s, float e) {
+        range_status->set("输出：" +
+            std::to_string(static_cast<int>(std::round(s))) + " - " +
+            std::to_string(static_cast<int>(std::round(e))));
+    }))"
         },
 
         ControlExample {
@@ -159,10 +175,45 @@ WidgetPtr build_slider_page(GalleryApp& app) {
             }
             .align_items(AlignItems::Center)
             .spacing(44.0f),
-            .source_code = R"(Slider(65.0f)
-    .range(0.0f, 100.0f)
-    .orientation(SliderOrientation::Vertical)
-    .height(140.0f))"
+            .source_code = R"(HStack {
+    VStack {
+        Slider(65.0f)
+            .range(0.0f, 100.0f)
+            .step(1.0f)
+            .orientation(SliderOrientation::Vertical)
+            .height(140.0f)
+            .on_change([vert_text](float v) {
+                vert_text->set("音量：" + std::to_string(static_cast<int>(std::round(v))) + "%");
+            }),
+        Text().font_size(12.0f)
+            .bind(&RenderText::set_text, vert_text)
+            .bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Center)
+    .spacing(8.0f),
+    VStack {
+        Slider()
+            .range(0.0f, 100.0f)
+            .step(5.0f)
+            .orientation(SliderOrientation::Vertical)
+            .height(140.0f)
+            .tick_frequency(20.0f)
+            .show_ticks(true)
+            .range_values(25.0f, 80.0f)
+            .on_range_changed([vert_rng_text](float s, float e) {
+                vert_rng_text->set("频段：" +
+                    std::to_string(static_cast<int>(std::round(s))) + " - " +
+                    std::to_string(static_cast<int>(std::round(e))) + " Hz");
+            }),
+        Text().font_size(12.0f)
+            .bind(&RenderText::set_text, vert_rng_text)
+            .bind(&RenderText::set_color, app.muted_text)
+    }
+    .align_items(AlignItems::Center)
+    .spacing(8.0f)
+}
+.align_items(AlignItems::Center)
+.spacing(44.0f))"
         }
     }
     .align_items(AlignItems::Stretch)

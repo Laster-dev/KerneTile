@@ -42,6 +42,56 @@ public:
         }
     }
 
+    void set_variant(LabelVariant v) {
+        if (m_variant != v) {
+            m_variant = v;
+            mark_needs_layout();
+        }
+    }
+    void set_pill(bool p) {
+        if (m_pill != p) {
+            m_pill = p;
+            mark_needs_layout();
+        }
+    }
+    void set_required(bool r) {
+        if (m_required != r) {
+            m_required = r;
+            mark_needs_layout();
+        }
+    }
+    void set_disabled(bool d) {
+        if (m_disabled != d) {
+            m_disabled = d;
+            mark_needs_paint();
+        }
+    }
+    void set_font_weight(FontWeight w) {
+        if (m_font_weight != w) {
+            m_font_weight = w;
+            mark_needs_layout();
+        }
+    }
+    void set_bold(bool b) { set_font_weight(b ? FontWeight::Bold : FontWeight::Regular); }
+    void set_italic(bool it) {
+        if (m_italic != it) {
+            m_italic = it;
+            mark_needs_layout();
+        }
+    }
+    void set_underline(bool ul) {
+        if (m_underline != ul) {
+            m_underline = ul;
+            mark_needs_paint();
+        }
+    }
+    void set_strikethrough(bool st) {
+        if (m_strikethrough != st) {
+            m_strikethrough = st;
+            mark_needs_paint();
+        }
+    }
+
     [[nodiscard]] const std::string& text() const noexcept { return m_text; }
 
     void perform_layout() override;

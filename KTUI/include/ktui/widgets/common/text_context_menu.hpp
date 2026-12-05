@@ -13,6 +13,7 @@ namespace ktui {
 
 // WinUI 3 文本输入控件标准右键上下文菜单动作集合
 struct TextContextMenuActions {
+    bool read_only{false};
     bool can_undo{false};
     bool can_redo{false};
     bool can_cut{false};
@@ -52,48 +53,54 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextM
         "M4.5 3A1.5 1.5 0 0 0 3 4.5V6a.75.75 0 0 0 1.5 0V4.5H6A.75.75 0 0 0 6 3H4.5ZM18 3a.75.75 0 0 0 0 1.5h1.5V6A.75.75 0 0 0 21 6V4.5A1.5 1.5 0 0 0 19.5 3H18ZM4.5 18a.75.75 0 0 0-1.5 0v1.5A1.5 1.5 0 0 0 4.5 21H6a.75.75 0 0 0 0-1.5H4.5V18Zm16.5 0a.75.75 0 0 0-1.5 0v1.5H18a.75.75 0 0 0 0 1.5h1.5a1.5 1.5 0 0 0 1.5-1.5V18ZM8.75 7.25h6.5a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5h-6.5a1.5 1.5 0 0 1-1.5-1.5v-6.5a1.5 1.5 0 0 1 1.5-1.5Z";
 
     std::vector<MenuFlyoutItem> items;
-    if (actions.on_undo) {
-        items.push_back(MenuFlyoutItem(FrameworkStrings::current().undo)
-            .on_click(actions.on_undo)
-            .shortcut("Ctrl+Z")
-            .svg_path(kSvgUndo)
-            .disabled(!actions.can_undo));
-    }
-    if (actions.on_redo) {
-        items.push_back(MenuFlyoutItem(FrameworkStrings::current().redo)
-            .on_click(actions.on_redo)
-            .shortcut("Ctrl+Y")
-            .svg_path(kSvgRedo)
-            .disabled(!actions.can_redo));
-    }
-    if (!items.empty()) {
-        items.push_back(MenuFlyoutItem::separator());
+    if (!actions.read_only) {
+        if (actions.on_undo) {
+            items.push_back(MenuFlyoutItem(FrameworkStrings::current().undo)
+                .on_click(actions.on_undo)
+                .shortcut("Ctrl+Z")
+                .svg_path(kSvgUndo)
+                .disabled(!actions.can_undo));
+        }
+        if (actions.on_redo) {
+            items.push_back(MenuFlyoutItem(FrameworkStrings::current().redo)
+                .on_click(actions.on_redo)
+                .shortcut("Ctrl+Y")
+                .svg_path(kSvgRedo)
+                .disabled(!actions.can_redo));
+        }
+        if (!items.empty()) {
+            items.push_back(MenuFlyoutItem::separator());
+        }
+
+        items.push_back(MenuFlyoutItem(FrameworkStrings::current().cut)
+            .on_click(actions.on_cut)
+            .shortcut("Ctrl+X")
+            .svg_path(kSvgCut)
+            .disabled(!actions.can_cut || !actions.on_cut));
     }
 
-    items.push_back(MenuFlyoutItem(FrameworkStrings::current().cut)
-        .on_click(actions.on_cut)
-        .shortcut("Ctrl+X")
-        .svg_path(kSvgCut)
-        .disabled(!actions.can_cut || !actions.on_cut));
     items.push_back(MenuFlyoutItem(FrameworkStrings::current().copy)
         .on_click(actions.on_copy)
         .shortcut("Ctrl+C")
         .svg_path(kSvgCopy)
         .disabled(!actions.can_copy || !actions.on_copy));
-    items.push_back(MenuFlyoutItem(FrameworkStrings::current().paste)
-        .on_click(actions.on_paste)
-        .shortcut("Ctrl+V")
-        .svg_path(kSvgPaste)
-        .disabled(!actions.can_paste || !actions.on_paste));
-    if (actions.on_delete) {
-        items.push_back(MenuFlyoutItem(FrameworkStrings::current().del)
-            .on_click(actions.on_delete)
-            .shortcut("Del")
-            .svg_path(kSvgDelete)
-            .disabled(!actions.can_delete));
+
+    if (!actions.read_only) {
+        items.push_back(MenuFlyoutItem(FrameworkStrings::current().paste)
+            .on_click(actions.on_paste)
+            .shortcut("Ctrl+V")
+            .svg_path(kSvgPaste)
+            .disabled(!actions.can_paste || !actions.on_paste));
+        if (actions.on_delete) {
+            items.push_back(MenuFlyoutItem(FrameworkStrings::current().del)
+                .on_click(actions.on_delete)
+                .shortcut("Del")
+                .svg_path(kSvgDelete)
+                .disabled(!actions.can_delete));
+        }
+        items.push_back(MenuFlyoutItem::separator());
     }
 
-    items.push_back(MenuFlyoutItem::separator());
     items.push_back(MenuFlyoutItem(FrameworkStrings::current().select_all)
         .on_click(actions.on_select_all)
         .shortcut("Ctrl+A")

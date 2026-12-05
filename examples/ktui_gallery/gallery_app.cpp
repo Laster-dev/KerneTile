@@ -403,6 +403,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"radio_card",           pages::build_radio_card_page},
             {"combobox",             pages::build_combobox_page},
             {"slider",               pages::build_slider_page},
+            {"text_block",           pages::build_text_block_page},
             {"label",                pages::build_label_page},
             {"textbox",              pages::build_textbox_page},
             {"text_area",            pages::build_text_area_page},
@@ -478,8 +479,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"data_grid",           "DataGrid",      nullptr}
             }),
             make_cat("cat_dialogs", "对话框和浮出控件", NavigationIcon::Dialogs, false, {
-                {"content_dialog",     "ContentDialog",     nullptr},
-                {"file_dialog",        "FileDialog 文件框", "New"}
+                {"content_dialog",     "ContentDialog",     nullptr}
             }),
             make_cat("cat_layout", "布局", NavigationIcon::LayoutPanel, false, {
                 {"layout_flex",       "Flex (HStack/VStack)", nullptr},
@@ -518,9 +518,11 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"tooltip",       "Tooltip",      nullptr}
             }),
             make_cat("cat_system", "系统", NavigationIcon::System, false, {
+                {"file_dialog",   "FileDialog 文件框", "New"},
                 {"drag_drop",     "Drag & Drop 拖放", "New"}
             }),
             make_cat("cat_text", "文本", NavigationIcon::Text, false, {
+                {"text_block",         "TextBlock",          "New"},
                 {"label",              "Label",              nullptr},
                 {"textbox",            "TextBox",            nullptr},
                 {"text_area",          "TextArea",           nullptr},

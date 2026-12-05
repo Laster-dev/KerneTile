@@ -259,8 +259,10 @@ struct KeyRepeatEvent : KeyEvent {
 class FocusEvent : public UIEvent {
 public:
     bool gained_focus{false};
+    bool keyboard_initiated{false};
 
-    explicit FocusEvent(bool gained) noexcept : gained_focus(gained) {}
+    explicit FocusEvent(bool gained, bool kbd_initiated = false) noexcept
+        : gained_focus(gained), keyboard_initiated(kbd_initiated) {}
 };
 
 // 拖拽事件阶段

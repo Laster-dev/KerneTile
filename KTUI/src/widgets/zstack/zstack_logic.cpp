@@ -42,7 +42,19 @@ void RenderZStack::set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes
 }
 
 void RenderZStack::perform_layout() {
-    BoxConstraints inner = m_constraints.deflate(m_padding);
+    BoxConstraints effective = m_constraints;
+    if (m_width >= 0.0f) {
+        const float w = effective.constrain_width(m_width);
+        effective.min_width = w;
+        effective.max_width = w;
+    }
+    if (m_height >= 0.0f) {
+        const float h = effective.constrain_height(m_height);
+        effective.min_height = h;
+        effective.max_height = h;
+    }
+
+    BoxConstraints inner = effective.deflate(m_padding);
     BoxConstraints child_constraints = inner.loosen();
     if (m_fit == StackFit::Expand && inner.has_bounded_width() && inner.has_bounded_height()) {
         child_constraints = BoxConstraints::tight(Vec2{inner.max_width, inner.max_height});
@@ -50,13 +62,11 @@ void RenderZStack::perform_layout() {
 
     float max_w = 0.0f;
     float max_h = 0.0f;
-    bool has_positioned = false;
 
     // Pass 1: 先测量非 Positioned 子项确定基础容器尺寸
     for (auto& child : m_child_boxes) {
         if (!child) continue;
         if (child->as_positioned() != nullptr) {
-            has_positioned = true;
             continue;
         }
         child->layout(child_constraints, true);
@@ -64,14 +74,15 @@ void RenderZStack::perform_layout() {
         max_h = std::max(max_h, child->size().y);
     }
 
-    // 若包含 Positioned 边角定位子项（或 Expand 模式），且父容器给出有界尺寸，则自动撑满可用区域
-    if (has_positioned || m_fit == StackFit::Expand) {
+    // 仅在 Expand 模式下才按父容器有界尺寸撑满；
+    // Loose 模式下非 Positioned 子项决定包裹尺寸，紧约束或显式宽/高已通过 effective.constrain 生效。
+    if (m_fit == StackFit::Expand) {
         if (inner.has_bounded_width())  max_w = std::max(max_w, inner.max_width);
         if (inner.has_bounded_height()) max_h = std::max(max_h, inner.max_height);
     }
 
     Vec2 pad_sz{m_padding.horizontal(), m_padding.vertical()};
-    m_size = m_constraints.constrain(Vec2{max_w + pad_sz.x, max_h + pad_sz.y});
+    m_size = effective.constrain(Vec2{max_w + pad_sz.x, max_h + pad_sz.y});
     Vec2 inner_size{
         std::max(0.0f, m_size.x - pad_sz.x),
         std::max(0.0f, m_size.y - pad_sz.y)

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 namespace ktui {
@@ -47,6 +48,44 @@ public:
         if (m_data.live != enabled) {
             m_data.live = enabled;
             m_has_live_tick = false;
+            mark_needs_paint();
+        }
+    }
+    void set_show_grid(bool show) {
+        if (m_data.show_grid != show) {
+            m_data.show_grid = show;
+            m_plot_dirty = true;
+            mark_needs_paint();
+        }
+    }
+    void set_show_points(bool show) {
+        if (m_data.show_points != show) {
+            m_data.show_points = show;
+            m_plot_dirty = true;
+            mark_needs_paint();
+        }
+    }
+    void set_donut_ratio(float ratio) {
+        const float clamped = std::clamp(ratio, 0.25f, 0.80f);
+        if (std::abs(m_data.donut_ratio - clamped) > 0.001f) {
+            m_data.donut_ratio = clamped;
+            if (m_data.type == ChartType::Donut) {
+                if (!m_donut_ratio_init) {
+                    m_donut_ratio_spring.reset(clamped);
+                    m_donut_ratio_init = true;
+                } else {
+                    m_donut_ratio_spring.rebind(m_donut_ratio_spring.value(), m_donut_ratio_spring.velocity(), clamped);
+                    m_has_anim_tick = false;
+                }
+                mark_needs_paint();
+            }
+        }
+    }
+    void set_y_range(float min_val, float max_val) {
+        if (std::abs(m_data.y_min - min_val) > 0.001f || std::abs(m_data.y_max - max_val) > 0.001f) {
+            m_data.y_min = min_val;
+            m_data.y_max = max_val;
+            m_plot_dirty = true;
             mark_needs_paint();
         }
     }
@@ -112,6 +151,25 @@ private:
     uint32_t m_plot_rev{1};
     bool m_plot_dirty{true};
     std::vector<uint8_t> m_plot_rgba;
+
+    // 扇形/环形图独立 RGBA8 离屏缓冲（解析扇环 SDF 合成 + draw_image 原地覆写，彻底消除切换/形变时 R8 图集溢出频闪）
+    struct PieSliceCacheEntry {
+        float start_ang{0.0f};
+        float sweep{0.0f};
+        float pop{0.0f};
+        Color color{};
+    };
+    uint64_t m_pie_cache_key{0};
+    uint32_t m_pie_cap_px{0};
+    uint32_t m_pie_box_px{0};
+    uint32_t m_pie_rev{1};
+    float m_pie_buf_scale{0.0f};
+    float m_pie_buf_radius{0.0f};
+    float m_pie_buf_inner_r{0.0f};
+    bool m_pie_buf_dark{false};
+    bool m_pie_valid{false};
+    std::vector<PieSliceCacheEntry> m_pie_cached_slices;
+    std::vector<uint8_t> m_pie_rgba;
 };
 
 struct ChartProps {

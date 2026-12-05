@@ -1,4 +1,5 @@
 #include <ktui/widgets/chart/chart_logic.hpp>
+#include <atomic>
 #include <cstring>
 
 namespace ktui {
@@ -38,40 +39,6 @@ Path build_smooth_spline(const std::vector<PointF>& pts, bool close_to_base = fa
         p.close();
     }
     return p;
-}
-
-// 使用精确三次贝塞尔圆弧追加一段从 a0 到 a1 的圆弧 (|a1-a0| 分割为 <= 45° 弧段)
-void append_bezier_arc(Path& p, PointF center, float radius, float a0, float a1, bool move_first) {
-    const float total = a1 - a0;
-    const int chunks = std::max(1, static_cast<int>(std::ceil(std::abs(total) / (kChartPi * 0.25f))));
-    const float da = total / static_cast<float>(chunks);
-    const float k = (4.0f / 3.0f) * std::tan(da * 0.25f);
-
-    float cur = a0;
-    const float sx = center.x + std::cos(cur) * radius;
-    const float sy = center.y + std::sin(cur) * radius;
-    if (move_first) {
-        p.move_to(sx, sy);
-    } else {
-        p.line_to(sx, sy);
-    }
-
-    for (int i = 0; i < chunks; ++i) {
-        const float next = cur + da;
-        const float cos0 = std::cos(cur), sin0 = std::sin(cur);
-        const float cos1 = std::cos(next), sin1 = std::sin(next);
-        const float x0 = center.x + cos0 * radius;
-        const float y0 = center.y + sin0 * radius;
-        const float x1 = center.x + cos1 * radius;
-        const float y1 = center.y + sin1 * radius;
-
-        const float c1x = x0 - k * sin0 * radius;
-        const float c1y = y0 + k * cos0 * radius;
-        const float c2x = x1 + k * sin1 * radius;
-        const float c2y = y1 - k * cos1 * radius;
-        p.cubic_to(c1x, c1y, c2x, c2y, x1, y1, 0.10f);
-        cur = next;
-    }
 }
 
 // 将 R8 矢量蒙版合成到局部 RGBA8 绘图区缓冲 (支持步幅 stride_w 与有效区域 clip_w x clip_h 分离)
@@ -114,7 +81,10 @@ void blend_chart_mask(std::vector<uint8_t>& rgba, uint32_t stride_w, uint32_t cl
 } // namespace
 
 RenderChart::RenderChart() noexcept {
-    m_plot_cache_key = 0xC4A79107ULL ^ reinterpret_cast<uintptr_t>(this);
+    static std::atomic<uint64_t> s_next_chart_id{1};
+    const uint64_t id = s_next_chart_id.fetch_add(1, std::memory_order_relaxed);
+    m_plot_cache_key = 0xC4A79107ULL ^ (id * 0x9E3779B97F4A7C15ULL);
+    m_pie_cache_key  = 0xD1E5A913ULL ^ (id * 0x9E3779B97F4A7C15ULL);
     on_pointer_enter = [this](PointerEvent& ev) {
         m_hovered = true;
         m_hover_pos = ev.local_position;
@@ -801,42 +771,202 @@ void RenderChart::paint_pie_or_donut(PaintContext& ctx, const Rect& area, const 
 
     for (size_t i = 0; i < m_slice_pops.size(); ++i) {
         const float target = (static_cast<int>(i) == hovered_idx) ? 6.5f : 0.0f;
-        m_slice_pops[i].rebind(m_slice_pops[i].value(), m_slice_pops[i].velocity(), target);
+        if (std::abs(m_slice_pops[i].target() - target) > 0.001f) {
+            m_slice_pops[i].rebind(m_slice_pops[i].value(), m_slice_pops[i].velocity(), target);
+        }
         if (!m_slice_pops[i].is_settled()) mark_needs_paint();
     }
 
-    // 使用精确三次贝塞尔圆弧绘制各扇区（路径固定在原点 {0,0}，通过 OffsetScope 施加圆心与弹出位移，水平缩放时 100% 命中图集缓存）
+    // 使用解析欧氏扇环有向距离场合成到独立 RGBA8 离屏缓冲并通过 draw_image 原地覆写，
+    // 彻底避免切换 Pie/Donut、调整内径比或切换预设时每帧海量 draw_path_fill 撑爆 R8 图集触发 reset 频闪
+    std::vector<PieSliceCacheEntry> cur_entries;
+    cur_entries.reserve(active_slices.size());
     float start_ang = -kChartPi * 0.5f;
+    float max_pop_val = 0.0f;
     for (size_t i = 0; i < active_slices.size(); ++i) {
         const auto& sl = active_slices[i];
         if (sl.value() <= 0.0f) continue;
         const float sweep = (sl.value() / total) * kChartTwoPi;
-        const float end_ang = start_ang + sweep;
-        const float mid_ang = start_ang + sweep * 0.5f;
         const bool is_hov = (static_cast<int>(i) == hovered_idx);
         const float pop = std::max(0.0f, m_slice_pops[i].value());
-
-        Path p;
-        const PointF origin{0.0f, 0.0f};
-        if (inner_r > 1.0f) {
-            append_bezier_arc(p, origin, radius, start_ang, end_ang, true);
-            append_bezier_arc(p, origin, inner_r, end_ang, start_ang, false);
-            p.close();
-        } else {
-            p.move_to(0.0f, 0.0f);
-            append_bezier_arc(p, origin, radius, start_ang, end_ang, false);
-            p.close();
-        }
-
+        max_pop_val = std::max(max_pop_val, pop);
         Color col = ChartStyle::resolve_color(sl.color(), i, theme.is_dark);
         if (hovered_idx >= 0 && !is_hov) {
             col.a *= 0.68f;
         }
-        PaintContext::OffsetScope slice_scope(ctx, Vec2{center.x + std::cos(mid_ang) * pop,
-                                                        center.y + std::sin(mid_ang) * pop});
-        ctx.draw_path_fill(p, col);
-        start_ang = end_ang;
+        if (sweep > 1e-4f) {
+            cur_entries.push_back(PieSliceCacheEntry{start_ang, sweep, pop, col});
+        }
+        start_ang += sweep;
     }
+
+    const float rs = std::clamp(ctx.render_scale(), 0.5f, 3.0f);
+    const float max_extent = radius + 12.0f;
+    const uint32_t box_px = static_cast<uint32_t>(std::clamp(std::lround(max_extent * 2.0f * rs), 16L, 2048L));
+    const uint32_t need_cap = std::max<uint32_t>(128u, (box_px + 63u) & ~63u);
+
+    auto near_eq = [](float a, float b) noexcept { return std::abs(a - b) <= 1e-4f; };
+    bool pie_dirty = !m_pie_valid ||
+                     m_pie_cap_px < need_cap ||
+                     m_pie_box_px != box_px ||
+                     !near_eq(m_pie_buf_scale, rs) ||
+                     !near_eq(m_pie_buf_radius, radius) ||
+                     !near_eq(m_pie_buf_inner_r, inner_r) ||
+                     m_pie_buf_dark != theme.is_dark ||
+                     m_pie_cached_slices.size() != cur_entries.size();
+    if (!pie_dirty) {
+        for (size_t i = 0; i < cur_entries.size(); ++i) {
+            const auto& a = m_pie_cached_slices[i];
+            const auto& b = cur_entries[i];
+            if (!near_eq(a.start_ang, b.start_ang) || !near_eq(a.sweep, b.sweep) ||
+                !near_eq(a.pop, b.pop) ||
+                !near_eq(a.color.r, b.color.r) || !near_eq(a.color.g, b.color.g) ||
+                !near_eq(a.color.b, b.color.b) || !near_eq(a.color.a, b.color.a)) {
+                pie_dirty = true;
+                break;
+            }
+        }
+    }
+
+    if (pie_dirty) {
+        if (need_cap > m_pie_cap_px) {
+            m_pie_cap_px = need_cap;
+            m_pie_rgba.assign(static_cast<size_t>(m_pie_cap_px) * m_pie_cap_px * 4u, 0);
+        } else {
+            for (uint32_t py = 0; py < box_px; ++py) {
+                std::memset(m_pie_rgba.data() + static_cast<size_t>(py) * m_pie_cap_px * 4u,
+                            0, static_cast<size_t>(box_px) * 4u);
+            }
+        }
+
+        struct PreparedSlice {
+            float cos_m, sin_m;
+            float ux, uy;
+            float ox_px, oy_px;
+            bool full_circle;
+            bool is_popped;
+            float r, g, b, a;
+        };
+        std::vector<PreparedSlice> prep;
+        prep.reserve(cur_entries.size());
+        bool has_popped = false;
+        for (const auto& e : cur_entries) {
+            const float mid_ang = e.start_ang + e.sweep * 0.5f;
+            const float half_span = e.sweep * 0.5f;
+            const float pop_px = e.pop * rs;
+            const bool popped = (pop_px > 0.05f);
+            has_popped = has_popped || popped;
+            prep.push_back(PreparedSlice{
+                std::cos(mid_ang), std::sin(mid_ang),
+                std::cos(half_span), std::sin(half_span),
+                popped ? (std::cos(mid_ang) * pop_px) : 0.0f,
+                popped ? (std::sin(mid_ang) * pop_px) : 0.0f,
+                e.sweep >= (kChartTwoPi - 1e-4f),
+                popped,
+                e.color.r, e.color.g, e.color.b, std::clamp(e.color.a, 0.0f, 1.0f)
+            });
+        }
+
+        const float buf_c = static_cast<float>(box_px) * 0.5f;
+        const float outer_px = radius * rs;
+        const float inner_px = (inner_r > 0.5f) ? (inner_r * rs) : 0.0f;
+        const float max_r_bound = outer_px + max_pop_val * rs + 2.0f;
+        const float max_r_sq = max_r_bound * max_r_bound;
+        const float min_r_bound = (!has_popped && inner_px > 2.0f) ? (inner_px - 2.0f) : 0.0f;
+        const float min_r_sq = min_r_bound * min_r_bound;
+
+        auto eval_slice_cov = [outer_px, inner_px](const PreparedSlice& s, float vx, float vy) noexcept -> float {
+            const float sx = vx - s.ox_px;
+            const float sy = vy - s.oy_px;
+            const float len2 = sx * sx + sy * sy;
+            const float r_lim = outer_px + 1.5f;
+            if (len2 > r_lim * r_lim) return 0.0f;
+            const float len = std::sqrt(len2);
+            const float d_rad = (inner_px > 0.0f) ? std::max(len - outer_px, inner_px - len) : (len - outer_px);
+            float sdf = d_rad;
+            if (!s.full_circle) {
+                const float lx = sx * s.cos_m + sy * s.sin_m;
+                const float ly = std::abs(-sx * s.sin_m + sy * s.cos_m);
+                const float proj = std::clamp(lx * s.ux + ly * s.uy, inner_px, outer_px);
+                const float d_seg = std::hypot(lx - proj * s.ux, ly - proj * s.uy);
+                sdf = (ly * s.ux - lx * s.uy <= 0.0f) ? std::max(d_rad, -d_seg) : d_seg;
+            }
+            return std::clamp(0.5f - sdf, 0.0f, 1.0f);
+        };
+
+        for (uint32_t py = 0; py < box_px; ++py) {
+            const float vy = (static_cast<float>(py) + 0.5f) - buf_c;
+            const float vy2 = vy * vy;
+            uint8_t* row = m_pie_rgba.data() + static_cast<size_t>(py) * m_pie_cap_px * 4u;
+            for (uint32_t px = 0; px < box_px; ++px) {
+                const float vx = (static_cast<float>(px) + 0.5f) - buf_c;
+                const float len2 = vx * vx + vy2;
+                if (len2 < min_r_sq || len2 > max_r_sq) continue;
+
+                // 非弹出扇区采用覆盖率归一化混合（消除相邻扇区径向接缝透底），弹出扇区再从上方 OVER 叠加
+                float base_r = 0.0f, base_g = 0.0f, base_b = 0.0f, base_a = 0.0f;
+                float base_cov_sum = 0.0f;
+                for (const auto& s : prep) {
+                    if (s.is_popped) continue;
+                    const float cov = eval_slice_cov(s, vx, vy);
+                    if (cov <= 1e-4f) continue;
+                    const float sa = s.a * cov;
+                    base_r += s.r * sa;
+                    base_g += s.g * sa;
+                    base_b += s.b * sa;
+                    base_a += sa;
+                    base_cov_sum += cov;
+                }
+                if (base_cov_sum > 1.0f) {
+                    const float inv_c = 1.0f / base_cov_sum;
+                    base_r *= inv_c;
+                    base_g *= inv_c;
+                    base_b *= inv_c;
+                    base_a *= inv_c;
+                }
+
+                float out_r = base_r, out_g = base_g, out_b = base_b, out_a = base_a;
+                if (has_popped) {
+                    for (const auto& s : prep) {
+                        if (!s.is_popped) continue;
+                        const float cov = eval_slice_cov(s, vx, vy);
+                        if (cov <= 1e-4f) continue;
+                        const float sa = s.a * cov;
+                        const float oma = 1.0f - sa;
+                        out_r = s.r * sa + out_r * oma;
+                        out_g = s.g * sa + out_g * oma;
+                        out_b = s.b * sa + out_b * oma;
+                        out_a = sa + out_a * oma;
+                    }
+                }
+
+                if (out_a <= 1e-4f) continue;
+                const float inv_oa = 1.0f / out_a;
+                uint8_t* dst = row + static_cast<size_t>(px) * 4u;
+                dst[0] = static_cast<uint8_t>(std::clamp(std::lround((out_r * inv_oa) * 255.0f), 0L, 255L));
+                dst[1] = static_cast<uint8_t>(std::clamp(std::lround((out_g * inv_oa) * 255.0f), 0L, 255L));
+                dst[2] = static_cast<uint8_t>(std::clamp(std::lround((out_b * inv_oa) * 255.0f), 0L, 255L));
+                dst[3] = static_cast<uint8_t>(std::clamp(std::lround(out_a * 255.0f), 0L, 255L));
+            }
+        }
+
+        if (++m_pie_rev == 0) m_pie_rev = 1;
+        m_pie_box_px = box_px;
+        m_pie_buf_scale = rs;
+        m_pie_buf_radius = radius;
+        m_pie_buf_inner_r = inner_r;
+        m_pie_buf_dark = theme.is_dark;
+        m_pie_cached_slices = std::move(cur_entries);
+        m_pie_valid = true;
+    }
+
+    const float inv_rs = 1.0f / rs;
+    const float box_log = static_cast<float>(box_px) * inv_rs;
+    const float half_log = box_log * 0.5f;
+    const Rect pie_dst = Rect::from_xywh(center.x - half_log, center.y - half_log, box_log, box_log);
+    const float uv_end = static_cast<float>(box_px) / static_cast<float>(std::max(1u, m_pie_cap_px));
+    ctx.draw_image(m_pie_cache_key, pie_dst, m_pie_cap_px, m_pie_cap_px, m_pie_rgba.data(),
+                   0.0f, Color::white(), Rect{0.0f, 0.0f, uv_end, uv_end}, m_pie_rev);
 
     // 环形图中心读数
     if (inner_r > 24.0f) {

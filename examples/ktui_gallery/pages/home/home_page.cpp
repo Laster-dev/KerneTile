@@ -392,7 +392,7 @@ WidgetPtr build_home_page(GalleryApp& app) {
             {"Chart 数据图表", "原生波形图、折线图、柱形图与扇形/环形图可视化",      "chart",                  TileCategory::Media,       TileGlyph::Progress,     "New"},
             {"SettingsCard",   "WinUI 3 设置卡片与可展开分组，支持图标与尾部控件",   "settings_card",          TileCategory::Layout,      TileGlyph::SettingsCard, "New"},
             {"Image 位图动图", "内置 PNG/JPEG/BMP/GIF 解码，支持多帧动图同步播放",   "image",                  TileCategory::Media,       TileGlyph::Image,        "New"},
-            {"FileDialog",     "跨平台原生系统打开/保存文件与目录选择对话框",        "file_dialog",            TileCategory::Dialogs,     TileGlyph::Folder,       "New"}
+            {"FileDialog",     "跨平台原生系统打开/保存文件与目录选择对话框",        "file_dialog",            TileCategory::System,      TileGlyph::Folder,       "New"}
         }),
 
         // 1. 基本输入 (10)
@@ -423,8 +423,9 @@ WidgetPtr build_home_page(GalleryApp& app) {
             {"SettingsCard",         "标准设置项卡片与 SettingsExpander 组合",   "settings_card",     TileCategory::Layout, TileGlyph::SettingsCard, "New"}
         }),
 
-        // 3. 文本与数值 (7)
+        // 3. 文本与数值 (8)
         make_tile_section(app, "文本与数值", "完整 IME 组合输入、选区编辑、撤销重做、自动补全与数值微调", {
+            {"TextBlock",      "标准可选择与复制显示文本，支持字号/字体/装饰/折行", "text_block",       TileCategory::Text, TileGlyph::Text, "New"},
             {"Label",          "语义化排版角色、字重、省略号与多行换行文本", "label",            TileCategory::Text, TileGlyph::Text},
             {"TextBox",        "单行编辑框，含撤销重做、剪贴板与触控手柄",   "textbox",          TileCategory::Text, TileGlyph::TextInput},
             {"TextArea",       "多行文本编辑器，支持行号滚动与平滑光标",     "text_area",        TileCategory::Text, TileGlyph::List},
@@ -450,10 +451,9 @@ WidgetPtr build_home_page(GalleryApp& app) {
             {"MenuFlyout",     "支持多级子菜单、分隔线与快捷键的右键菜单","menu_flyout",     TileCategory::Navigation, TileGlyph::Menu}
         }),
 
-        // 6. 状态、反馈与弹窗 (8)
-        make_tile_section(app, "状态、反馈与弹窗", "模态对话框、系统文件框、内联提示条、进度指示与轻提示", {
+        // 6. 状态、反馈与弹窗 (7)
+        make_tile_section(app, "状态、反馈与弹窗", "模态对话框、内联提示条、进度指示与轻提示", {
             {"ContentDialog", "模态确认/输入对话框，支持背景遮罩与回车", "content_dialog", TileCategory::Dialogs, TileGlyph::Dialog},
-            {"FileDialog",    "调用系统原生文件打开/保存与文件夹选择器", "file_dialog",    TileCategory::Dialogs, TileGlyph::Folder, "New"},
             {"InfoBar",       "信息、成功、警告、错误四级内联横幅提示",  "info_bar",       TileCategory::Status,  TileGlyph::Info},
             {"InfoBadge",     "数字、圆点与图标角标，适合消息未读提醒",  "info_badge",     TileCategory::Status,  TileGlyph::Badge},
             {"ProgressBar",   "确定进度与不确定流光动画线性进度条",      "progress_bar",   TileCategory::Status,  TileGlyph::Progress},
@@ -462,13 +462,14 @@ WidgetPtr build_home_page(GalleryApp& app) {
             {"Tooltip",       "悬停延迟浮现、自动避让屏幕边缘的提示框",  "tooltip",        TileCategory::Status,  TileGlyph::Tooltip}
         }),
 
-        // 7. 媒体、图表与系统集成 (6)
-        make_tile_section(app, "媒体、图表与系统集成", "自由绘图画布、数据图表、位图动图、矢量图标与系统拖放", {
+        // 7. 媒体、图表与系统集成 (7)
+        make_tile_section(app, "媒体、图表与系统集成", "自由绘图画布、数据图表、位图动图、矢量图标与系统文件框/拖放", {
             {"Canvas 自由绘图","支持画笔、直线、矩形、圆形与橡皮擦的绘图板", "canvas",         TileCategory::Media,  TileGlyph::Vector,   "New"},
             {"Chart 数据图表", "原生波形图、柱形图、扇形图与环形图可视化",   "chart",          TileCategory::Media,  TileGlyph::Progress, "New"},
             {"Image 位图动图", "支持 Fill/Uniform/Cover 缩放与 GIF 动图",    "image",          TileCategory::Media,  TileGlyph::Image,    "New"},
             {"NanoSVG 矢量",   "内置无依赖 SVG 解析与高 DPI 矢量光栅化",     "svg",            TileCategory::Media,  TileGlyph::Vector},
             {"PersonPicture",  "支持头像照片、首字母缩写与在线状态圆环",     "person_picture", TileCategory::Media,  TileGlyph::Person},
+            {"FileDialog",     "调用系统原生文件打开/保存与文件夹选择器",     "file_dialog",    TileCategory::System, TileGlyph::Folder,   "New"},
             {"Drag & Drop",    "组件间拖拽排序与桌面文件拖入窗口回调",       "drag_drop",      TileCategory::System, TileGlyph::DragDrop, "New"}
         })
     }

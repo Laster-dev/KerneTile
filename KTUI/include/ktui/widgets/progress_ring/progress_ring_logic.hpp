@@ -9,9 +9,12 @@
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace ktui {
 
@@ -82,15 +85,37 @@ public:
 private:
     void setup_behavior() {
         m_displayed_val = m_data.value;
+        static std::atomic<uint64_t> s_next_ring_id{1};
+        const uint64_t id = s_next_ring_id.fetch_add(1, std::memory_order_relaxed);
+        m_ring_cache_key = 0xB7069107ULL ^ (id * 0x9E3779B97F4A7C15ULL);
     }
 
     void update_animations();
+
+    struct CachedRingKey {
+        uint32_t box_px{0};
+        float scale{0.0f};
+        float radius{0.0f};
+        float stroke_width{0.0f};
+        bool show_track{false};
+        Color track_color{};
+        bool has_arc{false};
+        Color indicator_color{};
+        float start_ang{0.0f};
+        float span{0.0f};
+    };
 
     ProgressRingData m_data;
     ProgressRingInteractiveState m_state;
     float m_displayed_val{0.0f};
     float m_time{0.0f};
     std::chrono::steady_clock::time_point m_last_anim_time;
+    uint64_t m_ring_cache_key{0};
+    uint32_t m_ring_rev{1};
+    uint32_t m_ring_cap_px{0};
+    std::vector<uint8_t> m_ring_rgba;
+    CachedRingKey m_cached_key{};
+    bool m_ring_valid{false};
 };
 
 struct ProgressRingProps {
@@ -109,6 +134,7 @@ public:
     explicit ProgressRing(float value) noexcept {
         m_props.value = value;
         m_props.indeterminate = false;
+        m_props.show_track = true;
     }
 
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.value, value, float)

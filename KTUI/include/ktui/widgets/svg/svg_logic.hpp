@@ -21,13 +21,15 @@ public:
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_source(std::string src_file, std::string xml_data, std::string path_data,
-                    float viewbox_size, float stroke_width, bool fill) {
+                    float viewbox_size, float stroke_width, bool fill,
+                    bool preserve_color = false) {
         m_src = std::move(src_file);
         m_xml = std::move(xml_data);
         m_path = std::move(path_data);
         m_viewbox = viewbox_size > 0.0f ? viewbox_size : 24.0f;
         m_stroke_width = stroke_width;
         m_fill = fill;
+        m_preserve_color = preserve_color;
         mark_needs_paint();
     }
 
@@ -36,6 +38,29 @@ public:
             m_width = w > 0.0f ? w : 20.0f;
             m_height = h > 0.0f ? h : 20.0f;
             mark_needs_layout();
+        }
+    }
+
+    void set_size_uniform(float s) { set_dimensions(s, s); }
+
+    void set_fill(bool fill) {
+        if (m_fill != fill) {
+            m_fill = fill;
+            mark_needs_paint();
+        }
+    }
+
+    void set_stroke_width(float sw) {
+        if (std::abs(m_stroke_width - sw) > 0.001f) {
+            m_stroke_width = sw;
+            mark_needs_paint();
+        }
+    }
+
+    void set_preserve_color(bool preserve) {
+        if (m_preserve_color != preserve) {
+            m_preserve_color = preserve;
+            mark_needs_paint();
         }
     }
 
@@ -66,6 +91,7 @@ private:
     float m_viewbox{24.0f};
     float m_stroke_width{0.0f};
     bool m_fill{true};
+    bool m_preserve_color{false};
     float m_width{20.0f};
     float m_height{20.0f};
     Color m_tint{0.0f, 0.0f, 0.0f, -1.0f}; // 默认自动跟随当前主题文字色
@@ -79,6 +105,7 @@ struct SvgProps {
     float viewbox_size{24.0f};
     float stroke_width{0.0f};
     bool fill{true};
+    bool preserve_color{false};
     float width{20.0f};
     float height{20.0f};
     Color tint{Color{0.0f, 0.0f, 0.0f, -1.0f}};
@@ -103,6 +130,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.viewbox_size, viewbox_size, float)
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.stroke_width, stroke_width, float)
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.fill, fill, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.preserve_color, preserve_color, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.width, width, float)
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.height, height, float)
     KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.tint, tint, Color)
@@ -142,7 +170,8 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderSvg>& node) {
-        node->set_source(m_desc.src, m_desc.xml, m_desc.path, m_desc.viewbox_size, m_desc.stroke_width, m_desc.fill);
+        node->set_source(m_desc.src, m_desc.xml, m_desc.path, m_desc.viewbox_size, m_desc.stroke_width,
+                         m_desc.fill, m_desc.preserve_color);
         node->set_dimensions(m_desc.width, m_desc.height);
         node->set_tint(m_desc.tint);
         node->set_rotation(m_desc.rotation);

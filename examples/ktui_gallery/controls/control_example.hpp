@@ -14,6 +14,7 @@ struct ControlExample {
     ktui::WidgetPtr content{nullptr};
     ktui::WidgetPtr output{nullptr};
     ktui::WidgetPtr options{nullptr};
+    bool stacked_layout{false};
     std::string source_code{""};
     std::string source_header{"源代码"};
     bool source_expanded{false};

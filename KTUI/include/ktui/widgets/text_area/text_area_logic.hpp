@@ -327,6 +327,16 @@ public:
             mark_needs_paint();
         }
     }
+    void set_disabled(bool disabled) noexcept {
+        if (m_disabled != disabled) {
+            m_disabled = disabled;
+            if (disabled) {
+                m_focused = false;
+                m_touch_handles.hide();
+            }
+            mark_needs_paint();
+        }
+    }
     void wrap_on_change(Fn<void(const std::string&)> extra) {
         auto prev = std::move(m_on_change);
         m_on_change = [prev = std::move(prev), extra = std::move(extra)](const std::string& v) {

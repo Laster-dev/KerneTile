@@ -249,6 +249,18 @@ public:
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
     [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
 
+    void set_disabled(bool disabled) {
+        if (m_disabled != disabled) {
+            m_disabled = disabled;
+            if (disabled) {
+                close_popup();
+            }
+            sync_input_properties();
+            update_input_padding();
+            mark_needs_paint();
+        }
+    }
+
     void wrap_on_text_changed(Fn<void(const std::string&)> extra) {
         auto prev = std::move(m_on_text_changed);
         m_on_text_changed = [prev = std::move(prev), extra = std::move(extra)](const std::string& v) {

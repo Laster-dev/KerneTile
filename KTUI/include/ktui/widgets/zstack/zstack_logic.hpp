@@ -183,6 +183,26 @@ public:
     }
     [[nodiscard]] EdgeInsets padding() const noexcept { return m_padding; }
 
+    void set_width(float w) noexcept {
+        if (std::abs(m_width - w) > 0.001f) {
+            m_width = w;
+            mark_needs_layout();
+        }
+    }
+    void set_height(float h) noexcept {
+        if (std::abs(m_height - h) > 0.001f) {
+            m_height = h;
+            mark_needs_layout();
+        }
+    }
+    void set_size(float w, float h) noexcept {
+        if (std::abs(m_width - w) > 0.001f || std::abs(m_height - h) > 0.001f) {
+            m_width = w;
+            m_height = h;
+            mark_needs_layout();
+        }
+    }
+
     void set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes);
 
     void perform_layout() override;
@@ -191,6 +211,8 @@ private:
     Alignment m_alignment{Alignment::top_left()};
     StackFit m_fit{StackFit::Loose};
     EdgeInsets m_padding{EdgeInsets::zero()};
+    float m_width{-1.0f};
+    float m_height{-1.0f};
     std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
@@ -198,6 +220,8 @@ struct ZStackProps {
     Alignment alignment{Alignment::top_left()};
     StackFit fit{StackFit::Loose};
     EdgeInsets padding{EdgeInsets::zero()};
+    float width{-1.0f};
+    float height{-1.0f};
     std::vector<WidgetPtr> children{};
 };
 
@@ -217,7 +241,12 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, alignment, Alignment)
     KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, align, Alignment)
     KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.fit, fit, StackFit)
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.width, width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.height, height, float)
     KTUI_FLUENT_PROP(ZStack, m_props.children, children, std::vector<WidgetPtr>)
+
+    ZStack& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    ZStack&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     ZStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
     ZStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
@@ -249,6 +278,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderZStack>(m_desc.alignment, m_desc.fit, m_desc.padding);
+        node->set_size(m_desc.width, m_desc.height);
         m_child_render_boxes.clear();
         m_child_render_boxes.reserve(m_desc.children.size());
 
@@ -269,6 +299,7 @@ public:
             z_box->set_alignment(m_desc.alignment);
             z_box->set_fit(m_desc.fit);
             z_box->set_padding(m_desc.padding);
+            z_box->set_size(m_desc.width, m_desc.height);
             m_child_render_boxes.clear();
             m_child_render_boxes.reserve(m_desc.children.size());
             for (auto& w : m_desc.children) {

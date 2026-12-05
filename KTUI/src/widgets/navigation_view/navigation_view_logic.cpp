@@ -418,11 +418,21 @@ void RenderNavigationView::paint_left_row(PaintContext& ctx, Rect r, const FlatR
             };
             Color ch_col = ic;
             ch_col.a *= label_alpha * 0.75f;
-            PointF pL = rot(-3.2f, -1.6f);
-            PointF pM = rot( 0.0f,  1.6f);
-            PointF pR = rot( 3.2f, -1.6f);
-            ctx.draw_line(pL, pM, ch_col, 1.2f);
-            ctx.draw_line(pM, pR, ch_col, 1.2f);
+            if (ef <= 0.001f || ef >= 0.999f) {
+                PaintContext::OffsetScope scope(ctx, Vec2{cx, cy});
+                const float dir = (ef >= 0.999f) ? -1.0f : 1.0f;
+                Path ch_path;
+                ch_path.move_to(-3.2f, -1.6f * dir);
+                ch_path.line_to(0.0f, 1.6f * dir);
+                ch_path.line_to(3.2f, -1.6f * dir);
+                ctx.draw_path_stroke(ch_path, ch_col, 1.2f);
+            } else {
+                PointF pL = rot(-3.2f, -1.6f);
+                PointF pM = rot( 0.0f,  1.6f);
+                PointF pR = rot( 3.2f, -1.6f);
+                ctx.draw_line(pL, pM, ch_col, 1.2f);
+                ctx.draw_line(pM, pR, ch_col, 1.2f);
+            }
             right_reserve += 20.0f;
         }
 
@@ -1066,7 +1076,9 @@ void RenderNavigationView::setup_behavior() {
                     }
                 }
                 m_kbd_focus_idx = found;
-                scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+                if (e.keyboard_initiated) {
+                    scroll_kbd_target_into_view(targets[static_cast<size_t>(m_kbd_focus_idx)], eff);
+                }
             } else {
                 m_kbd_focus_idx = -1;
             }

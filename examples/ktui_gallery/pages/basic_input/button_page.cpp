@@ -88,16 +88,19 @@ WidgetPtr build_button_page(GalleryApp& app) {
                     std_status->set("输出：已点击标准按钮（第 " + std::to_string(*std_clicks) + " 次）");
                 })
                 .bind(&RenderButton::set_disabled, std_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, std_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, std_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用按钮").bind_two_way(std_disabled),
             .source_code = R"(Button("标准按钮")
     .variant(ButtonVariant::Standard)
-    .on_click([]() { /* 处理点击事件 */ })
-    // 显式单向绑定任意属性（如可用性、按钮名称等）
-    .bind(&RenderButton::set_disabled, is_disabled))"
+    .on_click([std_clicks, std_status]() {
+        ++(*std_clicks);
+        std_status->set("输出：已点击标准按钮（第 " + std::to_string(*std_clicks) + " 次）");
+    })
+    .bind(&RenderButton::set_disabled, std_disabled))"
         },
 
         ControlExample {
@@ -107,13 +110,16 @@ WidgetPtr build_button_page(GalleryApp& app) {
                 .on_click([accent_status]() {
                     accent_status->set("输出：已点击强调按钮");
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, accent_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, accent_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(Button("强调按钮")
     .variant(ButtonVariant::Accent)
-    .on_click([]() { /* 主操作 */ }))"
+    .on_click([accent_status]() {
+        accent_status->set("输出：已点击强调按钮");
+    }))"
         },
 
         ControlExample {
@@ -125,16 +131,18 @@ WidgetPtr build_button_page(GalleryApp& app) {
                 .on_click([graphic_status]() {
                     graphic_status->set("输出：已点击图形按钮");
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, graphic_status)
-                .bind(&RenderText::set_color, app.muted_text),
-            .source_code = R"(// 支持 SVG（文件/XML/Path，单色随主题或保留原色）及 PNG/JPG/BMP/GIF/ICO 位图
-Button()
+                .bind(&RenderTextBlock::set_text, graphic_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .source_code = R"(Button()
     .svg_xml(kSliceIconSvg)
     .svg_preserve_color(true)
     .image_size(28.0f)
-    .on_click([]() { /* 处理点击事件 */ }))"
+    .on_click([graphic_status]() {
+        graphic_status->set("输出：已点击图形按钮");
+    }))"
         },
 
         ControlExample {
@@ -146,16 +154,18 @@ Button()
                 .on_click([img_text_status]() {
                     img_text_status->set("输出：已点击图文按钮");
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, img_text_status)
-                .bind(&RenderText::set_color, app.muted_text),
-            .source_code = R"(// icon_placement 支持 Leading / Trailing / Top / Bottom 四方向排布
-Button("图像与文字")
-    .image_src("assets/icon.png") // 或传入 .image(ImageBuffer)
+                .bind(&RenderTextBlock::set_text, img_text_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .source_code = R"(Button("图像与文字")
+    .image(orb_img)
     .image_size(18.0f)
     .icon_placement(ButtonIconPlacement::Leading)
-    .on_click([]() { /* 处理点击事件 */ }))"
+    .on_click([img_text_status]() {
+        img_text_status->set("输出：已点击图文按钮");
+    }))"
         },
 
         ControlExample {
@@ -167,15 +177,18 @@ Button("图像与文字")
                 .on_click([wrap_status]() {
                     wrap_status->set("输出：已点击自动换行按钮");
                 }),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, wrap_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, wrap_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(Button("这是一段较长的按钮文本内容，当超出最大宽度限制时将自动换行显示为多行。")
     .padding(8.0f, 14.0f)
     .text_wrap(true)
     .max_width(210.0f)
-    .on_click([]() { /* 处理点击事件 */ }))"
+    .on_click([wrap_status]() {
+        wrap_status->set("输出：已点击自动换行按钮");
+    }))"
         }
     }
     .align_items(AlignItems::Stretch)

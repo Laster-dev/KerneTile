@@ -49,17 +49,20 @@ WidgetPtr build_toggle_switch_page(GalleryApp& app) {
                 })
                 .bind_two_way(simple_on)
                 .bind(&RenderToggleSwitch::set_disabled, simple_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, simple_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, simple_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用开关").bind_two_way(simple_disabled),
             .source_code = R"(ToggleSwitch()
     .on_content("开启")
     .off_content("关闭")
-    .on_change([](bool on) { /* 处理开关状态 */ })
-    .bind_two_way(is_enabled)                              // 双向绑定默认主值：checked 开关状态
-    .bind(&RenderToggleSwitch::set_disabled, is_disabled)  // 显式绑定可用性)"
+    .on_change([simple_status](bool on) {
+        simple_status->set(on ? "输出：开启" : "输出：关闭");
+    })
+    .bind_two_way(simple_on)
+    .bind(&RenderToggleSwitch::set_disabled, simple_disabled))"
         },
 
         ControlExample {
@@ -72,15 +75,19 @@ WidgetPtr build_toggle_switch_page(GalleryApp& app) {
                     custom_status->set(on ? "输出：运行中" : "输出：已暂停");
                 })
                 .bind_two_way(custom_on),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, custom_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, custom_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(ToggleSwitch("后台同步任务")
     .checked(true)
     .on_content("运行中")
     .off_content("已暂停")
-    .on_change([](bool on) { /* 处理同步状态 */ }))"
+    .on_change([custom_status](bool on) {
+        custom_status->set(on ? "输出：运行中" : "输出：已暂停");
+    })
+    .bind_two_way(custom_on))"
         },
 
         ControlExample {
@@ -95,17 +102,22 @@ WidgetPtr build_toggle_switch_page(GalleryApp& app) {
                 })
                 .bind_two_way(fx_on)
                 .bind(&RenderToggleSwitch::set_inset_shadow, fx_inset),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, fx_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, fx_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("启用凹槽内阴影").bind_two_way(fx_inset),
             .source_code = R"(ToggleSwitch()
     .checked(true)
     .inset_shadow(true)
     .on_content("开启")
     .off_content("关闭")
-    .bind(&RenderToggleSwitch::set_inset_shadow, enable_inset) // 显式绑定凹槽内阴影)"
+    .on_change([fx_status](bool on) {
+        fx_status->set(on ? "输出：开启" : "输出：关闭");
+    })
+    .bind_two_way(fx_on)
+    .bind(&RenderToggleSwitch::set_inset_shadow, fx_inset))"
         }
     }
     .align_items(AlignItems::Stretch)

@@ -53,10 +53,11 @@ WidgetPtr build_radio_button_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(app.radio_btn_val),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, v_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, v_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"cpp(RadioGroup {
     RadioOption("选项 A — 推荐默认配置", 0),
     RadioOption("选项 B — 高刷新率优先 (120 FPS)", 1),
@@ -64,8 +65,12 @@ WidgetPtr build_radio_button_page(GalleryApp& app) {
     RadioOption("选项 D — 已禁用项", 3).disabled(true)
 }
 .spacing(8.0f)
-.on_change([](int value) { /* 处理选中变更 */ })
-.bind_two_way(selected_val) // 双向绑定当前选中的 value)cpp"
+.on_change([v_status](int v) {
+    if (v >= 0 && v < 4) {
+        v_status->set(std::string("输出：") + kRenderModes[v]);
+    }
+})
+.bind_two_way(app.radio_btn_val))cpp"
         },
 
         ControlExample {
@@ -83,10 +88,11 @@ WidgetPtr build_radio_button_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(h_val),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, h_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, h_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(RadioGroup {
     RadioOption("标准", 0),
     RadioOption("紧凑", 1),
@@ -94,7 +100,12 @@ WidgetPtr build_radio_button_page(GalleryApp& app) {
 }
 .horizontal(true)
 .spacing(20.0f)
-.bind_two_way(density_val))"
+.on_change([h_status](int v) {
+    if (v >= 0 && v < 3) {
+        h_status->set(std::string("输出：") + kDensities[v]);
+    }
+})
+.bind_two_way(h_val))"
         }
     }
     .align_items(AlignItems::Stretch)

@@ -61,9 +61,15 @@ Before writing code in a new project, fetch the latest SDK files directly into t
      ```
 4. **Windows Encoding**:
    - Always pass `/utf-8` on MSVC when source code contains Chinese or Unicode text.
-5. **Safe Widget / Child Mutation During Events**:
-   - Never destroy a `RenderBox` inside its own `on_click` / `on_drop` if trailing hooks (like `on_drag_end`) will still touch it; drive UI updates via `ktui::Property<T>` bindings or rebuild inside `on_drag_end`.
-6. **Titlebar Cleanliness (STRICT)**:
+5. **Reactive Binding Lifetime Safety (`State<T>` vs Raw `Property<T>` — CRITICAL)**:
+   - `.bind(..., Property<T>&)` and `.bind_two_way(Property<T>&)` only hold a raw pointer + `weak_ptr<bool>` alive token (`Property<T>&&` rvalues are `= delete` at compile time).
+   - **NEVER** bind to a stack-local `Property<T>` inside a page-builder function, and **NEVER** dereference `*ptr` on a `std::shared_ptr<Property<T>>` (e.g. `.bind(&RenderInfoBar::set_is_closable, *sp)`): the `Property` dies on scope exit and the binding silently becomes a dead no-op (printing a Debug `stderr` warning at mount time).
+   - **Rule**: Use **`ktui::State<T>`** for all function/component-local state (`State<bool> open{true}; ... .bind_two_way(open)` — copied safely by value, impossible to `*` dereference), or pass `std::shared_ptr<Property<T>>` directly without `*`. Reserve plain `Property<T>` strictly for `AppState` / `ViewModel` structs outliving the `Window`.
+   - **Default-Arg Setters**: Setters with a 2nd default parameter (`set_value(float, bool animate = true)`, `set_pane_open(bool, bool animate = true)`, `set_selected_index(int, bool notify = false)`) have 2-arg function pointer types and cannot bind via `&RenderT::set_xxx`; use the lambda applier `.bind(state, [](RenderT& n, T v) { n.set_xxx(v, false); })`.
+   - **Input Controls**: Use `.bind_two_way(state)` (not one-way `.bind(...)`) on interactive inputs (`ToggleSwitch`, `Checkbox`, `Slider`, `TextBox`, `ComboBox`, etc.) so user edits flow back to `state`.
+6. **Safe Widget / Child Mutation During Events**:
+   - Never destroy a `RenderBox` inside its own `on_click` / `on_drop` if trailing hooks (like `on_drag_end`) will still touch it; drive UI updates via `ktui::State<T>` / `ktui::Property<T>` bindings or rebuild inside `on_drag_end`.
+7. **Titlebar Cleanliness (STRICT)**:
    - Custom titlebars (`WindowDesc::custom_titlebar = true`) MUST stay clean: **Icon + Title + Minimize + Maximize + Close** only.
    - **NEVER** call `win->titlebar().set_pin_button_visible(true)` or `set_theme_button_visible(true)` by default. Put Theme & Always-on-Top switches inside the `"__settings__"` page instead.
 
@@ -247,7 +253,7 @@ int main() {
                                 .bind_two_way(always_on_top)
                         ),
                     ktui::SettingsExpander("关于本应用")
-                        .description("v2.0.0 — 由 KerneTile & KTUI (C++20) 强力驱动")
+                        .description("v2.1.0 — 由 KerneTile & KTUI (C++20) 强力驱动")
                         .expanded(true)
                         .items({
                             ktui::SettingsCard("极致轻量引擎")
@@ -419,7 +425,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
   * `set_icon_text(str)`, `add_action(glyph, tooltip, on_click)`
   * `set_pin_button_visible(bool)` *(default false)*, `set_theme_button_visible(bool)` *(default false)*
   * `set_minimize_button_visible(bool)`, `set_maximize_button_visible(bool)`, `set_close_button_visible(bool)`
-* `Property<T>` / `State<T>`: `.get()`, `.set(v)`, `.subscribe(fn)`; bind via `.bind(&RenderCls::setter, prop)` or `.bind_two_way(prop)` in any position in a widget chain (allocates `WidgetBindingStorage` lazily; zero heap overhead when unbound)
+* `State<T>` / `Property<T>`: `.get()`, `.set(v)`, `.subscribe(fn)`; prefer **`State<T>`** for local UI state (value handle owning `shared_ptr<Property<T>>`, safe across page builders & lambdas); use plain `Property<T>` only on `AppState` structs outliving `Window`. Bind via `.bind(&RenderCls::setter, state)` (1-arg setters), `.bind(state, [](RenderCls& n, T v){ ... })` (default-arg setters), or `.bind_two_way(state)` in any position in a widget chain (never `*shared_ptr`; `Property<T>&&` rvalues are `= delete`; allocates `WidgetBindingStorage` lazily, zero heap overhead when unbound)
 * `Clipboard`: `Clipboard::set_text(str)`, `Clipboard::get_text()`
 * `Logging` (`<kernetile/core/log.hpp>`): `KT_LOG_INFO(fmt, ...)`, `KT_LOG_WARN(fmt, ...)`, `KT_LOG_ERR(fmt, ...)` *(no-op in Release unless `KERNETILE_ENABLE_LOGS` is defined)*
 
@@ -432,7 +438,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 * `Grid { child... }`: `.columns(n)`, `.min_item_width(w)`, `.column_weights({...})`, `.column_spacing(v)`, `.row_spacing(v)`, `.spacing(v)`, `.cell_height(v)`, `.padding(...)`; `ResponsiveGrid` shares same grid API
 * `GridItem { child }`: `.column_span(n)`, `.row_span(n)`
 * `Wrap { child... }`: `.direction(...)`, `.spacing(v)`, `.run_spacing(v)`, `.alignment(...)`, `.cross_alignment(...)`
-* `ZStack { child... }`: `.alignment(...)`, `.fit(StackFit::Loose / Expand)`, `.padding(...)`
+* `ZStack { child... }`: `.alignment(...)`, `.fit(StackFit::Loose / Expand)`, `.padding(...)`, `.width(v)`, `.height(v)`, `.size(w, h)`
 * `Positioned { child }`: `.left(v)`, `.top(v)`, `.right(v)`, `.bottom(v)`, `.width(v)`, `.height(v)`
 * `Expanded { child }`: `.flex(v)`, `.align_self(...)`
 * `Flexible { child }`: `.flex_grow(v)`, `.flex_shrink(v)`, `.fit(FlexFit::Loose / Tight)`, `.align_self(...)`
@@ -466,6 +472,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 ### 7.4 Text & Numeric Inputs
 
 * `Text("text")`: `.font_size(v)`, `.color(c)`, `.font_weight(Thin/Light/Regular/Medium/SemiBold/Bold)`, `.overflow(Clip/Ellipsis/Wrap)`, `.tabular_nums(bool)`, `.font_family(str)`
+* `TextBlock("text")`: `.font_size(v)`, `.color(c)`, `.selection_highlight_color(c)`, `.role(TextRole)`, `.font_weight(...)`, `.bold(bool)`, `.italic(bool)`, `.underline(bool)`, `.strikethrough(bool)`, `.overflow(Clip/Ellipsis/Wrap)`, `.max_lines(n)`, `.line_height(v)`, `.text_alignment(Left/Center/Right)`, `.is_text_selection_enabled(bool)` (`.selectable(bool)`), `.padding(...)`, `.on_selection_changed(fn)` (supports drag selection, double/triple-click, `Ctrl+C`/`Ctrl+A`, right-click copy menu)
 * `Label("text")`: `.variant(...)`, `.pill(bool)`, `.required(bool)`, `.svg_path(p)`, `.font_size(v)`, `.disabled(bool)`, `.bold(bool)`, `.italic(bool)`, `.underline(bool)`, `.strikethrough(bool)`
 * `TextBox()`: `.text(str)`, `.placeholder(str)`, `.height(v)`, `.corner_radius(r)`, `.padding(...)`, `.font_size(v)`, `.is_password(bool)`, `.is_read_only(bool)`, `.disabled(bool)`, `.show_reveal_button(bool)`, `.smooth_caret(bool)`, `.inset_shadow(bool)`, `.on_change(fn)`, `.on_submit(fn)`
 * `TextArea()`: `.text(str)`, `.placeholder(str)`, `.header(str)`, `.width(w)`, `.height(h)`, `.disabled(bool)`, `.smooth_caret(bool)`, `.on_change(fn)`

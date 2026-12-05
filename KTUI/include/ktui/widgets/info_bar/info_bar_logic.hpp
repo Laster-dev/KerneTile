@@ -25,6 +25,7 @@ public:
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     [[nodiscard]] bool is_open() const noexcept { return m_data.is_open; }
+    [[nodiscard]] bool is_closable() const noexcept { return m_data.is_closable; }
     [[nodiscard]] InfoBarSeverity severity() const noexcept { return m_data.severity; }
 
     void set_data(const InfoBarData& data);
@@ -40,6 +41,29 @@ public:
     void set_severity(InfoBarSeverity sev) {
         if (m_data.severity != sev) {
             m_data.severity = sev;
+            mark_needs_paint();
+        }
+    }
+
+    void set_is_closable(bool closable) {
+        if (m_data.is_closable != closable) {
+            m_data.is_closable = closable;
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+
+    void set_title(std::string title) {
+        if (m_data.title != title) {
+            m_data.title = std::move(title);
+            mark_needs_paint();
+        }
+    }
+
+    void set_message(std::string msg) {
+        if (m_data.message != msg) {
+            m_data.message = std::move(msg);
+            mark_needs_layout();
             mark_needs_paint();
         }
     }

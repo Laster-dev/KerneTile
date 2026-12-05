@@ -174,8 +174,18 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
     if (cross_scale > 0.04f) {
         const float half = (style.thumb_diameter * 0.17f) * cross_scale;
         const float stroke = std::max(1.0f, 1.35f * std::min(1.1f, cross_scale));
-        ctx.draw_line(PointF{cx - half, cy - half}, PointF{cx + half, cy + half}, style.cross_color, stroke);
-        ctx.draw_line(PointF{cx + half, cy - half}, PointF{cx - half, cy + half}, style.cross_color, stroke);
+        if (cross_scale >= 0.999f) {
+            PaintContext::OffsetScope scope(ctx, Vec2{cx, cy});
+            Path path;
+            path.move_to(-half, -half);
+            path.line_to(half, half);
+            path.move_to(half, -half);
+            path.line_to(-half, half);
+            ctx.draw_path_stroke(path, style.cross_color, stroke);
+        } else {
+            ctx.draw_line(PointF{cx - half, cy - half}, PointF{cx + half, cy + half}, style.cross_color, stroke);
+            ctx.draw_line(PointF{cx + half, cy - half}, PointF{cx - half, cy + half}, style.cross_color, stroke);
+        }
     }
 
     // 5.2 开启态 ✓ (scale: 0 -> 1，带轻微过冲弹跳)
@@ -183,11 +193,20 @@ void RenderToggleSwitch::paint(PaintContext& ctx) {
     if (check_scale > 0.04f) {
         const float s = (style.thumb_diameter * 0.26f) * check_scale;
         const float stroke = std::max(1.1f, 1.45f * std::min(1.15f, check_scale));
-        const PointF p0{cx - s * 0.95f, cy + s * 0.05f};
-        const PointF p1{cx - s * 0.20f, cy + s * 0.80f};
-        const PointF p2{cx + s * 1.05f, cy - s * 0.72f};
-        ctx.draw_line(p0, p1, style.check_color, stroke);
-        ctx.draw_line(p1, p2, style.check_color, stroke);
+        if (std::abs(check_scale - 1.0f) < 0.001f) {
+            PaintContext::OffsetScope scope(ctx, Vec2{cx, cy});
+            Path path;
+            path.move_to(-s * 0.95f, s * 0.05f);
+            path.line_to(-s * 0.20f, s * 0.80f);
+            path.line_to(s * 1.05f, -s * 0.72f);
+            ctx.draw_path_stroke(path, style.check_color, stroke);
+        } else {
+            const PointF p0{cx - s * 0.95f, cy + s * 0.05f};
+            const PointF p1{cx - s * 0.20f, cy + s * 0.80f};
+            const PointF p2{cx + s * 1.05f, cy - s * 0.72f};
+            ctx.draw_line(p0, p1, style.check_color, stroke);
+            ctx.draw_line(p1, p2, style.check_color, stroke);
+        }
     }
 
     // 6. 可选右侧标签文字（支持静态 label 窄屏折行，或 WinUI 3 on_content / off_content 动态状态文案）

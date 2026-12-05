@@ -52,21 +52,26 @@ WidgetPtr build_combobox_page(GalleryApp& app) {
             })
             .bind_two_way(color_idx)
             .bind(&RenderComboBox::set_disabled, color_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, color_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, color_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用下拉框").bind_two_way(color_disabled),
-            .source_code = R"(ComboBox {
+            .source_code = R"ktui(ComboBox {
     ComboBoxItem("蔚蓝"),
     ComboBoxItem("翠绿"),
-    ComboBoxItem("琥珀金")
+    ComboBoxItem("琥珀金"),
+    ComboBoxItem("绯红"),
+    ComboBoxItem("星紫")
 }
 .placeholder("请选择主题色...")
 .width(200.0f)
-.on_change([](int idx, const std::string& label) { /* 处理选择 */ })
-.bind_two_way(selected_idx)                       // 双向绑定默认主值：selected_index
-.bind(&RenderComboBox::set_disabled, is_disabled) // 显式绑定可用性)"
+.on_change([color_status](int, const std::string& label) {
+    color_status->set("输出：已选 " + label);
+})
+.bind_two_way(color_idx)
+.bind(&RenderComboBox::set_disabled, color_disabled))ktui"
         },
 
         ControlExample {
@@ -91,19 +96,31 @@ WidgetPtr build_combobox_page(GalleryApp& app) {
                 app.combo_preview.set("输出：" + label);
             })
             .bind_two_way(app.combo_idx),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, app.combo_preview)
-                .bind(&RenderText::set_color, app.muted_text),
-            .source_code = R"(ComboBox {
+                .bind(&RenderTextBlock::set_text, app.combo_preview)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .source_code = R"ktui(ComboBox {
     ComboBoxItem("Direct3D 12 Compute"),
     ComboBoxItem("Vulkan 1.3 Compute"),
-    ComboBoxItem("OpenGL ES 3.2（已禁用）", true)
+    ComboBoxItem("WebGPU (WASM)"),
+    ComboBoxItem("CPU SIMD Tile Rasterizer"),
+    ComboBoxItem("Metal 3 Compute"),
+    ComboBoxItem("OpenGL ES 3.2（已禁用）", true),
+    ComboBoxItem("Software Fallback (AVX2)"),
+    ComboBoxItem("Headless Test Renderer"),
+    ComboBoxItem("Direct2D Interop"),
+    ComboBoxItem("Remote Tile Stream")
 }
+.placeholder("选择渲染后端...")
 .width(250.0f)
 .max_visible_items(6)
 .max_dropdown_height(200.0f)
-.bind_two_way(backend_idx))"
+.on_change([&app](int, const std::string& label) {
+    app.combo_preview.set("输出：" + label);
+})
+.bind_two_way(app.combo_idx))ktui"
         }
     }
     .align_items(AlignItems::Stretch)

@@ -28,6 +28,7 @@ ktui::WidgetPtr build_color_picker_page(GalleryApp& app);
 ktui::WidgetPtr build_rating_control_page(GalleryApp& app);
 
 // ==================== 文本与数值 (Text & Numbers) ====================
+ktui::WidgetPtr build_text_block_page(GalleryApp& app);
 ktui::WidgetPtr build_label_page(GalleryApp& app);
 ktui::WidgetPtr build_rich_text_block_page(GalleryApp& app);
 ktui::WidgetPtr build_textbox_page(GalleryApp& app);

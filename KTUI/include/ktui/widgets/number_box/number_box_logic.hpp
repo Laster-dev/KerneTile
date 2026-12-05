@@ -148,6 +148,27 @@ public:
     void set_value(double v) { set_numeric_value(v); }
     void set_numeric_value(double v);
 
+    void set_spin_button_placement(NumberBoxSpinButtonPlacementMode mode) {
+        if (m_spin_mode != mode) {
+            m_spin_mode = mode;
+            update_input_padding();
+            mark_needs_paint();
+        }
+    }
+
+    void set_accepts_expression(bool accepts) noexcept {
+        m_accepts_expression = accepts;
+    }
+
+    void set_disabled(bool disabled) {
+        if (m_disabled != disabled) {
+            m_disabled = disabled;
+            sync_input_properties();
+            update_input_padding();
+            mark_needs_paint();
+        }
+    }
+
     [[nodiscard]] double value() const noexcept { return m_value; }
     [[nodiscard]] const std::string& display_text() const noexcept { return m_text; }
     [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }

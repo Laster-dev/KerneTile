@@ -78,10 +78,11 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
             })
             .bind_two_way(app.seg_idx)
             .bind(&RenderSegmentedControl::set_disabled, simple_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, app.seg_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, app.seg_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用控件").bind_two_way(simple_disabled),
             .source_code = R"(SegmentedControl {
     SegmentedItem("列表"),
@@ -89,9 +90,13 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
     SegmentedItem("详情")
 }
 .width(270.0f)
-.on_change([](int idx) { /* 切换视图 */ })
-.bind_two_way(selected_idx)                                // 双向绑定默认主值：selected_index
-.bind(&RenderSegmentedControl::set_disabled, is_disabled)  // 显式绑定可用性)"
+.on_change([&app](int idx) {
+    if (idx >= 0 && idx < 3) {
+        app.seg_status.set(std::string("输出：") + kModes[idx]);
+    }
+})
+.bind_two_way(app.seg_idx)
+.bind(&RenderSegmentedControl::set_disabled, simple_disabled))"
         },
 
         ControlExample {
@@ -107,16 +112,22 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(icon_text_idx),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, icon_text_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, icon_text_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(SegmentedControl {
     SegmentedItem("列表", kListSvg),
     SegmentedItem("网格", kGridSvg),
     SegmentedItem("详情", kDetailsSvg)
 }
-.on_change([](int idx) { /* 切换视图 */ }))"
+.on_change([icon_text_status](int idx) {
+    if (idx >= 0 && idx < 3) {
+        icon_text_status->set(std::string("输出：") + kModes[idx]);
+    }
+})
+.bind_two_way(icon_text_idx))"
         },
 
         ControlExample {
@@ -132,15 +143,22 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(align_idx),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, align_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, align_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(SegmentedControl {
     SegmentedItem("", kAlignLeftSvg),
     SegmentedItem("", kAlignCenterSvg),
     SegmentedItem("", kAlignRightSvg)
-})"
+}
+.on_change([align_status](int idx) {
+    if (idx >= 0 && idx < 3) {
+        align_status->set(std::string("输出：") + kAligns[idx]);
+    }
+})
+.bind_two_way(align_idx))"
         },
 
         ControlExample {
@@ -161,10 +179,11 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
             })
             .bind_two_way(fx_idx)
             .bind(&RenderSegmentedControl::set_inset_shadow, fx_inset),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, fx_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, fx_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("启用凹槽内阴影").bind_two_way(fx_inset),
             .source_code = R"(SegmentedControl {
     SegmentedItem("按日"),
@@ -172,8 +191,16 @@ WidgetPtr build_segmented_control_page(GalleryApp& app) {
     SegmentedItem("按月"),
     SegmentedItem("按年")
 }
+.selected_index(1)
+.width(300.0f)
 .inset_shadow(true)
-.bind(&RenderSegmentedControl::set_inset_shadow, enable_inset) // 显式绑定凹槽内阴影)"
+.on_change([fx_status](int idx) {
+    if (idx >= 0 && idx < 4) {
+        fx_status->set(std::string("输出：") + kRanges[idx]);
+    }
+})
+.bind_two_way(fx_idx)
+.bind(&RenderSegmentedControl::set_inset_shadow, fx_inset))"
         }
     }
     .align_items(AlignItems::Stretch)

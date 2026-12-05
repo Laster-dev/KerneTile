@@ -77,17 +77,18 @@ WidgetPtr build_toggle_button_page(GalleryApp& app) {
                 })
                 .bind_two_way(simple_checked)
                 .bind(&RenderButton::set_disabled, simple_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, simple_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, simple_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用按钮").bind_two_way(simple_disabled),
             .source_code = R"(ToggleButton("切换按钮")
-    .on_change([](bool checked) {
-        /* 处理状态切换 */
+    .on_change([simple_status](bool checked) {
+        simple_status->set(checked ? "输出：开启" : "输出：关闭");
     })
-    .bind_two_way(is_toggled)                        // 双向绑定默认主值：checked 选中状态
-    .bind(&RenderButton::set_disabled, is_disabled)  // 显式单向绑定：可用性)"
+    .bind_two_way(simple_checked)
+    .bind(&RenderButton::set_disabled, simple_disabled))"
         },
 
         ControlExample {
@@ -98,14 +99,17 @@ WidgetPtr build_toggle_button_page(GalleryApp& app) {
                     pin_status->set(checked ? "输出：已固定" : "输出：已取消固定");
                 })
                 .bind_two_way(pin_checked),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, pin_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, pin_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(ToggleButton("固定到任务栏")
-    .checked(true)
     .svg_path(kPinSvg)
-    .on_change([](bool checked) { /* 处理固定状态 */ }))"
+    .on_change([pin_status](bool checked) {
+        pin_status->set(checked ? "输出：已固定" : "输出：已取消固定");
+    })
+    .bind_two_way(pin_checked))"
         },
 
         ControlExample {
@@ -117,14 +121,18 @@ WidgetPtr build_toggle_button_page(GalleryApp& app) {
                     fav_status->set(checked ? "输出：已收藏" : "输出：未收藏");
                 })
                 .bind_two_way(fav_checked),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, fav_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, fav_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(ToggleButton()
     .svg_path(kHeartSvg)
     .image_size(18.0f)
-    .on_change([](bool checked) { /* 切换收藏状态 */ }))"
+    .on_change([fav_status](bool checked) {
+        fav_status->set(checked ? "输出：已收藏" : "输出：未收藏");
+    })
+    .bind_two_way(fav_checked))"
         },
 
         ControlExample {
@@ -148,15 +156,29 @@ WidgetPtr build_toggle_button_page(GalleryApp& app) {
             }
             .align_items(AlignItems::Center)
             .spacing(6.0f),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, app.tb_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, app.tb_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(HStack {
-    ToggleButton().svg_path(kBoldSvg).image_size(16.0f).bind_two_way(bold),
-    ToggleButton().svg_path(kItalicSvg).image_size(16.0f).bind_two_way(italic),
-    ToggleButton().svg_path(kUnderlineSvg).image_size(16.0f).bind_two_way(underline)
+    ToggleButton()
+        .svg_path(kBoldSvg)
+        .image_size(16.0f)
+        .on_change([refresh_fmt](bool) { refresh_fmt(); })
+        .bind_two_way(app.tb_bold),
+    ToggleButton()
+        .svg_path(kItalicSvg)
+        .image_size(16.0f)
+        .on_change([refresh_fmt](bool) { refresh_fmt(); })
+        .bind_two_way(app.tb_italic),
+    ToggleButton()
+        .svg_path(kUnderlineSvg)
+        .image_size(16.0f)
+        .on_change([refresh_fmt](bool) { refresh_fmt(); })
+        .bind_two_way(app.tb_underline)
 }
+.align_items(AlignItems::Center)
 .spacing(6.0f))"
         }
     }

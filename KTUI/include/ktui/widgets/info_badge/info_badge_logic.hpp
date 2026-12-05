@@ -40,6 +40,21 @@ public:
         }
     }
 
+    void set_severity(InfoBadgeSeverity sev) {
+        if (m_severity != sev) {
+            m_severity = sev;
+            mark_needs_paint();
+        }
+    }
+
+    void set_max_value(int max_v) {
+        const int clamped = std::max(1, max_v);
+        if (m_max_value != clamped) {
+            m_max_value = clamped;
+            mark_needs_layout();
+        }
+    }
+
     [[nodiscard]] int value() const noexcept { return m_value; }
 
     [[nodiscard]] std::string formatted_text() const {

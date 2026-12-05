@@ -53,7 +53,8 @@ void RenderPersonPicture::set_properties(std::string display_name,
                         std::shared_ptr<ImageBuffer> image,
                         const std::string& image_path) {
     m_display_name = std::move(display_name);
-    m_initials = initials.empty() ? extract_initials(m_display_name) : std::move(initials);
+    m_has_custom_initials = !initials.empty();
+    m_initials = m_has_custom_initials ? std::move(initials) : extract_initials(m_display_name);
     m_diameter = std::clamp(diameter, 24.0f, 128.0f);
     m_presence = presence;
     m_custom_bg = custom_bg;

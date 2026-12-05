@@ -40,6 +40,20 @@ public:
         mark_needs_layout();
     }
 
+    void set_default_label_position(CommandBarDefaultLabelPosition pos) {
+        if (m_label_position != pos) {
+            m_label_position = pos;
+            mark_needs_layout();
+        }
+    }
+
+    void set_width(float width) {
+        if (std::abs(m_width - width) > 0.001f) {
+            m_width = width;
+            mark_needs_layout();
+        }
+    }
+
     [[nodiscard]] size_t visible_primary_count() const noexcept { return m_visible_primary_count; }
     [[nodiscard]] size_t overflowed_primary_count() const noexcept {
         return (m_primary.size() > m_visible_primary_count) ? (m_primary.size() - m_visible_primary_count) : 0;

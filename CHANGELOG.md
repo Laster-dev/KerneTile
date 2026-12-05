@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-05
+
+### Added
+- **新增轻量化文本显示控件 `TextBlock`**（`KTUI/include/ktui/widgets/text_block/`、`KTUI/src/widgets/text_block/`）：支持字号、字重、斜体、下划线、删除线、语义配色、`TextOverflow::Wrap` / `Ellipsis` / `Clip`、`max_lines`、对齐方式，以及鼠标拖拽/双击/三击选区、Ctrl+C 与右键复制菜单。
+- **补充控件单项属性 setter**：为 `Label`、`PasswordBox`、`NumberBox`、`TextArea`、`AutoSuggestBox`、`Svg`、`PersonPicture`、`Chart`、`CommandBar`、`TabView`、`BreadcrumbBar`、`InfoBadge`、`InfoBar`、`ProgressBar`、`Tooltip` 等补齐原生 `.bind(&RenderCls::set_xxx, ...)` 单项属性响应式更新接口。
+- **编译期绑定生命周期防护（`binding.hpp`）**：全面 `= delete` `const Property<T>&&` 右值重载，防止临时右值绑定编译通过；为裸指针绑定补充 Debug 期失效告警（`detail::warn_expired_binding()`），并将 `ktui::State<T>` 绑定最佳实践与常见坑沉淀至 `skills/ktui/SKILL.md`。
+
+### Changed
+- **KTUI Gallery 全面精修至 WinUI 3 `ControlExample` 规范**：重修基础输入、集合、布局、媒体（`Canvas` / `Chart` / `Image` / `PersonPicture` / `Svg`）、菜单与工具栏、导航、状态与信息、系统（`FileDialog` / `Drag & Drop`）及文本分类全部演示页；所有页面采用可选中复制的 `TextBlock` 输出栏、1:1 无省略 `R"ktui(...)ktui"` 源码展示与 `ktui::State<T>` 安全绑定。
+
+### Fixed
+- **消除 `Chart` 扇形图 / 环形图切换与形变频闪**：将 `RenderChart::paint_pie_or_donut()` 重构为解析欧氏扇环有向距离场（SDF）离屏 RGBA8 合成并通过单次 `draw_image(..., frame_revision)` 原地更新图集槽位，彻底解决切换 `Pie` / `Donut`、拖动内径比或切换预设时海量 `draw_path_fill` 触发 R8 `DynamicAtlas::reset()` 的频闪问题，并防止悬停弹出弹簧每帧重绑定。
+- **消除 `ProgressRing` 严重锯齿与底轨径向错位**：将 `RenderProgressRing` 重构为精确解析圆形 `sdArc` SDF 离屏同心合成（同时修复 `draw_rect` 内缩描边引起的底槽错位），并将 `Checkbox`、`ToggleSwitch`、`ComboBox` 与 `NavigationView` 静止斜线图标升级为 `Path` + `draw_path_stroke` 解析胶囊 SDF 绘制。
+- **修复 `NavigationView` 首次滚动后点击跳错页面**：为 `FocusEvent` 增加 `keyboard_initiated` 标记，`RenderNavigationView::on_focus` 仅在键盘导航触发聚焦时滚动选中项至可视区，避免鼠标/触控点击首次获焦时把已滚动的左侧导航栏跳回顶部。
+- **修复多项布局与状态同步细节**：修正 `RenderZStack` 在 `StackFit::Loose` 下误扩展到有界最大宽高的问题、`ProgressRing(value)` 默认显示底槽以及 `ProgressBar` 禁用时立即停止不确定脉冲动画、修复长文本 `Tooltip` 溢出裁切及 `Drag & Drop` 窄屏溢出。
+
 ## [2.0.0] - 2026-12-04
 
 ### Breaking Changes

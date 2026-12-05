@@ -133,7 +133,14 @@ void RenderCheckbox::paint(PaintContext& context) {
         float total = len1 + len2;
         float draw_len = total * check_factor;
 
-        if (draw_len <= len1) {
+        if (check_factor >= 0.999f) {
+            PaintContext::OffsetScope scope(context, Vec2{box_rect.min_x, box_rect.min_y});
+            Path path;
+            path.move_to(4.6f * scale, 9.4f * scale);
+            path.line_to(7.6f * scale, 12.3f * scale);
+            path.line_to(13.4f * scale, 6.0f * scale);
+            context.draw_path_stroke(path, style.check_mark, style.stroke_width);
+        } else if (draw_len <= len1) {
             float seg_t = len1 > 0.0f ? draw_len / len1 : 1.0f;
             PointF cur_pt{p1.x + (p2.x - p1.x) * seg_t, p1.y + (p2.y - p1.y) * seg_t};
             context.draw_line(p1, cur_pt, style.check_mark, style.stroke_width);

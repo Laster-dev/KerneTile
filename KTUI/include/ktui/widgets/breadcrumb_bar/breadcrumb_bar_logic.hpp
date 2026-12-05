@@ -37,6 +37,14 @@ public:
     void set_items(const std::vector<BreadcrumbItem>& items) { set_items_value(items); }
     void set_items_value(const std::vector<BreadcrumbItem>& items);
 
+    void set_font_size(float fs) {
+        const float clamped = std::max(10.0f, fs);
+        if (std::abs(m_font_size - clamped) > 0.001f) {
+            m_font_size = clamped;
+            mark_needs_layout();
+        }
+    }
+
     [[nodiscard]] const std::vector<BreadcrumbItem>& items() const noexcept { return m_items; }
     [[nodiscard]] size_t collapsed_count() const noexcept { return m_collapsed_count; }
 

@@ -118,13 +118,13 @@ public:
         m_focus_visible = keyboard_initiated && (node != nullptr);
 
         if (prev) {
-            FocusEvent lost_event(false);
+            FocusEvent lost_event(false, keyboard_initiated);
             InputMessage msg = InputMessage::make_focus(&lost_event);
             prev->handle_input_message(msg);
         }
 
         if (m_focused_node == node && m_focused_node) {
-            FocusEvent gain_event(true);
+            FocusEvent gain_event(true, keyboard_initiated);
             InputMessage msg = InputMessage::make_focus(&gain_event);
             m_focused_node->handle_input_message(msg);
         }

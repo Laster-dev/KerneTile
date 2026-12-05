@@ -58,6 +58,26 @@ public:
         }
     }
 
+    void set_reveal_mode(PasswordRevealMode mode) {
+        if (m_reveal_mode != mode) {
+            m_reveal_mode = mode;
+            if (mode != PasswordRevealMode::Peek) m_peeking = false;
+            sync_input_properties();
+            update_input_padding();
+            mark_needs_paint();
+        }
+    }
+
+    void set_disabled(bool disabled) {
+        if (m_disabled != disabled) {
+            m_disabled = disabled;
+            if (disabled) m_peeking = false;
+            sync_input_properties();
+            update_input_padding();
+            mark_needs_paint();
+        }
+    }
+
     [[nodiscard]] const std::string& password() const noexcept { return m_password; }
     [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }
 

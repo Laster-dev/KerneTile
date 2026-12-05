@@ -32,6 +32,55 @@ public:
                         std::shared_ptr<ImageBuffer> image = nullptr,
                         const std::string& image_path = "");
 
+    void set_display_name(std::string display_name) {
+        if (m_display_name != display_name) {
+            m_display_name = std::move(display_name);
+            if (!m_has_custom_initials) {
+                m_initials = extract_initials(m_display_name);
+            }
+            mark_needs_paint();
+        }
+    }
+
+    void set_initials(std::string initials) {
+        m_has_custom_initials = !initials.empty();
+        std::string next = m_has_custom_initials ? std::move(initials) : extract_initials(m_display_name);
+        if (m_initials != next) {
+            m_initials = std::move(next);
+            mark_needs_paint();
+        }
+    }
+
+    void set_diameter(float diameter) {
+        const float clamped = std::clamp(diameter, 24.0f, 128.0f);
+        if (std::abs(m_diameter - clamped) > 0.001f) {
+            m_diameter = clamped;
+            mark_needs_layout();
+        }
+    }
+
+    void set_presence(PersonPresence presence) {
+        if (m_presence != presence) {
+            m_presence = presence;
+            mark_needs_paint();
+        }
+    }
+
+    void set_background_color(Color bg) {
+        if (m_custom_bg != bg) {
+            m_custom_bg = bg;
+            mark_needs_paint();
+        }
+    }
+
+    void set_image(std::shared_ptr<ImageBuffer> image) {
+        if (m_image != image) {
+            m_image = std::move(image);
+            m_image_path.clear();
+            mark_needs_paint();
+        }
+    }
+
     [[nodiscard]] const std::string& initials() const noexcept { return m_initials; }
     [[nodiscard]] bool has_image() const noexcept { return m_image && m_image->valid(); }
 
@@ -56,6 +105,7 @@ private:
 
     std::string m_display_name;
     std::string m_initials{"?"};
+    bool m_has_custom_initials{false};
     float m_diameter{48.0f};
     PersonPresence m_presence{PersonPresence::None};
     Color m_custom_bg{Color::transparent()};

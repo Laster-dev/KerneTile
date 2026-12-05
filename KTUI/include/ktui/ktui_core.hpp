@@ -40,6 +40,7 @@
 #include <ktui/widgets/wrap/wrap_logic.hpp>
 #include <ktui/widgets/layout_primitives/layout_primitives_logic.hpp>
 #include <ktui/widgets/text/text_logic.hpp>
+#include <ktui/widgets/text_block/text_block_logic.hpp>
 #include <ktui/widgets/button/button_logic.hpp>
 #include <ktui/widgets/textbox/textbox_logic.hpp>
 #include <ktui/widgets/checkbox/checkbox_logic.hpp>

@@ -77,17 +77,18 @@ WidgetPtr build_checkbox_page(GalleryApp& app) {
                 })
                 .bind_two_way(two_checked)
                 .bind(&RenderCheckbox::set_disabled, two_disabled),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, two_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, two_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = Checkbox("禁用复选框").bind_two_way(two_disabled),
             .source_code = R"(Checkbox("标准复选框")
-    .on_change([](bool checked) {
-        /* 处理勾选状态 */
+    .on_change([two_status](bool checked) {
+        two_status->set(checked ? "输出：当前已选中" : "输出：当前未选中");
     })
-    .bind_two_way(is_checked)                          // 双向绑定默认主值：checked (bool)
-    .bind(&RenderCheckbox::set_disabled, is_disabled)  // 显式绑定可用性)"
+    .bind_two_way(two_checked)
+    .bind(&RenderCheckbox::set_disabled, two_disabled))"
         },
 
         ControlExample {
@@ -99,18 +100,18 @@ WidgetPtr build_checkbox_page(GalleryApp& app) {
                     three_status->set("输出：状态 = " + check_state_name(st));
                 })
                 .bind_two_way(three_state),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, three_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, three_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(Checkbox("三态复选框")
     .state(CheckState::Indeterminate)
     .is_three_state(true)
-    .on_state_change([](CheckState st) {
-        /* Unchecked -> Checked -> Indeterminate */
+    .on_state_change([three_status](CheckState st) {
+        three_status->set("输出：状态 = " + check_state_name(st));
     })
-    // 传入 Property<CheckState> 时自动重载绑定三态 state
-    .bind_two_way(check_state))"
+    .bind_two_way(three_state))"
         },
 
         ControlExample {
@@ -149,17 +150,39 @@ WidgetPtr build_checkbox_page(GalleryApp& app) {
             }
             .align_items(AlignItems::FlexStart)
             .spacing(8.0f),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, group_status)
-                .bind(&RenderText::set_color, app.muted_text),
-            .source_code = R"(// 父项 CheckBox 绑定 Property<CheckState>，子项变更时自动同步全选/半选/全不选
-Checkbox("全选")
-    .on_state_change(on_select_all)
-    .bind_two_way(parent_state);
-Checkbox("选项 1")
-    .on_change(sync_parent)
-    .bind_two_way(opt1);)"
+                .bind(&RenderTextBlock::set_text, group_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .source_code = R"(VStack {
+    Checkbox("全选")
+        .state(CheckState::Indeterminate)
+        .is_three_state(false)
+        .on_state_change([opt1, opt2, opt3, syncing, group_status](CheckState st) {
+            if (*syncing) return;
+            *syncing = true;
+            bool all_on = (st == CheckState::Checked);
+            opt1->set(all_on);
+            opt2->set(all_on);
+            opt3->set(all_on);
+            group_status->set(all_on ? "输出：已选 3 / 3 项" : "输出：已选 0 / 3 项");
+            *syncing = false;
+        })
+        .bind_two_way(parent_state),
+    Box {
+        VStack {
+            Checkbox("选项 1").on_change([sync_parent_from_children](bool) { sync_parent_from_children(); }).bind_two_way(opt1),
+            Checkbox("选项 2").on_change([sync_parent_from_children](bool) { sync_parent_from_children(); }).bind_two_way(opt2),
+            Checkbox("选项 3").on_change([sync_parent_from_children](bool) { sync_parent_from_children(); }).bind_two_way(opt3)
+        }
+        .align_items(AlignItems::FlexStart)
+        .spacing(6.0f)
+    }
+    .padding(0.0f, 0.0f, 0.0f, 24.0f)
+}
+.align_items(AlignItems::FlexStart)
+.spacing(8.0f))"
         }
     }
     .align_items(AlignItems::Stretch)

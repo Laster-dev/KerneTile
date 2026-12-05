@@ -32,9 +32,24 @@ public:
 
     [[nodiscard]] Vec2 compute_ideal_size() const {
         if (m_text.empty()) return Vec2{0.0f, 0.0f};
-        Vec2 ts = TextMeasure::measure(m_text, kFontSize);
-        float w = std::clamp(std::ceil(ts.x + 20.0f), 32.0f, 320.0f);
-        float h = std::max(26.0f, std::ceil(ts.y + 10.0f));
+        constexpr float kMaxContentW = 300.0f;
+        const auto lines = TextMeasure::wrap_lines(m_text, kFontSize, kMaxContentW);
+        if (lines.size() <= 1u) {
+            Vec2 ts = TextMeasure::measure(m_text, kFontSize);
+            float w = std::clamp(std::ceil(ts.x + 20.0f), 32.0f, 320.0f);
+            float h = std::max(26.0f, std::ceil(ts.y + 10.0f));
+            return Vec2{w, h};
+        }
+        float max_line_w = 0.0f;
+        float single_h = 15.0f;
+        for (const auto& line : lines) {
+            Vec2 ls = TextMeasure::measure(line, kFontSize);
+            max_line_w = std::max(max_line_w, ls.x);
+            single_h = std::max(single_h, ls.y);
+        }
+        const float line_h = std::max(16.0f, std::ceil(single_h * 1.15f));
+        float w = std::clamp(std::ceil(max_line_w + 20.0f), 32.0f, 320.0f);
+        float h = std::max(26.0f, std::ceil(static_cast<float>(lines.size()) * line_h + 10.0f));
         return Vec2{w, h};
     }
 
@@ -78,6 +93,17 @@ public:
             m_text = std::move(text);
             if (m_text.empty()) dismiss();
         }
+        m_delay_sec = std::clamp(delay_sec, 0.05f, 3.0f);
+    }
+
+    void set_text(std::string text) {
+        if (m_text != text) {
+            m_text = std::move(text);
+            if (m_text.empty()) dismiss();
+        }
+    }
+
+    void set_delay_sec(float delay_sec) {
         m_delay_sec = std::clamp(delay_sec, 0.05f, 3.0f);
     }
 

@@ -36,9 +36,27 @@ void RenderTooltipPopup::paint(PaintContext& ctx) {
     ctx.draw_backdrop_blur(r, bg, 4.0f, 32.0f);
     ctx.draw_rect(r, stroke, 4.0f, 1.0f);
 
-    Vec2 ts = TextMeasure::measure(m_text, kFontSize);
+    const float content_w = std::max(12.0f, size().x - 20.0f);
+    const auto lines = TextMeasure::wrap_lines(m_text, kFontSize, content_w);
     ctx.push_clip(Rect::from_xywh(8.0f, 2.0f, std::max(0.0f, size().x - 16.0f), std::max(0.0f, size().y - 4.0f)), 0.0f);
-    ctx.draw_text(m_text, PointF{10.0f, std::round((size().y - ts.y) * 0.5f)}, kFontSize, fg);
+    if (lines.size() <= 1u) {
+        Vec2 ts = TextMeasure::measure(m_text, kFontSize);
+        ctx.draw_text(m_text, PointF{10.0f, std::round((size().y - ts.y) * 0.5f)}, kFontSize, fg);
+    } else {
+        float single_h = 15.0f;
+        for (const auto& line : lines) {
+            single_h = std::max(single_h, TextMeasure::measure(line, kFontSize).y);
+        }
+        const float line_h = std::max(16.0f, std::ceil(single_h * 1.15f));
+        const float total_h = static_cast<float>(lines.size()) * line_h;
+        float y = std::round((size().y - total_h) * 0.5f);
+        for (const auto& line : lines) {
+            if (!line.empty()) {
+                ctx.draw_text(line, PointF{10.0f, std::round(y)}, kFontSize, fg);
+            }
+            y += line_h;
+        }
+    }
     ctx.pop_clip();
 }
 

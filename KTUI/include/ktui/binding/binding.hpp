@@ -13,8 +13,21 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#if !defined(NDEBUG)
+#include <cstdio>
+#endif
 
 namespace ktui {
+
+namespace detail {
+inline void warn_expired_binding() noexcept {
+#if !defined(NDEBUG)
+    std::fprintf(stderr,
+        "[KTUI] Binding skipped: bound Property<T> expired before widget mounted "
+        "(dangling local Property<T> or *shared_ptr? Use ktui::State<T> instead).\n");
+#endif
+}
+} // namespace detail
 
 // 自动管理所有属性绑定的生命周期组 (Widget 析构或更新时自动退订)
 struct BindingGroup {
@@ -53,6 +66,8 @@ struct BindingGroup {
             }
         });
     }
+    template <typename T, typename Func>
+    void subscribe(const Property<T>&&, Func&&) = delete;
 };
 
 // ==================== 零包装按需无序链式绑定系统 (Zero-Wrapper Fluent Binding) ====================
@@ -98,6 +113,12 @@ public:
         add_hook(make_setter_hook(setter, prop));
         return move_self();
     }
+    template <typename Setter, typename T,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived& bind(Setter, const Property<T>&&) & = delete;
+    template <typename Setter, typename T,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter, const Property<T>&&) && = delete;
 
     template <typename Setter, typename T,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
@@ -136,6 +157,12 @@ public:
         add_hook(make_converter_hook(setter, prop, std::forward<Converter>(converter)));
         return move_self();
     }
+    template <typename Setter, typename T, typename Converter,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived& bind(Setter, const Property<T>&&, Converter&&) & = delete;
+    template <typename Setter, typename T, typename Converter,
+              std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
+    Derived&& bind(Setter, const Property<T>&&, Converter&&) && = delete;
 
     template <typename Setter, typename T, typename Converter,
               std::enable_if_t<std::is_member_function_pointer_v<Setter>, int> = 0>
@@ -172,6 +199,10 @@ public:
         add_hook(make_applier_hook(prop, std::forward<Applier>(applier)));
         return move_self();
     }
+    template <typename T, typename Applier>
+    Derived& bind(const Property<T>&&, Applier&&) & = delete;
+    template <typename T, typename Applier>
+    Derived&& bind(const Property<T>&&, Applier&&) && = delete;
 
     template <typename T, typename Applier>
     Derived& bind(std::shared_ptr<Property<T>> prop, Applier&& applier) & {
@@ -301,7 +332,10 @@ private:
         Property<T>* p = &const_cast<Property<T>&>(prop);
         auto alive = p->alive_token();
         return [setter, p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
+            if (auto guard = alive.lock(); !guard || !*guard) {
+                detail::warn_expired_binding();
+                return;
+            }
             auto node = std::static_pointer_cast<RenderT>(raw);
             ((*node).*setter)(p->get());
             std::weak_ptr<RenderT> weak = node;
@@ -329,7 +363,10 @@ private:
         auto alive = p->alive_token();
         return [setter, p, alive = std::move(alive), conv = std::forward<Converter>(converter)](
                    const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
+            if (auto guard = alive.lock(); !guard || !*guard) {
+                detail::warn_expired_binding();
+                return;
+            }
             auto node = std::static_pointer_cast<RenderT>(raw);
             ((*node).*setter)(conv(p->get()));
             std::weak_ptr<RenderT> weak = node;
@@ -358,7 +395,10 @@ private:
         auto alive = p->alive_token();
         return [p, alive = std::move(alive), fn = std::forward<Applier>(applier)](
                    const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
+            if (auto guard = alive.lock(); !guard || !*guard) {
+                detail::warn_expired_binding();
+                return;
+            }
             auto node = std::static_pointer_cast<RenderT>(raw);
             fn(*node, p->get());
             std::weak_ptr<RenderT> weak = node;
@@ -386,7 +426,10 @@ private:
         Property<T>* p = &prop;
         auto alive = p->alive_token();
         return [p, alive = std::move(alive)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
+            if (auto guard = alive.lock(); !guard || !*guard) {
+                detail::warn_expired_binding();
+                return;
+            }
             ktui_bind_two_way(std::static_pointer_cast<RenderT>(raw), *p, bg);
         };
     }
@@ -404,7 +447,10 @@ private:
         auto alive = p->alive_token();
         return [p, alive = std::move(alive), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
                    const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            if (auto guard = alive.lock(); !guard || !*guard) return;
+            if (auto guard = alive.lock(); !guard || !*guard) {
+                detail::warn_expired_binding();
+                return;
+            }
             auto node = std::static_pointer_cast<RenderT>(raw);
             s(*node, p->get());
             std::weak_ptr<RenderT> weak = node;
@@ -446,11 +492,15 @@ template <typename T>
 auto bind(const Property<T>& prop) {
     return OneWayBinding<T>(prop);
 }
+template <typename T>
+void bind(const Property<T>&&) = delete;
 
 template <typename T, typename Func>
 auto bind(const Property<T>& prop, Func&& converter) {
     using R = std::invoke_result_t<Func, const T&>;
     return ConverterBinding<T, R>(prop, std::forward<Func>(converter));
 }
+template <typename T, typename Func>
+void bind(const Property<T>&&, Func&&) = delete;
 
 } // namespace ktui

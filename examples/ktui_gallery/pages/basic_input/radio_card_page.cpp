@@ -72,17 +72,42 @@ WidgetPtr build_radio_card_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(app.radio_card_val),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, power_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, power_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(RadioCardGroup {
-    RadioCardOption("节能", 0).icon_painter(draw_eco),
-    RadioCardOption("均衡", 1).icon_painter(draw_balanced),
-    RadioCardOption("性能", 2).icon_painter(draw_perf)
+    RadioCardOption("节能", 0)
+        .icon_painter([](PaintContext& ctx, Rect r, Color col) {
+            float cx = std::round(r.min_x + r.width() * 0.5f);
+            float cy = std::round(r.min_y + r.height() * 0.5f);
+            ctx.draw_rect(Rect::from_xywh(cx - 7.0f, cy - 7.0f, 14.0f, 14.0f), col, 7.0f, 1.6f);
+            ctx.draw_line(PointF{cx, cy - 3.5f}, PointF{cx, cy + 3.5f}, col, 1.6f);
+        }),
+    RadioCardOption("均衡", 1)
+        .icon_painter([](PaintContext& ctx, Rect r, Color col) {
+            float cx = std::round(r.min_x + r.width() * 0.5f);
+            float cy = std::round(r.min_y + r.height() * 0.5f);
+            ctx.draw_rect(Rect::from_xywh(cx - 8.0f, cy - 5.0f, 16.0f, 10.0f), col, 3.0f, 1.6f);
+            ctx.draw_rect(Rect::from_xywh(cx - 3.0f, cy - 2.0f, 6.0f, 4.0f), col, 1.0f, 0.0f);
+        }),
+    RadioCardOption("性能", 2)
+        .icon_painter([](PaintContext& ctx, Rect r, Color col) {
+            float cx = std::round(r.min_x + r.width() * 0.5f);
+            float cy = std::round(r.min_y + r.height() * 0.5f);
+            ctx.draw_line(PointF{cx + 1.5f, cy - 8.0f}, PointF{cx - 4.5f, cy + 0.5f}, col, 1.8f);
+            ctx.draw_line(PointF{cx - 4.5f, cy + 0.5f}, PointF{cx + 1.0f, cy + 0.5f}, col, 1.8f);
+            ctx.draw_line(PointF{cx + 1.0f, cy + 0.5f}, PointF{cx - 1.5f, cy + 8.0f}, col, 1.8f);
+        })
 }
 .tile_size(96.0f, 74.0f)
-.bind_two_way(power_mode) // 双向绑定当前选中卡片 value)"
+.on_change([power_status](int v) {
+    if (v >= 0 && v < 3) {
+        power_status->set(std::string("输出：") + kPowerModes[v]);
+    }
+})
+.bind_two_way(app.radio_card_val))"
         },
 
         ControlExample {
@@ -101,18 +126,25 @@ WidgetPtr build_radio_card_page(GalleryApp& app) {
                 }
             })
             .bind_two_way(scale_val),
-            .output = Text()
+            .output = TextBlock()
                 .font_size(12.5f)
-                .bind(&RenderText::set_text, scale_status)
-                .bind(&RenderText::set_color, app.muted_text),
+                .bind(&RenderTextBlock::set_text, scale_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
             .source_code = R"(RadioCardGroup {
     RadioCardOption("标准", 0).icon_text("1x"),
     RadioCardOption("清晰", 1).icon_text("1.5x"),
     RadioCardOption("超清", 2).icon_text("2x"),
     RadioCardOption("已禁用", 3).icon_text("3x").disabled(true)
 }
+.spacing(10.0f)
 .tile_size(84.0f, 66.0f)
-.bind_two_way(scale_idx))"
+.on_change([scale_status](int v) {
+    if (v >= 0 && v < 4) {
+        scale_status->set(std::string("输出：") + kScales[v]);
+    }
+})
+.bind_two_way(scale_val))"
         }
     }
     .align_items(AlignItems::Stretch)

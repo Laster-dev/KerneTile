@@ -539,11 +539,20 @@ void RenderComboBox::paint(PaintContext& ctx) {
     const float half_h = 2.0f;
     // 展开时平滑翻转向上
     float dir = 1.0f - 2.0f * m_open_anim;
-    PointF left_pt{cx - half_w, cy - half_h * dir};
-    PointF mid_pt{cx, cy + half_h * dir};
-    PointF right_pt{cx + half_w, cy - half_h * dir};
-    ctx.draw_line(left_pt, mid_pt, style.chevron, 1.25f);
-    ctx.draw_line(mid_pt, right_pt, style.chevron, 1.25f);
+    if (m_open_anim <= 0.001f || m_open_anim >= 0.999f) {
+        PaintContext::OffsetScope scope(ctx, Vec2{cx, cy});
+        Path path;
+        path.move_to(-half_w, -half_h * dir);
+        path.line_to(0.0f, half_h * dir);
+        path.line_to(half_w, -half_h * dir);
+        ctx.draw_path_stroke(path, style.chevron, 1.25f);
+    } else {
+        PointF left_pt{cx - half_w, cy - half_h * dir};
+        PointF mid_pt{cx, cy + half_h * dir};
+        PointF right_pt{cx + half_w, cy - half_h * dir};
+        ctx.draw_line(left_pt, mid_pt, style.chevron, 1.25f);
+        ctx.draw_line(mid_pt, right_pt, style.chevron, 1.25f);
+    }
 }
 
 void RenderComboBox::step_selection(int delta) {

@@ -1,7 +1,10 @@
 #include "control_example.hpp"
+#include <ktui/widgets/common/text_context_menu.hpp>
+#include <ktui/widgets/common/text_edit_core.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -59,8 +62,14 @@ bool is_cpp_keyword(std::string_view w) noexcept {
     return false;
 }
 
-std::vector<std::vector<CppToken>> tokenize_cpp_code(std::string_view code) {
-    std::vector<std::vector<CppToken>> lines;
+struct CppCodeLine {
+    size_t start_byte{0};
+    size_t end_byte{0};
+    std::vector<CppToken> tokens;
+};
+
+std::vector<CppCodeLine> tokenize_cpp_code(std::string_view code) {
+    std::vector<CppCodeLine> lines;
     bool in_block_comment = false;
 
     size_t pos = 0;
@@ -180,7 +189,7 @@ std::vector<std::vector<CppToken>> tokenize_cpp_code(std::string_view code) {
             ++i;
         }
 
-        lines.push_back(std::move(tokens));
+        lines.push_back(CppCodeLine{pos, end, std::move(tokens)});
 
         if (nl == std::string_view::npos) break;
         pos = nl + 1;
@@ -223,14 +232,30 @@ Color resolve_cpp_token_color(CppTokenKind kind, bool is_dark) noexcept {
     }
 }
 
+bool is_code_word_char(unsigned char c) noexcept {
+    return std::isalnum(c) || c == '_' || c >= 0x80;
+}
+
 class RenderCppCodeBlock : public RenderBox {
 public:
     RenderCppCodeBlock(std::string code, float font_size)
         : m_code(std::move(code)), m_font_size(font_size) {
+        is_focusable = true;
+        cursor_shape = CursorShape::IBeam;
         m_lines = tokenize_cpp_code(m_code);
+        setup_selection();
     }
 
-    InputMessageResult handle_input_message(const InputMessage&) override {
+    InputMessageResult handle_input_message(const InputMessage& msg) override {
+        switch (msg.kind) {
+            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+            case InputMessageKind::TextInput:  return route_text_input(msg);
+            case InputMessageKind::Focus:      return route_focus_input(msg);
+            case InputMessageKind::Semantics:  return route_semantics_input(msg);
+            case InputMessageKind::SystemBack: return route_system_back_input(msg);
+            case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+        }
         return InputMessageResult::Ignored;
     }
 
@@ -239,9 +264,21 @@ public:
             m_code = code;
             m_font_size = font_size;
             m_lines = tokenize_cpp_code(m_code);
+            m_caret = std::min(m_caret, m_code.size());
+            m_sel_anchor = std::min(m_sel_anchor, m_code.size());
             mark_needs_layout();
             mark_needs_paint();
         }
+    }
+
+    [[nodiscard]] bool has_selection() const noexcept { return m_sel_anchor != m_caret; }
+    [[nodiscard]] size_t sel_start() const noexcept { return std::min(m_sel_anchor, m_caret); }
+    [[nodiscard]] size_t sel_end() const noexcept { return std::max(m_sel_anchor, m_caret); }
+    [[nodiscard]] std::string selected_text() const {
+        if (!has_selection()) return {};
+        const size_t s = sel_start();
+        const size_t e = std::min(sel_end(), m_code.size());
+        return (s < e) ? m_code.substr(s, e - s) : std::string{};
     }
 
     void perform_layout() override {
@@ -249,9 +286,9 @@ public:
         m_line_height = std::round(std::max(base_h * 1.35f, m_font_size * 1.55f));
 
         float max_w = 0.0f;
-        for (const auto& tokens : m_lines) {
+        for (const auto& line : m_lines) {
             float lw = 0.0f;
-            for (const auto& tok : tokens) {
+            for (const auto& tok : line.tokens) {
                 lw += TextMeasure::measure_width(tok.text, m_font_size, FontWeight::Regular, false, "Consolas");
             }
             max_w = std::max(max_w, lw);
@@ -262,12 +299,40 @@ public:
     }
 
     void paint(PaintContext& ctx) override {
-        const bool is_dark = ThemeContext::current().is_dark;
+        const Theme& theme = ThemeContext::current();
+        const bool is_dark = theme.is_dark;
+        Color sel_bg = theme.colors.primary;
+        sel_bg.a = is_dark ? 0.36f : 0.26f;
+
+        const bool draw_sel = has_selection();
+        const size_t ss = draw_sel ? sel_start() : 0;
+        const size_t se = draw_sel ? sel_end() : 0;
+
         ctx.push_clip(bounds(), 0.0f);
         float y = 0.0f;
-        for (const auto& tokens : m_lines) {
+        for (size_t li = 0; li < m_lines.size(); ++li) {
+            const auto& line = m_lines[li];
+            if (draw_sel) {
+                const bool overlaps = (ss < line.end_byte && se > line.start_byte) ||
+                                      (se > line.end_byte && ss <= line.end_byte && (li + 1 < m_lines.size()));
+                if (overlaps) {
+                    const size_t cs = std::clamp(ss, line.start_byte, line.end_byte);
+                    const size_t ce = std::clamp(se, line.start_byte, line.end_byte);
+                    const float hx1 = x_at_byte(li, cs);
+                    float hx2 = x_at_byte(li, ce);
+                    if (se > line.end_byte && (li + 1 < m_lines.size())) {
+                        hx2 += 6.0f;
+                    }
+                    const float hw = std::max(0.0f, hx2 - hx1);
+                    if (hw > 0.5f) {
+                        ctx.draw_rect(Rect::from_xywh(hx1, std::round(y), hw, m_line_height),
+                                      sel_bg, 2.0f, 0.0f);
+                    }
+                }
+            }
+
             float x = 0.0f;
-            for (const auto& tok : tokens) {
+            for (const auto& tok : line.tokens) {
                 if (!tok.text.empty()) {
                     const Color col = resolve_cpp_token_color(tok.kind, is_dark);
                     ctx.draw_text(tok.text, PointF{std::round(x), std::round(y)},
@@ -281,10 +346,224 @@ public:
     }
 
 private:
+    [[nodiscard]] float x_at_byte(size_t line_idx, size_t byte_pos) const {
+        if (line_idx >= m_lines.size()) return 0.0f;
+        const auto& line = m_lines[line_idx];
+        float x = 0.0f;
+        size_t cur_byte = line.start_byte;
+        for (const auto& tok : line.tokens) {
+            const size_t tok_end = cur_byte + tok.text.size();
+            if (byte_pos <= cur_byte) break;
+            if (byte_pos >= tok_end) {
+                x += TextMeasure::measure_width(tok.text, m_font_size, FontWeight::Regular, false, "Consolas");
+                cur_byte = tok_end;
+            } else {
+                x += TextMeasure::cursor_x(tok.text, m_font_size, byte_pos - cur_byte,
+                                           FontWeight::Regular, false, "Consolas");
+                break;
+            }
+        }
+        return x;
+    }
+
+    [[nodiscard]] size_t byte_at_point(PointF local) const {
+        if (m_lines.empty()) return 0;
+        int li = static_cast<int>(std::floor(local.y / std::max(1.0f, m_line_height)));
+        li = std::clamp(li, 0, static_cast<int>(m_lines.size()) - 1);
+        const auto& line = m_lines[static_cast<size_t>(li)];
+        const float target_x = std::max(0.0f, local.x);
+
+        float x = 0.0f;
+        size_t cur_byte = line.start_byte;
+        for (const auto& tok : line.tokens) {
+            const float tw = TextMeasure::measure_width(tok.text, m_font_size, FontWeight::Regular, false, "Consolas");
+            if (target_x <= x + tw) {
+                const size_t rel = TextMeasure::hit_test_cursor(
+                    tok.text, m_font_size, target_x - x, FontWeight::Regular, false, "Consolas");
+                return std::min(cur_byte + rel, m_code.size());
+            }
+            x += tw;
+            cur_byte += tok.text.size();
+        }
+        return std::min(line.end_byte, m_code.size());
+    }
+
+    void select_word_at(size_t idx) {
+        if (m_code.empty()) return;
+        idx = std::min(idx, m_code.size());
+        if (idx == m_code.size() && idx > 0) idx = SingleLineTextEditCore::prev_utf8(m_code, idx);
+        if (m_code[idx] == '\n' || m_code[idx] == '\r') {
+            m_sel_anchor = m_caret = idx;
+            return;
+        }
+        size_t s = idx;
+        size_t e = idx;
+        if (is_code_word_char(static_cast<unsigned char>(m_code[idx]))) {
+            while (s > 0 && is_code_word_char(static_cast<unsigned char>(m_code[s - 1]))) {
+                s = SingleLineTextEditCore::prev_utf8(m_code, s);
+            }
+            while (e < m_code.size() && is_code_word_char(static_cast<unsigned char>(m_code[e]))) {
+                e = SingleLineTextEditCore::next_utf8(m_code, e);
+            }
+        } else {
+            e = SingleLineTextEditCore::next_utf8(m_code, idx);
+        }
+        m_sel_anchor = s;
+        m_caret = e;
+    }
+
+    void select_line_at(size_t idx) {
+        for (const auto& line : m_lines) {
+            if (idx >= line.start_byte && idx <= line.end_byte) {
+                m_sel_anchor = std::min(line.start_byte, m_code.size());
+                m_caret = std::min(line.end_byte, m_code.size());
+                return;
+            }
+        }
+    }
+
+    void open_context_menu(Vec2 client_pos) {
+        m_click_count = 0;
+        m_last_click_time = {};
+        const std::string copy_snapshot = selected_text();
+
+        TextContextMenuActions actions;
+        actions.read_only = true;
+        actions.can_copy = !copy_snapshot.empty();
+        actions.can_select_all = !m_code.empty();
+        actions.on_copy = [copy_snapshot]() {
+            if (!copy_snapshot.empty()) Clipboard::set_text(copy_snapshot);
+        };
+        actions.on_select_all = [this]() {
+            if (Window* win = Window::active_window()) {
+                win->focus_manager().request_focus(this);
+            }
+            m_sel_anchor = 0;
+            m_caret = m_code.size();
+            mark_needs_paint();
+        };
+        show_winui_text_context_menu(client_pos, actions);
+    }
+
+    void setup_selection() {
+        on_pointer_down = [this](PointerEvent& e) {
+            if (e.button == PointerButton::Secondary) {
+                m_dragging = false;
+                const size_t idx = byte_at_point(e.local_position);
+                if (!has_selection() || idx < sel_start() || idx > sel_end()) {
+                    m_caret = idx;
+                    m_sel_anchor = idx;
+                    mark_needs_paint();
+                }
+                if (Window* win = Window::active_window()) {
+                    win->focus_manager().request_focus(this);
+                }
+                open_context_menu(e.position);
+                e.stop_propagation();
+                return;
+            }
+            if (e.button != PointerButton::Primary || e.device_kind == PointerDeviceKind::Touch) return;
+            if (Window* win = Window::active_window()) {
+                win->focus_manager().request_focus(this);
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            const bool has_prev = (m_last_click_time.time_since_epoch().count() != 0);
+            const float dt_ms = has_prev
+                ? std::chrono::duration<float, std::milli>(now - m_last_click_time).count()
+                : 1e6f;
+            const float dist = std::hypot(e.local_position.x - m_last_click_pos.x,
+                                          e.local_position.y - m_last_click_pos.y);
+            if (has_prev && dt_ms < 400.0f && dist <= 6.0f) {
+                m_click_count = (m_click_count % 3) + 1;
+            } else {
+                m_click_count = 1;
+            }
+            m_last_click_time = now;
+            m_last_click_pos = e.local_position;
+
+            const size_t idx = byte_at_point(e.local_position);
+            if (m_click_count == 2) {
+                m_dragging = false;
+                select_word_at(idx);
+            } else if (m_click_count == 3) {
+                m_dragging = false;
+                select_line_at(idx);
+            } else {
+                m_caret = idx;
+                if (!e.modifiers.shift) m_sel_anchor = m_caret;
+                m_dragging = true;
+            }
+            mark_needs_paint();
+            e.stop_propagation();
+        };
+
+        on_pointer_move = [this](PointerEvent& e) {
+            if (!m_dragging) return;
+            const size_t idx = byte_at_point(e.local_position);
+            if (m_caret != idx) {
+                m_caret = idx;
+                mark_needs_paint();
+            }
+            e.stop_propagation();
+        };
+
+        on_pointer_up = [this](PointerEvent& e) {
+            if (m_dragging) {
+                m_dragging = false;
+                e.stop_propagation();
+            }
+        };
+
+        on_pointer_cancel = [this](PointerEvent&) {
+            m_dragging = false;
+        };
+
+        on_focus = [this](FocusEvent& e) {
+            if (!e.gained_focus) {
+                m_dragging = false;
+                m_click_count = 0;
+                m_last_click_time = {};
+                if (m_sel_anchor != m_caret) {
+                    m_sel_anchor = m_caret;
+                    mark_needs_paint();
+                }
+            }
+        };
+
+        on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+            if (!e.is_down_or_repeat()) return KeyEventResult::Ignored;
+            if (e.modifiers.primary_shortcut()) {
+                if (e.logical_key == LogicalKey::key_c && has_selection()) {
+                    Clipboard::set_text(selected_text());
+                    return KeyEventResult::Handled;
+                }
+                if (e.logical_key == LogicalKey::key_a) {
+                    m_sel_anchor = 0;
+                    m_caret = m_code.size();
+                    mark_needs_paint();
+                    return KeyEventResult::Handled;
+                }
+            }
+            if (e.logical_key == LogicalKey::escape && has_selection()) {
+                m_sel_anchor = m_caret;
+                mark_needs_paint();
+                return KeyEventResult::Handled;
+            }
+            return KeyEventResult::Ignored;
+        };
+    }
+
     std::string m_code;
     float m_font_size{12.5f};
     float m_line_height{19.0f};
-    std::vector<std::vector<CppToken>> m_lines;
+    std::vector<CppCodeLine> m_lines;
+    size_t m_caret{0};
+    size_t m_sel_anchor{0};
+    bool m_dragging{false};
+    int m_click_count{0};
+    PointF m_last_click_pos{0.0f, 0.0f};
+    std::chrono::steady_clock::time_point m_last_click_time{};
 };
 
 class CppCodeBlockWidget : public Widget {
@@ -332,7 +611,29 @@ WidgetPtr build_control_example_widget(const ControlExample& desc) {
 
     // 1. 组装上方展示区内部（左侧主控件 + 可选中间输出 + 可选右侧选项栏）
     WidgetPtr stage_inner;
-    if (desc.output || desc.options) {
+    if (desc.stacked_layout) {
+        std::vector<WidgetPtr> col_children;
+        if (desc.content) {
+            col_children.push_back(desc.content);
+        }
+        if (desc.output || desc.options) {
+            std::vector<WidgetPtr> footer_children;
+            if (desc.output) {
+                footer_children.push_back(Expanded { desc.output }.flex(1.0f));
+            } else {
+                footer_children.push_back(Expanded { Box() }.flex(1.0f));
+            }
+            if (desc.options) {
+                footer_children.push_back(desc.options);
+            }
+            col_children.push_back(HStack(std::move(footer_children))
+                .align_items(AlignItems::Center)
+                .spacing(16.0f));
+        }
+        stage_inner = VStack(std::move(col_children))
+            .align_items(AlignItems::Stretch)
+            .spacing(14.0f);
+    } else if (desc.output || desc.options) {
         std::vector<WidgetPtr> row_children;
         if (desc.content) {
             row_children.push_back(desc.content);
@@ -385,9 +686,11 @@ WidgetPtr build_control_example_widget(const ControlExample& desc) {
     }
 
     return VStack {
-        Text(desc.title)
+        TextBlock(desc.title)
             .font_size(14.0f)
-            .font_weight(FontWeight::SemiBold),
+            .font_weight(FontWeight::SemiBold)
+            .overflow(TextOverflow::Wrap)
+            .is_text_selection_enabled(true),
         std::move(body)
     }
     .align_items(AlignItems::Stretch)

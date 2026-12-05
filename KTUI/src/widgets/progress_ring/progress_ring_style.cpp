@@ -13,8 +13,7 @@ ResolvedProgressRingStyle ProgressRingStyleResolver::resolve(const ProgressRingD
         // WinUI 3 官方标准比例: 32px 对应 3.5px，16px 对应 2.0px，64px 对应 6.0px
         style.stroke_width = std::clamp(style.size * 0.105f, 2.0f, 8.0f);
     }
-    // 确定模式默认显示底槽，不确定模式遵从 data.show_track
-    style.show_track = !data.indeterminate ? true : data.show_track;
+    style.show_track = data.show_track;
 
     if (theme.is_dark) {
         style.track_color = Color{1.0f, 1.0f, 1.0f, 0.08f};

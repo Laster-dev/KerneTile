@@ -1,4 +1,9 @@
 #include "../gallery_pages.hpp"
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
 
 using namespace ktui;
 
@@ -21,7 +26,11 @@ constexpr const char* kDeleteSvg =
 WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::string& subtitle) {
     return VStack {
         app.make_page_title(title, 22.0f),
-        Text(subtitle).font_size(12.5f).bind(&RenderText::set_color, app.muted_text)
+        TextBlock(subtitle)
+            .font_size(12.5f)
+            .overflow(TextOverflow::Wrap)
+            .is_text_selection_enabled(true)
+            .bind(&RenderTextBlock::set_color, app.muted_text)
     }
     .align_items(AlignItems::Stretch)
     .spacing(4.0f);
@@ -31,54 +40,166 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 
 // ==================== CommandBar ====================
 WidgetPtr build_command_bar_page(GalleryApp& app) {
-    auto primary_cmds = [&app]() -> std::vector<CommandBarItem> {
+    auto label_pos_idx = std::make_shared<Property<int>>(0);
+    auto label_pos     = std::make_shared<Property<CommandBarDefaultLabelPosition>>(CommandBarDefaultLabelPosition::Right);
+
+    auto bar_width    = std::make_shared<Property<float>>(320.0f);
+    auto width_status = std::make_shared<Property<std::string>>(
+        "输出：当前固定宽度 320 px（主命令自动按需折叠进右侧 ... 菜单）");
+
+    auto make_primary_cmds = [&app]() -> std::vector<CommandBarItem> {
         return {
             CommandBarItem("保存").svg_path(kSaveSvg).shortcut("Ctrl+S")
-                .on_click([&app]() { app.commandbar_status.set("CommandBar: 已点击「保存」"); }),
+                .on_click([&app]() { app.commandbar_status.set("输出：已点击「保存」"); }),
             CommandBarItem("复制").svg_path(kCopySvg).shortcut("Ctrl+C")
-                .on_click([&app]() { app.commandbar_status.set("CommandBar: 已点击「复制」"); }),
+                .on_click([&app]() { app.commandbar_status.set("输出：已点击「复制」"); }),
             CommandBarItem("分享").svg_path(kShareSvg)
-                .on_click([&app]() { app.commandbar_status.set("CommandBar: 已点击「分享」"); }),
+                .on_click([&app]() { app.commandbar_status.set("输出：已点击「分享」"); }),
             CommandBarItem::separator(),
             CommandBarItem("自动保存").svg_path(kSaveSvg).is_toggle(true).checked(true)
                 .on_toggle([&app](bool on) {
-                    app.commandbar_status.set(on ? "CommandBar Toggle: 自动保存已开启" : "CommandBar Toggle: 自动保存已关闭");
+                    app.commandbar_status.set(on ? "输出：Toggle 自动保存已开启" : "输出：Toggle 自动保存已关闭");
                 }),
             CommandBarItem("删除").svg_path(kDeleteSvg).shortcut("Del")
-                .on_click([&app]() { app.commandbar_status.set("CommandBar: 已点击「删除」"); })
-        };
-    };
-    auto secondary_cmds = [&app]() -> std::vector<CommandBarItem> {
-        return {
-            CommandBarItem("导出为 PDF").svg_path(kShareSvg).shortcut("Ctrl+P")
-                .on_click([&app]() { app.commandbar_status.set("二级命令: 导出为 PDF"); }),
-            CommandBarItem::separator(),
-            CommandBarItem("清空缓存").svg_path(kDeleteSvg)
-                .on_click([&app]() { app.commandbar_status.set("二级命令: 已清空缓存"); })
+                .on_click([&app]() { app.commandbar_status.set("输出：已点击「删除」"); })
         };
     };
 
+    auto make_secondary_cmds = [&app]() -> std::vector<CommandBarItem> {
+        return {
+            CommandBarItem("导出为 PDF").svg_path(kShareSvg).shortcut("Ctrl+P")
+                .on_click([&app]() { app.commandbar_status.set("输出：二级命令「导出为 PDF」"); }),
+            CommandBarItem::separator(),
+            CommandBarItem("清空缓存").svg_path(kDeleteSvg)
+                .on_click([&app]() { app.commandbar_status.set("输出：二级命令「清空缓存」"); })
+        };
+    };
+
+    app.commandbar_status.set("输出：CommandBar 就绪，点击命令项或右侧 ... 展开二级菜单");
+
     return app.make_scroll_page(VStack {
-        page_header(app, "CommandBar", "WinUI 3 命令工具栏，支持 Toggle 按钮、分隔线、窄窗口自适应溢出与 ... 二级菜单。"),
-        app.make_card(VStack {
-            Text("紧凑标签模式 (DefaultLabelPosition::Right)").font_size(14.0f),
-            CommandBar(primary_cmds())
+        page_header(app, "命令工具栏 (CommandBar)",
+                    "WinUI 3 命令工具栏，支持普通命令按钮、Toggle 开关项、分隔线、Right / Bottom / Collapsed 标签布局与窄宽度自适应溢出到 ... 菜单。"),
+
+        ControlExample {
+            .title = "标签布局切换 (Right / Bottom / Collapsed) 与二级命令菜单",
+            .content = CommandBar(make_primary_cmds())
                 .content("文档操作")
-                .secondary_commands(secondary_cmds())
-                .default_label_position(CommandBarDefaultLabelPosition::Right),
-            app.make_accent(app.commandbar_status, 12.0f)
+                .secondary_commands(make_secondary_cmds())
+                .default_label_position(CommandBarDefaultLabelPosition::Right)
+                .bind(&RenderCommandBar::set_default_label_position, label_pos),
+            .output = TextBlock()
+                .font_size(12.5f)
+                .bind(&RenderTextBlock::set_text, app.commandbar_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .options = HStack {
+                TextBlock("标签位置").font_size(12.0f).bind(&RenderTextBlock::set_color, app.muted_text),
+                SegmentedControl {
+                    SegmentedItem("Right (图标左)"),
+                    SegmentedItem("Bottom (经典底)"),
+                    SegmentedItem("Collapsed (仅图标)")
+                }
+                .on_change([&app, label_pos](int idx) {
+                    static constexpr CommandBarDefaultLabelPosition kPos[] = {
+                        CommandBarDefaultLabelPosition::Right,
+                        CommandBarDefaultLabelPosition::Bottom,
+                        CommandBarDefaultLabelPosition::Collapsed
+                    };
+                    static constexpr const char* kNames[] = {"Right", "Bottom", "Collapsed"};
+                    if (idx >= 0 && idx < 3) {
+                        label_pos->set(kPos[idx]);
+                        app.commandbar_status.set(std::string("输出：已切换标签位置为 ") + kNames[idx]);
+                    }
+                })
+                .bind_two_way(label_pos_idx)
+            }
+            .align_items(AlignItems::Center)
+            .spacing(10.0f),
+            .stacked_layout = true,
+            .source_code = R"ktui(CommandBar({
+    CommandBarItem("保存").svg_path(kSaveSvg).shortcut("Ctrl+S")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「保存」"); }),
+    CommandBarItem("复制").svg_path(kCopySvg).shortcut("Ctrl+C")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「复制」"); }),
+    CommandBarItem("分享").svg_path(kShareSvg)
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「分享」"); }),
+    CommandBarItem::separator(),
+    CommandBarItem("自动保存").svg_path(kSaveSvg).is_toggle(true).checked(true)
+        .on_toggle([&app](bool on) {
+            app.commandbar_status.set(on ? "输出：Toggle 自动保存已开启" : "输出：Toggle 自动保存已关闭");
+        }),
+    CommandBarItem("删除").svg_path(kDeleteSvg).shortcut("Del")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「删除」"); })
+})
+    .content("文档操作")
+    .secondary_commands({
+        CommandBarItem("导出为 PDF").svg_path(kShareSvg).shortcut("Ctrl+P")
+            .on_click([&app]() { app.commandbar_status.set("输出：二级命令「导出为 PDF」"); }),
+        CommandBarItem::separator(),
+        CommandBarItem("清空缓存").svg_path(kDeleteSvg)
+            .on_click([&app]() { app.commandbar_status.set("输出：二级命令「清空缓存」"); })
+    })
+    .default_label_position(CommandBarDefaultLabelPosition::Right)
+    .bind(&RenderCommandBar::set_default_label_position, label_pos))ktui"
+        },
+
+        ControlExample {
+            .title = "窄宽度自适应溢出测试（超出部分自动折叠至 ... 溢出菜单）",
+            .content = Box(
+                CommandBar(make_primary_cmds())
+                    .content("自适应栏")
+                    .secondary_commands(make_secondary_cmds())
+                    .default_label_position(CommandBarDefaultLabelPosition::Right)
+                    .width(320.0f)
+                    .bind(&RenderCommandBar::set_width, bar_width)
+            )
+            .background_color(Color{0.0f, 0.0f, 0.0f, 0.14f})
+            .border(Color{1.0f, 1.0f, 1.0f, 0.09f}, 1.0f)
+            .corner_radius(6.0f)
+            .padding(6.0f, 8.0f),
+            .output = TextBlock()
+                .font_size(12.5f)
+                .bind(&RenderTextBlock::set_text, width_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .options = HStack {
+                TextBlock("工具栏宽度").font_size(12.0f).bind(&RenderTextBlock::set_color, app.muted_text),
+                Slider(320.0f)
+                    .range(180.0f, 560.0f)
+                    .step(20.0f)
+                    .width(180.0f)
+                    .on_change([bar_width, width_status](float w) {
+                        bar_width->set(w);
+                        width_status->set("输出：当前固定宽度 " +
+                                          std::to_string(static_cast<int>(std::lround(w))) +
+                                          " px（点击右侧 ... 查看自动溢出的主命令与二级命令）");
+                    })
+            }
+            .align_items(AlignItems::Center)
+            .spacing(10.0f),
+            .stacked_layout = true,
+            .source_code = R"ktui(CommandBar({
+    CommandBarItem("保存").svg_path(kSaveSvg).shortcut("Ctrl+S")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「保存」"); }),
+    CommandBarItem("复制").svg_path(kCopySvg).shortcut("Ctrl+C")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「复制」"); }),
+    CommandBarItem("分享").svg_path(kShareSvg)
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「分享」"); }),
+    CommandBarItem::separator(),
+    CommandBarItem("自动保存").svg_path(kSaveSvg).is_toggle(true).checked(true)
+        .on_toggle([&app](bool on) {
+            app.commandbar_status.set(on ? "输出：Toggle 自动保存已开启" : "输出：Toggle 自动保存已关闭");
+        }),
+    CommandBarItem("删除").svg_path(kDeleteSvg).shortcut("Del")
+        .on_click([&app]() { app.commandbar_status.set("输出：已点击「删除」"); })
+})
+    .content("自适应栏")
+    .secondary_commands(make_secondary_cmds())
+    .default_label_position(CommandBarDefaultLabelPosition::Right)
+    .width(320.0f)
+    .bind(&RenderCommandBar::set_width, bar_width))ktui"
         }
-        .align_items(AlignItems::Stretch)
-        .spacing(10.0f)),
-        app.make_card(VStack {
-            Text("经典底部标签模式 (DefaultLabelPosition::Bottom)").font_size(14.0f),
-            CommandBar(primary_cmds())
-                .content("经典视图")
-                .secondary_commands(secondary_cmds())
-                .default_label_position(CommandBarDefaultLabelPosition::Bottom)
-        }
-        .align_items(AlignItems::Stretch)
-        .spacing(10.0f))
     }
     .align_items(AlignItems::Stretch)
     .spacing(12.0f));

@@ -44,6 +44,10 @@
 #include "text/text_style.hpp"
 #include "text/text_logic.hpp"
 
+#include "text_block/text_block_data.hpp"
+#include "text_block/text_block_style.hpp"
+#include "text_block/text_block_logic.hpp"
+
 #include "label/label_data.hpp"
 #include "label/label_style.hpp"
 #include "label/label_logic.hpp"
