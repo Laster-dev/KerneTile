@@ -70,6 +70,7 @@ target_include_directories(ktui_pal PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
 )
+target_compile_features(ktui_pal PUBLIC cxx_std_20)
 target_link_libraries(ktui_pal PUBLIC kernetile_core kernetile_engine)
 if (KTUI_ENABLE_SYSTEM_TRAY)
     target_compile_definitions(ktui_pal PUBLIC KTUI_ENABLE_SYSTEM_TRAY=1)
@@ -82,7 +83,7 @@ if (KTUI_ENABLE_INSPECTOR)
     target_compile_definitions(ktui_pal PUBLIC $<$<CONFIG:Debug>:KTUI_ENABLE_INSPECTOR=1>)
 endif()
 if (WIN32)
-    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib oleaut32.lib)
+    target_link_libraries(ktui_pal PUBLIC user32.lib gdi32.lib imm32.lib ole32.lib oleaut32.lib shell32.lib)
 elseif (EMSCRIPTEN)
     # Emscripten HTML5 / Canvas 2D 库由编译器内置提供
 elseif (ANDROID)

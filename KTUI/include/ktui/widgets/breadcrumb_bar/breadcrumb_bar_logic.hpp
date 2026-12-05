@@ -25,7 +25,15 @@ public:
         setup_behavior();
     }
 
-    ~RenderBreadcrumbBar() override = default;
+    ~RenderBreadcrumbBar() override {
+        invalidate_alive_token();
+        m_popup.close();
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -109,6 +117,7 @@ private:
     bool m_hovered_chev{false};
     int m_pressed_slot{-1};
     bool m_pressed_chev{false};
+    PopupHandle m_popup;
 };
 
 struct BreadcrumbBarProps {

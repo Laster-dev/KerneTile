@@ -66,6 +66,7 @@ public:
     }
 
     void set_os_popup_mode(bool is_os) noexcept { m_is_os_popup = is_os; }
+    void set_host_window(Window* win) noexcept { m_host_window = win; }
 
     void perform_layout() override {
         set_size(compute_size());
@@ -92,6 +93,7 @@ private:
     float m_touch_dy{0.0f};
     Fn<void()> m_on_finish_close;
     Fn<void()> m_on_begin_dismiss;
+    Window* m_host_window{nullptr};
     uint64_t m_overlay_id{0};
     float m_current_x{0.0f};
     float m_current_y{0.0f};
@@ -136,8 +138,10 @@ struct Toast {
 
     uint64_t show() const { return show(desc); }
 
-    static void reflow_placement(ToastPlacement placement, bool is_os_popup = false) {
-        Window* win = Window::active_window();
+    static void reflow_placement(ToastPlacement placement, bool is_os_popup = false, Window* preferred_win = nullptr) {
+        Window* win = (preferred_win && Window::is_live_window(preferred_win) && !preferred_win->is_closed())
+            ? preferred_win
+            : Window::active_window();
         if (!win) return;
         const float margin = 16.0f;
         const Rect bounds = is_os_popup
@@ -184,20 +188,25 @@ struct Toast {
 
         auto toast = make_render_node<RenderToast>(
             desc,
-            [overlay_id, on_close, placement, use_os]() {
+            [win, overlay_id, on_close, placement, use_os]() {
                 uint64_t id = *overlay_id;
                 *overlay_id = 0;
                 auto user_cb = on_close; // 先拷贝至栈上，防止 hide_overlay 销毁 RenderToast 与当前 lambda 后悬空
                 auto& slots = live_slots();
                 slots.erase(std::remove_if(slots.begin(), slots.end(),
                     [id](const Slot& s) { return s.overlay_id == id; }), slots.end());
-                if (Window* w = Window::active_window(); w && id != 0) {
-                    w->hide_overlay(id);
+                if (id != 0) {
+                    if (win && Window::is_live_window(win) && !win->is_closed()) {
+                        win->hide_overlay(id);
+                    } else if (Window* w = Window::active_window()) {
+                        w->hide_overlay(id);
+                    }
                 }
-                reflow_placement(placement, use_os);
+                reflow_placement(placement, use_os, win);
                 if (user_cb) user_cb();
             });
         toast->set_os_popup_mode(use_os);
+        toast->set_host_window(win);
 
         Vec2 sz = toast->compute_size();
         const float margin = 16.0f;

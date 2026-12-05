@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/animation/frame_clock.hpp>
+#include <ktui/core/light_mutex.hpp>
 #include <ktui/pal/font_resolver.hpp>
 #include <ktui/pal/platform_types.hpp>
 #include <kernetile/fx/vector_path.hpp>
@@ -567,25 +568,32 @@ public:
         const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (static_cast<uint64_t>(rule) << 1u) ^ 0x5041544846ULL;
         const float inv_s = 1.0f / std::max(0.001f, eff_scale);
 
-        auto& meta_cache = path_mask_meta_cache();
-        if (has_cached_mask(cache_key)) {
-            auto it = meta_cache.find(cache_key);
-            if (it != meta_cache.end()) {
-                const auto& m = it->second;
-                Rect dst = Rect::from_xywh(
-                    static_cast<float>(m.offset_x) * inv_s,
-                    static_cast<float>(m.offset_y) * inv_s,
-                    static_cast<float>(m.width) * inv_s,
-                    static_cast<float>(m.height) * inv_s);
-                draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
-                return;
+        {
+            LightLock lock(path_mask_meta_mutex());
+            auto& meta_cache = path_mask_meta_cache();
+            if (has_cached_mask(cache_key)) {
+                auto it = meta_cache.find(cache_key);
+                if (it != meta_cache.end()) {
+                    const auto& m = it->second;
+                    Rect dst = Rect::from_xywh(
+                        static_cast<float>(m.offset_x) * inv_s,
+                        static_cast<float>(m.offset_y) * inv_s,
+                        static_cast<float>(m.width) * inv_s,
+                        static_cast<float>(m.height) * inv_s);
+                    draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
+                    return;
+                }
             }
         }
 
         auto mask = path.rasterize_fill(eff_scale, rule);
         if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
-        if (meta_cache.size() >= 1024) meta_cache.clear();
-        meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
+        {
+            LightLock lock(path_mask_meta_mutex());
+            auto& meta_cache = path_mask_meta_cache();
+            if (meta_cache.size() >= 1024) meta_cache.clear();
+            meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
+        }
         Rect dst = Rect::from_xywh(
             static_cast<float>(mask.offset_x) * inv_s,
             static_cast<float>(mask.offset_y) * inv_s,
@@ -603,25 +611,32 @@ public:
         const uint64_t cache_key = path.content_hash() ^ (scale_q << 17u) ^ (sw_q << 33u) ^ 0x5041544853ULL;
         const float inv_s = 1.0f / std::max(0.001f, eff_scale);
 
-        auto& meta_cache = path_mask_meta_cache();
-        if (has_cached_mask(cache_key)) {
-            auto it = meta_cache.find(cache_key);
-            if (it != meta_cache.end()) {
-                const auto& m = it->second;
-                Rect dst = Rect::from_xywh(
-                    static_cast<float>(m.offset_x) * inv_s,
-                    static_cast<float>(m.offset_y) * inv_s,
-                    static_cast<float>(m.width) * inv_s,
-                    static_cast<float>(m.height) * inv_s);
-                draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
-                return;
+        {
+            LightLock lock(path_mask_meta_mutex());
+            auto& meta_cache = path_mask_meta_cache();
+            if (has_cached_mask(cache_key)) {
+                auto it = meta_cache.find(cache_key);
+                if (it != meta_cache.end()) {
+                    const auto& m = it->second;
+                    Rect dst = Rect::from_xywh(
+                        static_cast<float>(m.offset_x) * inv_s,
+                        static_cast<float>(m.offset_y) * inv_s,
+                        static_cast<float>(m.width) * inv_s,
+                        static_cast<float>(m.height) * inv_s);
+                    draw_alpha_mask(cache_key, dst, m.width, m.height, nullptr, color);
+                    return;
+                }
             }
         }
 
         auto mask = path.rasterize_stroke(stroke_width, eff_scale);
         if (mask.width == 0 || mask.height == 0 || mask.r8_alpha.empty()) return;
-        if (meta_cache.size() >= 1024) meta_cache.clear();
-        meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
+        {
+            LightLock lock(path_mask_meta_mutex());
+            auto& meta_cache = path_mask_meta_cache();
+            if (meta_cache.size() >= 1024) meta_cache.clear();
+            meta_cache[cache_key] = PathMaskMeta{mask.offset_x, mask.offset_y, mask.width, mask.height};
+        }
         Rect dst = Rect::from_xywh(
             static_cast<float>(mask.offset_x) * inv_s,
             static_cast<float>(mask.offset_y) * inv_s,
@@ -846,6 +861,11 @@ private:
         uint32_t height{0};
     };
 
+    static LightMutex& path_mask_meta_mutex() noexcept {
+        static LightMutex s_mtx;
+        return s_mtx;
+    }
+
     static std::unordered_map<uint64_t, PathMaskMeta>& path_mask_meta_cache() {
         static std::unordered_map<uint64_t, PathMaskMeta> s_cache;
         return s_cache;
@@ -853,7 +873,7 @@ private:
 
     kernetile::KerneTileRenderer* m_renderer{nullptr};
     float m_render_scale{1.0f};
-    bool m_pixel_snapping{false};
+    bool m_pixel_snapping{true};
     Vec2 m_current_offset{0.0f, 0.0f};
     Mat2D m_transform{};
     bool m_has_transform{false};

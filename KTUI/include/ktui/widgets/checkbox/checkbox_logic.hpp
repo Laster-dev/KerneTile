@@ -104,7 +104,13 @@ public:
         if (m_state.is_disabled != dis) {
             m_state.is_disabled = dis;
             m_data.disabled = dis;
+            is_focusable = !dis;
             cursor_shape = dis ? CursorShape::Arrow : CursorShape::PointingHand;
+            if (dis) {
+                m_state.is_hovered = false;
+                m_state.is_pressed = false;
+                is_hovered = false;
+            }
             mark_needs_paint();
         }
     }
@@ -320,8 +326,10 @@ private:
         node->set_three_state(m_desc.is_three_state);
         node->set_label(m_desc.label);
 
-        CheckState init_state = m_desc.checked ? CheckState::Checked : m_desc.state;
-        node->set_state(init_state);
+        if (!has_bindings()) {
+            CheckState init_state = m_desc.checked ? CheckState::Checked : m_desc.state;
+            node->set_state(init_state);
+        }
         node->set_disabled(m_desc.disabled);
 
         std::optional<Color> bg_norm = (m_desc.background_color.r >= 0.0f) ? std::optional<Color>(m_desc.background_color) : std::nullopt;

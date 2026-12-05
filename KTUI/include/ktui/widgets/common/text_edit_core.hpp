@@ -34,16 +34,22 @@ public:
         return i;
     }
 
+    [[nodiscard]] static size_t clamp_utf8(const std::string& s, size_t pos) noexcept {
+        size_t p = std::min(pos, s.size());
+        while (p > 0 && p < s.size() && (static_cast<unsigned char>(s[p]) & 0xC0) == 0x80) --p;
+        return p;
+    }
+
     [[nodiscard]] size_t caret() const noexcept { return m_caret; }
     [[nodiscard]] bool select_all() const noexcept { return m_select_all; }
     [[nodiscard]] bool caret_visible() const noexcept { return m_caret_visible; }
 
     void clamp_caret(const std::string& text) noexcept {
-        m_caret = std::min(m_caret, text.size());
+        m_caret = clamp_utf8(text, m_caret);
     }
 
     void set_caret(size_t pos, const std::string& text) noexcept {
-        m_caret = std::min(pos, text.size());
+        m_caret = clamp_utf8(text, pos);
         m_select_all = false;
         reset_blink();
     }
@@ -85,6 +91,7 @@ public:
         if (max_length > 0 && text.size() + incoming.size() > max_length) {
             return false;
         }
+        m_caret = clamp_utf8(text, m_caret);
         text.insert(m_caret, incoming);
         m_caret += incoming.size();
         reset_blink();

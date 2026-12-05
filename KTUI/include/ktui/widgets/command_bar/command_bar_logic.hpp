@@ -9,6 +9,7 @@
 #include <ktui/presentation/svg_engine.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,15 @@ public:
         setup_behavior();
     }
 
-    ~RenderCommandBar() override = default;
+    ~RenderCommandBar() override {
+        invalidate_alive_token();
+        m_popup.close();
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -37,6 +46,9 @@ public:
         m_secondary = std::move(secondary_commands);
         m_label_position = label_position;
         m_width = width;
+        m_slots.clear();
+        m_hovered_slot = -1;
+        m_pressed_slot = -1;
         mark_needs_layout();
     }
 
@@ -88,7 +100,7 @@ private:
 
     int hit_test_slot(PointF p) const noexcept {
         for (const auto& s : m_slots) {
-            if (!s.is_more && m_primary[s.primary_idx].is_separator()) continue;
+            if (!s.is_more && (s.primary_idx >= m_primary.size() || m_primary[s.primary_idx].is_separator())) continue;
             if (s.rect.contains(p)) return s.slot_idx;
         }
         return -1;
@@ -119,6 +131,7 @@ private:
     int m_hovered_slot{-1};
     int m_pressed_slot{-1};
     bool m_overflow_open{false};
+    PopupHandle m_popup;
     std::optional<bool> m_enable_pointer_reveal{std::nullopt};
     bool m_reveal_active{false};
     PointF m_reveal_pos{0.0f, 0.0f};

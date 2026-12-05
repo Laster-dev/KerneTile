@@ -549,11 +549,11 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderButton>();
-        m_child_render_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_render_box) {
-            m_desc.child->set_render_node(m_child_render_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) {
+            m_desc.child->set_render_node(cb);
         }
-        node->set_child_box(m_child_render_box);
+        node->set_child_box(std::move(cb));
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -561,18 +561,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto btn = std::static_pointer_cast<RenderButton>(node)) {
-            if (m_desc.child) {
-                if (!m_child_render_box) {
-                    m_child_render_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_render_box);
-                    btn->set_child_box(m_child_render_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_render_box);
-                }
-            } else if (m_child_render_box) {
-                m_child_render_box = nullptr;
-                btn->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *btn,
+                [](const RenderButton& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderButton& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
             apply_desc_to_node(btn);
         }
         apply_bindings(node);
@@ -606,7 +598,7 @@ private:
         node->set_click_handler(m_desc.on_click);
         node->set_toggleable(m_desc.toggleable);
         if (m_desc.toggleable) {
-            node->set_checked(m_desc.checked);
+            if (!has_bindings()) node->set_checked(m_desc.checked);
             node->set_on_checked_change(m_desc.on_checked_change);
         }
         node->set_loading(m_desc.loading);
@@ -632,7 +624,6 @@ private:
     }
 
     ButtonProps m_desc;
-    std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 KTUI_NOINLINE inline Button::operator WidgetPtr() const& {

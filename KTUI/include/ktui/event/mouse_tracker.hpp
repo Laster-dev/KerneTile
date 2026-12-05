@@ -86,13 +86,15 @@ public:
 
         state.annotations = std::move(next_chain);
 
+        m_destroyed_in_dispatch.clear();
+
         // 1. 先派发 Exit（内 -> 外）
         dispatch_exits(m_exited_scratch, event);
 
         // 2. 再派发 Enter（外 -> 内）
         for (size_t i = 0; i < m_entered_scratch.size(); ++i) {
             RenderBox* node = m_entered_scratch[i];
-            if (!node) continue;
+            if (!node || is_destroyed_in_dispatch(node)) continue;
             node->is_hovered = true;
             if (node->on_pointer_enter) {
                 PointerEnterEvent enter_ev;
@@ -106,7 +108,7 @@ public:
         if (event.is_hover() && !event.down()) {
             for (const auto& entry : hit_result.path()) {
                 RenderBox* target = entry.target;
-                if (!target) continue;
+                if (!target || is_destroyed_in_dispatch(target)) continue;
                 PointerHoverEvent hover_ev;
                 copy_pointer_metadata(hover_ev, event);
                 hover_ev.local_position = entry.local_position;
@@ -119,6 +121,7 @@ public:
             }
         }
 
+        m_destroyed_in_dispatch.clear();
         resolve_and_notify_cursor();
     }
 
@@ -169,12 +172,15 @@ public:
             }
         }
         m_devices.clear();
+        m_destroyed_in_dispatch.clear();
         dispatch_exits(all_exits, cause_event);
+        m_destroyed_in_dispatch.clear();
         set_resolved_cursor(CursorShape::Arrow);
     }
 
     void forget_node(RenderBox* node) noexcept {
         if (!node) return;
+        m_destroyed_in_dispatch.push_back(node);
         for (auto& kv : m_devices) {
             auto& vec = kv.second.annotations;
             vec.erase(std::remove(vec.begin(), vec.end(), node), vec.end());
@@ -221,7 +227,7 @@ private:
 
     void dispatch_exits(const std::vector<RenderBox*>& exits, const PointerEvent& src_event) {
         for (RenderBox* old_node : exits) {
-            if (!old_node) continue;
+            if (!old_node || is_destroyed_in_dispatch(old_node)) continue;
             // 若无其他鼠标准备悬停在同一节点上，清除 is_hovered
             if (!is_node_hovered_by_any_device(old_node)) {
                 old_node->is_hovered = false;
@@ -270,7 +276,13 @@ private:
         }
     }
 
+    [[nodiscard]] bool is_destroyed_in_dispatch(RenderBox* node) const noexcept {
+        return std::find(m_destroyed_in_dispatch.begin(), m_destroyed_in_dispatch.end(), node) !=
+               m_destroyed_in_dispatch.end();
+    }
+
     std::unordered_map<int32_t, DeviceState> m_devices;
+    std::vector<RenderBox*> m_destroyed_in_dispatch;
     std::vector<RenderBox*> m_exited_scratch;
     std::vector<RenderBox*> m_entered_scratch;
     std::vector<PointF> m_entered_locals_scratch;

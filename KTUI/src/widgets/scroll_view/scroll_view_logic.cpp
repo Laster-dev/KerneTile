@@ -86,9 +86,9 @@ bool RenderScrollView::hit_test(HitTestResult& result, PointF local_position) {
         return true;
     }
 
-    // 否则转换到滚动后坐标命中测试子节点
+    // 否则转换到滚动后坐标命中测试子节点（与 paint 使用一致的 std::round 像素对齐偏移）
     if (m_child_box) {
-        PointF child_pos{local_position.x, local_position.y + m_scroll.offset()};
+        PointF child_pos{local_position.x, local_position.y + std::round(m_scroll.offset())};
         m_child_box->hit_test(result, child_pos);
     }
     result.add(this, local_position);
@@ -102,7 +102,7 @@ bool RenderScrollView::hit_test_touch(HitTestResult& result, PointF local_positi
         return true;
     }
     if (m_child_box) {
-        PointF child_pos{local_position.x, local_position.y + m_scroll.offset()};
+        PointF child_pos{local_position.x, local_position.y + std::round(m_scroll.offset())};
         m_child_box->hit_test_touch(result, child_pos);
     }
     result.add(this, local_position);
@@ -129,23 +129,6 @@ void RenderScrollView::paint(PaintContext& ctx) {
     }
     ctx.pop_clip();
 
-    if (m_scroll_hairline && m_scroll.offset() > 0.25f) {
-        const float t = std::clamp(m_scroll.offset() / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
-        const Theme& theme = ThemeContext::current();
-        const Color hl = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
-            : Color{0.0f, 0.0f, 0.0f, 0.12f * t};
-        const Color sh = theme.is_dark
-            ? Color{0.0f, 0.0f, 0.0f, 0.24f * t}
-            : Color{0.0f, 0.0f, 0.0f, 0.07f * t};
-        ctx.draw_rect(Rect::from_xywh(vp.min_x, vp.min_y, vp.width(), 1.0f), hl, 0.0f, 0.0f);
-        ctx.draw_linear_gradient(
-            Rect::from_xywh(vp.min_x, vp.min_y + 1.0f, vp.width(), 9.0f),
-            sh, Color{0.0f, 0.0f, 0.0f, 0.0f},
-            PointF{vp.min_x, vp.min_y + 1.0f}, PointF{vp.min_x, vp.min_y + 10.0f},
-            0.0f, 0.0f, false);
-    }
-
     ctx.push_clip(vp, 0.0f);
     m_scroll.paint_scrollbar(ctx, ThemeContext::current());
     ctx.pop_clip();
@@ -157,7 +140,7 @@ void RenderScrollView::setup_behavior() {
         .get_content_height = [this]() { return m_content_height; },
         .on_scroll_changed = [this]() {
             if (auto* content = m_child_box ? m_child_box.get() : (first_child() ? first_child()->as_render_box() : nullptr)) {
-                content->set_offset(Vec2{0.0f, -m_scroll.offset()});
+                content->set_offset(Vec2{0.0f, -std::round(m_scroll.offset())});
             }
         },
         .line_step = 32.0f,

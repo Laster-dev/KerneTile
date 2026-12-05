@@ -156,6 +156,13 @@ public:
         };
     }
 
+    void on_unmounted() override {
+        m_hovered = false;
+        m_pressed = false;
+        m_copied_until = {};
+        RenderBox::on_unmounted();
+    }
+
     void perform_layout() override {
         m_size = m_constraints.constrain(Vec2{26.0f, 26.0f});
     }
@@ -163,7 +170,11 @@ public:
     void paint(PaintContext& context) override {
         auto now = std::chrono::steady_clock::now();
         bool copied = (m_copied_until.time_since_epoch().count() != 0 && now < m_copied_until);
-        if (copied) mark_needs_paint();
+        if (copied) {
+            mark_needs_paint();
+        } else {
+            m_copied_until = {};
+        }
 
         const Theme& t = ThemeContext::current();
         const bool is_dark = t.is_dark;
@@ -311,11 +322,18 @@ void GalleryApp::spawn_child_window() {
     child_win->show();
 }
 
+GalleryApp::~GalleryApp() {
+    if (app && theme_sub_id != 0) {
+        app->theme.unsubscribe(theme_sub_id);
+        theme_sub_id = 0;
+    }
+}
+
 void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
     app = &application;
     window = std::move(win);
 
-    app->theme.subscribe([this](const Theme& t) {
+    theme_sub_id = app->theme.subscribe([this](const Theme& t) {
         if (t.is_dark) {
             window_bg.set(Color::transparent());
             card_bg.set(Color{1.0f, 1.0f, 1.0f, 0.045f});

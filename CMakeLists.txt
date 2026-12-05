@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTile VERSION 2.1.0 LANGUAGES CXX)
+project(KerneTile VERSION 2.2.0 LANGUAGES CXX)
 
+# 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -26,10 +28,8 @@ if (DEFINED ENV{CCACHE_ENABLE})
         message(STATUS "KerneTile: ccache incremental build enabled (${KT_CCACHE})")
     endif()
 endif()
-
-# 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
-if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 if (MSVC)
+    option(KERNETILE_STATIC_UCRT "Link libucrt statically (recommended when targeting clean Windows 7 without KB2999226)" OFF)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
     string(REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -52,8 +52,13 @@ if (MSVC)
             $<$<CONFIG:Release>:/clang:-flto>
         )
         # Hybrid CRT + Full LTO + LLD Outliner/MergeFunc/ICF/GC: 零 VC++ Redist 依赖 + Clang -Oz/FullLTO 极致代码压缩
-        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
-        set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
+        if (KERNETILE_STATIC_UCRT)
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions")
+        else()
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
+        endif()
     else()
         string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
         string(REPLACE "/Ob2" "/Ob1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
@@ -66,9 +71,14 @@ if (MSVC)
             $<$<CONFIG:Release>:/GS->
         )
         set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "${CMAKE_STATIC_LINKER_FLAGS_RELEASE} /LTCG")
-        # Hybrid CRT: 静态链接 libvcruntime/libcpmt (零 VC++ Redist 依赖)，动态链接 Windows 10/11 系统自带的 ucrtbase.dll
-        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
-        set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
+        # Hybrid CRT: 静态链接 libvcruntime/libcpmt (零 VC++ Redist 依赖)，默认动态链接 ucrtbase.dll (Win7 无 KB2999226 可开启 KERNETILE_STATIC_UCRT=ON)
+        if (KERNETILE_STATIC_UCRT)
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5")
+        else()
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
+        endif()
     endif()
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
@@ -180,7 +190,7 @@ endif()
 # ==================== 引入外部绘制内核 (KerneTile-Core) ====================
 include(FetchContent)
 set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
-set(KERNETILE_CORE_GIT_TAG "v2.0.0" CACHE STRING "KerneTile-Core Git tag or commit")
+set(KERNETILE_CORE_GIT_TAG "v2.1.0" CACHE STRING "KerneTile-Core Git tag or commit")
 set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
 if (NOT KERNETILE_CORE_LOCAL_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core/CMakeLists.txt")
@@ -298,13 +308,36 @@ if (KERNETILE_INSTALL AND KERNETILE_BUILD_KTUI)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
 
-    install(TARGETS ktui_pal
+    set(_KT_INSTALL_TARGETS
+        ktui_pal
+        kernetile_core
+        kernetile_hal
+        kernetile_tile
+        kernetile_text
+        kernetile_fx
+        kernetile_input
+        kernetile_platform
+        kernetile_cpu
+        kernetile_engine
+    )
+    install(TARGETS ${_KT_INSTALL_TARGETS}
+        EXPORT KerneTileTargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include/"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+    if (EXISTS "${kernetile_core_dep_SOURCE_DIR}/include")
+        install(DIRECTORY "${kernetile_core_dep_SOURCE_DIR}/include/"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+        )
+    endif()
+    install(EXPORT KerneTileTargets
+        FILE KerneTileTargets.cmake
+        NAMESPACE KerneTile::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/KerneTile"
     )
     configure_package_config_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/KerneTileConfig.cmake.in"

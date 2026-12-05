@@ -165,6 +165,7 @@ private:
     CursorShape m_cursor_shape = CursorShape::Arrow;
     HICON m_custom_icon = nullptr;
     Win32UiaHost m_uia_host;
+    std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
 
 public:
     void set_mouse_leave_tracked(bool v) noexcept { m_mouse_leave_tracked = v; }

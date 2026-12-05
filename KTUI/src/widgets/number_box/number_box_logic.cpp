@@ -207,31 +207,37 @@ void RenderNumberBox::commit_text_if_editing() {
 }
 
 void RenderNumberBox::setup_input_bridge() {
+    auto alive = alive_token();
     auto orig_enter = m_input->on_pointer_enter;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_hover = m_input->on_pointer_hover;
     auto orig_scroll = m_input->on_pointer_scroll;
     auto orig_down = m_input->on_pointer_down;
     auto orig_up = m_input->on_pointer_up;
+    auto orig_cancel = m_input->on_pointer_cancel;
     auto orig_focus = m_input->on_focus;
     auto orig_key = m_input->on_key_event;
 
-    m_input->on_pointer_enter = [this, orig_enter](PointerEvent& e) {
+    m_input->on_pointer_enter = [this, alive, orig_enter](PointerEvent& e) {
+        if (alive.expired()) return;
         if (orig_enter) orig_enter(e);
+        if (alive.expired()) return;
         update_input_padding();
         mark_needs_paint();
     };
 
-    m_input->on_pointer_exit = [this, orig_exit](PointerEvent& e) {
+    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
+        if (alive.expired()) return;
         m_hover_spin = SpinPart::None;
         m_press_spin = SpinPart::None;
         if (orig_exit) orig_exit(e);
+        if (alive.expired()) return;
         update_input_padding();
         mark_needs_paint();
     };
 
-    m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
-        if (m_disabled) return;
+    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
+        if (alive.expired() || m_disabled) return;
         SpinPart hp = SpinPart::None;
         if (spin_buttons_visible()) {
             if (input_local_up_rect().contains(e.local_position)) hp = SpinPart::Up;
@@ -245,8 +251,8 @@ void RenderNumberBox::setup_input_bridge() {
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_scroll = [this, orig_scroll](PointerEvent& e) {
-        if (m_disabled) return;
+    m_input->on_pointer_scroll = [this, alive, orig_scroll](PointerEvent& e) {
+        if (alive.expired() || m_disabled) return;
         if (m_input->state().is_focused) {
             step(e.delta.y > 0.0f ? -m_small_change : m_small_change);
             e.stop_propagation();
@@ -255,8 +261,8 @@ void RenderNumberBox::setup_input_bridge() {
         if (orig_scroll) orig_scroll(e);
     };
 
-    auto hit_spin = [this](const PointerEvent& e) -> SpinPart {
-        if (m_disabled || e.button != PointerButton::Primary || !spin_buttons_visible()) {
+    auto hit_spin = [this, alive](const PointerEvent& e) -> SpinPart {
+        if (alive.expired() || m_disabled || e.button != PointerButton::Primary || !spin_buttons_visible()) {
             return SpinPart::None;
         }
         Rect up_hit = e.is_touch()
@@ -276,7 +282,8 @@ void RenderNumberBox::setup_input_bridge() {
     m_spin_tap.allow_pointer_predicate = [hit_spin](const PointerEvent& e) {
         return hit_spin(e) != SpinPart::None;
     };
-    m_spin_tap.on_tap_down = [this, hit_spin](const PointerEvent& e) {
+    m_spin_tap.on_tap_down = [this, alive, hit_spin](const PointerEvent& e) {
+        if (alive.expired()) return;
         m_arena_spin_active = true;
         m_press_spin = hit_spin(e);
         if (!e.is_touch()) {
@@ -285,7 +292,8 @@ void RenderNumberBox::setup_input_bridge() {
         }
         mark_needs_paint();
     };
-    m_spin_tap.on_tap = [this, hit_spin](const PointerEvent& e) {
+    m_spin_tap.on_tap = [this, alive, hit_spin](const PointerEvent& e) {
+        if (alive.expired()) return;
         m_arena_spin_active = false;
         SpinPart p = m_press_spin;
         m_press_spin = SpinPart::None;
@@ -298,7 +306,8 @@ void RenderNumberBox::setup_input_bridge() {
         }
         mark_needs_paint();
     };
-    m_spin_tap.on_tap_cancel = [this]() {
+    m_spin_tap.on_tap_cancel = [this, alive]() {
+        if (alive.expired()) return;
         m_arena_spin_active = false;
         if (m_press_spin != SpinPart::None) {
             m_press_spin = SpinPart::None;
@@ -307,8 +316,8 @@ void RenderNumberBox::setup_input_bridge() {
     };
     m_input->add_recognizer(&m_spin_tap);
 
-    m_input->on_pointer_down = [this, orig_down](PointerEvent& e) {
-        if (m_disabled) return;
+    m_input->on_pointer_down = [this, alive, orig_down](PointerEvent& e) {
+        if (alive.expired() || m_disabled) return;
         if (m_arena_spin_active) return;
         if (e.button == PointerButton::Primary && spin_buttons_visible()) {
             if (input_local_up_rect().contains(e.local_position)) {
@@ -325,7 +334,8 @@ void RenderNumberBox::setup_input_bridge() {
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_pointer_up = [this, orig_up](PointerEvent& e) {
+    m_input->on_pointer_up = [this, alive, orig_up](PointerEvent& e) {
+        if (alive.expired()) return;
         if (m_arena_spin_active) return;
         if (m_press_spin != SpinPart::None) {
             m_press_spin = SpinPart::None;
@@ -335,8 +345,21 @@ void RenderNumberBox::setup_input_bridge() {
         if (orig_up) orig_up(e);
     };
 
-    m_input->on_focus = [this, orig_focus](FocusEvent& e) {
+    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
+        if (alive.expired()) return;
+        m_arena_spin_active = false;
+        if (m_hover_spin != SpinPart::None || m_press_spin != SpinPart::None) {
+            m_hover_spin = SpinPart::None;
+            m_press_spin = SpinPart::None;
+            mark_needs_paint();
+        }
+        if (orig_cancel) orig_cancel(e);
+    };
+
+    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
+        if (alive.expired()) return;
         if (orig_focus) orig_focus(e);
+        if (alive.expired()) return;
         if (!m_disabled) {
             if (e.gained_focus) {
                 m_input->select_all();
@@ -348,8 +371,8 @@ void RenderNumberBox::setup_input_bridge() {
         }
     };
 
-    m_input->on_key_event = [this, orig_key](const KeyEvent& e) -> KeyEventResult {
-        if (m_disabled) return KeyEventResult::Ignored;
+    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
+        if (alive.expired() || m_disabled) return KeyEventResult::Ignored;
         if (e.is_down_or_repeat()) {
             if (e.logical_key == LogicalKey::arrow_up) {
                 step(m_small_change);

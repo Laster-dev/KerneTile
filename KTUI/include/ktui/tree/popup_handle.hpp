@@ -21,16 +21,19 @@ public:
     PopupHandle& operator=(const PopupHandle&) = delete;
 
     PopupHandle(PopupHandle&& other) noexcept
-        : m_id(other.m_id), m_alive(std::move(other.m_alive)) {
+        : m_id(other.m_id), m_window(other.m_window), m_alive(std::move(other.m_alive)) {
         other.m_id = 0;
+        other.m_window = nullptr;
     }
 
     PopupHandle& operator=(PopupHandle&& other) noexcept {
         if (this != &other) {
             close();
             m_id = other.m_id;
+            m_window = other.m_window;
             m_alive = std::move(other.m_alive);
             other.m_id = 0;
+            other.m_window = nullptr;
         }
         return *this;
     }
@@ -44,24 +47,43 @@ public:
     bool open(Window& win, OverlayEntry entry, Fn<void()> on_closed = nullptr) {
         close();
         m_alive = std::make_shared<bool>(true);
+        m_window = &win;
         auto alive = m_alive;
         auto prev_dismiss = std::move(entry.on_dismiss);
         entry.on_dismiss = [this, alive, prev = std::move(prev_dismiss), on_closed = std::move(on_closed)]() mutable {
             if (!alive || !*alive) return;
             m_id = 0;
+            m_window = nullptr;
             if (prev) prev();
             if (on_closed) on_closed();
         };
         m_id = win.show_overlay(std::move(entry));
+        if (m_id == 0) m_window = nullptr;
         return m_id != 0;
+    }
+
+    void attach_external(Window* win, uint64_t id) noexcept {
+        if (m_alive) *m_alive = false;
+        m_window = win;
+        m_id = id;
+    }
+
+    void reset_tracking() noexcept {
+        if (m_alive) *m_alive = false;
+        m_id = 0;
+        m_window = nullptr;
     }
 
     void close() {
         if (m_alive) *m_alive = false;
         if (m_id != 0) {
             uint64_t id = m_id;
+            Window* host_win = m_window;
             m_id = 0;
-            if (Window* win = Window::active_window()) {
+            m_window = nullptr;
+            if (host_win && Window::is_live_window(host_win)) {
+                host_win->hide_overlay(id);
+            } else if (Window* win = Window::active_window()) {
                 win->hide_overlay(id);
             }
         }
@@ -69,6 +91,7 @@ public:
 
 private:
     uint64_t m_id{0};
+    Window* m_window{nullptr};
     std::shared_ptr<bool> m_alive;
 };
 

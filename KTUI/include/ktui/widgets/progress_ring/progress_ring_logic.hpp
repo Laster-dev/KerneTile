@@ -70,6 +70,11 @@ public:
         if (m_state.is_disabled != disabled) {
             m_state.is_disabled = disabled;
             m_data.disabled = disabled;
+            if (disabled) {
+                m_last_anim_time = {};
+            } else {
+                m_last_anim_time = std::chrono::steady_clock::now();
+            }
             mark_needs_paint();
         }
     }

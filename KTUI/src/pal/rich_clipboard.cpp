@@ -34,7 +34,10 @@ ClipboardImage Clipboard::get_image() {
 
     HANDLE hdata = GetClipboardData(CF_DIB);
     if (hdata) {
-        const auto* bih = static_cast<const BITMAPINFOHEADER*>(GlobalLock(hdata));
+        const SIZE_T total_bytes = GlobalSize(hdata);
+        const auto* bih = (total_bytes >= sizeof(BITMAPINFOHEADER))
+            ? static_cast<const BITMAPINFOHEADER*>(GlobalLock(hdata))
+            : nullptr;
         if (bih && bih->biSize >= sizeof(BITMAPINFOHEADER) &&
             bih->biWidth > 0 && bih->biHeight != 0 &&
             (bih->biBitCount == 24 || bih->biBitCount == 32) &&
@@ -45,31 +48,63 @@ ClipboardImage Clipboard::get_image() {
             const uint32_t h = static_cast<uint32_t>(top_down ? -bih->biHeight : bih->biHeight);
             if (w <= 4096 && h <= 4096) {
                 size_t palette_bytes = 0;
+                uint32_t r_mask = 0x00FF0000u, g_mask = 0x0000FF00u, b_mask = 0x000000FFu, a_mask = 0xFF000000u;
+                bool custom_bitfields = false;
                 if (bih->biCompression == BI_BITFIELDS && bih->biSize == sizeof(BITMAPINFOHEADER)) {
                     palette_bytes = 12;
+                    if (total_bytes >= sizeof(BITMAPINFOHEADER) + 12u) {
+                        const auto* masks = reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(bih) + bih->biSize);
+                        r_mask = masks[0]; g_mask = masks[1]; b_mask = masks[2];
+                        custom_bitfields = (bih->biBitCount == 32 && (r_mask != 0 || g_mask != 0 || b_mask != 0));
+                    }
                 }
-                const uint8_t* src = reinterpret_cast<const uint8_t*>(bih) + bih->biSize + palette_bytes;
                 const uint32_t src_bpp = bih->biBitCount / 8u;
                 const size_t row_stride = ((static_cast<size_t>(w) * src_bpp) + 3u) & ~size_t(3u);
+                const size_t header_offset = static_cast<size_t>(bih->biSize) + palette_bytes;
+                if (header_offset <= total_bytes && row_stride * h <= (total_bytes - header_offset)) {
+                    const uint8_t* src = reinterpret_cast<const uint8_t*>(bih) + header_offset;
+                    auto extract_channel = [](uint32_t px, uint32_t mask) noexcept -> uint8_t {
+                        if (mask == 0) return 0u;
+                        unsigned long shift = 0;
+                        uint32_t m = mask;
+                        while ((m & 1u) == 0u && shift < 32u) { m >>= 1u; ++shift; }
+                        uint32_t val = (px & mask) >> shift;
+                        if (m == 0) return 0u;
+                        return static_cast<uint8_t>((val * 255u) / m);
+                    };
 
-                out.width = w;
-                out.height = h;
-                out.rgba8.resize(static_cast<size_t>(w) * h * 4u);
-                for (uint32_t y = 0; y < h; ++y) {
-                    const uint32_t dst_y = top_down ? y : (h - 1u - y);
-                    const uint8_t* srow = src + static_cast<size_t>(y) * row_stride;
-                    uint8_t* drow = out.rgba8.data() + static_cast<size_t>(dst_y) * w * 4u;
-                    for (uint32_t x = 0; x < w; ++x) {
-                        const uint8_t* sp = srow + static_cast<size_t>(x) * src_bpp;
-                        drow[x * 4u + 0] = sp[2];
-                        drow[x * 4u + 1] = sp[1];
-                        drow[x * 4u + 2] = sp[0];
-                        drow[x * 4u + 3] = (src_bpp == 4u) ? sp[3] : 255u;
+                    out.width = w;
+                    out.height = h;
+                    out.rgba8.resize(static_cast<size_t>(w) * h * 4u);
+                    for (uint32_t y = 0; y < h; ++y) {
+                        const uint32_t dst_y = top_down ? y : (h - 1u - y);
+                        const uint8_t* srow = src + static_cast<size_t>(y) * row_stride;
+                        uint8_t* drow = out.rgba8.data() + static_cast<size_t>(dst_y) * w * 4u;
+                        for (uint32_t x = 0; x < w; ++x) {
+                            const uint8_t* sp = srow + static_cast<size_t>(x) * src_bpp;
+                            if (custom_bitfields) {
+                                const uint32_t px = static_cast<uint32_t>(sp[0]) |
+                                    (static_cast<uint32_t>(sp[1]) << 8u) |
+                                    (static_cast<uint32_t>(sp[2]) << 16u) |
+                                    (static_cast<uint32_t>(sp[3]) << 24u);
+                                drow[x * 4u + 0] = extract_channel(px, r_mask);
+                                drow[x * 4u + 1] = extract_channel(px, g_mask);
+                                drow[x * 4u + 2] = extract_channel(px, b_mask);
+                                uint32_t used = r_mask | g_mask | b_mask;
+                                uint32_t rem_a = (~used) & a_mask;
+                                drow[x * 4u + 3] = rem_a ? extract_channel(px, rem_a) : 255u;
+                            } else {
+                                drow[x * 4u + 0] = sp[2];
+                                drow[x * 4u + 1] = sp[1];
+                                drow[x * 4u + 2] = sp[0];
+                                drow[x * 4u + 3] = (src_bpp == 4u) ? sp[3] : 255u;
+                            }
+                        }
                     }
                 }
             }
         }
-        GlobalUnlock(hdata);
+        if (bih) GlobalUnlock(hdata);
     }
 
     CloseClipboard();
@@ -138,22 +173,32 @@ std::vector<std::string> Clipboard::get_files() {
     if (hdata) {
         HDROP hdrop = static_cast<HDROP>(GlobalLock(hdata));
         if (hdrop) {
-            UINT count = DragQueryFileW(hdrop, 0xFFFFFFFFu, nullptr, 0);
-            out.reserve(count);
-            for (UINT i = 0; i < count; ++i) {
-                UINT wlen = DragQueryFileW(hdrop, i, nullptr, 0);
-                if (wlen > 0) {
-                    std::wstring wpath(static_cast<size_t>(wlen) + 1, L'\0');
-                    DragQueryFileW(hdrop, i, wpath.data(), wlen + 1);
-                    int utf8_len = WideCharToMultiByte(CP_UTF8, 0, wpath.c_str(), static_cast<int>(wlen),
-                                                       nullptr, 0, nullptr, nullptr);
-                    if (utf8_len > 0) {
-                        std::string utf8(static_cast<size_t>(utf8_len), '\0');
-                        WideCharToMultiByte(CP_UTF8, 0, wpath.c_str(), static_cast<int>(wlen),
-                                            utf8.data(), utf8_len, nullptr, nullptr);
-                        out.push_back(std::move(utf8));
+            using DragQueryFileWFn = UINT(WINAPI*)(HDROP, UINT, LPWSTR, UINT);
+            HMODULE hshell = LoadLibraryW(L"shell32.dll");
+            auto fn_drag_query = hshell
+                ? reinterpret_cast<DragQueryFileWFn>(GetProcAddress(hshell, "DragQueryFileW"))
+                : nullptr;
+            if (fn_drag_query) {
+                UINT count = fn_drag_query(hdrop, 0xFFFFFFFFu, nullptr, 0);
+                out.reserve(count);
+                for (UINT i = 0; i < count; ++i) {
+                    UINT wlen = fn_drag_query(hdrop, i, nullptr, 0);
+                    if (wlen > 0) {
+                        std::wstring wpath(static_cast<size_t>(wlen) + 1, L'\0');
+                        fn_drag_query(hdrop, i, wpath.data(), wlen + 1);
+                        int utf8_len = WideCharToMultiByte(CP_UTF8, 0, wpath.c_str(), static_cast<int>(wlen),
+                                                           nullptr, 0, nullptr, nullptr);
+                        if (utf8_len > 0) {
+                            std::string utf8(static_cast<size_t>(utf8_len), '\0');
+                            WideCharToMultiByte(CP_UTF8, 0, wpath.c_str(), static_cast<int>(wlen),
+                                                utf8.data(), utf8_len, nullptr, nullptr);
+                            out.push_back(std::move(utf8));
+                        }
                     }
                 }
+            }
+            if (hshell) {
+                FreeLibrary(hshell);
             }
             GlobalUnlock(hdata);
         }

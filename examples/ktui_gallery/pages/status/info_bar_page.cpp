@@ -26,11 +26,6 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 
 // ==================== InfoBar ====================
 WidgetPtr build_info_bar_page(GalleryApp& app) {
-    auto sev_idx     = std::make_shared<Property<int>>(static_cast<int>(app.infobar_severity.get()));
-    auto is_closable = std::make_shared<Property<bool>>(true);
-    auto bar_status  = std::make_shared<Property<std::string>>(
-        "输出：当前语义级别 Informational | 状态 打开 | 点击右上角 x 可关闭，或点击「查看详情」触发回调");
-
     auto sev_name = [](InfoBarSeverity s) -> const char* {
         switch (s) {
             case InfoBarSeverity::Success:       return "Success (成功)";
@@ -40,6 +35,11 @@ WidgetPtr build_info_bar_page(GalleryApp& app) {
         }
     };
 
+    auto sev_idx     = std::make_shared<Property<int>>(static_cast<int>(app.infobar_severity.get()));
+    auto bar_status  = std::make_shared<Property<std::string>>(
+        std::string("输出：当前语义级别 ") + sev_name(app.infobar_severity.get()) +
+        " | 状态 " + (app.infobar_open.get() ? "打开" : "已关闭"));
+
     return app.make_scroll_page(VStack {
         page_header(app, "状态栏通知 (InfoBar)",
                     "WinUI 3 内联状态通知条，支持 4 种语义级别、内置操作按钮、可配置关闭按钮以及与 Property<bool> 双向绑定。"),
@@ -48,7 +48,9 @@ WidgetPtr build_info_bar_page(GalleryApp& app) {
             .title = "可交互 InfoBar（动态切换语义级别、关闭控制与操作按钮）",
             .content = InfoBar("此 InfoBar 支持关闭按钮与自定义操作按钮，可在下方实时切换 4 种语义级别。")
                 .title("系统通知")
-                .is_closable(true)
+                .severity(app.infobar_severity.get())
+                .is_open(app.infobar_open.get())
+                .is_closable(app.infobar_closable.get())
                 .action_text("查看详情")
                 .on_action([&app, bar_status, sev_name]() {
                     bar_status->set(std::string("输出：已点击「查看详情」按钮 | 当前级别 ") +
@@ -59,7 +61,7 @@ WidgetPtr build_info_bar_page(GalleryApp& app) {
                     bar_status->set("输出：InfoBar 已关闭 (is_open = false)，点击「重新显示」恢复");
                 })
                 .bind(&RenderInfoBar::set_severity, app.infobar_severity)
-                .bind(&RenderInfoBar::set_is_closable, is_closable)
+                .bind(&RenderInfoBar::set_is_closable, app.infobar_closable)
                 .bind_two_way(app.infobar_open),
             .output = TextBlock()
                 .font_size(12.5f)
@@ -73,6 +75,7 @@ WidgetPtr build_info_bar_page(GalleryApp& app) {
                     SegmentedItem("警告"),
                     SegmentedItem("错误")
                 }
+                .selected_index(sev_idx->get())
                 .on_change([&app, bar_status, sev_name](int idx) {
                     static constexpr InfoBarSeverity kMap[] = {
                         InfoBarSeverity::Informational,
@@ -89,8 +92,8 @@ WidgetPtr build_info_bar_page(GalleryApp& app) {
                 .bind_two_way(sev_idx),
                 ToggleSwitch()
                     .label("允许关闭 (is_closable)")
-                    .checked(true)
-                    .bind_two_way(is_closable),
+                    .checked(app.infobar_closable.get())
+                    .bind_two_way(app.infobar_closable),
                 Button("重新显示")
                     .variant(ButtonVariant::Standard)
                     .on_click([&app, bar_status, sev_name]() {

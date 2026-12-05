@@ -33,10 +33,18 @@ public:
         close_active_menu();
     }
 
+    void on_unmounted() override {
+        close_active_menu();
+        RenderBox::on_unmounted();
+    }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_items(std::vector<MenuBarItem> items) {
         m_items = std::move(items);
+        m_item_rects.clear();
+        m_open_index = -1;
+        m_hovered_index = -1;
         mark_needs_layout();
     }
 
@@ -58,7 +66,8 @@ private:
     [[nodiscard]] bool is_in_dropdown_aim_cone(PointF cur_pos) const noexcept;
 
     int hit_item(PointF local) const noexcept {
-        for (size_t i = 0; i < m_item_rects.size(); ++i) {
+        const size_t limit = std::min(m_item_rects.size(), m_items.size());
+        for (size_t i = 0; i < limit; ++i) {
             if (m_item_rects[i].contains(local)) return static_cast<int>(i);
         }
         return -1;

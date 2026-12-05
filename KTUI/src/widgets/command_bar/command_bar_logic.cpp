@@ -63,6 +63,7 @@ void RenderCommandBar::paint(PaintContext& ctx) {
             continue;
         }
 
+        if (slot.primary_idx >= m_primary.size()) continue;
         const auto& item = m_primary[slot.primary_idx];
         if (item.is_separator()) {
             float sx = std::round(slot.rect.min_x + slot.rect.width() * 0.5f);
@@ -223,6 +224,7 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
     Window* win = Window::active_window();
     if (!win) return;
 
+    auto alive = alive_token();
     std::vector<MenuFlyoutItem> items;
     // 1. 溢出的主命令
     for (size_t i = m_visible_primary_count; i < m_primary.size(); ++i) {
@@ -237,7 +239,8 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
                 .disabled(p.disabled())
                 .is_checkable(p.is_toggle())
                 .checked(p.checked())
-                .on_click([this, idx]() {
+                .on_click([this, alive, idx]() {
+                    if (alive.expired()) return;
                     if (idx < m_primary.size()) trigger_primary_item(idx);
                 }));
         }
@@ -246,17 +249,29 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
         items.push_back(MenuFlyoutItem::separator());
     }
     // 2. 二级命令
-    for (const auto& s : m_secondary) {
+    for (size_t i = 0; i < m_secondary.size(); ++i) {
+        const auto& s = m_secondary[i];
         if (s.is_separator()) {
             items.push_back(MenuFlyoutItem::separator());
         } else {
+            size_t si = i;
             items.push_back(MenuFlyoutItem(s.label())
                 .shortcut(s.shortcut())
                 .svg_path(s.svg_path())
                 .disabled(s.disabled())
                 .is_checkable(s.is_toggle())
                 .checked(s.checked())
-                .on_click(s.on_click()));
+                .on_click([this, alive, si]() {
+                    if (alive.expired() || si >= m_secondary.size()) return;
+                    auto& sec = m_secondary[si];
+                    if (sec.disabled() || sec.is_separator()) return;
+                    if (sec.is_toggle()) {
+                        sec.checked(!sec.checked());
+                        mark_needs_paint();
+                        if (sec.on_toggle()) sec.on_toggle()(sec.checked());
+                    }
+                    if (sec.on_click()) sec.on_click()();
+                }));
         }
     }
     if (items.empty()) return;
@@ -264,12 +279,20 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
     Vec2 g = global_offset();
     g.y += win->titlebar_height();
     Vec2 anchor{g.x + more_rect.max_x - 190.0f, g.y + size().y + 4.0f};
+    m_popup.close();
     m_overflow_open = true;
     mark_needs_paint();
-    MenuFlyout::show_at(items, anchor, [this]() {
+    uint64_t overlay_id = MenuFlyout::show_at(items, anchor, [this, alive]() {
+        if (alive.expired()) return;
+        m_popup.reset_tracking();
         m_overflow_open = false;
         mark_needs_paint();
     });
+    if (overlay_id != 0) {
+        m_popup.attach_external(win, overlay_id);
+    } else {
+        m_overflow_open = false;
+    }
 }
 
 void RenderCommandBar::trigger_primary_item(size_t idx) {

@@ -81,7 +81,6 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
 
     auto tl_status   = std::make_shared<Property<std::string>>("输出：当前节点 tile_binner.cpp (tl_bin)");
     auto tl_feather  = std::make_shared<Property<bool>>(true);
-    auto tl_hairline = std::make_shared<Property<bool>>(false);
 
     auto single_status = std::make_shared<Property<std::string>>(
         app.tree_single_status.get().empty() ? "输出：点击节点切换选中并双向同步" : "输出：" + app.tree_single_status.get());
@@ -109,16 +108,14 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
                 .on_change([tl_status](const std::string& id, const std::string& label) {
                     tl_status->set("输出：当前节点 " + label + " (" + id + ")");
                 })
-                .bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); })
-                .bind(tl_hairline, [](RenderTreeView& n, bool on) { n.set_scroll_hairline(on); }),
+                .bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); }),
             .output = TextBlock()
                 .font_size(12.5f)
                 .bind(&RenderTextBlock::set_text, tl_status)
                 .is_text_selection_enabled(true)
                 .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = HStack {
-                Checkbox("边缘羽化").bind_two_way(tl_feather),
-                Checkbox("滚动细线").bind_two_way(tl_hairline)
+                Checkbox("边缘羽化").bind_two_way(tl_feather)
             }
             .align_items(AlignItems::Center)
             .spacing(14.0f),
@@ -154,8 +151,7 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
 .on_change([tl_status](const std::string& id, const std::string& label) {
     tl_status->set("输出：当前节点 " + label + " (" + id + ")");
 })
-.bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); })
-.bind(tl_hairline, [](RenderTreeView& n, bool on) { n.set_scroll_hairline(on); }))ktui"
+.bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); }))ktui"
         },
 
         ControlExample {

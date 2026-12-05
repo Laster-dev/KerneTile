@@ -46,7 +46,13 @@ public:
         return *this;
     }
 
-    const T& get() const { return m_property->get(); }
+    const T& get() const {
+        if (auto guard = m_alive.lock(); guard && *guard && m_property) {
+            return m_property->get();
+        }
+        static const T empty{};
+        return empty;
+    }
 
     void on_view_update(Fn<void(const T&)> updater) {
         m_view_updater = std::move(updater);

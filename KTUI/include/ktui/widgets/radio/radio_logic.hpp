@@ -63,6 +63,11 @@ public:
             m_data.disabled = disabled;
             is_focusable = !disabled;
             cursor_shape = disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+            if (disabled) {
+                m_state.is_hovered = false;
+                m_state.is_pressed = false;
+                is_hovered = false;
+            }
             mark_needs_paint();
         }
     }
@@ -187,7 +192,9 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderRadioButton>& node, bool animate) {
         node->set_value(m_desc.value);
-        node->set_checked(m_desc.selected_value == m_desc.value, animate);
+        if (!has_bindings()) {
+            node->set_checked(m_desc.selected_value == m_desc.value, animate);
+        }
         node->set_label(m_desc.label);
         node->set_disabled(m_desc.disabled);
         node->set_font_size(m_desc.font_size);
@@ -536,7 +543,9 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderRadioCard>& node, bool animate) {
         node->set_value(m_desc.value);
-        node->set_checked(m_desc.selected_value == m_desc.value, animate);
+        if (!has_bindings()) {
+            node->set_checked(m_desc.selected_value == m_desc.value, animate);
+        }
         node->set_label(m_desc.label);
         node->set_icon_text(m_desc.icon_text);
         node->set_icon_painter(m_desc.icon_painter);

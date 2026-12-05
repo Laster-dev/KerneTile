@@ -85,6 +85,9 @@ public:
                         float width,
                         Fn<void(int)> on_selected_changed) {
         m_items = std::move(items);
+        m_item_rects.clear();
+        m_hovered = -1;
+        m_pressed = -1;
         int max_idx = std::max(0, static_cast<int>(m_items.size()) - 1);
         m_selected = std::clamp(selected_index, 0, max_idx);
         m_width = width;
@@ -287,7 +290,8 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderSegmentedControl>& node) {
-        node->set_properties(m_desc.items, m_desc.selected_index, m_desc.width, m_desc.on_change);
+        int sel = has_bindings() ? node->selected_index() : m_desc.selected_index;
+        node->set_properties(m_desc.items, sel, m_desc.width, m_desc.on_change);
         node->set_inset_shadow(m_desc.inset_shadow);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         node->set_disabled(m_desc.disabled);

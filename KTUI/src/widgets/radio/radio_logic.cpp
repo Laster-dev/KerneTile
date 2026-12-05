@@ -256,6 +256,12 @@ void RenderRadioCard::set_disabled(bool disabled) {
         m_data.disabled = disabled;
         is_focusable = !disabled;
         cursor_shape = disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+        if (disabled) {
+            m_state.is_hovered = false;
+            m_state.is_pressed = false;
+            m_reveal_active = false;
+            is_hovered = false;
+        }
         update_anim_targets();
         mark_needs_paint();
     }

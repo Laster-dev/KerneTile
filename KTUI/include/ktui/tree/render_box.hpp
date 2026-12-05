@@ -27,6 +27,7 @@ public:
 
     RenderBox() noexcept = default;
     ~RenderBox() override {
+        invalidate_alive_token();
         if (s_destroy_hook) {
             s_destroy_hook(this);
         }
@@ -228,10 +229,13 @@ public:
 
         switch (event.kind_tag) {
             case PointerEventKind::Down: {
-                for (GestureRecognizer* r : m_recognizers) {
+                auto recs = m_recognizers;
+                auto self_alive = alive_token();
+                for (GestureRecognizer* r : recs) {
                     if (r) {
                         if (binding_ctx) r->bind_context(binding_ctx);
                         r->add_pointer(event);
+                        if (auto g = self_alive.lock(); !g || !*g) return;
                     }
                 }
                 if (on_pointer_down) on_pointer_down(event);
@@ -274,10 +278,13 @@ public:
                 break;
             case PointerEventKind::PanZoomStart: {
                 const auto& pz = static_cast<const PointerPanZoomStartEvent&>(event);
-                for (GestureRecognizer* r : m_recognizers) {
+                auto recs = m_recognizers;
+                auto self_alive = alive_token();
+                for (GestureRecognizer* r : recs) {
                     if (r) {
                         if (binding_ctx) r->bind_context(binding_ctx);
                         r->add_pointer_pan_zoom(pz);
+                        if (auto g = self_alive.lock(); !g || !*g) return;
                     }
                 }
                 if (on_pointer_pan_zoom_start) on_pointer_pan_zoom_start(event);
@@ -308,7 +315,7 @@ public:
 
     // 返回 true 表示控件自行绘制焦点视觉反馈（例如 TextBox/TextArea 底部高亮线），Window 不再叠加通用焦点环
     [[nodiscard]] virtual bool draws_own_focus_ring() const noexcept {
-        return const_cast<RenderBox*>(this)->as_text_input_client() != nullptr;
+        return as_text_input_client() != nullptr;
     }
 
     // 虚拟自绘复合控件（如 NavigationView）可覆写此方法，返回当前聚焦子项的局部矩形，

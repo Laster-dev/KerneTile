@@ -33,6 +33,8 @@ void RenderSettingsCard::set_properties(std::string header,
     m_on_click = std::move(on_click);
     if (m_disabled) {
         m_reveal_active = false;
+        m_hovered = false;
+        m_pressed = false;
     }
     cursor_shape = (m_is_click_enabled && !m_disabled) ? CursorShape::PointingHand : CursorShape::Arrow;
     mark_needs_layout();
@@ -372,8 +374,11 @@ void RenderSettingsExpander::set_properties(std::string header,
     m_description = std::move(description);
     m_header_icon_svg = std::move(header_icon_svg);
     m_disabled = disabled;
+    is_focusable = !m_disabled;
     if (m_disabled) {
         m_reveal_active = false;
+        m_header_hovered = false;
+        m_pressed = false;
     }
     m_on_expanded_changed = std::move(on_expanded_changed);
     if (!m_initialized) {
@@ -730,6 +735,14 @@ void RenderSettingsExpander::setup_behavior() {
         } else {
             mark_needs_paint();
         }
+    };
+    on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+        if (m_disabled || !e.is_down_or_repeat()) return KeyEventResult::Ignored;
+        if (e.logical_key == LogicalKey::space || e.logical_key == LogicalKey::enter) {
+            toggle();
+            return KeyEventResult::Handled;
+        }
+        return KeyEventResult::Ignored;
     };
 }
 

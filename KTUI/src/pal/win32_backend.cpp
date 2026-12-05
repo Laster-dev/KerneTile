@@ -16,6 +16,37 @@ using DwmExtendFrameFn = HRESULT(WINAPI*)(HWND, const DwmMargins*);
 using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
 using DwmDefWndProcFn = BOOL(WINAPI*)(HWND, UINT, WPARAM, LPARAM, LRESULT*);
 using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+using SetProcessDpiAwarenessFn = HRESULT(WINAPI*)(int);
+using SetProcessDPIAwareFn = BOOL(WINAPI*)();
+
+void enable_process_dpi_awareness() noexcept {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        if (auto fn_ctx = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+                GetProcAddress(u32, "SetProcessDpiAwarenessContext"))) {
+            // -4 = PER_MONITOR_AWARE_V2 (Win10 1703+), -3 = PER_MONITOR_AWARE (Win10 1607)
+            if (fn_ctx(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4))) ||
+                fn_ctx(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-3)))) {
+                return;
+            }
+        }
+    }
+    if (HMODULE shcore = LoadLibraryW(L"shcore.dll")) {
+        auto fn_aware = reinterpret_cast<SetProcessDpiAwarenessFn>(
+            GetProcAddress(shcore, "SetProcessDpiAwareness"));
+        if (fn_aware && SUCCEEDED(fn_aware(2 /* PROCESS_PER_MONITOR_DPI_AWARE */))) {
+            return;
+        }
+    }
+    if (u32) {
+        if (auto fn_legacy = reinterpret_cast<SetProcessDPIAwareFn>(
+                GetProcAddress(u32, "SetProcessDPIAware"))) {
+            fn_legacy();
+        }
+    }
+}
 
 float query_window_dpi_scale(HWND hwnd) {
     if (hwnd) {
@@ -25,6 +56,19 @@ float query_window_dpi_scale(HWND hwnd) {
             UINT dpi = get_dpi_for_window(hwnd);
             if (dpi >= 48 && dpi <= 960) {
                 return static_cast<float>(dpi) / 96.0f;
+            }
+        }
+        static auto get_dpi_for_monitor = []() noexcept -> GetDpiForMonitorFn {
+            HMODULE shcore = LoadLibraryW(L"shcore.dll");
+            return shcore ? reinterpret_cast<GetDpiForMonitorFn>(
+                GetProcAddress(shcore, "GetDpiForMonitor")) : nullptr;
+        }();
+        if (get_dpi_for_monitor) {
+            HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            UINT dpi_x = 0, dpi_y = 0;
+            if (mon && SUCCEEDED(get_dpi_for_monitor(mon, 0 /* MDT_EFFECTIVE_DPI */, &dpi_x, &dpi_y)) &&
+                dpi_x >= 48 && dpi_x <= 960) {
+                return static_cast<float>(dpi_x) / 96.0f;
             }
         }
         HDC hdc = GetDC(hwnd);
@@ -189,7 +233,6 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
             }
         }
         const UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
-            ((auto_center && m_decorated) ? SWP_NOMOVE : 0) |
             (!m_decorated ? SWP_FRAMECHANGED : 0);
         SetWindowPos(m_hwnd, nullptr, pos_x, pos_y, phys_w, phys_h, swp_flags);
         if (!m_decorated) {
@@ -208,8 +251,13 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
 }
 
 Win32Window::~Win32Window() {
+    if (m_alive) *m_alive = false;
     m_uia_host.detach();
     release_gdi_surface();
+    if (m_custom_icon) {
+        DestroyIcon(m_custom_icon);
+        m_custom_icon = nullptr;
+    }
     if (m_hwnd) {
         HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
@@ -233,10 +281,6 @@ void Win32Window::release_gdi_surface() {
     if (m_dib_bitmap) {
         DeleteObject(m_dib_bitmap);
         m_dib_bitmap = nullptr;
-    }
-    if (m_custom_icon) {
-        DestroyIcon(m_custom_icon);
-        m_custom_icon = nullptr;
     }
     m_dib_bits = nullptr;
     m_dib_w = 0;
@@ -765,6 +809,17 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             return 0;
         }
 
+        case WM_CAPTURECHANGED: {
+            if (reinterpret_cast<HWND>(lparam) != m_hwnd && Win32Backend::instance()) {
+                PlatformEvent pe{};
+                pe.type = PlatformEventType::PointerCancel;
+                pe.window_handle = static_cast<void*>(m_hwnd);
+                pe.pointer_id = 1;
+                pe.device_kind = PointerDeviceKind::Mouse;
+                Win32Backend::instance()->dispatch_platform_event(pe);
+            }
+            return 0;
+        }
         case WM_LBUTTONDOWN:
             SetCapture(m_hwnd);
             return 0;
@@ -977,9 +1032,11 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         }
         case WM_CLOSE: {
             if (m_on_close && !m_close_notified) {
+                auto alive = m_alive;
                 if (!m_on_close()) {
                     return 0; // 拦截阻止关闭
                 }
+                if (!alive || !*alive) return 0;
                 m_close_notified = true;
             }
             break;
@@ -987,17 +1044,20 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_DESTROY: {
             if (m_on_close && !m_close_notified) {
                 m_close_notified = true;
+                auto alive = m_alive;
                 (void)m_on_close();
+                if (!alive || !*alive) return 0;
             }
             break;
         }
         case WM_NCDESTROY: {
+            HWND dying_hwnd = m_hwnd;
             if (auto* backend = Win32Backend::instance()) {
-                backend->unregister_window(m_hwnd);
+                backend->unregister_window(dying_hwnd);
             }
-            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+            SetWindowLongPtrW(dying_hwnd, GWLP_USERDATA, 0);
             m_hwnd = nullptr;
-            break;
+            return DefWindowProcW(dying_hwnd, msg, wparam, lparam);
         }
         case WM_DPICHANGED: {
             const float next_dpi = static_cast<float>(LOWORD(wparam)) / 96.0f;
@@ -1141,6 +1201,9 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                         Win32Backend::instance()->dispatch_platform_event(pe);
                     }
                 }
+                if (hshell) {
+                    FreeLibrary(hshell);
+                }
             }
             return 0;
         }
@@ -1228,8 +1291,8 @@ bool Win32Backend::init() {
     m_ui_thread_id = GetCurrentThreadId();
     if (m_class_registered) return true;
 
-    // 自动启用 Windows Per-Monitor DPI 感知 V2，彻底杜绝系统拉伸导致的文字模糊
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // 动态启用 DPI 感知：Win10 Per-Monitor V2/V1 -> Win8.1 shcore -> Win7 SetProcessDPIAware
+    enable_process_dpi_awareness();
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = static_wnd_proc;
@@ -1304,9 +1367,9 @@ void Win32Backend::wait_events(uint32_t timeout_ms) {
             LARGE_INTEGER due_time{};
             due_time.QuadPart = -static_cast<LONGLONG>(timeout_ms) * 10000LL;
             SetWaitableTimer(m_wait_timer, &due_time, 0, nullptr, nullptr, FALSE);
-            MsgWaitForMultipleObjects(1, &m_wait_timer, FALSE, INFINITE, QS_ALLINPUT);
+            MsgWaitForMultipleObjectsEx(1, &m_wait_timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         } else {
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, timeout_ms, QS_ALLINPUT);
+            MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         poll_events();
     }
@@ -1353,7 +1416,9 @@ void Win32Backend::set_clipboard_text(const std::string& utf8_text) {
         if (ptr) {
             std::memcpy(ptr, wide.c_str(), bytes);
             GlobalUnlock(hmem);
-            SetClipboardData(CF_UNICODETEXT, hmem);
+            if (!SetClipboardData(CF_UNICODETEXT, hmem)) {
+                GlobalFree(hmem);
+            }
         } else {
             GlobalFree(hmem);
         }
@@ -1562,7 +1627,18 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                     pe.position = Vec2{-1.0f, -1.0f};
                     s_instance->dispatch_platform_event(pe);
                     break;
-                case WM_LBUTTONDOWN:
+                case WM_CAPTURECHANGED: {
+                    if (reinterpret_cast<HWND>(lparam) != hwnd && Win32Backend::instance()) {
+                        PlatformEvent cancel_pe{};
+                        cancel_pe.type = PlatformEventType::PointerCancel;
+                        cancel_pe.window_handle = static_cast<void*>(hwnd);
+                        cancel_pe.pointer_id = 1;
+                        cancel_pe.device_kind = PointerDeviceKind::Mouse;
+                        Win32Backend::instance()->dispatch_platform_event(cancel_pe);
+                    }
+                    return 0;
+                }
+        case WM_LBUTTONDOWN:
                     pe.type = PlatformEventType::PointerDown;
                     pe.button = PointerButton::Primary;
                     pe.buttons = make_mouse_buttons(wparam) | PointerButtons::kPrimary;

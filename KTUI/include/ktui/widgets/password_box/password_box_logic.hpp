@@ -28,9 +28,17 @@ public:
     }
 
     ~RenderPasswordBox() override {
+        invalidate_alive_token();
         if (m_input) {
             m_input->remove_recognizer(&m_eye_tap);
             m_input->set_touch_tap_exclude_predicate(nullptr);
+            m_input->set_on_change(nullptr);
+            m_input->on_pointer_hover = nullptr;
+            m_input->on_pointer_exit = nullptr;
+            m_input->on_pointer_down = nullptr;
+            m_input->on_pointer_up = nullptr;
+            m_input->on_pointer_cancel = nullptr;
+            m_input->on_focus = nullptr;
             if (m_input->parent() == this) {
                 remove_child(m_input.get());
             }

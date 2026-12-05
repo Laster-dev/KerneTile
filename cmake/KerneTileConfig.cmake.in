@@ -1,18 +1,11 @@
 @PACKAGE_INIT@
 
 # KerneTile / KTUI CMake Package Configuration
-# Note: KerneTile depends on KerneTile-Core targets (kernetile_core / kernetile_engine).
-# Ensure KerneTile-Core is available via FetchContent or find_package before linking.
+include("${CMAKE_CURRENT_LIST_DIR}/KerneTileTargets.cmake")
 
-set_and_check(KERNETILE_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
-set_and_check(KERNETILE_LIB_DIR "@PACKAGE_CMAKE_INSTALL_LIBDIR@")
-
-if (NOT TARGET KTUI::core)
-    add_library(KTUI::core STATIC IMPORTED)
-    set_target_properties(KTUI::core PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${KERNETILE_INCLUDE_DIR}"
-        IMPORTED_LOCATION "${KERNETILE_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}ktui_pal${CMAKE_STATIC_LIBRARY_SUFFIX}"
-    )
+if (NOT TARGET KTUI::core AND TARGET KerneTile::ktui_pal)
+    add_library(KTUI::core INTERFACE IMPORTED)
+    target_link_libraries(KTUI::core INTERFACE KerneTile::ktui_pal)
 endif()
 
 check_required_components(KerneTile)

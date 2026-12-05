@@ -743,6 +743,7 @@ protected:
                 const float abs_x = std::abs(total_dx);
                 const float abs_y = std::abs(total_dy);
 
+                auto alive = m_alive;
                 if (m_axis == DragAxis::Vertical) {
                     if (abs_y > slop && abs_y > abs_x * touch::kAxisLockRatio) {
                         resolve_pointer(event.pointer, GestureDisposition::Accepted);
@@ -762,6 +763,7 @@ protected:
                         resolve_pointer(event.pointer, GestureDisposition::Accepted);
                     }
                 }
+                if (alive && !*alive) return;
 
                 if (m_drag_state == DragState::Accepted) {
                     dispatch_delta = m_pending_drag_offset;
@@ -939,8 +941,13 @@ protected:
             m_started = false;
         } else {
             reconfigure_multi_pointer();
-            for (const auto& kv : m_pointers) {
-                resolve_pointer(kv.first, GestureDisposition::Accepted);
+            auto alive = m_alive;
+            std::vector<uint32_t> ptrs;
+            ptrs.reserve(m_pointers.size());
+            for (const auto& kv : m_pointers) ptrs.push_back(kv.first);
+            for (uint32_t ptr : ptrs) {
+                resolve_pointer(ptr, GestureDisposition::Accepted);
+                if (alive && !*alive) return;
             }
         }
     }
@@ -975,8 +982,13 @@ protected:
             if (!m_started) {
                 const float move_dist = std::hypot(focal.x - m_initial_focal.x, focal.y - m_initial_focal.y);
                 if (m_pointers.size() >= 2 || move_dist > touch::kTouchSlopPx) {
-                    for (const auto& kv : m_pointers) {
-                        resolve_pointer(kv.first, GestureDisposition::Accepted);
+                    auto alive = m_alive;
+                    std::vector<uint32_t> ptrs;
+                    ptrs.reserve(m_pointers.size());
+                    for (const auto& kv : m_pointers) ptrs.push_back(kv.first);
+                    for (uint32_t ptr : ptrs) {
+                        resolve_pointer(ptr, GestureDisposition::Accepted);
+                        if (alive && !*alive) return;
                     }
                 }
             }
@@ -1110,8 +1122,10 @@ public:
             if (m_context) m_context->unregister_timer_recognizer(this);
             // 第一下等待超时：主动释放竞技场 hold 并让出，使互斥的 TapGestureRecognizer 立即触发单击
             if (m_has_first_tap) {
+                auto alive = m_alive;
                 const uint32_t fp = m_first_pointer;
                 resolve_tracker(fp, GestureDisposition::Rejected);
+                if (alive && !*alive) return;
                 remove_tracker(fp);
                 if (m_context) m_context->gesture_arena.release(fp);
             }
@@ -1209,10 +1223,13 @@ private:
         if (ev.is_move()) {
             const float dist = std::hypot(ev.position.x - init_pos.x, ev.position.y - init_pos.y);
             if (dist > kTouchSlopPx) {
+                auto alive = m_alive;
                 if (ev.pointer == m_second_pointer && m_sent_down && on_double_tap_cancel) {
                     on_double_tap_cancel();
+                    if (alive && !*alive) return;
                 }
                 resolve_tracker(ev.pointer, GestureDisposition::Rejected);
+                if (alive && !*alive) return;
                 remove_tracker(ev.pointer);
                 if (ev.pointer == m_first_pointer) {
                     const uint32_t fp = m_first_pointer;
@@ -1222,6 +1239,7 @@ private:
                 } else if (ev.pointer == m_second_pointer) {
                     const uint32_t fp = m_first_pointer;
                     resolve_tracker(fp, GestureDisposition::Rejected);
+                    if (alive && !*alive) return;
                     remove_tracker(fp);
                     if (m_context) m_context->gesture_arena.release(fp);
                     stop_timer();
@@ -1233,24 +1251,33 @@ private:
                 m_first_up = true;
                 if (m_context) m_context->gesture_arena.hold(m_first_pointer);
             } else if (ev.pointer == m_second_pointer) {
+                auto alive = m_alive;
                 const uint32_t fp = m_first_pointer;
                 const uint32_t sp = m_second_pointer;
                 stop_timer();
                 resolve_tracker(fp, GestureDisposition::Accepted);
+                if (alive && !*alive) return;
                 resolve_tracker(sp, GestureDisposition::Accepted);
+                if (alive && !*alive) return;
                 remove_tracker(fp);
                 remove_tracker(sp);
                 if (m_context) m_context->gesture_arena.release(fp);
                 m_sent_down = false;
-                if (on_double_tap) on_double_tap(ev);
+                if (on_double_tap) {
+                    on_double_tap(ev);
+                    if (alive && !*alive) return;
+                }
                 reset_state();
             }
         } else if (ev.is_cancel()) {
+            auto alive = m_alive;
             if (ev.pointer == m_second_pointer && m_sent_down && on_double_tap_cancel) {
                 on_double_tap_cancel();
+                if (alive && !*alive) return;
             }
             const uint32_t fp = m_first_pointer;
             resolve_tracker(ev.pointer, GestureDisposition::Rejected);
+            if (alive && !*alive) return;
             remove_tracker(ev.pointer);
             if (m_has_first_tap && m_first_up) {
                 if (m_context) m_context->gesture_arena.release(fp);
@@ -1592,6 +1619,7 @@ public:
         if (!any_waiting && m_context) {
             m_context->unregister_timer_recognizer(this);
         }
+        auto alive = m_alive;
         for (uint32_t ptr : ready_pointers) {
             auto it = m_sessions.find(ptr);
             if (it == m_sessions.end()) continue;
@@ -1601,10 +1629,12 @@ public:
                 if (on_start) {
                     on_start(ptr, DragStartDetails{it->second.initial_global, it->second.initial_local,
                                                    it->second.device_kind, it->second.last_ts});
+                    if (alive && !*alive) return;
                 }
             } else {
                 GestureArenaEntry entry = std::move(it->second.arena_entry);
                 entry.resolve(GestureDisposition::Accepted);
+                if (alive && !*alive) return;
             }
         }
     }

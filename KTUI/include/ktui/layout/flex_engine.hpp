@@ -109,7 +109,8 @@ public:
         if (params.allow_reflow && is_horizontal && params.direction == FlexDirection::Row && main_bounded && N > 1) {
             bool fixed_overflow = (fixed_main_used > max_main_constraint + 1.0f);
             float rem = max_main_constraint - fixed_main_used;
-            bool grow_squeezed = (total_grow > 0.0f && fixed_count > 0 && (rem <= 1.0f || (rem / total_grow) < 72.0f));
+            const float squeeze_threshold = std::min(72.0f, max_main_constraint * 0.35f);
+            bool grow_squeezed = (total_grow > 0.0f && fixed_count > 0 && (rem <= 1.0f || (rem / total_grow) < squeeze_threshold));
             if (!has_explicit_shrink && ((total_grow == 0.0f && fixed_overflow) || grow_squeezed)) {
                 should_reflow = true;
             }
@@ -267,24 +268,43 @@ public:
 
         // 第二遍：为 flex_grow 子项分配剩余空间并排版
         if (total_grow > 0.0f) {
-            float space_per_grow = remaining_free_space / total_grow;
-            for (size_t i = 0; i < N; ++i) {
-                RenderBox* child = children[i];
-                const auto& flex = child->flex_data();
-                if (flex.flex_grow > 0.0f) {
-                    float allocated_main = flex.flex_grow * space_per_grow;
-                    AlignItems align = flex.align_self.value_or(params.align_items);
-                    float cross_min = (align == AlignItems::Stretch && cross_tight) ? max_cross_constraint : 0.0f;
+            if (main_bounded) {
+                float space_per_grow = remaining_free_space / total_grow;
+                for (size_t i = 0; i < N; ++i) {
+                    RenderBox* child = children[i];
+                    const auto& flex = child->flex_data();
+                    if (flex.flex_grow > 0.0f) {
+                        float allocated_main = flex.flex_grow * space_per_grow;
+                        AlignItems align = flex.align_self.value_or(params.align_items);
+                        float cross_min = (align == AlignItems::Stretch && cross_tight) ? max_cross_constraint : 0.0f;
 
-                    float child_main_min = (flex.fit == FlexFit::Tight) ? allocated_main : 0.0f;
-                    float child_main_max = allocated_main;
+                        float child_main_min = (flex.fit == FlexFit::Tight) ? allocated_main : 0.0f;
+                        float child_main_max = allocated_main;
 
-                    BoxConstraints child_constraints = is_horizontal
-                        ? BoxConstraints(child_main_min, child_main_max, cross_min, max_cross_constraint)
-                        : BoxConstraints(cross_min, max_cross_constraint, child_main_min, child_main_max);
+                        BoxConstraints child_constraints = is_horizontal
+                            ? BoxConstraints(child_main_min, child_main_max, cross_min, max_cross_constraint)
+                            : BoxConstraints(cross_min, max_cross_constraint, child_main_min, child_main_max);
 
-                    child->layout(child_constraints, true);
-                    max_child_cross = std::max(max_child_cross, get_cross(child->size()));
+                        child->layout(child_constraints, true);
+                        max_child_cross = std::max(max_child_cross, get_cross(child->size()));
+                    }
+                }
+            } else {
+                // 主轴无界时回退按宽松约束测量，避免弹性子项被零空间挤压为 0px
+                for (size_t i = 0; i < N; ++i) {
+                    RenderBox* child = children[i];
+                    const auto& flex = child->flex_data();
+                    if (flex.flex_grow > 0.0f) {
+                        AlignItems align = flex.align_self.value_or(params.align_items);
+                        float cross_min = (align == AlignItems::Stretch && cross_tight) ? max_cross_constraint : 0.0f;
+
+                        BoxConstraints child_constraints = is_horizontal
+                            ? BoxConstraints(0.0f, BoxConstraints::kInfinity, cross_min, max_cross_constraint)
+                            : BoxConstraints(cross_min, max_cross_constraint, 0.0f, BoxConstraints::kInfinity);
+
+                        child->layout(child_constraints, true);
+                        max_child_cross = std::max(max_child_cross, get_cross(child->size()));
+                    }
                 }
             }
         }

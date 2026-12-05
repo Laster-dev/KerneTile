@@ -68,7 +68,9 @@ public:
         out.has_range = true;
         out.range_min = m_data.min_value;
         out.range_max = m_data.max_value;
-        out.range_value = m_data.value;
+        out.range_value = m_data.range_mode
+            ? ((m_active_thumb == 0) ? m_data.range_start : m_data.range_end)
+            : m_data.value;
         out.range_step = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.05;
         if (m_state.is_disabled) out.state |= A11yState_Disabled;
     }
@@ -92,6 +94,13 @@ public:
             m_data.disabled = disabled;
             is_focusable = !disabled;
             cursor_shape = disabled ? CursorShape::Arrow : CursorShape::PointingHand;
+            if (disabled) {
+                m_state.is_hovered = false;
+                m_state.is_pressed = false;
+                m_state.is_dragging = false;
+                is_hovered = false;
+                m_hovered_thumb = -1;
+            }
             mark_needs_paint();
         }
     }
@@ -301,7 +310,9 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderSlider>& node) {
         node->set_range(m_desc.min_value, m_desc.max_value, m_desc.step);
-        node->set_value(m_desc.value, false);
+        if (!has_bindings()) {
+            node->set_value(m_desc.value, false);
+        }
         node->set_disabled(m_desc.disabled);
         node->set_track_size(m_desc.track_height, m_desc.thumb_radius, m_desc.width);
         node->set_on_change(m_desc.on_change);

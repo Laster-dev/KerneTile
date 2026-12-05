@@ -28,9 +28,19 @@ public:
     }
 
     ~RenderDropDownButton() override {
-        if (m_btn && m_btn->parent() == this) {
-            remove_child(m_btn.get());
+        invalidate_alive_token();
+        m_popup.close();
+        if (m_btn) {
+            m_btn->set_click_handler(nullptr);
+            if (m_btn->parent() == this) {
+                remove_child(m_btn.get());
+            }
         }
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -40,6 +50,7 @@ public:
     void set_disabled(bool disabled) {
         if (m_disabled != disabled) {
             m_disabled = disabled;
+            if (disabled) m_popup.close();
             if (m_btn) m_btn->set_disabled(disabled);
             mark_needs_paint();
         }
@@ -76,6 +87,10 @@ public:
             mark_needs_layout();
         }
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept {
+        static const std::shared_ptr<RenderBox> kNull;
+        return m_btn ? m_btn->child_box() : kNull;
+    }
 
     [[nodiscard]] const std::shared_ptr<RenderButton>& button() const noexcept { return m_btn; }
 
@@ -99,6 +114,7 @@ private:
     Fn<std::vector<MenuFlyoutItem>()> m_items_builder{nullptr};
     bool m_disabled{false};
     bool m_menu_open{false};
+    PopupHandle m_popup;
     std::chrono::steady_clock::time_point m_last_dismiss;
 };
 
@@ -121,8 +137,8 @@ struct DropDownButtonProps {
     float image_corner_radius{0.0f};
     ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
     float icon_gap{-1.0f};
-    WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
+    WidgetPtr child{nullptr};
 };
 
 class DropDownButton : public FluentMixin<DropDownButton, RenderDropDownButton> {
@@ -175,11 +191,11 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderDropDownButton>();
-        m_child_render_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_render_box) {
-            m_desc.child->set_render_node(m_child_render_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) {
+            m_desc.child->set_render_node(cb);
         }
-        node->set_child_box(m_child_render_box);
+        node->set_child_box(std::move(cb));
         apply(node);
         apply_bindings(node);
         return node;
@@ -187,18 +203,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto b = std::static_pointer_cast<RenderDropDownButton>(node)) {
-            if (m_desc.child) {
-                if (!m_child_render_box) {
-                    m_child_render_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_render_box);
-                    b->set_child_box(m_child_render_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_render_box);
-                }
-            } else if (m_child_render_box) {
-                m_child_render_box = nullptr;
-                b->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *b,
+                [](const RenderDropDownButton& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderDropDownButton& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
             apply(b);
         }
         apply_bindings(node);
@@ -231,7 +239,6 @@ private:
     }
 
     DropDownButtonProps m_desc;
-    std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 inline DropDownButton::operator WidgetPtr() const& {
@@ -291,8 +298,21 @@ public:
     }
 
     ~RenderSplitButton() override {
-        if (m_main_btn && m_main_btn->parent() == this) remove_child(m_main_btn.get());
-        if (m_drop_btn && m_drop_btn->parent() == this) remove_child(m_drop_btn.get());
+        invalidate_alive_token();
+        m_popup.close();
+        if (m_main_btn) {
+            m_main_btn->set_click_handler(nullptr);
+            if (m_main_btn->parent() == this) remove_child(m_main_btn.get());
+        }
+        if (m_drop_btn) {
+            m_drop_btn->set_click_handler(nullptr);
+            if (m_drop_btn->parent() == this) remove_child(m_drop_btn.get());
+        }
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -303,6 +323,7 @@ public:
     void set_disabled(bool disabled) {
         if (m_disabled != disabled) {
             m_disabled = disabled;
+            if (disabled) m_popup.close();
             if (m_main_btn) m_main_btn->set_disabled(disabled);
             if (m_drop_btn) m_drop_btn->set_disabled(disabled);
             mark_needs_paint();
@@ -342,6 +363,10 @@ public:
             mark_needs_layout();
         }
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept {
+        static const std::shared_ptr<RenderBox> kNull;
+        return m_main_btn ? m_main_btn->child_box() : kNull;
+    }
 
     [[nodiscard]] const std::shared_ptr<RenderButton>& main_button() const noexcept { return m_main_btn; }
     [[nodiscard]] const std::shared_ptr<RenderButton>& drop_button() const noexcept { return m_drop_btn; }
@@ -374,6 +399,7 @@ private:
     bool m_disabled{false};
     Fn<void()> m_on_click;
     bool m_menu_open{false};
+    PopupHandle m_popup;
     std::chrono::steady_clock::time_point m_last_dismiss;
 };
 
@@ -397,8 +423,8 @@ struct SplitButtonProps {
     float image_corner_radius{0.0f};
     ButtonIconPlacement icon_placement{ButtonIconPlacement::Leading};
     float icon_gap{-1.0f};
-    WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
+    WidgetPtr child{nullptr};
 };
 
 class SplitButton : public FluentMixin<SplitButton, RenderSplitButton> {
@@ -452,11 +478,11 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSplitButton>();
-        m_child_render_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_render_box) {
-            m_desc.child->set_render_node(m_child_render_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) {
+            m_desc.child->set_render_node(cb);
         }
-        node->set_child_box(m_child_render_box);
+        node->set_child_box(std::move(cb));
         apply(node);
         apply_bindings(node);
         return node;
@@ -464,18 +490,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto b = std::static_pointer_cast<RenderSplitButton>(node)) {
-            if (m_desc.child) {
-                if (!m_child_render_box) {
-                    m_child_render_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_render_box);
-                    b->set_child_box(m_child_render_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_render_box);
-                }
-            } else if (m_child_render_box) {
-                m_child_render_box = nullptr;
-                b->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *b,
+                [](const RenderSplitButton& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderSplitButton& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
             apply(b);
         }
         apply_bindings(node);
@@ -510,7 +528,6 @@ private:
     }
 
     SplitButtonProps m_desc;
-    std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 inline SplitButton::operator WidgetPtr() const& {

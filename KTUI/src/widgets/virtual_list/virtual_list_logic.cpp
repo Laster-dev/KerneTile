@@ -21,14 +21,19 @@ void RenderVirtualList::set_properties(size_t item_count,
                         float height,
                         size_t overscan,
                         Fn<WidgetPtr(size_t)> item_builder) {
-    bool rebuild = (m_item_count != item_count || std::abs(m_item_height - item_height) > 0.001f);
+    const float clamped_h = std::max(16.0f, item_height);
+    bool rebuild = (m_item_count != item_count || std::abs(m_item_height - clamped_h) > 0.001f);
     m_item_count = item_count;
-    m_item_height = std::max(16.0f, item_height);
+    m_item_height = clamped_h;
     m_width = width;
     m_height = height;
     m_overscan = overscan;
     m_item_builder = std::move(item_builder);
-    if (rebuild) clear_pool();
+    if (rebuild || !m_item_builder) {
+        clear_pool();
+    } else {
+        m_pool_dirty = true;
+    }
     mark_needs_layout();
 }
 
@@ -41,7 +46,8 @@ void RenderVirtualList::perform_layout() {
         : (std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 320.0f);
     set_size(m_constraints.constrain(Vec2{w, h}));
 
-    float total_h = static_cast<float>(m_item_count) * m_item_height;
+    double total_hd = static_cast<double>(m_item_count) * static_cast<double>(m_item_height);
+    float total_h = static_cast<float>(std::min<double>(total_hd, 1e9));
     m_scroll.physics().set_viewport_extent(size().y);
     m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - size().y));
     sync_visible_window();
@@ -57,8 +63,8 @@ bool RenderVirtualList::hit_test(HitTestResult& result, PointF position) {
     }
 
     // 否则优先命中虚拟池中的可见子项
-    for (const auto& kv : m_pool) {
-        const auto& child = kv.second;
+    for (const auto& entry : m_pool) {
+        const auto& child = entry.node;
         if (!child) continue;
         PointF local{position.x - child->offset().x, position.y - child->offset().y};
         if (child->hit_test(result, local)) {
@@ -76,8 +82,8 @@ bool RenderVirtualList::hit_test_touch(HitTestResult& result, PointF position) {
         result.add(this, position);
         return true;
     }
-    for (const auto& kv : m_pool) {
-        const auto& child = kv.second;
+    for (const auto& entry : m_pool) {
+        const auto& child = entry.node;
         if (!child) continue;
         PointF local{position.x - child->offset().x, position.y - child->offset().y};
         if (child->hit_test_touch(result, local)) {
@@ -111,26 +117,19 @@ void RenderVirtualList::paint(PaintContext& ctx) {
     }
     ctx.pop_clip();
 
-    if (m_scroll_hairline && m_scroll.offset() > 0.25f) {
-        const float t = std::clamp(m_scroll.offset() / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
-        const Color hl = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
-            : Color{0.0f, 0.0f, 0.0f, 0.12f * t};
-        ctx.draw_rect(Rect::from_xywh(inner_vp.min_x, inner_vp.min_y, inner_vp.width(), 1.0f), hl, 0.0f, 0.0f);
-    }
-
     ctx.push_clip(inner_vp, 5.0f);
     m_scroll.paint_scrollbar(ctx, theme);
     ctx.pop_clip();
 }
 
 void RenderVirtualList::clear_pool() {
-    for (auto& kv : m_pool) {
-        if (kv.second && kv.second->parent() == this) {
-            remove_child(kv.second.get());
+    for (auto& entry : m_pool) {
+        if (entry.node && entry.node->parent() == this) {
+            remove_child(entry.node.get());
         }
     }
     m_pool.clear();
+    m_pool_dirty = false;
     m_first_visible = 0;
     m_last_visible = 0;
 }
@@ -143,19 +142,24 @@ void RenderVirtualList::sync_visible_window() {
     }
 
     float scroll_y = std::round(m_scroll.offset());
-    size_t first = static_cast<size_t>(std::max(0.0f, std::floor(scroll_y / m_item_height)));
-    size_t vis_count = static_cast<size_t>(std::ceil(size().y / m_item_height)) + 1;
+    size_t first = static_cast<size_t>(std::max(0.0, std::floor(static_cast<double>(scroll_y) / static_cast<double>(m_item_height))));
+    first = std::min(first, m_item_count);
+    size_t vis_count = static_cast<size_t>(std::ceil(static_cast<double>(size().y) / static_cast<double>(m_item_height))) + 1;
     size_t start = (first > m_overscan) ? (first - m_overscan) : 0;
-    size_t end = std::min(m_item_count, first + vis_count + m_overscan);
+    size_t rem = m_item_count - first;
+    size_t after = (vis_count > (std::numeric_limits<size_t>::max)() - m_overscan)
+        ? (std::numeric_limits<size_t>::max)()
+        : (vis_count + m_overscan);
+    size_t end = first + std::min(rem, after);
 
     m_first_visible = start;
     m_last_visible = end;
 
     // 1. 回收滑出视口的节点
     for (size_t i = 0; i < m_pool.size(); ) {
-        if (m_pool[i].first < start || m_pool[i].first >= end) {
-            if (m_pool[i].second && m_pool[i].second->parent() == this) {
-                remove_child(m_pool[i].second.get());
+        if (m_pool[i].index < start || m_pool[i].index >= end) {
+            if (m_pool[i].node && m_pool[i].node->parent() == this) {
+                remove_child(m_pool[i].node.get());
             }
             m_pool[i] = std::move(m_pool.back());
             m_pool.pop_back();
@@ -164,29 +168,44 @@ void RenderVirtualList::sync_visible_window() {
         }
     }
 
-    // 2. 按需构建并定位当前可见窗口内的节点
+    // 2. 按需构建或增量更新当前可见窗口内的节点，并保留 WidgetPtr 维持绑定生命周期
     float row_w = std::max(1.0f, size().x - 14.0f);
     BoxConstraints row_c = BoxConstraints::tight(Vec2{row_w, m_item_height});
     for (size_t idx = start; idx < end; ++idx) {
-        RenderBox* node = find_in_pool(idx);
+        PoolEntry* existing_entry = nullptr;
+        for (auto& entry : m_pool) {
+            if (entry.index == idx) { existing_entry = &entry; break; }
+        }
+        RenderBox* node = existing_entry ? existing_entry->node.get() : nullptr;
         if (!node) {
             WidgetPtr w = m_item_builder(idx);
             if (!w) continue;
             auto created = w->create_render_node();
             if (!created) continue;
+            w->set_render_node(created);
             append_child(created.get());
             node = created.get();
-            m_pool.emplace_back(idx, std::move(created));
+            m_pool.push_back(PoolEntry{idx, std::move(created), std::move(w)});
+        } else if (m_pool_dirty) {
+            if (WidgetPtr w = m_item_builder(idx)) {
+                w->update_render_node(existing_entry->node);
+                w->set_render_node(existing_entry->node);
+                existing_entry->widget = std::move(w);
+            }
         }
         node->layout(row_c, false);
         node->set_offset(Vec2{2.0f, static_cast<float>(idx) * m_item_height - scroll_y});
     }
+    m_pool_dirty = false;
 }
 
 void RenderVirtualList::setup_behavior() {
     m_scroll.attach(*this, ScrollableController::Config{
         .get_viewport = [this]() { return Rect::from_xywh(0.0f, 0.0f, size().x, size().y); },
-        .get_content_height = [this]() { return static_cast<float>(m_item_count) * m_item_height; },
+        .get_content_height = [this]() {
+            double total_hd = static_cast<double>(m_item_count) * static_cast<double>(m_item_height);
+            return static_cast<float>(std::min<double>(total_hd, 1e9));
+        },
         .on_scroll_changed = [this]() { sync_visible_window(); },
         .line_step = 32.0f,
         .enable_touch_drag = true

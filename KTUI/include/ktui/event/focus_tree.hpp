@@ -114,6 +114,7 @@ public:
         }
 
         RenderBox* prev = m_focused_node;
+        std::weak_ptr<bool> prev_alive = prev ? prev->alive_token() : std::weak_ptr<bool>{};
         m_focused_node = node;
         m_focus_visible = keyboard_initiated && (node != nullptr);
 
@@ -130,7 +131,9 @@ public:
         }
 
         if (m_on_focus_changed) {
-            m_on_focus_changed(prev, m_focused_node);
+            auto pg = prev ? prev_alive.lock() : std::shared_ptr<bool>{};
+            RenderBox* safe_prev = (pg && *pg) ? prev : nullptr;
+            m_on_focus_changed(safe_prev, m_focused_node);
         }
     }
 
@@ -157,7 +160,8 @@ public:
             current = next_parent;
         }
         if (event.is_down_or_repeat()) {
-            for (const auto& sc : m_shortcuts) {
+            const auto shortcuts = m_shortcuts;
+            for (const auto& sc : shortcuts) {
                 if (sc.activator.matches(event) && sc.action && sc.action()) {
                     return KeyEventResult::Handled;
                 }

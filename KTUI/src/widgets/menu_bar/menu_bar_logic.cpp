@@ -197,6 +197,9 @@ void RenderMenuBar::open_menu_at(int idx) {
         m_switching = false;
     }
 
+    if (idx < 0 || static_cast<size_t>(idx) >= m_item_rects.size() || static_cast<size_t>(idx) >= m_items.size()) {
+        return;
+    }
     Vec2 bar_pos = global_offset();
     const Rect& r = m_item_rects[static_cast<size_t>(idx)];
     Vec2 anchor{bar_pos.x + r.min_x, bar_pos.y + win->titlebar_height() + r.max_y + 4.0f};

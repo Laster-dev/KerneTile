@@ -22,6 +22,7 @@ namespace ktui {
 namespace {
 
 using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
 
 float query_overlay_dpi(HWND hwnd) noexcept {
     if (hwnd) {
@@ -31,6 +32,19 @@ float query_overlay_dpi(HWND hwnd) noexcept {
             UINT dpi = get_dpi_for_window(hwnd);
             if (dpi >= 48 && dpi <= 960) {
                 return static_cast<float>(dpi) / 96.0f;
+            }
+        }
+        static auto get_dpi_for_monitor = []() noexcept -> GetDpiForMonitorFn {
+            HMODULE shcore = LoadLibraryW(L"shcore.dll");
+            return shcore ? reinterpret_cast<GetDpiForMonitorFn>(
+                GetProcAddress(shcore, "GetDpiForMonitor")) : nullptr;
+        }();
+        if (get_dpi_for_monitor) {
+            HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            UINT dpi_x = 0, dpi_y = 0;
+            if (mon && SUCCEEDED(get_dpi_for_monitor(mon, 0 /* MDT_EFFECTIVE_DPI */, &dpi_x, &dpi_y)) &&
+                dpi_x >= 48 && dpi_x <= 960) {
+                return static_cast<float>(dpi_x) / 96.0f;
             }
         }
         HDC hdc = GetDC(hwnd);
@@ -340,6 +354,7 @@ bool DxOverlayHost::handle_wndproc(void* hwnd, uint32_t msg, uintptr_t wparam, i
 
 void DxOverlayHost::tick_pre_render() {
     if (Application* app = Application::current()) {
+        app->dispatcher().process_tasks();
         app->backend().get_dispatcher().process_tasks();
     }
     AnimationManager::instance().tick_all(FrameClock::global().dt());

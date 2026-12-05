@@ -127,13 +127,15 @@ public:
 
 private:
     void notify_change() {
-        for (const auto& cb : m_listeners) {
+        auto cbs = m_listeners;
+        for (const auto& cb : cbs) {
             if (cb) cb(m_current);
         }
     }
 
     void notify_settled() {
-        for (const auto& cb : m_settled_listeners) {
+        auto cbs = m_settled_listeners;
+        for (const auto& cb : cbs) {
             if (cb) cb();
         }
     }

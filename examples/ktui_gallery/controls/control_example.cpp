@@ -21,6 +21,9 @@ namespace {
 constexpr const char* kCopyIconPath =
     "M5.5 4.625V16.5a2.5 2.5 0 0 0 2.5 2.5h7.375a2.25 2.25 0 0 1-2.125 1.5H8a4 4 0 0 1-4-4V6.75A2.25 2.25 0 0 1 5.5 4.625ZM9.25 2A2.25 2.25 0 0 0 7 4.25v11.5A2.25 2.25 0 0 0 9.25 18h7.5A2.25 2.25 0 0 0 19 15.75V4.25A2.25 2.25 0 0 0 16.75 2h-7.5ZM8.5 4.25a.75.75 0 0 1 .75-.75h7.5a.75.75 0 0 1 .75.75v11.5a.75.75 0 0 1-.75.75h-7.5a.75.75 0 0 1-.75-.75V4.25Z";
 
+constexpr const char* kCheckIconPath =
+    "M4.53 12.97a.75.75 0 0 0-1.06 1.06l4.5 4.5a.75.75 0 0 0 1.06 0l11-11a.75.75 0 0 0-1.06-1.06L8.5 16.94l-3.97-3.97Z";
+
 enum class CppTokenKind : uint8_t {
     Plain,
     Keyword,
@@ -248,7 +251,35 @@ public:
 
     InputMessageResult handle_input_message(const InputMessage& msg) override {
         switch (msg.kind) {
-            case InputMessageKind::Pointer:    return route_pointer_input(msg);
+            case InputMessageKind::Pointer: {
+                if (msg.pointer && msg.pointer->kind_tag == PointerEventKind::Scroll) {
+                    const float max_sx = max_scroll_x();
+                    const float h_delta = (std::abs(msg.pointer->delta.x) > 0.01f)
+                        ? msg.pointer->delta.x
+                        : (msg.pointer->modifiers.shift ? msg.pointer->delta.y : 0.0f);
+                    if (max_sx > 0.5f && std::abs(h_delta) > 0.01f) {
+                        auto handle_h_scroll = [this, h_delta]() {
+                            const float next = std::clamp(m_scroll_x - h_delta, 0.0f, max_scroll_x());
+                            if (std::abs(next - m_scroll_x) > 0.05f) {
+                                m_scroll_x = next;
+                                mark_needs_paint();
+                            }
+                        };
+                        if (msg.signal_resolver) {
+                            msg.signal_resolver->register_signal(
+                                static_cast<const PointerSignalEvent&>(*msg.pointer),
+                                [handle_h_scroll](const PointerSignalEvent&) { handle_h_scroll(); });
+                        } else {
+                            handle_h_scroll();
+                            msg.pointer->stop_propagation();
+                        }
+                        return InputMessageResult::Handled;
+                    }
+                    // 普通纵向滚轮直接忽略，让外层 ScrollView 正常注册并滚动页面
+                    return InputMessageResult::Ignored;
+                }
+                return route_pointer_input(msg);
+            }
             case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
             case InputMessageKind::TextInput:  return route_text_input(msg);
             case InputMessageKind::Focus:      return route_focus_input(msg);
@@ -293,9 +324,14 @@ public:
             }
             max_w = std::max(max_w, lw);
         }
+        m_content_width = max_w;
 
-        const float total_h = m_line_height * static_cast<float>(std::max<size_t>(1, m_lines.size()));
-        m_size = m_constraints.constrain(Vec2{max_w, total_h});
+        const float desired_w = m_constraints.has_bounded_width() ? m_constraints.max_width : max_w;
+        const bool has_h_overflow = (m_content_width > desired_w + 1.0f);
+        const float total_h = m_line_height * static_cast<float>(std::max<size_t>(1, m_lines.size()))
+            + (has_h_overflow ? 10.0f : 0.0f);
+        m_size = m_constraints.constrain(Vec2{desired_w, total_h});
+        m_scroll_x = std::clamp(m_scroll_x, 0.0f, max_scroll_x());
     }
 
     void paint(PaintContext& ctx) override {
@@ -307,6 +343,7 @@ public:
         const bool draw_sel = has_selection();
         const size_t ss = draw_sel ? sel_start() : 0;
         const size_t se = draw_sel ? sel_end() : 0;
+        const float sx_off = std::round(m_scroll_x);
 
         ctx.push_clip(bounds(), 0.0f);
         float y = 0.0f;
@@ -318,8 +355,8 @@ public:
                 if (overlaps) {
                     const size_t cs = std::clamp(ss, line.start_byte, line.end_byte);
                     const size_t ce = std::clamp(se, line.start_byte, line.end_byte);
-                    const float hx1 = x_at_byte(li, cs);
-                    float hx2 = x_at_byte(li, ce);
+                    const float hx1 = x_at_byte(li, cs) - sx_off;
+                    float hx2 = x_at_byte(li, ce) - sx_off;
                     if (se > line.end_byte && (li + 1 < m_lines.size())) {
                         hx2 += 6.0f;
                     }
@@ -331,21 +368,39 @@ public:
                 }
             }
 
-            float x = 0.0f;
+            float x = -sx_off;
             for (const auto& tok : line.tokens) {
                 if (!tok.text.empty()) {
-                    const Color col = resolve_cpp_token_color(tok.kind, is_dark);
-                    ctx.draw_text(tok.text, PointF{std::round(x), std::round(y)},
-                                  m_font_size, col, FontWeight::Regular, false, "Consolas");
-                    x += TextMeasure::measure_width(tok.text, m_font_size, FontWeight::Regular, false, "Consolas");
+                    const float tw = TextMeasure::measure_width(tok.text, m_font_size, FontWeight::Regular, false, "Consolas");
+                    if (x + tw >= -2.0f && x <= m_size.x + 2.0f) {
+                        const Color col = resolve_cpp_token_color(tok.kind, is_dark);
+                        ctx.draw_text(tok.text, PointF{std::round(x), std::round(y)},
+                                      m_font_size, col, FontWeight::Regular, false, "Consolas");
+                    }
+                    x += tw;
                 }
             }
             y += m_line_height;
+        }
+
+        const float max_sx = max_scroll_x();
+        if (max_sx > 0.5f && m_size.x > 24.0f) {
+            const float track_y = m_size.y - 4.0f;
+            const float ratio = std::clamp(m_size.x / std::max(1.0f, m_content_width), 0.12f, 1.0f);
+            const float thumb_w = std::max(28.0f, m_size.x * ratio);
+            const float thumb_x = (m_size.x - thumb_w) * (m_scroll_x / max_sx);
+            const Color track_c = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.06f};
+            const Color thumb_c = is_dark ? Color{1.0f, 1.0f, 1.0f, 0.28f} : Color{0.0f, 0.0f, 0.0f, 0.26f};
+            ctx.draw_rect(Rect::from_xywh(0.0f, track_y, m_size.x, 3.0f), track_c, 1.5f, 0.0f);
+            ctx.draw_rect(Rect::from_xywh(std::round(thumb_x), track_y, std::round(thumb_w), 3.0f), thumb_c, 1.5f, 0.0f);
         }
         ctx.pop_clip();
     }
 
 private:
+    [[nodiscard]] float max_scroll_x() const noexcept {
+        return std::max(0.0f, m_content_width - m_size.x + 8.0f);
+    }
     [[nodiscard]] float x_at_byte(size_t line_idx, size_t byte_pos) const {
         if (line_idx >= m_lines.size()) return 0.0f;
         const auto& line = m_lines[line_idx];
@@ -371,7 +426,7 @@ private:
         int li = static_cast<int>(std::floor(local.y / std::max(1.0f, m_line_height)));
         li = std::clamp(li, 0, static_cast<int>(m_lines.size()) - 1);
         const auto& line = m_lines[static_cast<size_t>(li)];
-        const float target_x = std::max(0.0f, local.x);
+        const float target_x = std::max(0.0f, local.x + m_scroll_x);
 
         float x = 0.0f;
         size_t cur_byte = line.start_byte;
@@ -531,6 +586,23 @@ private:
             }
         };
 
+        m_h_scroll_drag.touch_only = true;
+        m_h_scroll_drag.slop_override = 6.0f;
+        m_h_scroll_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
+            return e.is_touch() && e.button == PointerButton::Primary && max_scroll_x() > 0.5f;
+        };
+        m_h_scroll_drag.on_start = [](const DragStartDetails&) {};
+        m_h_scroll_drag.on_update = [this](const DragUpdateDetails& d) {
+            const float max_sx = max_scroll_x();
+            if (max_sx <= 0.5f) return;
+            const float next = std::clamp(m_scroll_x - d.delta.x, 0.0f, max_sx);
+            if (std::abs(next - m_scroll_x) > 0.05f) {
+                m_scroll_x = next;
+                mark_needs_paint();
+            }
+        };
+        add_recognizer(&m_h_scroll_drag);
+
         on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
             if (!e.is_down_or_repeat()) return KeyEventResult::Ignored;
             if (e.modifiers.primary_shortcut()) {
@@ -557,6 +629,8 @@ private:
     std::string m_code;
     float m_font_size{12.5f};
     float m_line_height{19.0f};
+    float m_content_width{0.0f};
+    float m_scroll_x{0.0f};
     std::vector<CppCodeLine> m_lines;
     size_t m_caret{0};
     size_t m_sel_anchor{0};
@@ -564,6 +638,7 @@ private:
     int m_click_count{0};
     PointF m_last_click_pos{0.0f, 0.0f};
     std::chrono::steady_clock::time_point m_last_click_time{};
+    HorizontalDragGestureRecognizer m_h_scroll_drag;
 };
 
 class CppCodeBlockWidget : public Widget {
@@ -586,23 +661,79 @@ private:
     float m_font_size{12.5f};
 };
 
-WidgetPtr make_cpp_code_view(const std::string& source_code) {
-    auto copy_label = std::make_shared<Property<std::string>>("复制");
-    return HStack {
-        Expanded { make_widget<CppCodeBlockWidget>(source_code, 12.5f) }.flex(1.0f),
-        Button()
-            .variant(ButtonVariant::Subtle)
-            .size(ButtonSize::Compact)
-            .on_click([source_code, copy_label]() {
-                Clipboard::set_text(source_code);
-                copy_label->set("已复制");
-            })
-            .svg_path(kCopyIconPath)
-            .image_size(13.0f)
-            .bind(&RenderButton::set_text, copy_label)
+class RenderCopyIconButton final : public RenderButton {
+public:
+    explicit RenderCopyIconButton(std::string source_code)
+        : m_source_code(std::move(source_code)) {
+        set_variant(ButtonVariant::Subtle);
+        set_size_mode(ButtonSize::Compact);
+        set_svg_path(kCopyIconPath);
+        set_image_size(14.0f);
+        set_click_handler([this]() {
+            Clipboard::set_text(m_source_code);
+            m_copied = true;
+            m_copied_at = std::chrono::steady_clock::now();
+            set_svg_path(kCheckIconPath);
+            mark_needs_paint();
+        });
     }
-    .align_items(AlignItems::FlexStart)
-    .spacing(12.0f);
+
+    void set_source_code(std::string code) {
+        m_source_code = std::move(code);
+    }
+
+    void paint(PaintContext& context) override {
+        if (m_copied) {
+            if (std::chrono::steady_clock::now() - m_copied_at >= std::chrono::seconds(1)) {
+                m_copied = false;
+                set_svg_path(kCopyIconPath);
+            } else {
+                mark_needs_paint();
+            }
+        }
+        RenderButton::paint(context);
+    }
+
+private:
+    std::string m_source_code;
+    bool m_copied{false};
+    std::chrono::steady_clock::time_point m_copied_at{};
+};
+
+class CopyIconButtonWidget final : public Widget {
+public:
+    explicit CopyIconButtonWidget(std::string source_code)
+        : m_source_code(std::move(source_code)) {}
+
+    std::shared_ptr<RenderBox> create_render_node() override {
+        return make_render_node<RenderCopyIconButton>(m_source_code);
+    }
+
+    void update_render_node(std::shared_ptr<RenderBox> node) override {
+        if (auto n = std::static_pointer_cast<RenderCopyIconButton>(node)) {
+            n->set_source_code(m_source_code);
+        }
+    }
+
+private:
+    std::string m_source_code;
+};
+
+WidgetPtr make_cpp_code_view(const std::string& source_code) {
+    return VStack {
+        HStack {
+            Text("C++20")
+                .font_size(11.0f)
+                .role(TextRole::Muted),
+            Spacer(),
+            make_widget<CopyIconButtonWidget>(source_code)
+        }
+        .align_items(AlignItems::Center)
+        .spacing(8.0f),
+        make_widget<CppCodeBlockWidget>(source_code, 12.5f)
+    }
+    .align_items(AlignItems::Stretch)
+    .spacing(8.0f);
 }
 
 WidgetPtr build_control_example_widget(const ControlExample& desc) {

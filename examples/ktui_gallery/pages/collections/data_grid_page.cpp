@@ -78,7 +78,6 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
 
     auto dg_overflow = std::make_shared<Property<DataGridCellOverflow>>(DataGridCellOverflow::Ellipsis);
     auto dg_tabular  = std::make_shared<Property<bool>>(false);
-    auto dg_hairline = std::make_shared<Property<bool>>(true);
     auto dg_status   = std::make_shared<Property<std::string>>(
         app.datagrid_status.get().empty() ? "输出：点击表头排序或点击行查看选中索引（支持 Ctrl / Shift / 框选）"
                                           : "输出：" + app.datagrid_status.get());
@@ -96,7 +95,6 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
             .content = DataGrid(kCols, kRows)
                 .row_height(34.0f)
                 .height(320.0f)
-                .scroll_hairline(true)
                 .on_row_selected([&app, dg_status](size_t orig_idx) {
                     const std::string info = "已选中原始行 #" + std::to_string(orig_idx + 1) +
                                              " (" + kRows[orig_idx][1] + " | " + kRows[orig_idx][3] + " ms)";
@@ -104,8 +102,7 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
                     dg_status->set("输出：" + info);
                 })
                 .bind(&RenderDataGrid::set_cell_overflow, dg_overflow)
-                .bind(&RenderDataGrid::set_tabular_nums, dg_tabular)
-                .bind(dg_hairline, [](RenderDataGrid& n, bool on) { n.set_scroll_hairline(on); }),
+                .bind(&RenderDataGrid::set_tabular_nums, dg_tabular),
             .output = TextBlock()
                 .font_size(12.5f)
                 .overflow(TextOverflow::Wrap)
@@ -121,8 +118,7 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
                 .on_change([dg_overflow](int idx) {
                     dg_overflow->set(idx == 0 ? DataGridCellOverflow::Ellipsis : DataGridCellOverflow::Clip);
                 }),
-                Checkbox("等宽数字").bind_two_way(dg_tabular),
-                Checkbox("滚动细线").bind_two_way(dg_hairline)
+                Checkbox("等宽数字").bind_two_way(dg_tabular)
             }
             .align_items(AlignItems::Center)
             .spacing(12.0f),
@@ -138,7 +134,6 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
 DataGrid(cols, rows) // rows 包含 5000 条模拟性能记录
     .row_height(34.0f)
     .height(320.0f)
-    .scroll_hairline(true)
     .on_row_selected([&app, dg_status](size_t orig_idx) {
         const std::string info = "已选中原始行 #" + std::to_string(orig_idx + 1) +
                                  " (" + rows[orig_idx][1] + " | " + rows[orig_idx][3] + " ms)";
@@ -146,8 +141,7 @@ DataGrid(cols, rows) // rows 包含 5000 条模拟性能记录
         dg_status->set("输出：" + info);
     })
     .bind(&RenderDataGrid::set_cell_overflow, dg_overflow)
-    .bind(&RenderDataGrid::set_tabular_nums, dg_tabular)
-    .bind(dg_hairline, [](RenderDataGrid& n, bool on) { n.set_scroll_hairline(on); }))ktui"
+    .bind(&RenderDataGrid::set_tabular_nums, dg_tabular))ktui"
         },
 
         ControlExample {

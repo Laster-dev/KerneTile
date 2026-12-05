@@ -44,16 +44,30 @@ void RenderSlider::set_range_values(float start_val, float end_val, bool notify)
 bool RenderSlider::perform_a11y_action(const A11yAction& action) {
     if (m_state.is_disabled) return false;
     const float step = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.05f;
+    auto apply_val = [&](float target) {
+        if (m_data.range_mode) {
+            if (m_active_thumb == 0) {
+                set_range_values(std::min(target, m_data.range_end), m_data.range_end, true);
+            } else {
+                set_range_values(m_data.range_start, std::max(target, m_data.range_start), true);
+            }
+        } else {
+            set_value(target, true);
+        }
+    };
+    const float cur = m_data.range_mode
+        ? ((m_active_thumb == 0) ? m_data.range_start : m_data.range_end)
+        : m_data.value;
     if (action.kind == A11yActionKind::SetRangeValue) {
-        set_value(static_cast<float>(action.numeric_value), true);
+        apply_val(static_cast<float>(action.numeric_value));
         return true;
     }
     if (action.kind == A11yActionKind::Increment) {
-        set_value(m_data.value + step, true);
+        apply_val(cur + step);
         return true;
     }
     if (action.kind == A11yActionKind::Decrement) {
-        set_value(m_data.value - step, true);
+        apply_val(cur - step);
         return true;
     }
     return false;
@@ -306,9 +320,11 @@ void RenderSlider::setup_behavior() {
             const bool vertical = (m_data.orientation == SliderOrientation::Vertical);
             return vertical == is_vertical_drag;
         };
-        // 桌面鼠标按下立即拖动；移动端触控进入 GestureArena 与父级 ScrollView 公平竞争主轴
-        drag.should_eager_accept_on_down = [this](const PointerEvent& ev) {
-            return !m_state.is_disabled && !ev.is_touch();
+        // 桌面端与竖向滑块按下即抢占拖拽；水平滑块触控端采用更灵敏的水平阈值 (6px < ScrollView 10px)，
+        // 水平拖动立即锁定滑块、纯竖直滑屏仍可流畅滚动父级 ScrollView
+        drag.slop_override = 6.0f;
+        drag.should_eager_accept_on_down = [this, is_vertical_drag](const PointerEvent& ev) {
+            return !m_state.is_disabled && (!ev.is_touch() || is_vertical_drag);
         };
         drag.on_start = [this](const DragStartDetails& d) {
             if (m_state.is_disabled) return;
@@ -386,6 +402,7 @@ void RenderSlider::setup_behavior() {
     add_recognizer(&m_tap);
 
     on_pointer_enter = [this](PointerEvent& e) {
+        if (m_state.is_disabled) return;
         m_state.is_hovered = true;
         if (m_data.range_mode) m_hovered_thumb = pick_closest_thumb(pos_to_norm(e.local_position));
         m_last_anim_time = std::chrono::steady_clock::now();
@@ -427,24 +444,35 @@ void RenderSlider::setup_behavior() {
     on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
         if (!e.is_down_or_repeat() || m_state.is_disabled) return KeyEventResult::Ignored;
         float step_amt = m_data.step > 0.0f ? m_data.step : (m_data.max_value - m_data.min_value) * 0.02f;
+        auto adjust_target = [&](float target) {
+            if (m_data.range_mode) {
+                if (m_active_thumb == 0) {
+                    set_range_values(std::min(target, m_data.range_end), m_data.range_end, true);
+                } else {
+                    set_range_values(m_data.range_start, std::max(target, m_data.range_start), true);
+                }
+            } else {
+                set_value(target, true);
+                if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+            }
+        };
+        const float cur = m_data.range_mode
+            ? ((m_active_thumb == 0) ? m_data.range_start : m_data.range_end)
+            : m_data.value;
         if (e.logical_key == LogicalKey::arrow_left || e.logical_key == LogicalKey::arrow_down) {
-            set_value(m_data.value - step_amt);
-            if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+            adjust_target(cur - step_amt);
             return KeyEventResult::Handled;
         }
         if (e.logical_key == LogicalKey::arrow_right || e.logical_key == LogicalKey::arrow_up) {
-            set_value(m_data.value + step_amt);
-            if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+            adjust_target(cur + step_amt);
             return KeyEventResult::Handled;
         }
         if (e.logical_key == LogicalKey::home) {
-            set_value(m_data.min_value);
-            if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+            adjust_target(m_data.min_value);
             return KeyEventResult::Handled;
         }
         if (e.logical_key == LogicalKey::end) {
-            set_value(m_data.max_value);
-            if (m_data.on_change_end) m_data.on_change_end(m_data.value);
+            adjust_target(m_data.max_value);
             return KeyEventResult::Handled;
         }
         return KeyEventResult::Ignored;

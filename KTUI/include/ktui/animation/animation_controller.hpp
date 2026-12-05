@@ -153,13 +153,15 @@ public:
 
 private:
     void notify_value() {
-        for (const auto& cb : m_listeners) {
+        auto cbs = m_listeners;
+        for (const auto& cb : cbs) {
             if (cb) cb(m_value);
         }
     }
 
     void notify_status() {
-        for (const auto& cb : m_status_listeners) {
+        auto cbs = m_status_listeners;
+        for (const auto& cb : cbs) {
             if (cb) cb(m_status);
         }
     }

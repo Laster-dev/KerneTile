@@ -263,18 +263,21 @@ void RenderAutoSuggestBox::paint(PaintContext& ctx) {
 
 void RenderAutoSuggestBox::sync_input_properties() {
     if (!m_input) return;
+    auto alive = alive_token();
     m_input->set_properties(
         m_text, m_placeholder,
         32.0f, 4.0f,
         EdgeInsets{6.0f, (!m_text.empty() && !m_disabled) ? 58.0f : 32.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, 13.5f,
-        [this](const std::string& updated) {
+        [this, alive](const std::string& updated) {
+            if (alive.expired()) return;
             m_text = updated;
             update_input_padding();
             notify_text_edited();
         },
-        [this](const std::string& submitted) {
+        [this, alive](const std::string& submitted) {
+            if (alive.expired()) return;
             m_text = submitted;
             if (m_popup && m_popup->highlighted() >= 0 &&
                 m_popup->highlighted() < static_cast<int>(m_filtered.size())) {
@@ -306,11 +309,12 @@ void RenderAutoSuggestBox::open_or_update_popup() {
         return;
     }
 
-    auto token = std::make_shared<bool>(true);
+    auto alive = alive_token();
     auto popup = make_render_node<RenderAutoSuggestPopup>(
         m_filtered, size().x,
-        [this, token](const std::string& chosen) {
-            if (*token) apply_chosen_suggestion(chosen);
+        [this, alive](const std::string& chosen) {
+            if (alive.expired()) return;
+            apply_chosen_suggestion(chosen);
         });
 
     Vec2 sz = popup->compute_ideal_size();
@@ -324,10 +328,12 @@ void RenderAutoSuggestBox::open_or_update_popup() {
     entry.presentation_mode = m_popup_mode;
 
     m_popup = popup;
-    m_popup_handle.open(*win, std::move(entry), [this, token]() {
-        *token = false;
+    if (!m_popup_handle.open(*win, std::move(entry), [this, alive]() {
+            if (alive.expired()) return;
+            m_popup.reset();
+        })) {
         m_popup.reset();
-    });
+    }
 }
 
 void RenderAutoSuggestBox::apply_chosen_suggestion(const std::string& chosen) {
@@ -346,6 +352,7 @@ void RenderAutoSuggestBox::apply_chosen_suggestion(const std::string& chosen) {
 }
 
 void RenderAutoSuggestBox::setup_input_bridge() {
+    auto alive = alive_token();
     auto orig_hover = m_input->on_pointer_hover;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_down = m_input->on_pointer_down;
@@ -353,7 +360,8 @@ void RenderAutoSuggestBox::setup_input_bridge() {
     auto orig_focus = m_input->on_focus;
     auto orig_key = m_input->on_key_event;
 
-    m_input->on_pointer_hover = [this, orig_hover](PointerEvent& e) {
+    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
+        if (alive.expired()) return;
         if (!m_disabled && !e.is_touch()) {
             bool hc = !m_text.empty() && input_local_clear_rect().contains(e.local_position);
             bool hs = input_local_search_rect().contains(e.local_position);
@@ -367,7 +375,8 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_exit = [this, orig_exit](PointerEvent& e) {
+    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
+        if (alive.expired()) return;
         if (m_hover_clear || m_hover_search) {
             m_hover_clear = false;
             m_hover_search = false;
@@ -376,8 +385,8 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         if (orig_exit) orig_exit(e);
     };
 
-    auto hit_action_btn = [this](const PointerEvent& e) -> int {
-        if (m_disabled || e.button != PointerButton::Primary) return 0;
+    auto hit_action_btn = [this, alive](const PointerEvent& e) -> int {
+        if (alive.expired() || m_disabled || e.button != PointerButton::Primary) return 0;
         Rect clear_hit = e.is_touch()
             ? touch::expand_hit_rect(input_local_clear_rect(), touch::kCompactTargetSize)
             : input_local_clear_rect();
@@ -395,10 +404,12 @@ void RenderAutoSuggestBox::setup_input_bridge() {
     m_btn_tap.allow_pointer_predicate = [hit_action_btn](const PointerEvent& e) {
         return hit_action_btn(e) != 0;
     };
-    m_btn_tap.on_tap_down = [this](const PointerEvent&) {
+    m_btn_tap.on_tap_down = [this, alive](const PointerEvent&) {
+        if (alive.expired()) return;
         m_arena_btn_active = true;
     };
-    m_btn_tap.on_tap = [this, hit_action_btn](const PointerEvent& e) {
+    m_btn_tap.on_tap = [this, alive, hit_action_btn](const PointerEvent& e) {
+        if (alive.expired()) return;
         m_arena_btn_active = false;
         int act = hit_action_btn(e);
         if (act == 1) {
@@ -412,12 +423,14 @@ void RenderAutoSuggestBox::setup_input_bridge() {
             if (m_on_query_submitted) m_on_query_submitted(m_text);
         }
     };
-    m_btn_tap.on_tap_cancel = [this]() {
+    m_btn_tap.on_tap_cancel = [this, alive]() {
+        if (alive.expired()) return;
         m_arena_btn_active = false;
     };
     m_input->add_recognizer(&m_btn_tap);
 
-    m_input->on_pointer_cancel = [this, orig_cancel](PointerEvent& e) {
+    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
+        if (alive.expired()) return;
         m_arena_btn_active = false;
         if (m_hover_clear || m_hover_search) {
             m_hover_clear = false;
@@ -427,7 +440,8 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         if (orig_cancel) orig_cancel(e);
     };
 
-    m_input->on_pointer_down = [this, orig_down, hit_action_btn](PointerEvent& e) {
+    m_input->on_pointer_down = [this, alive, orig_down, hit_action_btn](PointerEvent& e) {
+        if (alive.expired()) return;
         if (m_disabled) return;
         if (m_arena_btn_active) return;
         if (e.button == PointerButton::Primary) {
@@ -457,8 +471,10 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_focus = [this, orig_focus](FocusEvent& e) {
+    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
+        if (alive.expired()) return;
         if (orig_focus) orig_focus(e);
+        if (alive.expired()) return;
         if (!m_disabled && e.gained_focus) {
             open_or_update_popup();
         } else if (!e.gained_focus) {
@@ -467,8 +483,8 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         mark_needs_paint();
     };
 
-    m_input->on_key_event = [this, orig_key](const KeyEvent& e) -> KeyEventResult {
-        if (m_disabled) return KeyEventResult::Ignored;
+    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
+        if (alive.expired() || m_disabled) return KeyEventResult::Ignored;
         if (e.is_down_or_repeat()) {
             if (e.logical_key == LogicalKey::tab) { // Tab 切走焦点前主动收起下拉列表
                 close_popup();

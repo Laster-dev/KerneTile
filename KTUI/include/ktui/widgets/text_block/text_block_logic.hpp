@@ -9,6 +9,7 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
 #include <chrono>
@@ -28,7 +29,15 @@ public:
         setup_behavior();
     }
 
-    ~RenderTextBlock() override = default;
+    ~RenderTextBlock() override {
+        invalidate_alive_token();
+        m_context_popup.close();
+    }
+
+    void on_unmounted() override {
+        m_context_popup.close();
+        RenderBox::on_unmounted();
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -39,6 +48,7 @@ public:
     void set_font_size(float size) {
         if (std::abs(m_font_size - size) > 0.001f) {
             m_font_size = std::max(1.0f, size);
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -71,6 +81,7 @@ public:
     void set_font_weight(FontWeight weight) {
         if (m_font_weight != weight) {
             m_font_weight = weight;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -79,6 +90,7 @@ public:
     void set_bold(bool bold) {
         if (m_bold != bold) {
             m_bold = bold;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -87,6 +99,7 @@ public:
     void set_italic(bool italic) {
         if (m_italic != italic) {
             m_italic = italic;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -111,6 +124,7 @@ public:
     void set_font_family(std::string family) {
         if (m_font_family != family) {
             m_font_family = std::move(family);
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -119,6 +133,7 @@ public:
     void set_tabular_nums(bool enabled) {
         if (m_tabular_nums != enabled) {
             m_tabular_nums = enabled;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -127,6 +142,7 @@ public:
     void set_overflow(TextOverflow ov) {
         if (m_overflow != ov) {
             m_overflow = ov;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -135,6 +151,7 @@ public:
     void set_max_lines(uint32_t max_lines) {
         if (m_max_lines != max_lines) {
             m_max_lines = max_lines;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -143,6 +160,7 @@ public:
     void set_line_height(float lh) {
         if (std::abs(m_line_height - lh) > 0.001f) {
             m_line_height = std::max(0.0f, lh);
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -159,6 +177,7 @@ public:
     void set_padding(EdgeInsets pad) {
         if (!(m_padding == pad)) {
             m_padding = pad;
+            m_lines_dirty = true;
             mark_needs_layout();
         }
     }
@@ -212,6 +231,7 @@ private:
     };
 
     void setup_behavior();
+    float rebuild_lines(float avail_w);
     [[nodiscard]] FontWeight effective_weight() const noexcept {
         return m_bold ? FontWeight::Bold : m_font_weight;
     }
@@ -225,6 +245,7 @@ private:
     void notify_selection_changed();
 
     std::string m_text;
+    PopupHandle m_context_popup;
     float m_font_size{13.5f};
     Color m_color{0.0f, 0.0f, 0.0f, -1.0f};
     Color m_selection_highlight_color{0.0f, 0.0f, 0.0f, -1.0f};
@@ -246,6 +267,7 @@ private:
 
     float m_resolved_line_height{20.0f};
     std::vector<VisualLine> m_lines;
+    bool m_lines_dirty{true};
 
     size_t m_caret{0};
     size_t m_sel_anchor{0};

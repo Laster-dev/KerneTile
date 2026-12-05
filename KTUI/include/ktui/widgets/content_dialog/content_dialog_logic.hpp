@@ -109,12 +109,22 @@ struct ContentDialog {
 
     static uint64_t show(const ContentDialogDesc& desc) {
         Window* win = Window::active_window();
-        if (!win) return 0;
+        if (!win || !Window::is_live_window(win) || win->is_closed()) return 0;
 
         auto overlay_id = std::make_shared<uint64_t>(0);
         auto on_result = desc.on_result;
         auto result_fired = std::make_shared<bool>(false);
         auto dialog_weak = std::make_shared<std::weak_ptr<RenderContentDialog>>();
+        auto hide_overlay_safe = [win, overlay_id]() {
+            if (*overlay_id == 0) return;
+            uint64_t id = *overlay_id;
+            *overlay_id = 0;
+            if (win && Window::is_live_window(win) && !win->is_closed()) {
+                win->hide_overlay(id);
+            } else if (Window* w = Window::active_window()) {
+                w->hide_overlay(id);
+            }
+        };
 
         Vec2 win_sz = win->size();
         ContentDialogDesc clamped_desc = desc;
@@ -124,22 +134,16 @@ struct ContentDialog {
 
         auto dialog = make_render_node<RenderContentDialog>(
             clamped_desc,
-            [overlay_id, on_result, result_fired, dialog_weak](ContentDialogResult res) {
+            [on_result, result_fired, dialog_weak, hide_overlay_safe](ContentDialogResult res) {
                 if (*result_fired) return;
                 *result_fired = true;
                 if (on_result) on_result(res);
                 if (auto dlg = dialog_weak->lock()) {
-                    dlg->begin_close([overlay_id]() {
-                        if (Window* w = Window::active_window(); w && *overlay_id != 0) {
-                            uint64_t id = *overlay_id;
-                            *overlay_id = 0;
-                            w->hide_overlay(id);
-                        }
+                    dlg->begin_close([hide_overlay_safe]() {
+                        hide_overlay_safe();
                     });
-                } else if (Window* w = Window::active_window(); w && *overlay_id != 0) {
-                    uint64_t id = *overlay_id;
-                    *overlay_id = 0;
-                    w->hide_overlay(id);
+                } else {
+                    hide_overlay_safe();
                 }
             });
         *dialog_weak = dialog;
@@ -158,8 +162,10 @@ struct ContentDialog {
         entry.center_in_viewport = true;
         entry.barrier_color = Color::transparent(); // 由 RenderContentDialog 自绘平滑淡入/淡出 Smoke 遮罩
         auto raw_dlg = dialog.get();
-        entry.on_dismiss = [on_result, result_fired, raw_dlg]() {
-            if (Window* w = Window::active_window()) {
+        entry.on_dismiss = [win, on_result, result_fired, raw_dlg]() {
+            if (win && Window::is_live_window(win) && !win->is_closed()) {
+                win->focus_manager().pop_focus_scope(raw_dlg);
+            } else if (Window* w = Window::active_window()) {
                 w->focus_manager().pop_focus_scope(raw_dlg);
             }
             if (!*result_fired && on_result) {
@@ -168,8 +174,9 @@ struct ContentDialog {
             }
         };
 
-        win->focus_manager().push_focus_scope(raw_dlg, true);
         *overlay_id = win->show_overlay(std::move(entry));
+        if (*overlay_id == 0) return 0;
+        win->focus_manager().push_focus_scope(raw_dlg, true);
         return *overlay_id;
     }
 };

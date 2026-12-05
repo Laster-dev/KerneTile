@@ -17,6 +17,7 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 
 #include <algorithm>
@@ -40,7 +41,15 @@ public:
     }
 
     ~RenderTextArea() override {
+        invalidate_alive_token();
+        m_context_popup.close();
         m_touch_handles.hide();
+    }
+
+    void on_unmounted() override {
+        m_context_popup.close();
+        m_touch_handles.hide();
+        RenderBox::on_unmounted();
     }
 
     void set_properties(const std::string& text,
@@ -92,8 +101,8 @@ public:
     }
 
     void set_selection(size_t anchor, size_t caret_pos) {
-        m_sel_anchor = std::min(anchor, m_text.size());
-        m_caret = std::min(caret_pos, m_text.size());
+        m_sel_anchor = SingleLineTextEditCore::clamp_utf8(m_text, anchor);
+        m_caret = SingleLineTextEditCore::clamp_utf8(m_text, caret_pos);
         reset_blink();
         mark_needs_paint();
     }
@@ -296,6 +305,7 @@ private:
     bool m_show_touch_handles{false};
     size_t m_handle_fixed_index{0};
     TouchSelectionHandleController m_touch_handles;
+    PopupHandle m_context_popup;
     bool m_caret_visible{true};
     size_t m_caret{0};
     size_t m_sel_anchor{0};

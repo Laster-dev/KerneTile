@@ -600,6 +600,11 @@ bool WaylandBackend::init() {
 
 void WaylandBackend::shutdown() {
     m_initialized = false;
+    m_pointer_window = nullptr;
+    m_keyboard_window = nullptr;
+    m_dnd_window = nullptr;
+    m_touch_points.clear();
+    m_windows.clear();
     if (m_xkb_state)  { xkb_state_unref(m_xkb_state);   m_xkb_state = nullptr; }
     if (m_xkb_keymap) { xkb_keymap_unref(m_xkb_keymap); m_xkb_keymap = nullptr; }
     if (m_xkb_ctx)    { xkb_context_unref(m_xkb_ctx);   m_xkb_ctx = nullptr; }
@@ -650,7 +655,8 @@ void WaylandBackend::pump_windows_and_vsync() {
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start_time).count();
         m_vsync.dispatch_frame(now);
     }
-    for (WaylandWindow* w : m_windows) {
+    auto wins = m_windows;
+    for (WaylandWindow* w : wins) {
         if (w && w->needs_paint()) w->flush_paint();
     }
     if (m_display) wl_display_flush(m_display);
@@ -717,6 +723,14 @@ void WaylandBackend::register_window(WaylandWindow* win) {
 void WaylandBackend::unregister_window(WaylandWindow* win) {
     if (m_pointer_window == win) m_pointer_window = nullptr;
     if (m_keyboard_window == win) m_keyboard_window = nullptr;
+    if (m_dnd_window == win) m_dnd_window = nullptr;
+    for (auto it = m_touch_points.begin(); it != m_touch_points.end(); ) {
+        if (it->second.window == win) {
+            it = m_touch_points.erase(it);
+        } else {
+            ++it;
+        }
+    }
     m_windows.erase(std::remove(m_windows.begin(), m_windows.end(), win), m_windows.end());
 }
 
@@ -962,12 +976,15 @@ void WaylandBackend::on_keyboard_key(uint32_t key, uint32_t state) {
     if (pressed && m_xkb_state && !m_modifiers.ctrl && !m_modifiers.alt && !m_modifiers.meta) {
         char utf8[32] = {};
         int len = xkb_state_key_get_utf8(m_xkb_state, keycode, utf8, sizeof(utf8));
-        if (len > 0 && static_cast<unsigned char>(utf8[0]) >= 0x20u && utf8[0] != 0x7F) {
-            PlatformEvent te;
-            te.type = PlatformEventType::ImeCommit;
-            te.window_handle = m_keyboard_window->surface();
-            te.text.assign(utf8, static_cast<size_t>(len));
-            emit_event(te);
+        if (len > 0) {
+            const size_t clamped_len = std::min<size_t>(static_cast<size_t>(len), sizeof(utf8) - 1);
+            if (static_cast<unsigned char>(utf8[0]) >= 0x20u && utf8[0] != 0x7F) {
+                PlatformEvent te;
+                te.type = PlatformEventType::ImeCommit;
+                te.window_handle = m_keyboard_window->surface();
+                te.text.assign(utf8, clamped_len);
+                emit_event(te);
+            }
         }
     }
 }

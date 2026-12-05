@@ -10,6 +10,7 @@
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/common/fluent_chrome.hpp>
 #include <ktui/widgets/common/fluent_icons.hpp>
@@ -127,6 +128,7 @@ private:
     int m_pressed_index{-1};
     int m_open_sub_index{-1};
     uint64_t m_sub_overlay_id{0};
+    Window* m_sub_overlay_win{nullptr};
     Rect m_sub_client_rect{};
     PointF m_prev_mouse_pos{0.0f, 0.0f};
     bool m_has_prev_mouse{false};
@@ -159,7 +161,7 @@ struct MenuFlyout {
             if (*overlay_id != 0) {
                 uint64_t id = *overlay_id;
                 *overlay_id = 0;
-                if (win && !win->is_closed()) {
+                if (win && Window::is_live_window(win) && !win->is_closed()) {
                     win->hide_overlay(id);
                 } else if (Window* w = Window::active_window()) {
                     w->hide_overlay(id);
@@ -217,14 +219,33 @@ public:
                     Window* win = Window::active_window();
                     Vec2 win_pos = e.position;
                     if (win) win_pos.y += win->titlebar_height();
-                    MenuFlyout::show_at(std::move(resolved), win_pos, nullptr, nullptr, nullptr, m_popup_mode);
+                    m_popup.close();
+                    auto alive = alive_token();
+                    uint64_t id = MenuFlyout::show_at(
+                        std::move(resolved), win_pos,
+                        [this, alive]() {
+                            if (alive.expired()) return;
+                            m_popup.reset_tracking();
+                        },
+                        nullptr, nullptr, m_popup_mode);
+                    if (id != 0 && win) {
+                        m_popup.attach_external(win, id);
+                    }
                     e.stop_propagation();
                 }
             }
         };
     }
 
-    ~RenderContextMenuArea() override = default;
+    ~RenderContextMenuArea() override {
+        invalidate_alive_token();
+        m_popup.close();
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -263,14 +284,15 @@ private:
     std::vector<MenuFlyoutItem> m_items;
     Fn<std::vector<MenuFlyoutItem>()> m_items_builder;
     std::shared_ptr<RenderBox> m_child_box;
+    PopupHandle m_popup;
     PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
 struct ContextMenuAreaProps {
     std::vector<MenuFlyoutItem> items;
-    WidgetPtr child{nullptr};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+    WidgetPtr child{nullptr};
 };
 
 class ContextMenuArea : public FluentMixin<ContextMenuArea, RenderContextMenuArea> {
@@ -332,6 +354,8 @@ public:
                     m_desc.child->set_render_node(cb);
                     area->set_child_box(std::move(cb));
                 }
+            } else if (area->child_box()) {
+                area->set_child_box(nullptr);
             }
         }
         apply_bindings(node);

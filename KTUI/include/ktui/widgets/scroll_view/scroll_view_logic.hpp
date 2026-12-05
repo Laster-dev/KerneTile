@@ -79,20 +79,6 @@ public:
 
     void paint(PaintContext& ctx) override;
 
-    void set_scroll_hairline(bool enabled, float fade_range = 18.0f) noexcept {
-        const float fr = std::max(1.0f, fade_range);
-        if (m_scroll_hairline != enabled || std::abs(m_hairline_fade_range - fr) > 0.01f) {
-            m_scroll_hairline = enabled;
-            m_hairline_fade_range = fr;
-            mark_needs_paint();
-        }
-    }
-    void set_scroll_hairline_enabled(bool enabled) noexcept {
-        set_scroll_hairline(enabled, m_hairline_fade_range);
-    }
-    void set_hairline_fade_range(float fade_range) noexcept {
-        set_scroll_hairline(m_scroll_hairline, fade_range);
-    }
     void set_on_scroll(Fn<void(float, float)> cb) {
         m_on_scroll = std::move(cb);
     }
@@ -108,8 +94,6 @@ private:
     ScrollableController m_scroll;
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
-    bool m_scroll_hairline{false};
-    float m_hairline_fade_range{18.0f};
     Fn<void(float, float)> m_on_scroll;
 };
 
@@ -117,13 +101,11 @@ struct ScrollViewProps {
     float width{0.0f};
     float height{0.0f};
     float max_height{0.0f};
-    WidgetPtr child{nullptr};
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
-    bool scroll_hairline{false};
-    float hairline_fade_range{18.0f};
     Fn<void(float, float)> on_scroll{nullptr};
+    WidgetPtr child{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式滚动容器 (ScrollView)
@@ -142,8 +124,6 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.scroll_hairline, scroll_hairline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.hairline_fade_range, hairline_fade_range, float)
     KTUI_FLUENT_PROP(ScrollView, m_props.on_scroll, on_scroll, Fn<void(float, float)>)
 
     ScrollView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
@@ -169,17 +149,6 @@ public:
         return std::move(*this);
     }
 
-    ScrollView& hairline(bool enabled, float fade_range = 18.0f) & noexcept {
-        m_props.scroll_hairline = enabled;
-        m_props.hairline_fade_range = fade_range;
-        return *this;
-    }
-    ScrollView&& hairline(bool enabled, float fade_range = 18.0f) && noexcept {
-        m_props.scroll_hairline = enabled;
-        m_props.hairline_fade_range = fade_range;
-        return std::move(*this);
-    }
-
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
@@ -198,7 +167,6 @@ public:
         node->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         node->set_on_scroll(m_desc.on_scroll);
         if (m_desc.child) {
             auto cb = m_desc.child->create_render_node();
@@ -214,17 +182,11 @@ public:
             sv->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
             sv->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             sv->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-            sv->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
             sv->set_on_scroll(m_desc.on_scroll);
-            if (m_desc.child) {
-                if (sv->child_box()) {
-                    m_desc.child->update_render_node(sv->child_box());
-                } else {
-                    auto cb = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(cb);
-                    sv->set_child_box(std::move(cb));
-                }
-            }
+            reconcile_single_child(
+                m_desc.child, *sv,
+                [](const RenderScrollView& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderScrollView& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }

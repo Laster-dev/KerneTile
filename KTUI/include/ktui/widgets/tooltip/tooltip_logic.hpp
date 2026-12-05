@@ -66,6 +66,14 @@ public:
         set_size(compute_ideal_size());
     }
 
+    void set_text(std::string text) {
+        if (m_text != text) {
+            m_text = std::move(text);
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+
     void paint(PaintContext& ctx) override;
 
 private:
@@ -82,6 +90,7 @@ public:
     }
 
     ~RenderTooltipArea() override {
+        invalidate_alive_token();
         dismiss();
         if (m_child && m_child->parent() == this) {
             remove_child(m_child.get());
@@ -89,10 +98,7 @@ public:
     }
 
     void set_properties(std::string text, float delay_sec) {
-        if (m_text != text) {
-            m_text = std::move(text);
-            if (m_text.empty()) dismiss();
-        }
+        set_text(std::move(text));
         m_delay_sec = std::clamp(delay_sec, 0.05f, 3.0f);
     }
 
@@ -100,6 +106,7 @@ public:
         if (m_text != text) {
             m_text = std::move(text);
             if (m_text.empty()) dismiss();
+            else sync_open_tooltip();
         }
     }
 
@@ -121,6 +128,7 @@ public:
 
     void on_unmounted() override {
         dismiss();
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -148,6 +156,7 @@ public:
 
 private:
     void show_tooltip();
+    void sync_open_tooltip();
 
     void setup_behavior();
 
@@ -160,14 +169,15 @@ private:
     double m_hover_start_sec{0.0};
     LongPressGestureRecognizer m_touch_long_press;
     PopupHandle m_popup_handle;
+    std::weak_ptr<RenderTooltipPopup> m_popup;
     PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
 struct TooltipProps {
     std::string text{""};
     float delay_sec{0.40f};
-    WidgetPtr child{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+    WidgetPtr child{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 Tooltip 包装器
@@ -225,6 +235,8 @@ public:
                     m_desc.child->set_render_node(cb);
                     n->set_child_box(std::move(cb));
                 }
+            } else if (n->child_box()) {
+                n->set_child_box(nullptr);
             }
         }
         apply_bindings(node);

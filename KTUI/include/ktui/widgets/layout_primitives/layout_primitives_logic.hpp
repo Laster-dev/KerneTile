@@ -25,6 +25,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override {
         if (!m_child) {
@@ -82,9 +83,9 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         FlexItemData fd{m_desc.flex_grow, m_desc.flex_shrink, m_desc.fit, m_desc.align_self, m_desc.flex_grow <= 0.0f};
         auto node = make_render_node<RenderFlexItem>(fd);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -92,25 +93,16 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto item = std::static_pointer_cast<RenderFlexItem>(node)) {
             item->set_flex_data(FlexItemData{m_desc.flex_grow, m_desc.flex_shrink, m_desc.fit, m_desc.align_self, m_desc.flex_grow <= 0.0f});
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    item->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                item->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *item,
+                [](const RenderFlexItem& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderFlexItem& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     FlexibleProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline Flexible::operator WidgetPtr() const& {
@@ -266,6 +258,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override;
 
@@ -311,9 +304,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAlign>(m_desc.alignment, m_desc.width_factor, m_desc.height_factor);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -322,25 +315,16 @@ public:
         if (auto a = std::static_pointer_cast<RenderAlign>(node)) {
             a->set_alignment(m_desc.alignment);
             a->set_factors(m_desc.width_factor, m_desc.height_factor);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    a->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                a->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *a,
+                [](const RenderAlign& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderAlign& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     AlignProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline Align::operator WidgetPtr() const& {
@@ -406,6 +390,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override;
 
@@ -455,9 +440,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPadding>(m_desc.insets);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -465,25 +450,16 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto p = std::static_pointer_cast<RenderPadding>(node)) {
             p->set_insets(m_desc.insets);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    p->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                p->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *p,
+                [](const RenderPadding& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderPadding& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     PaddingProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline Padding::operator WidgetPtr() const& {
@@ -502,7 +478,7 @@ public:
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_ratio(float r) noexcept {
-        float clamped = (r > 0.001f) ? r : 1.0f;
+        float clamped = (std::isfinite(r) && r > 0.001f) ? r : 1.0f;
         if (m_ratio != clamped) {
             m_ratio = clamped;
             mark_needs_layout();
@@ -516,6 +492,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override;
 
@@ -558,9 +535,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAspectRatio>(m_desc.ratio);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -568,25 +545,16 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto ar = std::static_pointer_cast<RenderAspectRatio>(node)) {
             ar->set_ratio(m_desc.ratio);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    ar->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                ar->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *ar,
+                [](const RenderAspectRatio& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderAspectRatio& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     AspectRatioProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline AspectRatio::operator WidgetPtr() const& {
@@ -725,6 +693,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override {
         if (!m_child || (!m_visible && !m_maintain_size)) {
@@ -789,9 +758,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderVisibility>(m_desc.visible, m_desc.maintain_size);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -800,25 +769,16 @@ public:
         if (auto v = std::static_pointer_cast<RenderVisibility>(node)) {
             v->set_visible(m_desc.visible);
             v->set_maintain_size(m_desc.maintain_size);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    v->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                v->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *v,
+                [](const RenderVisibility& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderVisibility& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     VisibilityProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline Visibility::operator WidgetPtr() const& {

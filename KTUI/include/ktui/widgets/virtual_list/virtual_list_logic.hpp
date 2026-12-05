@@ -76,25 +76,16 @@ public:
 
     void paint(PaintContext& ctx) override;
 
-    void set_scroll_hairline(bool enabled, float fade_range = 18.0f) noexcept {
-        const float fr = std::max(1.0f, fade_range);
-        if (m_scroll_hairline != enabled || std::abs(m_hairline_fade_range - fr) > 0.01f) {
-            m_scroll_hairline = enabled;
-            m_hairline_fade_range = fr;
-            mark_needs_paint();
-        }
-    }
-    void set_scroll_hairline_enabled(bool enabled) noexcept {
-        set_scroll_hairline(enabled, m_hairline_fade_range);
-    }
-    void set_hairline_fade_range(float fade_range) noexcept {
-        set_scroll_hairline(m_scroll_hairline, fade_range);
-    }
-
 private:
+    struct PoolEntry {
+        size_t index{0};
+        std::shared_ptr<RenderBox> node;
+        WidgetPtr widget;
+    };
+
     RenderBox* find_in_pool(size_t idx) const noexcept {
-        for (const auto& kv : m_pool) {
-            if (kv.first == idx) return kv.second.get();
+        for (const auto& entry : m_pool) {
+            if (entry.index == idx) return entry.node.get();
         }
         return nullptr;
     }
@@ -113,15 +104,14 @@ private:
     Fn<WidgetPtr(size_t)> m_item_builder;
 
     ScrollableController m_scroll;
-    std::vector<std::pair<size_t, std::shared_ptr<RenderBox>>> m_pool;
+    std::vector<PoolEntry> m_pool;
+    bool m_pool_dirty{false};
     size_t m_first_visible{0};
     size_t m_last_visible{0};
 
     float m_last_synced_offset{0.0f};
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
-    bool m_scroll_hairline{false};
-    float m_hairline_fade_range{18.0f};
 };
 
 struct VirtualListProps {
@@ -134,8 +124,6 @@ struct VirtualListProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
-    bool scroll_hairline{false};
-    float hairline_fade_range{18.0f};
 };
 
 // SwiftUI / Flutter 风格流式链式虚拟化列表 VirtualList
@@ -153,8 +141,6 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.scroll_hairline, scroll_hairline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.hairline_fade_range, hairline_fade_range, float)
 
     VirtualList& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     VirtualList&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
@@ -197,7 +183,6 @@ public:
         node->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         apply_bindings(node);
         return node;
     }
@@ -207,7 +192,6 @@ public:
             n->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-            n->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         }
         apply_bindings(node);
     }

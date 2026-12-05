@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "2.0.0"
+        versionName = (project.findProperty("versionName") as String?) ?: "2.2.0"
 
         externalNativeBuild {
             cmake {
@@ -55,6 +55,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            externalNativeBuild {
+                cmake {
+                    // 避免 Android Debug APK 以 -O0 编译瓦片分箱、脏追踪与矢量光栅热路径导致严重掉帧
+                    cppFlags += listOf("-O2")
+                }
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

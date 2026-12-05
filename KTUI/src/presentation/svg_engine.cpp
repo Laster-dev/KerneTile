@@ -9,6 +9,16 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable: 4244 4267 4305 4456 4457 4458 4996)
@@ -17,6 +27,16 @@
 #include <nanosvg.h>
 #define NANOSVGRAST_IMPLEMENTATION
 #include <nanosvgrast.h>
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -52,10 +72,21 @@ std::string load_svg_file_cached(const std::string& path) {
 
     std::string content;
 #if !defined(__EMSCRIPTEN__)
-    if (std::FILE* fp = std::fopen(path.c_str(), "rb")) {
+    std::FILE* fp = nullptr;
+#  if defined(_WIN32)
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (wlen > 0) {
+        std::wstring wpath(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), wlen);
+        fp = _wfopen(wpath.c_str(), L"rb");
+    }
+#  else
+    fp = std::fopen(path.c_str(), "rb");
+#  endif
+    if (fp) {
         if (std::fseek(fp, 0, SEEK_END) == 0) {
             long sz = std::ftell(fp);
-            if (sz > 0) {
+            if (sz > 0 && sz <= 16L * 1024L * 1024L) {
                 std::rewind(fp);
                 content.resize(static_cast<size_t>(sz));
                 size_t got = std::fread(content.data(), 1, content.size(), fp);
@@ -128,32 +159,36 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key,
     auto alpha_mask = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(px_w) * px_h, 0);
 
     // nsvgParse 会原地修改输入字符串，必须拷贝一份以 '\0' 结尾的缓冲区
+    bool ok = false;
     std::string mutable_xml(svg_xml);
     NSVGimage* image = nsvgParse(mutable_xml.data(), "px", 96.0f);
-    if (image && image->width > 0.0f && image->height > 0.0f) {
-        NSVGrasterizer* rast = nsvgCreateRasterizer();
-        if (rast) {
-            std::vector<uint8_t> rgba(static_cast<size_t>(px_w) * px_h * 4, 0);
-            float scale_x = static_cast<float>(px_w) / image->width;
-            float scale_y = static_cast<float>(px_h) / image->height;
-            float scale = std::min(scale_x, scale_y);
-            float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
-            float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
+    if (image) {
+        if (image->width > 0.0f && image->height > 0.0f) {
+            NSVGrasterizer* rast = nsvgCreateRasterizer();
+            if (rast) {
+                std::vector<uint8_t> rgba(static_cast<size_t>(px_w) * px_h * 4, 0);
+                float scale_x = static_cast<float>(px_w) / image->width;
+                float scale_y = static_cast<float>(px_h) / image->height;
+                float scale = std::min(scale_x, scale_y);
+                float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
+                float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
 
-            nsvgRasterize(rast, image, tx, ty, scale, rgba.data(),
-                          static_cast<int>(px_w), static_cast<int>(px_h),
-                          static_cast<int>(px_w) * 4);
+                nsvgRasterize(rast, image, tx, ty, scale, rgba.data(),
+                              static_cast<int>(px_w), static_cast<int>(px_h),
+                              static_cast<int>(px_w) * 4);
 
-            for (size_t i = 0; i < alpha_mask->size(); ++i) {
-                (*alpha_mask)[i] = rgba[i * 4 + 3];
+                for (size_t i = 0; i < alpha_mask->size(); ++i) {
+                    (*alpha_mask)[i] = rgba[i * 4 + 3];
+                }
+                nsvgDeleteRasterizer(rast);
+                ok = true;
             }
-            nsvgDeleteRasterizer(rast);
         }
         nsvgDelete(image);
     }
 
     std::shared_ptr<const std::vector<uint8_t>> result = std::move(alpha_mask);
-    {
+    if (ok) {
         LightLock lock(mtx);
         for (const auto& kv : base_cache) {
             if (kv.first == base_key) return kv.second;
@@ -182,27 +217,31 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_k
 
     auto rgba = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(px_w) * px_h * 4u, static_cast<uint8_t>(0));
 
+    bool ok = false;
     std::string mutable_xml(svg_xml);
     NSVGimage* image = nsvgParse(mutable_xml.data(), "px", 96.0f);
-    if (image && image->width > 0.0f && image->height > 0.0f) {
-        NSVGrasterizer* rast = nsvgCreateRasterizer();
-        if (rast) {
-            float scale_x = static_cast<float>(px_w) / image->width;
-            float scale_y = static_cast<float>(px_h) / image->height;
-            float scale = std::min(scale_x, scale_y);
-            float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
-            float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
+    if (image) {
+        if (image->width > 0.0f && image->height > 0.0f) {
+            NSVGrasterizer* rast = nsvgCreateRasterizer();
+            if (rast) {
+                float scale_x = static_cast<float>(px_w) / image->width;
+                float scale_y = static_cast<float>(px_h) / image->height;
+                float scale = std::min(scale_x, scale_y);
+                float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
+                float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
 
-            nsvgRasterize(rast, image, tx, ty, scale, rgba->data(),
-                          static_cast<int>(px_w), static_cast<int>(px_h),
-                          static_cast<int>(px_w) * 4);
-            nsvgDeleteRasterizer(rast);
+                nsvgRasterize(rast, image, tx, ty, scale, rgba->data(),
+                              static_cast<int>(px_w), static_cast<int>(px_h),
+                              static_cast<int>(px_w) * 4);
+                nsvgDeleteRasterizer(rast);
+                ok = true;
+            }
         }
         nsvgDelete(image);
     }
 
     std::shared_ptr<const std::vector<uint8_t>> result = std::move(rgba);
-    {
+    if (ok) {
         LightLock lock(mtx);
         for (const auto& kv : rgba_cache) {
             if (kv.first == base_key) return kv.second;

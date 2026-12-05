@@ -298,9 +298,13 @@ void RenderMenuFlyout::close_submenu() {
     m_sub_client_rect = Rect{};
     if (m_sub_overlay_id != 0) {
         uint64_t sid = m_sub_overlay_id;
+        Window* host_win = m_sub_overlay_win;
         m_sub_overlay_id = 0;
+        m_sub_overlay_win = nullptr;
         m_open_sub_index = -1;
-        if (Window* win = Window::active_window()) {
+        if (host_win && Window::is_live_window(host_win) && !host_win->is_closed()) {
+            host_win->hide_overlay(sid);
+        } else if (Window* win = Window::active_window()) {
             win->hide_overlay(sid);
         }
     }
@@ -326,11 +330,15 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     };
     auto sub = make_render_node<RenderMenuFlyout>(
         it.sub_items(),
-        [sub_id]() {
-            if (Window* w = Window::active_window(); w && *sub_id != 0) {
+        [win, sub_id]() {
+            if (*sub_id != 0) {
                 uint64_t id = *sub_id;
                 *sub_id = 0;
-                w->hide_overlay(id);
+                if (win && Window::is_live_window(win) && !win->is_closed()) {
+                    win->hide_overlay(id);
+                } else if (Window* w = Window::active_window()) {
+                    w->hide_overlay(id);
+                }
             }
         },
         close_all,
@@ -374,9 +382,15 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     entry.presentation_mode = m_popup_mode;
 
     m_sub_client_rect = Rect::from_xywh(std::round(gx), std::round(gy) - win->titlebar_height(), sub_sz.x, sub_sz.y);
+    m_sub_overlay_win = win;
     m_sub_overlay_id = win->show_overlay(std::move(entry));
     *sub_id = m_sub_overlay_id;
-    m_open_sub_index = idx;
+    if (m_sub_overlay_id == 0) {
+        m_sub_overlay_win = nullptr;
+        m_open_sub_index = -1;
+    } else {
+        m_open_sub_index = idx;
+    }
     mark_needs_paint();
 }
 

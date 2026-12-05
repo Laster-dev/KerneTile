@@ -46,6 +46,10 @@ public:
         return m_alive;
     }
 
+    void set_owned_deps(std::shared_ptr<void> deps) noexcept {
+        m_owned_deps = std::move(deps);
+    }
+
     const T& get() const { return m_value; }
     const T& value() const { return m_value; }
     operator const T&() const { return m_value; }
@@ -125,6 +129,7 @@ private:
     uint32_t m_notify_depth = 0;
     bool m_needs_compact = false;
     mutable std::shared_ptr<bool> m_alive;
+    std::shared_ptr<void> m_owned_deps;
     inline static std::atomic<uint64_t> s_next_listener_id{0};
 };
 

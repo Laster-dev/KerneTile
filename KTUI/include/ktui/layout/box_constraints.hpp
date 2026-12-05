@@ -55,27 +55,27 @@ struct BoxConstraints {
                     has_bounded_height() ? max_height : min_height};
     }
 
-    // 便捷工厂：尽可能扩展填满
+    // 便捷工厂：按指定尺寸紧约束，未指定轴保持松约束
     [[nodiscard]] static constexpr BoxConstraints expand(float width = kInfinity, float height = kInfinity) noexcept {
         return BoxConstraints(
-            width == kInfinity ? kInfinity : width,
-            width == kInfinity ? kInfinity : width,
-            height == kInfinity ? kInfinity : height,
-            height == kInfinity ? kInfinity : height
+            width < kInfinity ? width : 0.0f,
+            width < kInfinity ? width : kInfinity,
+            height < kInfinity ? height : 0.0f,
+            height < kInfinity ? height : kInfinity
         );
     }
 
-    // 检查是否为紧约束 (宽高均严格固定，无任何弹性伸缩空间)
+    // 检查是否为紧约束 (宽高均严格固定且有限，无任何弹性伸缩空间)
     [[nodiscard]] constexpr bool is_tight() const noexcept {
         return has_tight_width() && has_tight_height();
     }
 
     [[nodiscard]] constexpr bool has_tight_width() const noexcept {
-        return min_width >= max_width;
+        return has_bounded_width() && min_width >= max_width;
     }
 
     [[nodiscard]] constexpr bool has_tight_height() const noexcept {
-        return min_height >= max_height;
+        return has_bounded_height() && min_height >= max_height;
     }
 
     // 检查是否为松约束 (最小宽高均为 0)

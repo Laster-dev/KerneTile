@@ -128,7 +128,10 @@ private:
 
     std::unique_ptr<IPlatformBackend> m_backend;
     Dispatcher m_dispatcher;
+    std::shared_ptr<LightMutex> m_wake_mutex{std::make_shared<LightMutex>()};
+    std::shared_ptr<bool> m_backend_alive{std::make_shared<bool>(true)};
     std::vector<std::shared_ptr<Window>> m_windows;
+    uint64_t m_theme_sub_id{0};
     uint32_t m_next_window_id{1};
 
     bool m_running{false};

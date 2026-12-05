@@ -234,13 +234,13 @@ void collect_interactive_boxes(
     }
 }
 
-void start_automation_thread(
+std::thread start_automation_thread(
     Application& app,
     std::shared_ptr<Window> window,
     gallery::GalleryApp& gallery,
     std::atomic<bool>& stop_flag)
 {
-    std::thread([&app, window, &gallery, &stop_flag]() {
+    return std::thread([&app, window, &gallery, &stop_flag]() {
         auto run_ui = [&](Fn<std::string()> fn) -> std::string {
             std::mutex mtx;
             std::condition_variable cv;
@@ -423,7 +423,7 @@ void start_automation_thread(
             std::printf("%s\n", reply.c_str());
             std::fflush(stdout);
         }
-    }).detach();
+    });
 }
 
 } // namespace
@@ -470,11 +470,15 @@ int main(int argc, char** argv) {
     window->show();
 #if !defined(__EMSCRIPTEN__)
     std::atomic<bool> stop_automation{false};
+    std::thread auto_thread;
     if (automation_mode) {
-        start_automation_thread(app, window, gallery, stop_automation);
+        auto_thread = start_automation_thread(app, window, gallery, stop_automation);
     }
     int rc = app.run();
     stop_automation.store(true);
+    if (auto_thread.joinable()) {
+        auto_thread.join();
+    }
     return rc;
 #else
     return app.run();

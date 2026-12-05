@@ -71,6 +71,10 @@ public:
         m_binding_storage = std::move(storage);
     }
 
+    [[nodiscard]] bool has_bindings() const noexcept {
+        return m_binding_storage != nullptr;
+    }
+
 protected:
     void apply_bindings(const std::shared_ptr<RenderBox>& node) {
         if (m_binding_storage && node) {
@@ -93,6 +97,37 @@ template <typename R, typename... Args>
 [[nodiscard]] inline std::shared_ptr<R> make_render_node(Args&&... args) {
     std::shared_ptr<RenderNode> base(static_cast<RenderNode*>(new R(std::forward<Args>(args)...)));
     return std::static_pointer_cast<R>(std::move(base));
+}
+
+// 单子节点容器统一更新辅助：优先沿 Widget 自身 render_node 复用，其次检查宿主 RenderBox 当前子节点，
+// 并确保子 Widget 被移除时显式清理宿主子节点，避免无谓销毁重建或残留旧节点。
+template <typename ParentNode, typename Getter, typename Setter>
+inline std::shared_ptr<RenderBox> reconcile_single_child(
+    const WidgetPtr& child_widget,
+    ParentNode& parent_node,
+    Getter&& get_child,
+    Setter&& set_child) {
+    const auto& existing = get_child(parent_node);
+    if (child_widget) {
+        if (auto w_node = child_widget->render_node()) {
+            if (w_node != existing) set_child(parent_node, w_node);
+            child_widget->update_render_node(w_node);
+            return w_node;
+        }
+        if (existing) {
+            child_widget->set_render_node(existing);
+            child_widget->update_render_node(existing);
+            return existing;
+        }
+        auto created = child_widget->create_render_node();
+        if (created) child_widget->set_render_node(created);
+        set_child(parent_node, created);
+        return created;
+    }
+    if (existing) {
+        set_child(parent_node, nullptr);
+    }
+    return nullptr;
 }
 
 } // namespace ktui

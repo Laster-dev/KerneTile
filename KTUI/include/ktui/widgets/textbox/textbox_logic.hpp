@@ -9,6 +9,7 @@
 #include <ktui/animation/cubic_bezier.hpp>
 #include <ktui/animation/spring_caret.hpp>
 #include <ktui/material/material_painter.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
@@ -18,6 +19,7 @@
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/pal/clipboard.hpp>
 #include <ktui/widgets/common/text_context_menu.hpp>
+#include <ktui/widgets/common/text_edit_core.hpp>
 #include <ktui/widgets/common/touch_selection_handles.hpp>
 #include <ktui/widgets/widget.hpp>
 
@@ -44,7 +46,15 @@ public:
     }
 
     ~RenderTextBox() override {
+        invalidate_alive_token();
+        m_context_popup.close();
         m_touch_handles.hide();
+    }
+
+    void on_unmounted() override {
+        m_context_popup.close();
+        m_touch_handles.hide();
+        RenderBox::on_unmounted();
     }
 
     bool hit_test_touch(HitTestResult& result, PointF local_position) override {
@@ -451,6 +461,7 @@ private:
     bool m_show_touch_handles{false};
     size_t m_handle_fixed_index{0};
     TouchSelectionHandleController m_touch_handles;
+    PopupHandle m_context_popup;
     std::optional<EdgeInsets> m_custom_padding;
     std::optional<float> m_custom_font_size;
 
@@ -525,7 +536,7 @@ public:
         }
     }
     void jump_caret_to(size_t index) noexcept {
-        m_cursor_index = std::min(index, m_data.text.size());
+        m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, index);
         m_selection_anchor = m_cursor_index;
         m_state.is_focused = true;
         m_blink_visible = true;

@@ -132,7 +132,13 @@ public:
     }
 
     ~RenderComboBox() override {
+        invalidate_alive_token();
         close_popup(true);
+    }
+
+    void on_unmounted() override {
+        close_popup(true);
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -240,6 +246,8 @@ private:
     ComboBoxData m_data;
     ComboBoxInteractiveState m_state;
     uint64_t m_overlay_id{0};
+    Window* m_overlay_win{nullptr};
+    bool m_closing_popup{false};
     std::weak_ptr<RenderComboBoxPopup> m_popup_weak;
     float m_open_anim{0.0f};
     float m_chevron_offset{0.0f};

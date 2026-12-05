@@ -18,6 +18,7 @@ InputMessageResult RenderWrap::handle_input_message(const InputMessage& msg) {
 void RenderWrap::perform_layout() {
     BoxConstraints inner = m_constraints.deflate(m_padding);
     const bool is_horizontal = (m_direction == FlexDirection::Row || m_direction == FlexDirection::RowReverse);
+    const bool is_reverse = (m_direction == FlexDirection::RowReverse || m_direction == FlexDirection::ColumnReverse);
     const float max_main = is_horizontal ? inner.max_width : inner.max_height;
     const bool main_bounded = (max_main < BoxConstraints::kInfinity);
 
@@ -127,7 +128,16 @@ void RenderWrap::perform_layout() {
         }
 
         for (size_t k = 0; k < run.count; ++k) {
-            RenderBox* child = children[run.start_idx + k];
+            const size_t idx = is_reverse ? (run.start_idx + (run.count - 1 - k)) : (run.start_idx + k);
+            RenderBox* child = children[idx];
+            if (m_cross_alignment == AlignItems::Stretch &&
+                get_cross(child->size()) + 0.5f < run.cross_extent) {
+                const float cm = get_main(child->size());
+                BoxConstraints stretch_c = is_horizontal
+                    ? BoxConstraints(cm, cm, run.cross_extent, run.cross_extent)
+                    : BoxConstraints(run.cross_extent, run.cross_extent, cm, cm);
+                child->layout(stretch_c, true);
+            }
             float cc = get_cross(child->size());
             float local_cross = 0.0f;
             switch (m_cross_alignment) {

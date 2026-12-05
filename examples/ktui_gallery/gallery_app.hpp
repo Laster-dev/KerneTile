@@ -8,8 +8,10 @@
 namespace gallery {
 
 struct GalleryApp {
+    ~GalleryApp();
     ktui::Application* app{nullptr};
     std::shared_ptr<ktui::Window> window;
+    uint64_t theme_sub_id{0};
     int count{0};
     int child_window_seq{1};
     std::vector<std::shared_ptr<ktui::Property<std::string>>> child_notes;
@@ -31,6 +33,7 @@ struct GalleryApp {
     ktui::Property<std::string> demo_nav_selected{"overview"};
     ktui::Property<ktui::NavigationPaneDisplayMode> demo_nav_mode{ktui::NavigationPaneDisplayMode::Left};
     ktui::Property<int> demo_nav_mode_idx{0};
+    ktui::Property<bool> demo_nav_pane_open{true};
     ktui::Property<bool> expander_open_1{true};
     ktui::Property<bool> expander_open_2{false};
     ktui::Property<std::vector<ktui::BreadcrumbItem>> breadcrumb_items{{
@@ -47,6 +50,7 @@ struct GalleryApp {
         ktui::TabViewItem("tab_view.hpp").id("tab_3").is_closable(true)
     }};
     ktui::Property<int> tab_selected{0};
+    bool tab_show_add_btn{true};
     int tab_seq{4};
     ktui::Property<std::string> suggest_query{""};
     ktui::Property<std::string> suggest_status{"输入关键字实时过滤建议，支持 ↑/↓/Enter 或点击选择"};
@@ -79,6 +83,7 @@ struct GalleryApp {
     ktui::Property<std::string> menu_status{"提示: 点击按钮下拉箭头或在下方卡片右键弹出菜单"};
     ktui::Property<std::string> dialog_status{"尚未打开对话框"};
     ktui::Property<bool> infobar_open{true};
+    ktui::Property<bool> infobar_closable{true};
     ktui::Property<ktui::InfoBarSeverity> infobar_severity{ktui::InfoBarSeverity::Informational};
 
     // Layout 展厅交互状态

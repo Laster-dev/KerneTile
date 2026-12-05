@@ -45,24 +45,10 @@ class Derived : public State<T> {
 public:
     using UnsubFn = Fn<void()>;
 
-    explicit Derived(State<T> state, std::vector<UnsubFn> unsubs)
-        : State<T>(std::move(state)), m_unsubs(std::move(unsubs)) {}
-
-    ~Derived() {
-        for (auto& u : m_unsubs) {
-            if (u) u();
-        }
-    }
-
-    Derived(const Derived&) = delete;
-    Derived& operator=(const Derived&) = delete;
-    Derived(Derived&&) noexcept = default;
-    Derived& operator=(Derived&&) noexcept = default;
+    explicit Derived(State<T> state)
+        : State<T>(std::move(state)) {}
 
     [[nodiscard]] const State<T>& state() const noexcept { return *this; }
-
-private:
-    std::vector<UnsubFn> m_unsubs;
 };
 
 namespace detail {
@@ -90,11 +76,20 @@ Fn<void()> subscribe_derived_dep(Dep& dep, RecomputeFn recompute) {
         recompute();
     });
     return [raw, alive, sid]() {
-        if (!alive.expired()) {
+        if (auto guard = alive.lock(); guard && *guard) {
             raw->unsubscribe(sid);
         }
     };
 }
+
+struct DerivedDepsKeeper {
+    std::vector<Fn<void()>> unsubs;
+    ~DerivedDepsKeeper() {
+        for (auto& u : unsubs) {
+            if (u) u();
+        }
+    }
+};
 
 } // namespace detail
 
@@ -107,17 +102,21 @@ auto computed(Func&& fn, FirstDep& first_dep, RestDeps&... rest_deps) {
     auto fn_shared = std::make_shared<std::decay_t<Func>>(std::forward<Func>(fn));
     State<ReturnType> out_state((*fn_shared)());
     auto out_prop = out_state.shared();
+    std::weak_ptr<Property<ReturnType>> weak_out = out_prop;
 
-    auto recompute = [fn_shared, out_prop]() {
-        out_prop->set((*fn_shared)());
+    auto recompute = [fn_shared, weak_out]() {
+        if (auto locked = weak_out.lock()) {
+            locked->set((*fn_shared)());
+        }
     };
 
-    std::vector<Fn<void()>> unsubs;
-    unsubs.reserve(1 + sizeof...(RestDeps));
-    unsubs.push_back(detail::subscribe_derived_dep(first_dep, recompute));
-    (unsubs.push_back(detail::subscribe_derived_dep(rest_deps, recompute)), ...);
+    auto keeper = std::make_shared<detail::DerivedDepsKeeper>();
+    keeper->unsubs.reserve(1 + sizeof...(RestDeps));
+    keeper->unsubs.push_back(detail::subscribe_derived_dep(first_dep, recompute));
+    (keeper->unsubs.push_back(detail::subscribe_derived_dep(rest_deps, recompute)), ...);
+    out_prop->set_owned_deps(std::move(keeper));
 
-    return Derived<ReturnType>(std::move(out_state), std::move(unsubs));
+    return Derived<ReturnType>(std::move(out_state));
 }
 
 } // namespace ktui

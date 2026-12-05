@@ -50,15 +50,19 @@ public:
 
     void record(const HeroSnapshot& snap) {
         if (snap.tag.empty() || snap.abs_bounds.is_empty()) return;
+        const auto now = std::chrono::steady_clock::now();
+        prune_expired(now);
         HeroSnapshot copy = snap;
-        copy.last_seen = std::chrono::steady_clock::now();
+        copy.last_seen = now;
         m_snapshots[snap.tag] = std::move(copy);
     }
 
     void seed_departure(const HeroSnapshot& snap) {
         if (snap.tag.empty() || snap.abs_bounds.is_empty()) return;
+        const auto now = std::chrono::steady_clock::now();
+        prune_expired(now);
         HeroSnapshot copy = snap;
-        copy.last_seen = std::chrono::steady_clock::now();
+        copy.last_seen = now;
         m_pending_departures[snap.tag] = std::move(copy);
     }
 
@@ -67,6 +71,7 @@ public:
                           HeroSnapshot& out_from) {
         if (tag.empty() || target.abs_bounds.is_empty()) return false;
         const auto now = std::chrono::steady_clock::now();
+        prune_expired(now);
 
         auto it_dep = m_pending_departures.find(tag);
         if (it_dep != m_pending_departures.end()) {
@@ -100,6 +105,25 @@ public:
 
 private:
     HeroCoordinator() = default;
+
+    static constexpr size_t kMaxCachedEntries = 64;
+
+    void prune_expired(std::chrono::steady_clock::time_point now) {
+        auto prune_map = [&](std::unordered_map<std::string, HeroSnapshot>& m, float max_age_sec) {
+            for (auto it = m.begin(); it != m.end(); ) {
+                if (std::chrono::duration<float>(now - it->second.last_seen).count() > max_age_sec) {
+                    it = m.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (m.size() > kMaxCachedEntries) {
+                m.clear();
+            }
+        };
+        prune_map(m_snapshots, 3.0f);
+        prune_map(m_pending_departures, 3.0f);
+    }
 
     static bool differs_enough(const Rect& a, const Rect& b) noexcept {
         return std::abs(a.min_x - b.min_x) > 1.5f ||
@@ -176,7 +200,6 @@ public:
         m_progress_spring = SpringSolver(0.0f, m_spring_cfg);
         m_progress_spring.rebind(0.0f, 0.0f, 1.0f);
         m_flight_active = true;
-        m_last_tick = std::chrono::steady_clock::now();
         mark_needs_paint();
     }
 
@@ -206,9 +229,7 @@ public:
 
         const Theme& theme = ThemeContext::current();
         if (m_flight_active) {
-            const auto now = std::chrono::steady_clock::now();
-            const float dt = std::clamp(std::chrono::duration<float>(now - m_last_tick).count(), 0.001f, 0.05f);
-            m_last_tick = now;
+            const float dt = FrameClock::global().dt();
             m_progress_spring.update(dt);
             const float t = m_progress_spring.value();
             const float tc = std::clamp(t, 0.0f, 1.0f);
@@ -305,12 +326,10 @@ private:
 
     std::shared_ptr<RenderBox> m_child_box;
     HeroSnapshot m_from{};
-    HeroSnapshot m_last_abs_snap{};
     Rect m_last_abs{};
     bool m_claimed{false};
     bool m_flight_active{false};
     SpringSolver m_progress_spring{1.0f};
-    std::chrono::steady_clock::time_point m_last_tick{};
 };
 
 struct HeroProps {

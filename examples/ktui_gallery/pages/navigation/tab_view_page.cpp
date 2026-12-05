@@ -30,9 +30,10 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 
 // ==================== TabView ====================
 WidgetPtr build_tab_view_page(GalleryApp& app) {
-    auto show_add_btn = std::make_shared<Property<bool>>(true);
+    auto show_add_btn = std::make_shared<Property<bool>>(app.tab_show_add_btn);
     auto tab_status   = std::make_shared<Property<std::string>>(
-        "输出：当前选中标签 #0 | 总标签数 " + std::to_string(app.tab_items.get().size()));
+        "输出：当前选中标签 #" + std::to_string(app.tab_selected.get()) +
+        " | 总标签数 " + std::to_string(app.tab_items.get().size()));
 
     auto static_tab_idx    = std::make_shared<Property<int>>(0);
     auto static_tab_status = std::make_shared<Property<std::string>>(
@@ -45,7 +46,8 @@ WidgetPtr build_tab_view_page(GalleryApp& app) {
         ControlExample {
             .title = "动态可增删多标签页（支持新建 + / 关闭 x / 固定首标签）",
             .content = TabView(app.tab_items.get())
-                .is_add_tab_button_visible(true)
+                .is_add_tab_button_visible(app.tab_show_add_btn)
+                .selected_index(app.tab_selected.get())
                 .height(250.0f)
                 .content_builder([&app](const std::string& tab_id) -> WidgetPtr {
                     return Box {
@@ -108,7 +110,8 @@ WidgetPtr build_tab_view_page(GalleryApp& app) {
             .options = HStack {
                 ToggleSwitch()
                     .label("显示新建 (+) 按钮")
-                    .checked(true)
+                    .checked(app.tab_show_add_btn)
+                    .on_change([&app](bool v) { app.tab_show_add_btn = v; })
                     .bind_two_way(show_add_btn),
                 Button("重置默认标签")
                     .variant(ButtonVariant::Standard)

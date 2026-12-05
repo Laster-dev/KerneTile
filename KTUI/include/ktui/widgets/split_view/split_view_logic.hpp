@@ -131,9 +131,9 @@ struct SplitViewProps {
     float min_first{80.0f};
     float min_second{80.0f};
     float splitter_size{8.0f};
+    Fn<void(float)> on_ratio_changed{nullptr};
     WidgetPtr first{nullptr};
     WidgetPtr second{nullptr};
-    Fn<void(float)> on_ratio_changed{nullptr};
 };
 
 class SplitView : public FluentMixin<SplitView, RenderSplitView> {

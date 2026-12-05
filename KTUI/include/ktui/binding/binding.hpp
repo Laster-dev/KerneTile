@@ -53,6 +53,10 @@ struct BindingGroup {
         }
     }
 
+    void defer(Fn<void()> fn) {
+        if (fn) unbinders.push_back(std::move(fn));
+    }
+
     template <typename T, typename Func>
     void subscribe(const Property<T>& prop, Func&& fn) {
         Property<T>* p = &const_cast<Property<T>&>(prop);
@@ -454,12 +458,20 @@ private:
             auto node = std::static_pointer_cast<RenderT>(raw);
             s(*node, p->get());
             std::weak_ptr<RenderT> weak = node;
-            bg.subscribe(*p, [weak, s](const T& v) {
-                if (auto n = weak.lock()) s(*n, v);
+            auto active = std::make_shared<bool>(true);
+            auto echo_guard = std::make_shared<bool>(false);
+            bg.defer([active]() { *active = false; });
+            bg.subscribe(*p, [weak, s, echo_guard](const T& v) {
+                if (!*echo_guard) {
+                    if (auto n = weak.lock()) s(*n, v);
+                }
             });
-            a(*node, [p, alive](const T& v) {
+            a(*node, [p, alive, active, echo_guard](const T& v) {
+                if (!*active) return;
                 if (auto guard = alive.lock(); guard && *guard) {
+                    *echo_guard = true;
                     p->set(v);
+                    *echo_guard = false;
                 }
             });
         };
@@ -472,10 +484,20 @@ private:
             auto node = std::static_pointer_cast<RenderT>(raw);
             s(*node, p->get());
             std::weak_ptr<RenderT> weak = node;
-            bg.subscribe(*p, [weak, s](const T& v) {
-                if (auto n = weak.lock()) s(*n, v);
+            auto active = std::make_shared<bool>(true);
+            auto echo_guard = std::make_shared<bool>(false);
+            bg.defer([active]() { *active = false; });
+            bg.subscribe(*p, [weak, s, echo_guard](const T& v) {
+                if (!*echo_guard) {
+                    if (auto n = weak.lock()) s(*n, v);
+                }
             });
-            a(*node, [p](const T& v) { p->set(v); });
+            a(*node, [p, active, echo_guard](const T& v) {
+                if (!*active) return;
+                *echo_guard = true;
+                p->set(v);
+                *echo_guard = false;
+            });
         };
     }
 

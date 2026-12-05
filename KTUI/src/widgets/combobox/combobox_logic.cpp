@@ -415,6 +415,7 @@ void RenderComboBox::open_popup() {
         float popup_x = std::clamp(anchor.x, bounds.min_x + 4.0f,
                                    std::max(bounds.min_x + 4.0f, bounds.max_x - popup_w - 4.0f));
 
+        auto alive = alive_token();
         auto popup = make_render_node<RenderComboBoxPopup>(
             m_data.items,
             m_data.selected_index,
@@ -422,12 +423,15 @@ void RenderComboBox::open_popup() {
             m_data.font_size,
             m_data.max_visible_items,
             open_upward,
-            [this](int chosen_idx) {
+            [this, alive](int chosen_idx) {
+                if (auto g = alive.lock(); !g || !*g) return;
                 set_selected_index(chosen_idx, true);
+                if (auto g2 = alive.lock(); !g2 || !*g2) return;
                 close_popup(false);
             });
 
         m_popup_weak = popup;
+        m_closing_popup = false;
 
         auto entry_id_box = std::make_shared<uint64_t>(0);
         OverlayEntry entry;
@@ -438,7 +442,8 @@ void RenderComboBox::open_popup() {
         entry.is_modal = false;
         entry.allow_os_popup = true;
         entry.presentation_mode = m_data.popup_mode;
-        entry.on_request_dismiss = [this, entry_id_box]() -> bool {
+        entry.on_request_dismiss = [this, alive, entry_id_box]() -> bool {
+            if (auto g = alive.lock(); !g || !*g) return false;
             if (m_overlay_id == *entry_id_box && m_overlay_id != 0) {
                 m_last_dismiss_time = std::chrono::steady_clock::now();
                 close_popup(false);
@@ -446,9 +451,12 @@ void RenderComboBox::open_popup() {
             }
             return false;
         };
-        entry.on_dismiss = [this, entry_id_box]() {
+        entry.on_dismiss = [this, alive, entry_id_box]() {
+            if (auto g = alive.lock(); !g || !*g) return;
             if (m_overlay_id == *entry_id_box) {
                 m_overlay_id = 0;
+                m_overlay_win = nullptr;
+                m_closing_popup = false;
                 m_popup_weak.reset();
                 m_state.is_open = false;
                 m_last_dismiss_time = std::chrono::steady_clock::now();
@@ -457,6 +465,7 @@ void RenderComboBox::open_popup() {
             }
         };
 
+        m_overlay_win = win;
         m_overlay_id = win->show_overlay(std::move(entry));
         *entry_id_box = m_overlay_id;
     }
@@ -467,17 +476,36 @@ void RenderComboBox::open_popup() {
 void RenderComboBox::close_popup(bool immediate) {
     if (m_overlay_id != 0) {
         uint64_t id = m_overlay_id;
-        m_overlay_id = 0;
+        Window* host_win = m_overlay_win;
         auto popup = m_popup_weak.lock();
-        m_popup_weak.reset();
-        if (!immediate && popup && !popup->is_closing()) {
-            popup->start_close([id]() {
-                if (Window* win = Window::active_window()) {
+        if (!immediate && popup && !popup->is_closing() && !m_closing_popup) {
+            m_closing_popup = true;
+            m_popup_weak.reset();
+            auto alive = alive_token();
+            popup->start_close([this, alive, host_win, id]() {
+                if (auto g = alive.lock(); g && *g) {
+                    if (m_overlay_id == id) {
+                        m_overlay_id = 0;
+                        m_overlay_win = nullptr;
+                        m_closing_popup = false;
+                    }
+                }
+                if (host_win && Window::is_live_window(host_win)) {
+                    host_win->hide_overlay(id);
+                } else if (Window* win = Window::active_window()) {
                     win->hide_overlay(id);
                 }
             });
-        } else if (Window* win = Window::active_window()) {
-            win->hide_overlay(id);
+        } else {
+            m_overlay_id = 0;
+            m_overlay_win = nullptr;
+            m_closing_popup = false;
+            m_popup_weak.reset();
+            if (host_win && Window::is_live_window(host_win)) {
+                host_win->hide_overlay(id);
+            } else if (Window* win = Window::active_window()) {
+                win->hide_overlay(id);
+            }
         }
     }
     if (m_state.is_open) {

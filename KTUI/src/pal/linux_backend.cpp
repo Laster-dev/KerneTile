@@ -794,8 +794,8 @@ public:
 #if defined(KTUI_HAS_X11)
         if (m_display && m_xic) {
             XPoint spot;
-            spot.x = static_cast<short>(cursor_rect.min_x);
-            spot.y = static_cast<short>(cursor_rect.max_y);
+            spot.x = static_cast<short>(std::lround(cursor_rect.min_x * m_dpi_scale));
+            spot.y = static_cast<short>(std::lround(cursor_rect.max_y * m_dpi_scale));
             XVaNestedList preedit_attr = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
             if (preedit_attr) {
                 XSetICValues(m_xic, XNPreeditAttributes, preedit_attr, nullptr);
@@ -828,7 +828,10 @@ public:
                               uint32_t dirty_x, uint32_t dirty_y,
                               uint32_t dirty_w, uint32_t dirty_h) override {
 #if defined(KTUI_HAS_X11)
-        if (m_display && m_xwindow != 0 && rgba && width > 0 && height > 0 && dirty_w > 0 && dirty_h > 0) {
+        if (m_display && m_xwindow != 0 && rgba && width > 0 && height > 0 &&
+            dirty_x < width && dirty_y < height && dirty_w > 0 && dirty_h > 0) {
+            dirty_w = std::min(dirty_w, width - dirty_x);
+            dirty_h = std::min(dirty_h, height - dirty_y);
             int screen = DefaultScreen(m_display);
             Visual* visual = DefaultVisual(m_display, screen);
             int depth = DefaultDepth(m_display, screen);
@@ -1547,17 +1550,19 @@ public:
                         Atom utf8_atom = XInternAtom(m_display, "UTF8_STRING", ktui_x11_proto::kFalse);
                         Atom targets_atom = XInternAtom(m_display, "TARGETS", ktui_x11_proto::kFalse);
 
-                        if (req->target == targets_atom) {
-                            Atom supported[] = { targets_atom, utf8_atom, XA_STRING };
-                            XChangeProperty(m_display, req->requestor, req->property, XA_ATOM, 32,
-                                            ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(supported), 3);
-                            reply.xselection.property = req->property;
-                        } else if (req->target == utf8_atom || req->target == XA_STRING) {
-                            std::lock_guard<std::mutex> lock(m_clip_mutex);
-                            XChangeProperty(m_display, req->requestor, req->property, req->target, 8,
-                                            ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(m_clipboard.data()),
-                                            static_cast<int>(m_clipboard.size()));
-                            reply.xselection.property = req->property;
+                        if (req->property != ktui_x11_proto::kNone) {
+                            if (req->target == targets_atom) {
+                                Atom supported[] = { targets_atom, utf8_atom, XA_STRING };
+                                XChangeProperty(m_display, req->requestor, req->property, XA_ATOM, 32,
+                                                ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(supported), 3);
+                                reply.xselection.property = req->property;
+                            } else if (req->target == utf8_atom || req->target == XA_STRING) {
+                                std::lock_guard<std::mutex> lock(m_clip_mutex);
+                                XChangeProperty(m_display, req->requestor, req->property, req->target, 8,
+                                                ktui_x11_proto::kPropModeReplace, reinterpret_cast<const unsigned char*>(m_clipboard.data()),
+                                                static_cast<int>(m_clipboard.size()));
+                                reply.xselection.property = req->property;
+                            }
                         }
                         XSendEvent(m_display, req->requestor, ktui_x11_proto::kFalse, 0, &reply);
                         XFlush(m_display);

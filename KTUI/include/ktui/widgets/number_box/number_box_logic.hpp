@@ -36,8 +36,9 @@ private:
     }
 
     std::optional<double> parse_expr() {
+        if (++m_depth > kMaxDepth) { --m_depth; return std::nullopt; }
         auto lhs = parse_term();
-        if (!lhs) return std::nullopt;
+        if (!lhs) { --m_depth; return std::nullopt; }
         while (true) {
             skip_ws();
             if (m_pos >= m_src.size()) break;
@@ -45,9 +46,10 @@ private:
             if (op != '+' && op != '-') break;
             ++m_pos;
             auto rhs = parse_term();
-            if (!rhs) return std::nullopt;
+            if (!rhs) { --m_depth; return std::nullopt; }
             lhs = (op == '+') ? (*lhs + *rhs) : (*lhs - *rhs);
         }
+        --m_depth;
         return lhs;
     }
 
@@ -73,14 +75,18 @@ private:
     }
 
     std::optional<double> parse_unary() {
+        if (++m_depth > kMaxDepth) { --m_depth; return std::nullopt; }
         skip_ws();
         if (m_pos < m_src.size() && (m_src[m_pos] == '+' || m_src[m_pos] == '-')) {
             char op = m_src[m_pos++];
             auto v = parse_unary();
+            --m_depth;
             if (!v) return std::nullopt;
             return (op == '-') ? -(*v) : *v;
         }
-        return parse_primary();
+        auto r = parse_primary();
+        --m_depth;
+        return r;
     }
 
     std::optional<double> parse_primary() {
@@ -102,8 +108,10 @@ private:
         return val;
     }
 
+    static constexpr int kMaxDepth = 64;
     const std::string& m_src;
     size_t m_pos{0};
+    int m_depth{0};
 };
 } // namespace detail
 
@@ -120,9 +128,20 @@ public:
     }
 
     ~RenderNumberBox() override {
+        invalidate_alive_token();
         if (m_input) {
             m_input->remove_recognizer(&m_spin_tap);
             m_input->set_touch_tap_exclude_predicate(nullptr);
+            m_input->set_on_change(nullptr);
+            m_input->on_pointer_enter = nullptr;
+            m_input->on_pointer_exit = nullptr;
+            m_input->on_pointer_hover = nullptr;
+            m_input->on_pointer_scroll = nullptr;
+            m_input->on_pointer_down = nullptr;
+            m_input->on_pointer_up = nullptr;
+            m_input->on_pointer_cancel = nullptr;
+            m_input->on_focus = nullptr;
+            m_input->on_key_event = nullptr;
             if (m_input->parent() == this) {
                 remove_child(m_input.get());
             }

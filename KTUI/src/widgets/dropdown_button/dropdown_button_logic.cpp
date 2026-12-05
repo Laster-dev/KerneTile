@@ -86,12 +86,16 @@ void RenderDropDownButton::open_menu() {
         anchor.y += win->titlebar_height() + size().y + 4.0f;
         m_menu_open = true;
         if (m_btn) m_btn->set_forced_pressed(true);
-        MenuFlyout::show_at(active_items, anchor, [this]() {
+        auto alive = alive_token();
+        uint64_t id = MenuFlyout::show_at(active_items, anchor, [this, alive]() {
+            if (auto g = alive.lock(); !g || !*g) return;
+            m_popup.reset_tracking();
             m_menu_open = false;
             m_last_dismiss = std::chrono::steady_clock::now();
             if (m_btn) m_btn->set_forced_pressed(false);
             mark_needs_paint();
         });
+        m_popup.attach_external(win, id);
     }
 }
 
@@ -246,12 +250,16 @@ void RenderSplitButton::open_menu() {
         anchor.y += win->titlebar_height() + size().y + 4.0f;
         m_menu_open = true;
         if (m_drop_btn) m_drop_btn->set_forced_pressed(true);
-        MenuFlyout::show_at(active_items, anchor, [this]() {
+        auto alive = alive_token();
+        uint64_t id = MenuFlyout::show_at(active_items, anchor, [this, alive]() {
+            if (auto g = alive.lock(); !g || !*g) return;
+            m_popup.reset_tracking();
             m_menu_open = false;
             m_last_dismiss = std::chrono::steady_clock::now();
             if (m_drop_btn) m_drop_btn->set_forced_pressed(false);
             mark_needs_paint();
         });
+        m_popup.attach_external(win, id);
     }
 }
 

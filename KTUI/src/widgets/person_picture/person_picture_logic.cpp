@@ -32,11 +32,13 @@ std::string RenderPersonPicture::extract_initials(const std::string& display_nam
         return display_name.substr(start, std::min(len, display_name.size() - start));
     }
 
-    // ASCII 英文名：取首个单词与最后一个单词的首字母大写 (如 "Jane Doe" -> "JD")
+    // ASCII 英文名：取首个单词与最后一个非空单词的首字母大写 (如 "Jane Doe " -> "JD")
+    size_t end = display_name.size();
+    while (end > start && display_name[end - 1] == ' ') --end;
     std::string out;
     out.push_back(static_cast<char>(std::toupper(c0)));
-    size_t last_space = display_name.rfind(' ');
-    if (last_space != std::string::npos && last_space + 1 < display_name.size() && last_space > start) {
+    size_t last_space = display_name.rfind(' ', end - 1);
+    if (last_space != std::string::npos && last_space + 1 < end && last_space > start) {
         unsigned char c1 = static_cast<unsigned char>(display_name[last_space + 1]);
         if (c1 < 0x80 && c1 != ' ') {
             out.push_back(static_cast<char>(std::toupper(c1)));
@@ -61,9 +63,12 @@ void RenderPersonPicture::set_properties(std::string display_name,
     if (image && image->valid()) {
         m_image = std::move(image);
         m_image_path.clear();
+    } else if (image_path.empty()) {
+        m_image.reset();
+        m_image_path.clear();
     } else if (m_image_path != image_path) {
         m_image_path = image_path;
-        m_image = image_path.empty() ? nullptr : ImageBuffer::load_file(image_path, 256);
+        m_image = ImageBuffer::load_file(image_path, 256);
     }
     mark_needs_layout();
 }

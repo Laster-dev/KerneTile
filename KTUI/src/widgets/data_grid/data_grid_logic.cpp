@@ -32,9 +32,19 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
     m_sort_col = -1;
     m_sort_dir = DataGridSortDirection::None;
     m_selected_orig_row = -1;
+    m_anchor_vis_row = -1;
     m_selected_mask.assign(m_rows.size(), false);
+    m_selected_count = 0;
     m_user_resized = false;
     m_sel_anim_init = false;
+    m_has_sel_time = false;
+    m_marquee_tracking = false;
+    m_marquee_active = false;
+    m_resizing_col = -1;
+    m_hover_divider = -1;
+    m_hovered_col = -1;
+    m_hovered_vis_row = -1;
+    m_popup.close();
     m_col_order.resize(m_columns.size());
     std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
     m_col_visible.assign(m_columns.size(), true);
@@ -66,12 +76,19 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
     } else {
         bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
         bool num = m_columns[col_idx].numeric();
+        static const std::string kEmpty;
         std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
             const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmpty;
             const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmpty;
             if (num) {
-                double da = std::strtod(sa.c_str(), nullptr);
-                double db = std::strtod(sb.c_str(), nullptr);
+                char* ea = nullptr;
+                char* eb = nullptr;
+                double da = std::strtod(sa.c_str(), &ea);
+                double db = std::strtod(sb.c_str(), &eb);
+                bool va = (ea != sa.c_str()) && std::isfinite(da);
+                bool vb = (eb != sb.c_str()) && std::isfinite(db);
+                if (va != vb) return va;
+                if (!va && !vb) return asc ? (sa < sb) : (sa > sb);
                 return asc ? (da < db) : (da > db);
             }
             return asc ? (sa < sb) : (sa > sb);
@@ -214,8 +231,42 @@ void RenderDataGrid::paint(PaintContext& ctx) {
     ctx.draw_rect(Rect::from_xywh(1.0f, kHeaderH, std::max(0.0f, w - 2.0f), 1.0f),
                   theme.colors.divider_stroke, 0.0f, 0.0f);
 
-    // 2. O(1) 视口虚拟化数据行绘制 (支持默认列表边缘渐隐羽化与表头接触分隔线)
+    // 2. O(1) 视口虚拟化数据行绘制 (支持默认列表边缘渐隐羽化与拉框边缘自动滚动)
     Rect body_vp = Rect::from_xywh(1.0f, kHeaderH + 1.0f, std::max(0.0f, w - 2.0f), std::max(0.0f, h - kHeaderH - 2.0f));
+    if (m_marquee_active && body_vp.height() > 0.0f) {
+        constexpr float kEdgeZone = 18.0f;
+        float dir = 0.0f;
+        float overshoot = 0.0f;
+        if (m_marquee_last_local_y > body_vp.max_y - kEdgeZone) {
+            dir = 1.0f;
+            overshoot = m_marquee_last_local_y - (body_vp.max_y - kEdgeZone);
+        } else if (m_marquee_last_local_y < body_vp.min_y + kEdgeZone) {
+            dir = -1.0f;
+            overshoot = (body_vp.min_y + kEdgeZone) - m_marquee_last_local_y;
+        }
+        const float cur_off = m_scroll.offset();
+        const float max_off = m_scroll.max_scroll();
+        const bool can_scroll = (dir > 0.0f && cur_off < max_off - 0.5f) || (dir < 0.0f && cur_off > 0.5f);
+        if (can_scroll) {
+            auto now = std::chrono::steady_clock::now();
+            float dt = m_marquee_has_tick
+                ? std::clamp(std::chrono::duration<float>(now - m_marquee_last_tick).count(), 0.001f, 0.05f)
+                : (1.0f / 60.0f);
+            m_marquee_last_tick = now;
+            m_marquee_has_tick = true;
+            float speed = std::clamp(160.0f + overshoot * 9.0f, 160.0f, 960.0f);
+            float next_off = std::clamp(cur_off + dir * speed * dt, 0.0f, max_off);
+            m_scroll.jump_to(next_off);
+            float clamped_y = std::clamp(m_marquee_last_local_y, body_vp.min_y, body_vp.max_y);
+            m_marquee_cur_cy = std::max(0.0f, clamped_y - body_vp.min_y + next_off);
+            update_marquee_selection();
+            mark_needs_paint();
+        } else {
+            m_marquee_has_tick = false;
+        }
+    } else {
+        m_marquee_has_tick = false;
+    }
     float scroll_y = std::round(m_scroll.offset());
     ScrollableController::push_feathered_clip(ctx, body_vp, 4.0f, m_scroll.physics(), m_edge_feather, m_feather_size);
 
@@ -286,6 +337,8 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         float x1 = std::max(m_marquee_start_x, m_marquee_cur_x);
         float y0 = body_vp.min_y + std::min(m_marquee_start_cy, m_marquee_cur_cy) - scroll_y;
         float y1 = body_vp.min_y + std::max(m_marquee_start_cy, m_marquee_cur_cy) - scroll_y;
+        y0 = std::max(y0, body_vp.min_y - 2.0f);
+        y1 = std::min(y1, body_vp.max_y);
         Rect mr = Rect::from_xywh(x0, y0, std::max(1.0f, x1 - x0), std::max(1.0f, y1 - y0));
         Color mfill = resolved_style.accent;
         mfill.a = theme.is_dark ? 0.22f : 0.16f;
@@ -296,14 +349,6 @@ void RenderDataGrid::paint(PaintContext& ctx) {
     }
 
     ctx.pop_clip();
-
-    if (m_scroll_hairline && scroll_y > 0.25f) {
-        const float t = std::clamp(scroll_y / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
-        const Color hl = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
-            : Color{0.0f, 0.0f, 0.0f, 0.12f * t};
-        ctx.draw_rect(Rect::from_xywh(body_vp.min_x, body_vp.min_y, body_vp.width(), 1.0f), hl, 0.0f, 0.0f);
-    }
 
     ctx.push_clip(body_vp, 4.0f);
     float total_h = static_cast<float>(m_rows.size()) * m_row_height;
@@ -375,6 +420,7 @@ void RenderDataGrid::update_marquee_selection() {
     float y0 = std::min(m_marquee_start_cy, m_marquee_cur_cy);
     float y1 = std::max(m_marquee_start_cy, m_marquee_cur_cy);
     std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+    size_t sel_count = 0;
     int last_orig = -1;
     for (size_t vi = 0; vi < m_order.size(); ++vi) {
         float ry0 = static_cast<float>(vi) * m_row_height;
@@ -382,11 +428,15 @@ void RenderDataGrid::update_marquee_selection() {
         if (ry1 >= y0 && ry0 <= y1) {
             size_t orig = m_order[vi];
             if (orig < m_selected_mask.size()) {
-                m_selected_mask[orig] = true;
+                if (!m_selected_mask[orig]) {
+                    m_selected_mask[orig] = true;
+                    ++sel_count;
+                }
                 last_orig = static_cast<int>(orig);
             }
         }
     }
+    m_selected_count = sel_count;
     if (last_orig >= 0) m_selected_orig_row = last_orig;
 }
 
@@ -465,12 +515,15 @@ void RenderDataGrid::reorder_column(size_t orig_col, int target_vis_slot) {
 
 void RenderDataGrid::show_header_column_menu(PointF global_pos) {
     if (m_columns.empty()) return;
+    Window* win = Window::active_window();
+    if (!win) return;
     if (m_col_visible.size() != m_columns.size()) {
         m_col_visible.assign(m_columns.size(), true);
     }
     size_t vis_cnt = 0;
     for (bool v : m_col_visible) if (v) ++vis_cnt;
 
+    auto alive = alive_token();
     std::vector<MenuFlyoutItem> items;
     items.reserve(m_columns.size() + 2);
     for (size_t i = 0; i < m_columns.size(); ++i) {
@@ -479,8 +532,8 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
             .is_checkable(true)
             .checked(is_vis)
             .disabled(is_vis && vis_cnt <= 1)
-            .on_click([this, i]() {
-                if (i >= m_col_visible.size()) return;
+            .on_click([this, alive, i]() {
+                if (alive.expired() || i >= m_col_visible.size()) return;
                 size_t cur_vis = 0;
                 for (bool v : m_col_visible) if (v) ++cur_vis;
                 if (m_col_visible[i] && cur_vis <= 1) return;
@@ -491,7 +544,8 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
     }
     items.push_back(MenuFlyoutItem::separator());
     items.push_back(MenuFlyoutItem("重置列顺序与显隐")
-        .on_click([this]() {
+        .on_click([this, alive]() {
+            if (alive.expired()) return;
             m_col_order.resize(m_columns.size());
             std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
             m_col_visible.assign(m_columns.size(), true);
@@ -499,7 +553,13 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
             compute_column_widths();
             mark_needs_paint();
         }));
-    MenuFlyout::show_at(std::move(items), global_pos);
+    m_popup.close();
+    Vec2 win_pos{global_pos.x, global_pos.y + win->titlebar_height()};
+    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [this, alive]() {
+        if (alive.expired()) return;
+        m_popup.reset_tracking();
+    });
+    if (overlay_id != 0) m_popup.attach_external(win, overlay_id);
 }
 
 void RenderDataGrid::setup_behavior() {
@@ -516,20 +576,34 @@ void RenderDataGrid::setup_behavior() {
         if (hr < 0 || hr >= static_cast<int>(m_order.size())) return;
         size_t orig = m_order[static_cast<size_t>(hr)];
         if (mods.primary_shortcut()) {
-            if (orig < m_selected_mask.size()) m_selected_mask[orig] = !m_selected_mask[orig];
+            if (orig < m_selected_mask.size()) {
+                bool next = !m_selected_mask[orig];
+                m_selected_mask[orig] = next;
+                m_selected_count += next ? 1 : (m_selected_count > 0 ? -1 : 0);
+            }
             m_selected_orig_row = static_cast<int>(orig);
         } else if (mods.shift && m_anchor_vis_row >= 0) {
             int lo = std::min(m_anchor_vis_row, hr);
             int hi = std::max(m_anchor_vis_row, hr);
             std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+            size_t sel_count = 0;
             for (int vi = lo; vi <= hi && vi < static_cast<int>(m_order.size()); ++vi) {
                 size_t o = m_order[static_cast<size_t>(vi)];
-                if (o < m_selected_mask.size()) m_selected_mask[o] = true;
+                if (o < m_selected_mask.size() && !m_selected_mask[o]) {
+                    m_selected_mask[o] = true;
+                    ++sel_count;
+                }
             }
+            m_selected_count = sel_count;
             m_selected_orig_row = static_cast<int>(orig);
         } else {
             std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
-            if (orig < m_selected_mask.size()) m_selected_mask[orig] = true;
+            size_t sel_count = 0;
+            if (orig < m_selected_mask.size()) {
+                m_selected_mask[orig] = true;
+                sel_count = 1;
+            }
+            m_selected_count = sel_count;
             m_selected_orig_row = static_cast<int>(orig);
             m_anchor_vis_row = hr;
         }
@@ -544,8 +618,8 @@ void RenderDataGrid::setup_behavior() {
         int hdiv = hit_header_divider(e.local_position);
         return hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size());
     };
-    m_col_resize_drag.should_eager_accept_on_down = [this](const PointerEvent& e) {
-        return !e.is_touch();
+    m_col_resize_drag.should_eager_accept_on_down = [](const PointerEvent&) {
+        return true;
     };
     m_col_resize_drag.on_start = [this](const DragStartDetails& d) {
         m_arena_resize_active = true;
@@ -663,11 +737,16 @@ void RenderDataGrid::setup_behavior() {
         }
         if (m_marquee_tracking) {
             Rect vp = body_rect();
+            m_marquee_last_local_y = e.local_position.y;
             float cur_x = std::clamp(e.local_position.x, vp.min_x, vp.max_x);
-            float cur_cy = std::max(0.0f, e.local_position.y - vp.min_y + m_scroll.offset());
+            float clamped_y = std::clamp(e.local_position.y, vp.min_y, vp.max_y);
+            float cur_cy = std::max(0.0f, clamped_y - vp.min_y + m_scroll.offset());
             if (!m_marquee_active) {
                 float dist = std::hypot(cur_x - m_marquee_start_x, cur_cy - m_marquee_start_cy);
-                if (dist >= 5.0f) m_marquee_active = true;
+                if (dist >= 5.0f) {
+                    m_marquee_active = true;
+                    m_marquee_has_tick = false;
+                }
             }
             if (m_marquee_active) {
                 m_marquee_cur_x = cur_x;
@@ -721,8 +800,11 @@ void RenderDataGrid::setup_behavior() {
         if (e.local_position.y > kHeaderH) {
             m_marquee_tracking = true;
             m_marquee_active = false;
+            m_marquee_has_tick = false;
+            m_marquee_last_local_y = e.local_position.y;
+            float clamped_y = std::clamp(e.local_position.y, vp.min_y, vp.max_y);
             m_marquee_start_x = m_marquee_cur_x = std::clamp(e.local_position.x, vp.min_x, vp.max_x);
-            m_marquee_start_cy = m_marquee_cur_cy = std::max(0.0f, e.local_position.y - vp.min_y + m_scroll.offset());
+            m_marquee_start_cy = m_marquee_cur_cy = std::max(0.0f, clamped_y - vp.min_y + m_scroll.offset());
         }
         if (!m_arena_tap_active) {
             int hr = hit_body_row(e.local_position);
@@ -753,6 +835,7 @@ void RenderDataGrid::setup_behavior() {
             bool was_marquee = m_marquee_active;
             m_marquee_tracking = false;
             m_marquee_active = false;
+            m_marquee_has_tick = false;
             if (was_marquee && m_selected_orig_row >= 0 && m_on_row_selected) {
                 m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
             }
@@ -775,6 +858,7 @@ void RenderDataGrid::setup_behavior() {
         m_drop_vis_slot = -1;
         m_marquee_tracking = false;
         m_marquee_active = false;
+        m_marquee_has_tick = false;
         m_scroll.handle_pointer_cancel();
     };
 }

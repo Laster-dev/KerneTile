@@ -9,6 +9,8 @@
 #include <uiautomation.h>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -93,13 +95,15 @@ CONTROLTYPEID to_uia_control_type(A11yRole role) noexcept {
 class UiaNodeProvider;
 
 struct UiaHostState {
+    std::mutex mtx;
     HWND hwnd{nullptr};
     IA11yBridge* bridge{nullptr};
     float dpi_scale{1.0f};
+    bool alive{true};
     std::unordered_map<uint32_t, UiaNodeProvider*> providers;
 
-    UiaNodeProvider* get_or_create(uint32_t node_id);
-    void release_all();
+    UiaNodeProvider* get_or_create_locked(uint32_t node_id, const std::shared_ptr<UiaHostState>& self_sp);
+    void release_all_locked();
 };
 
 class UiaNodeProvider final : public IRawElementProviderFragmentRoot,
@@ -110,10 +114,10 @@ class UiaNodeProvider final : public IRawElementProviderFragmentRoot,
                               public IValueProvider,
                               public IRangeValueProvider {
 public:
-    UiaNodeProvider(UiaHostState* host, uint32_t node_id) noexcept
-        : m_host(host), m_node_id(node_id) {}
+    UiaNodeProvider(std::weak_ptr<UiaHostState> host, uint32_t node_id) noexcept
+        : m_host(std::move(host)), m_node_id(node_id) {}
 
-    void invalidate_host() noexcept { m_host = nullptr; }
+    void invalidate_host() noexcept { m_host.reset(); }
 
     // ==================== IUnknown ====================
     ULONG STDMETHODCALLTYPE AddRef() override {
@@ -155,7 +159,8 @@ public:
     // ==================== IRawElementProviderSimple ====================
     HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* ret) override {
         if (!ret) return E_POINTER;
-        *ret = static_cast<ProviderOptions>(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+        // 严禁开启 UseComThreading，确保 UIA Provider 调用由系统封送至宿主 HWND 所在 UI 线程
+        *ret = ProviderOptions_ServerSideProvider;
         return S_OK;
     }
 
@@ -231,8 +236,11 @@ public:
     HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        if (is_root() && m_host && m_host->hwnd && uia_api().host_from_hwnd) {
-            return uia_api().host_from_hwnd(m_host->hwnd, ret);
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (is_root_locked(host.get()) && host->hwnd && uia_api().host_from_hwnd) {
+            return uia_api().host_from_hwnd(host->hwnd, ret);
         }
         return S_OK;
     }
@@ -241,8 +249,11 @@ public:
     HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection dir, IRawElementProviderFragment** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        const SemanticNode* node = resolve_node();
-        if (!node || !m_host) return S_OK;
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
+        if (!node) return S_OK;
 
         uint32_t target_id = 0u;
         switch (dir) {
@@ -253,7 +264,7 @@ public:
             case NavigateDirection_LastChild: {
                 uint32_t cur = node->first_child_id;
                 while (cur != 0u) {
-                    const SemanticNode* c = m_host->bridge->find_semantic_node(cur);
+                    const SemanticNode* c = host->bridge->find_semantic_node(cur);
                     if (!c || c->next_sibling_id == 0u) { target_id = cur; break; }
                     cur = c->next_sibling_id;
                 }
@@ -262,7 +273,7 @@ public:
             default: break;
         }
         if (target_id != 0u) {
-            if (UiaNodeProvider* p = m_host->get_or_create(target_id)) {
+            if (UiaNodeProvider* p = host->get_or_create_locked(target_id, host)) {
                 *ret = static_cast<IRawElementProviderFragment*>(p);
                 p->AddRef();
             }
@@ -287,13 +298,16 @@ public:
     HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect* ret) override {
         if (!ret) return E_POINTER;
         *ret = UiaRect{0.0, 0.0, 0.0, 0.0};
-        const SemanticNode* node = resolve_node();
-        if (!node || !m_host || !m_host->hwnd) return S_OK;
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
+        if (!node || !host->hwnd) return S_OK;
 
-        const float dpi = (m_host->dpi_scale > 0.1f) ? m_host->dpi_scale : 1.0f;
+        const float dpi = (host->dpi_scale > 0.1f) ? host->dpi_scale : 1.0f;
         POINT tl{ static_cast<LONG>(std::lround(node->bounds_window.min_x * dpi)),
                   static_cast<LONG>(std::lround(node->bounds_window.min_y * dpi)) };
-        ClientToScreen(m_host->hwnd, &tl);
+        ClientToScreen(host->hwnd, &tl);
         ret->left = static_cast<double>(tl.x);
         ret->top = static_cast<double>(tl.y);
         ret->width = static_cast<double>(node->bounds_window.width() * dpi);
@@ -308,18 +322,24 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE SetFocus() override {
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
         A11yAction act{};
         act.kind = A11yActionKind::Focus;
-        m_host->bridge->perform_semantic_action(m_node_id, act);
+        host->bridge->perform_semantic_action(m_node_id, act);
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
-        if (UiaNodeProvider* root = m_host->get_or_create(m_host->bridge->root_node_id())) {
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        if (UiaNodeProvider* root = host->get_or_create_locked(host->bridge->root_node_id(), host)) {
             *ret = static_cast<IRawElementProviderFragmentRoot*>(root);
             root->AddRef();
         }
@@ -330,15 +350,18 @@ public:
     HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double x, double y, IRawElementProviderFragment** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        if (!m_host || !m_host->bridge || !m_host->hwnd) return UIA_E_ELEMENTNOTAVAILABLE;
-        m_host->bridge->ensure_a11y_tree_synced();
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge || !host->hwnd) return UIA_E_ELEMENTNOTAVAILABLE;
+        host->bridge->ensure_a11y_tree_synced();
 
         POINT pt{ static_cast<LONG>(std::lround(x)), static_cast<LONG>(std::lround(y)) };
-        ScreenToClient(m_host->hwnd, &pt);
-        const float inv_dpi = (m_host->dpi_scale > 0.1f) ? (1.0f / m_host->dpi_scale) : 1.0f;
-        const uint32_t hit_id = m_host->bridge->hit_test_semantic_node(PointF{pt.x * inv_dpi, pt.y * inv_dpi});
+        ScreenToClient(host->hwnd, &pt);
+        const float inv_dpi = (host->dpi_scale > 0.1f) ? (1.0f / host->dpi_scale) : 1.0f;
+        const uint32_t hit_id = host->bridge->hit_test_semantic_node(PointF{pt.x * inv_dpi, pt.y * inv_dpi});
         if (hit_id != 0u) {
-            if (UiaNodeProvider* p = m_host->get_or_create(hit_id)) {
+            if (UiaNodeProvider* p = host->get_or_create_locked(hit_id, host)) {
                 *ret = static_cast<IRawElementProviderFragment*>(p);
                 p->AddRef();
             }
@@ -349,11 +372,14 @@ public:
     HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
-        m_host->bridge->ensure_a11y_tree_synced();
-        const uint32_t fid = m_host->bridge->focused_node_id();
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        host->bridge->ensure_a11y_tree_synced();
+        const uint32_t fid = host->bridge->focused_node_id();
         if (fid != 0u) {
-            if (UiaNodeProvider* p = m_host->get_or_create(fid)) {
+            if (UiaNodeProvider* p = host->get_or_create_locked(fid, host)) {
                 *ret = static_cast<IRawElementProviderFragment*>(p);
                 p->AddRef();
             }
@@ -363,18 +389,24 @@ public:
 
     // ==================== IInvokeProvider ====================
     HRESULT STDMETHODCALLTYPE Invoke() override {
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
         A11yAction act{};
         act.kind = A11yActionKind::Invoke;
-        return m_host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
+        return host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
     }
 
     // ==================== IToggleProvider ====================
     HRESULT STDMETHODCALLTYPE Toggle() override {
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
         A11yAction act{};
         act.kind = A11yActionKind::Toggle;
-        return m_host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
+        return host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
     }
 
     HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* ret) override {
@@ -389,17 +421,25 @@ public:
 
     // ==================== IValueProvider ====================
     HRESULT STDMETHODCALLTYPE SetValue(LPCWSTR val) override {
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
         A11yAction act{};
         act.kind = A11yActionKind::SetValue;
         if (val && *val) {
             int len = WideCharToMultiByte(CP_UTF8, 0, val, -1, nullptr, 0, nullptr, nullptr);
             if (len > 1) {
-                act.text_value.resize(static_cast<size_t>(len - 1));
-                WideCharToMultiByte(CP_UTF8, 0, val, -1, act.text_value.data(), len - 1, nullptr, nullptr);
+                act.text_value.resize(static_cast<size_t>(len));
+                int written = WideCharToMultiByte(CP_UTF8, 0, val, -1, act.text_value.data(), len, nullptr, nullptr);
+                if (written > 1) {
+                    act.text_value.resize(static_cast<size_t>(written - 1));
+                } else {
+                    act.text_value.clear();
+                }
             }
         }
-        return m_host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
+        return host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
     }
 
     HRESULT STDMETHODCALLTYPE get_Value(BSTR* ret) override {
@@ -425,11 +465,14 @@ public:
 
     // ==================== IRangeValueProvider ====================
     HRESULT STDMETHODCALLTYPE SetValue(double val) override {
-        if (!m_host || !m_host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (!host->alive || !host->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
         A11yAction act{};
         act.kind = A11yActionKind::SetRangeValue;
         act.numeric_value = val;
-        return m_host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
+        return host->bridge->perform_semantic_action(m_node_id, act) ? S_OK : UIA_E_ELEMENTNOTENABLED;
     }
 
     HRESULT STDMETHODCALLTYPE get_Value(double* ret) override {
@@ -468,30 +511,44 @@ public:
     }
 
 private:
+    bool is_root_locked(const UiaHostState* host) const noexcept {
+        return host && host->alive && host->bridge && m_node_id == host->bridge->root_node_id();
+    }
+
     bool is_root() const noexcept {
-        return m_host && m_host->bridge && m_node_id == m_host->bridge->root_node_id();
+        auto host = m_host.lock();
+        if (!host) return false;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        return is_root_locked(host.get());
+    }
+
+    const SemanticNode* resolve_node_locked(const UiaHostState* host) const noexcept {
+        if (!host || !host->alive || !host->bridge) return nullptr;
+        host->bridge->ensure_a11y_tree_synced();
+        return host->bridge->find_semantic_node(m_node_id);
     }
 
     const SemanticNode* resolve_node() const noexcept {
-        if (!m_host || !m_host->bridge) return nullptr;
-        m_host->bridge->ensure_a11y_tree_synced();
-        return m_host->bridge->find_semantic_node(m_node_id);
+        auto host = m_host.lock();
+        if (!host) return nullptr;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        return resolve_node_locked(host.get());
     }
 
     std::atomic<LONG> m_ref{1};
-    UiaHostState* m_host{nullptr};
+    std::weak_ptr<UiaHostState> m_host;
     uint32_t m_node_id{0u};
 };
 
-UiaNodeProvider* UiaHostState::get_or_create(uint32_t node_id) {
+UiaNodeProvider* UiaHostState::get_or_create_locked(uint32_t node_id, const std::shared_ptr<UiaHostState>& self_sp) {
     auto it = providers.find(node_id);
     if (it != providers.end()) return it->second;
-    auto* p = new UiaNodeProvider(this, node_id);
+    auto* p = new UiaNodeProvider(self_sp, node_id);
     providers.emplace(node_id, p);
     return p;
 }
 
-void UiaHostState::release_all() {
+void UiaHostState::release_all_locked() {
     auto& api = uia_api();
     for (auto& [id, p] : providers) {
         if (p) {
@@ -508,7 +565,7 @@ void UiaHostState::release_all() {
 } // namespace
 
 struct Win32UiaHost::Impl {
-    UiaHostState state;
+    std::shared_ptr<UiaHostState> state{std::make_shared<UiaHostState>()};
 };
 
 Win32UiaHost::~Win32UiaHost() {
@@ -523,22 +580,29 @@ void Win32UiaHost::attach(HWND hwnd, IA11yBridge* bridge, float dpi_scale) noexc
     if (!m_impl) {
         m_impl = new Impl();
     }
-    m_impl->state.hwnd = hwnd;
-    m_impl->state.bridge = bridge;
-    m_impl->state.dpi_scale = dpi_scale;
+    std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+    m_impl->state->hwnd = hwnd;
+    m_impl->state->bridge = bridge;
+    m_impl->state->dpi_scale = dpi_scale;
+    m_impl->state->alive = true;
 }
 
 void Win32UiaHost::set_dpi_scale(float dpi_scale) noexcept {
-    if (m_impl) {
-        m_impl->state.dpi_scale = dpi_scale;
+    if (m_impl && m_impl->state) {
+        std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+        m_impl->state->dpi_scale = dpi_scale;
     }
 }
 
 void Win32UiaHost::detach() noexcept {
     m_active = false;
     if (m_impl) {
-        m_impl->state.bridge = nullptr;
-        m_impl->state.release_all();
+        if (m_impl->state) {
+            std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+            m_impl->state->alive = false;
+            m_impl->state->bridge = nullptr;
+            m_impl->state->release_all_locked();
+        }
         delete m_impl;
         m_impl = nullptr;
     }
@@ -548,40 +612,59 @@ bool Win32UiaHost::handle_get_object(WPARAM wparam, LPARAM lparam, LRESULT& out_
     if (static_cast<long>(lparam) != UiaRootObjectId) {
         return false;
     }
-    if (!m_impl || !m_impl->state.bridge || !m_impl->state.hwnd) {
+    if (!m_impl || !m_impl->state) {
         return false;
     }
     auto& api = uia_api();
     if (!api.ensure_loaded()) {
         return false;
     }
-    m_active = true;
-    m_impl->state.bridge->ensure_a11y_tree_synced();
-    UiaNodeProvider* root = m_impl->state.get_or_create(m_impl->state.bridge->root_node_id());
-    out_result = api.return_raw(
-        m_impl->state.hwnd, wparam, lparam, static_cast<IRawElementProviderSimple*>(root));
+    UiaNodeProvider* root = nullptr;
+    HWND target_hwnd = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+        if (!m_impl->state->alive || !m_impl->state->bridge || !m_impl->state->hwnd) {
+            return false;
+        }
+        m_active = true;
+        m_impl->state->bridge->ensure_a11y_tree_synced();
+        root = m_impl->state->get_or_create_locked(m_impl->state->bridge->root_node_id(), m_impl->state);
+        target_hwnd = m_impl->state->hwnd;
+        if (root) root->AddRef();
+    }
+    if (!root) return false;
+    out_result = api.return_raw(target_hwnd, wparam, lparam, static_cast<IRawElementProviderSimple*>(root));
+    root->Release();
     return true;
 }
 
 void Win32UiaHost::notify_focus_changed(uint32_t node_id) {
-    if (!m_active || !m_impl || !m_impl->state.bridge) return;
+    if (!m_active || !m_impl || !m_impl->state) return;
     auto& api = uia_api();
     if (!api.raise_event) return;
-    UiaNodeProvider* p = m_impl->state.get_or_create(node_id);
+    UiaNodeProvider* p = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+        if (!m_impl->state->alive || !m_impl->state->bridge) return;
+        p = m_impl->state->get_or_create_locked(node_id, m_impl->state);
+        if (p) p->AddRef();
+    }
     if (p) {
         api.raise_event(static_cast<IRawElementProviderSimple*>(p), UIA_AutomationFocusChangedEventId);
+        p->Release();
     }
 }
 
 void Win32UiaHost::notify_tree_updated() {
-    if (!m_active || !m_impl || !m_impl->state.bridge) return;
-    // 清理已从最新语义树中移除的旧 Provider，防止长时间运行累积悬空 Provider
+    if (!m_active || !m_impl || !m_impl->state) return;
     auto& api = uia_api();
-    for (auto it = m_impl->state.providers.begin(); it != m_impl->state.providers.end(); ) {
-        if (it->first != m_impl->state.bridge->root_node_id() &&
-            !m_impl->state.bridge->find_semantic_node(it->first)) {
+    std::lock_guard<std::mutex> lk(m_impl->state->mtx);
+    if (!m_impl->state->alive || !m_impl->state->bridge) return;
+    for (auto it = m_impl->state->providers.begin(); it != m_impl->state->providers.end(); ) {
+        if (it->first != m_impl->state->bridge->root_node_id() &&
+            !m_impl->state->bridge->find_semantic_node(it->first)) {
             UiaNodeProvider* p = it->second;
-            it = m_impl->state.providers.erase(it);
+            it = m_impl->state->providers.erase(it);
             if (p) {
                 p->invalidate_host();
                 if (api.disconnect) {

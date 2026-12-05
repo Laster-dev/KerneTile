@@ -63,8 +63,9 @@ InputMessageResult RenderTextBlock::handle_input_message(const InputMessage& msg
 void RenderTextBlock::set_text(std::string text) {
     if (m_text != text) {
         m_text = std::move(text);
-        m_caret = std::min(m_caret, m_text.size());
-        m_sel_anchor = std::min(m_sel_anchor, m_text.size());
+        m_lines_dirty = true;
+        m_caret = SingleLineTextEditCore::clamp_utf8(m_text, m_caret);
+        m_sel_anchor = SingleLineTextEditCore::clamp_utf8(m_text, m_sel_anchor);
         mark_needs_layout();
         mark_needs_paint();
         notify_selection_changed();
@@ -316,16 +317,11 @@ void RenderTextBlock::setup_behavior() {
     add_recognizer(&m_touch_long_press);
 }
 
-void RenderTextBlock::perform_layout() {
+float RenderTextBlock::rebuild_lines(float avail_w) {
     m_lines.clear();
+    m_lines_dirty = false;
 
     const FontWeight eff_w = effective_weight();
-    const float pad_w = m_padding.horizontal();
-    const float pad_h = m_padding.vertical();
-    const float avail_w = (m_constraints.max_width < BoxConstraints::kInfinity)
-        ? std::max(0.0f, m_constraints.max_width - pad_w)
-        : BoxConstraints::kInfinity;
-
     const float metric_h = TextMeasure::measure(
         "Ag", m_font_size, eff_w, m_italic, m_font_family, m_tabular_nums).y;
     m_resolved_line_height = (m_line_height > 0.0f)
@@ -334,8 +330,7 @@ void RenderTextBlock::perform_layout() {
 
     if (m_text.empty()) {
         m_lines.push_back(VisualLine{0, 0, "", 0.0f, false});
-        m_size = m_constraints.constrain(Vec2{pad_w, m_resolved_line_height + pad_h});
-        return;
+        return 0.0f;
     }
 
     const bool soft_wrap = (m_overflow == TextOverflow::Wrap && avail_w < BoxConstraints::kInfinity);
@@ -426,6 +421,38 @@ void RenderTextBlock::perform_layout() {
         last.elided = true;
     }
 
+    return max_line_w;
+}
+
+void RenderTextBlock::perform_layout() {
+    const FontWeight eff_w = effective_weight();
+    const float pad_w = m_padding.horizontal();
+    const float pad_h = m_padding.vertical();
+    const float avail_w = (m_constraints.max_width < BoxConstraints::kInfinity)
+        ? std::max(0.0f, m_constraints.max_width - pad_w)
+        : BoxConstraints::kInfinity;
+
+    const float max_line_w = rebuild_lines(avail_w);
+    if (m_text.empty()) {
+        m_size = m_constraints.constrain(Vec2{pad_w, m_resolved_line_height + pad_h});
+        return;
+    }
+
+    const bool soft_wrap = (m_overflow == TextOverflow::Wrap && avail_w < BoxConstraints::kInfinity);
+    const float avail_h = (m_constraints.max_height < BoxConstraints::kInfinity)
+        ? std::max(0.0f, m_constraints.max_height - pad_h)
+        : BoxConstraints::kInfinity;
+    if (avail_h < BoxConstraints::kInfinity && m_lines.size() > 1 && m_resolved_line_height > 0.0f) {
+        const size_t fit_lines = static_cast<size_t>(std::floor((avail_h + 1.0f) / m_resolved_line_height));
+        if (fit_lines >= 1 && fit_lines < m_lines.size()) {
+            m_lines.resize(fit_lines);
+            VisualLine& last = m_lines.back();
+            last.text = elide_line_to_width(last.text, avail_w, m_font_size, eff_w, m_italic, m_font_family, m_tabular_nums);
+            last.width = TextMeasure::measure_width(last.text, m_font_size, eff_w, m_italic, m_font_family, m_tabular_nums);
+            last.elided = true;
+        }
+    }
+
     float desired_w = max_line_w;
     if (soft_wrap && m_lines.size() > 1) {
         desired_w = avail_w;
@@ -488,7 +515,7 @@ size_t RenderTextBlock::byte_index_at_point(PointF local) const {
 
 void RenderTextBlock::select_word_at(size_t idx) {
     if (m_text.empty()) return;
-    idx = std::min(idx, m_text.size());
+    idx = SingleLineTextEditCore::clamp_utf8(m_text, idx);
     if (idx == m_text.size() && idx > 0) idx = SingleLineTextEditCore::prev_utf8(m_text, idx);
     if (m_text[idx] == '\n' || m_text[idx] == '\r') {
         m_sel_anchor = idx;
@@ -548,6 +575,7 @@ void RenderTextBlock::open_context_menu(Vec2 client_pos) {
     const std::string copy_snapshot = selected_text();
 
     TextContextMenuActions actions;
+    actions.owner_alive = alive_token();
     actions.read_only = true;
     actions.can_copy = !copy_snapshot.empty();
     actions.can_select_all = !m_text.empty();
@@ -562,7 +590,16 @@ void RenderTextBlock::open_context_menu(Vec2 client_pos) {
         }
         select_all();
     };
-    show_winui_text_context_menu(client_pos, actions);
+    m_context_popup.close();
+    auto alive = alive_token();
+    Window* win = Window::active_window();
+    uint64_t overlay_id = show_winui_text_context_menu(client_pos, actions, [this, alive]() {
+        if (alive.expired()) return;
+        m_context_popup.reset_tracking();
+    });
+    if (overlay_id != 0 && win) {
+        m_context_popup.attach_external(win, overlay_id);
+    }
 }
 
 void RenderTextBlock::paint(PaintContext& ctx) {
@@ -576,6 +613,23 @@ void RenderTextBlock::paint(PaintContext& ctx) {
     }
 
     const FontWeight eff_w = effective_weight();
+    if (m_lines_dirty || m_lines.empty()) {
+        const float pad_w = m_padding.horizontal();
+        const float avail_w = (m_size.x > 0.0f)
+            ? std::max(0.0f, m_size.x - pad_w)
+            : ((m_constraints.max_width < BoxConstraints::kInfinity)
+                   ? std::max(0.0f, m_constraints.max_width - pad_w)
+                   : BoxConstraints::kInfinity);
+        rebuild_lines(avail_w);
+        if (m_overflow == TextOverflow::Ellipsis && m_lines.size() == 1 && !m_lines[0].elided &&
+            avail_w < BoxConstraints::kInfinity && m_lines[0].width > avail_w + 0.5f) {
+            m_lines[0].text = elide_line_to_width(
+                m_lines[0].text, avail_w, m_font_size, eff_w, m_italic, m_font_family, m_tabular_nums);
+            m_lines[0].width = TextMeasure::measure_width(
+                m_lines[0].text, m_font_size, eff_w, m_italic, m_font_family, m_tabular_nums);
+            m_lines[0].elided = true;
+        }
+    }
     const bool draw_sel = m_selection_enabled && has_selection();
     const size_t ss = draw_sel ? sel_start() : 0;
     const size_t se = draw_sel ? sel_end() : 0;

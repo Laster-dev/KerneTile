@@ -50,7 +50,10 @@ public:
     }
 
     R get() const {
-        return m_converter ? m_converter(m_property->get()) : R{};
+        if (auto guard = m_alive.lock(); guard && *guard && m_property && m_converter) {
+            return m_converter(m_property->get());
+        }
+        return R{};
     }
 
     void on_view_update(Fn<void(const R&)> updater) {

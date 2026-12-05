@@ -27,7 +27,26 @@ public:
         bool allow_touch_drag_without_overflow{true};
     };
 
+    ScrollableController() = default;
+    ~ScrollableController() { detach(); }
+
+    ScrollableController(const ScrollableController&) = delete;
+    ScrollableController& operator=(const ScrollableController&) = delete;
+
+    void detach() noexcept {
+        if (m_host && m_touch_attached) {
+            m_host->remove_recognizer(&m_touch_drag);
+            m_host->remove_recognizer(&m_scrollbar_claim);
+        }
+        m_touch_attached = false;
+        m_host = nullptr;
+        m_cfg = {};
+    }
+
     void attach(RenderBox& host, Config cfg) {
+        if (m_host && m_host != &host) {
+            detach();
+        }
         m_host = &host;
         m_cfg = std::move(cfg);
 
@@ -95,6 +114,14 @@ public:
                 }
             };
             host.add_recognizer(&m_touch_drag);
+
+            // 命中内层滚动条时立即抢占手势竞技场，防止拖动内层滚动条时带动外层 ScrollView 滚动
+            m_scrollbar_claim.allow_pointer_predicate = [this](const PointerEvent& e) -> bool {
+                return has_valid_geometry() && hit_test_scrollbar(e.local_position, e.device_kind);
+            };
+            m_scrollbar_claim.should_eager_accept_on_down = [](const PointerEvent&) { return true; };
+            m_scrollbar_claim.on_start = [](const DragStartDetails&) {};
+            host.add_recognizer(&m_scrollbar_claim);
         }
     }
 
@@ -350,6 +377,7 @@ private:
     SmoothScrollPhysics m_physics;
     WinUIScrollBar m_scrollbar;
     VerticalDragGestureRecognizer m_touch_drag;
+    PanGestureRecognizer m_scrollbar_claim;
     bool m_touch_attached{false};
     bool m_viewport_hovered{false};
     bool m_touch_dragging{false};

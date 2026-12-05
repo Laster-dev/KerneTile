@@ -122,6 +122,7 @@ public:
     }
 
     void set_content_box(std::shared_ptr<RenderBox> content);
+    [[nodiscard]] const std::shared_ptr<RenderBox>& content_box() const noexcept { return m_content_box; }
 
     [[nodiscard]] const std::string& header() const noexcept { return m_header; }
     [[nodiscard]] const std::string& description() const noexcept { return m_description; }
@@ -190,10 +191,10 @@ struct SettingsCardProps {
     bool is_click_enabled{false};
     bool disabled{false};
     bool is_nested{false};
-    WidgetPtr child{nullptr};
     Fn<void()> on_click{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     bool directional_rim{false};
+    WidgetPtr child{nullptr};
 };
 
 class SettingsCard : public FluentMixin<SettingsCard, RenderSettingsCard> {
@@ -261,6 +262,10 @@ public:
                               m_desc.is_nested, m_desc.on_click);
             c->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
             c->set_directional_rim(m_desc.directional_rim);
+            reconcile_single_child(
+                m_desc.child, *c,
+                [](const RenderSettingsCard& n) -> const std::shared_ptr<RenderBox>& { return n.content_box(); },
+                [](RenderSettingsCard& n, std::shared_ptr<RenderBox> cb) { n.set_content_box(std::move(cb)); });
         }
         apply_bindings(node);
     }
@@ -322,6 +327,8 @@ public:
     }
 
     void set_item_boxes(std::vector<std::shared_ptr<RenderBox>> boxes);
+    [[nodiscard]] const std::shared_ptr<RenderBox>& header_content_box() const noexcept { return m_header_content_box; }
+    [[nodiscard]] const std::vector<std::shared_ptr<RenderBox>>& item_boxes() const noexcept { return m_item_boxes; }
 
     [[nodiscard]] bool is_expanded() const noexcept { return m_expanded; }
 
@@ -353,6 +360,37 @@ public:
     bool hit_test_touch(HitTestResult& result, PointF local_position) override;
 
     void paint(PaintContext& ctx) override;
+
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_disabled; }
+
+    [[nodiscard]] Rect focus_ring_local_rect() const noexcept override {
+        return Rect::from_xywh(0.0f, 0.0f, size().x, m_header_h);
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Button;
+        out.name = m_header;
+        out.description = m_description;
+        if (m_disabled) out.state |= A11yState_Disabled;
+        out.state |= m_expanded ? A11yState_Expanded : A11yState_Collapsed;
+    }
+
+    bool perform_a11y_action(const A11yAction& action) override {
+        if (m_disabled) return false;
+        if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle) {
+            toggle();
+            return true;
+        }
+        if (action.kind == A11yActionKind::Expand && !m_expanded) {
+            toggle();
+            return true;
+        }
+        if (action.kind == A11yActionKind::Collapse && m_expanded) {
+            toggle();
+            return true;
+        }
+        return false;
+    }
 
 private:
     void update_animation();
@@ -395,10 +433,10 @@ struct SettingsExpanderProps {
     std::string header_icon_svg;
     bool expanded{false};
     bool disabled{false};
-    WidgetPtr header_content{nullptr};
-    std::vector<WidgetPtr> items;
     Fn<void(bool)> on_expanded_changed{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+    WidgetPtr header_content{nullptr};
+    std::vector<WidgetPtr> items;
 };
 
 class SettingsExpander : public FluentMixin<SettingsExpander, RenderSettingsExpander> {
@@ -479,6 +517,29 @@ public:
             ex->set_properties(m_desc.header, m_desc.description, m_desc.header_icon_svg,
                                m_desc.expanded, m_desc.disabled, m_desc.on_expanded_changed);
             ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
+            reconcile_single_child(
+                m_desc.header_content, *ex,
+                [](const RenderSettingsExpander& n) -> const std::shared_ptr<RenderBox>& { return n.header_content_box(); },
+                [](RenderSettingsExpander& n, std::shared_ptr<RenderBox> cb) { n.set_header_content_box(std::move(cb)); });
+            std::vector<std::shared_ptr<RenderBox>> boxes;
+            boxes.reserve(m_desc.items.size());
+            const auto& old_boxes = ex->item_boxes();
+            for (size_t i = 0; i < m_desc.items.size(); ++i) {
+                const auto& w = m_desc.items[i];
+                if (!w) continue;
+                auto existing = w->render_node();
+                if (!existing && i < old_boxes.size()) existing = old_boxes[i];
+                if (existing) {
+                    w->set_render_node(existing);
+                    w->update_render_node(existing);
+                    boxes.push_back(std::move(existing));
+                } else {
+                    auto cb = w->create_render_node();
+                    if (cb) w->set_render_node(cb);
+                    boxes.push_back(std::move(cb));
+                }
+            }
+            ex->set_item_boxes(std::move(boxes));
         }
         apply_bindings(node);
     }

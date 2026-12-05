@@ -13,6 +13,7 @@
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/scroll/scrollable_controller.hpp>
 #include <ktui/widgets/widget.hpp>
@@ -36,10 +37,19 @@ public:
     }
 
     ~RenderNavigationView() override {
+        invalidate_alive_token();
         close_submenu_flyout();
-        if (m_search_box && m_search_box->parent() == this) {
-            remove_child(m_search_box.get());
+        if (m_search_box) {
+            m_search_box->set_properties("", "", "", {}, 80.0f, false, nullptr, nullptr, nullptr);
+            if (m_search_box->parent() == this) {
+                remove_child(m_search_box.get());
+            }
         }
+    }
+
+    void on_unmounted() override {
+        close_submenu_flyout();
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -54,7 +64,7 @@ public:
     [[nodiscard]] NavigationPaneDisplayMode effective_display_mode() const noexcept { return compute_effective_mode(size().x); }
     [[nodiscard]] bool can_go_back() const noexcept { return m_data.is_back_enabled || m_history.size() > 1; }
     [[nodiscard]] const std::shared_ptr<RenderBox>& content_box() const noexcept { return m_content_box; }
-    [[nodiscard]] bool is_submenu_open() const noexcept { return m_submenu_overlay_id != 0; }
+    [[nodiscard]] bool is_submenu_open() const noexcept { return m_submenu_popup.is_open(); }
     [[nodiscard]] bool pointer_reveal_enabled() const noexcept { return ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal); }
     void set_pointer_reveal_enabled(std::optional<bool> enabled) {
         if (m_data.enable_pointer_reveal != enabled) {
@@ -186,7 +196,7 @@ private:
             return Rect::from_xywh(0.0f, 44.0f, w, std::max(0.0f, h - 44.0f));
         }
         float left = inline_reserved_left(eff);
-        float top = (eff == NavigationPaneDisplayMode::LeftMinimal) ? 44.0f : 4.0f;
+        float top = (eff == NavigationPaneDisplayMode::LeftMinimal) ? 44.0f : 0.0f;
         return Rect::from_xywh(left, top, std::max(0.0f, w - left), std::max(0.0f, h - top));
     }
 
@@ -332,7 +342,7 @@ private:
     bool m_has_reveal_cursor{false};
     PointF m_reveal_cursor{0.0f, 0.0f};
 
-    uint64_t m_submenu_overlay_id{0};
+    PopupHandle m_submenu_popup;
     std::string m_submenu_parent_id;
     std::chrono::steady_clock::time_point m_last_submenu_dismiss;
 
@@ -388,13 +398,13 @@ struct NavigationViewProps {
     float compact_mode_threshold_width{641.0f};
     float expanded_mode_threshold_width{900.0f};
 
-    WidgetPtr child{nullptr};
     Fn<WidgetPtr(const std::string&)> page_builder{nullptr};
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+    WidgetPtr child{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 NavigationView 控件

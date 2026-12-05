@@ -889,6 +889,7 @@ void RenderTextArea::rebuild_lines() {
     m_lines.push_back(VisualLine{line_start, src.size(), cur});
 
     float content_h = static_cast<float>(m_lines.size()) * kLineH + 16.0f;
+    m_scroll.physics().set_viewport_extent(b.height());
     m_scroll.physics().set_max_scroll(std::max(0.0f, content_h - b.height()));
 }
 
@@ -980,6 +981,7 @@ void RenderTextArea::insert_text(const std::string& incoming) {
     if (norm.empty()) return;
     push_undo_snapshot();
     delete_selection_raw();
+    m_caret = SingleLineTextEditCore::clamp_utf8(m_text, m_caret);
     m_text.insert(m_caret, norm);
     m_caret += norm.size();
     m_sel_anchor = m_caret;
@@ -1144,6 +1146,7 @@ void RenderTextArea::open_context_menu(Vec2 client_pos, bool is_touch) {
         sync_touch_handles();
     }
     TextContextMenuActions actions;
+    actions.owner_alive = alive_token();
     actions.can_undo = can_undo();
     actions.can_redo = can_redo();
     actions.can_cut = has_selection();
@@ -1186,7 +1189,16 @@ void RenderTextArea::open_context_menu(Vec2 client_pos, bool is_touch) {
         const float handles_clear_y = g.y + anchor_sp.bot_y + 26.0f;
         menu_pos.y = std::max(menu_pos.y, handles_clear_y);
     }
-    show_winui_text_context_menu(menu_pos, actions);
+    m_context_popup.close();
+    auto alive = alive_token();
+    Window* win = Window::active_window();
+    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [this, alive]() {
+        if (alive.expired()) return;
+        m_context_popup.reset_tracking();
+    });
+    if (overlay_id != 0 && win) {
+        m_context_popup.attach_external(win, overlay_id);
+    }
 }
 
 } // namespace ktui

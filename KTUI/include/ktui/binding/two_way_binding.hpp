@@ -50,7 +50,13 @@ public:
         return *this;
     }
 
-    const T& get() const { return m_property->get(); }
+    const T& get() const {
+        if (auto guard = m_alive.lock(); guard && *guard && m_property) {
+            return m_property->get();
+        }
+        static const T empty{};
+        return empty;
+    }
     [[nodiscard]] Property<T>* property() const noexcept { return m_property; }
 
     // 由 UI 控件在用户输入改变时调用 (生成全局递增事务 Token)

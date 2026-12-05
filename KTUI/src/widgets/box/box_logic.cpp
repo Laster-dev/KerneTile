@@ -86,12 +86,12 @@ void RenderDecoratedBox::perform_layout() {
             child_constraints = child_constraints.loosen();
         }
         if (m_width >= 0.0f) {
-            float inner_w = std::max(0.0f, m_width - pad_size.x);
+            float inner_w = std::max(0.0f, effective.constrain_width(m_width) - pad_size.x);
             child_constraints.min_width = std::min(child_constraints.min_width, inner_w);
             child_constraints.max_width = inner_w;
         }
         if (m_height >= 0.0f) {
-            float inner_h = std::max(0.0f, m_height - pad_size.y);
+            float inner_h = std::max(0.0f, effective.constrain_height(m_height) - pad_size.y);
             child_constraints.min_height = std::min(child_constraints.min_height, inner_h);
             child_constraints.max_height = inner_h;
         }
@@ -151,6 +151,12 @@ void RenderDecoratedBox::set_on_click(std::function<void()> cb) {
         if (!m_tactile_handlers_ready) {
             setup_tactile_handlers();
         }
+    } else {
+        cursor_shape = CursorShape::Defer;
+        is_focusable = false;
+        m_is_hovered = false;
+        m_hover_spring.reset(0.0f);
+        m_has_hover_tick = false;
     }
 }
 

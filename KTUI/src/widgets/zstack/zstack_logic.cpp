@@ -56,8 +56,12 @@ void RenderZStack::perform_layout() {
 
     BoxConstraints inner = effective.deflate(m_padding);
     BoxConstraints child_constraints = inner.loosen();
-    if (m_fit == StackFit::Expand && inner.has_bounded_width() && inner.has_bounded_height()) {
-        child_constraints = BoxConstraints::tight(Vec2{inner.max_width, inner.max_height});
+    if (m_fit == StackFit::Expand) {
+        child_constraints = BoxConstraints(
+            inner.has_bounded_width() ? inner.max_width : 0.0f,
+            inner.max_width,
+            inner.has_bounded_height() ? inner.max_height : 0.0f,
+            inner.max_height);
     }
 
     float max_w = 0.0f;

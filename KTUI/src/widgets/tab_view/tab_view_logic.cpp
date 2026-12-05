@@ -387,7 +387,7 @@ void RenderTabView::setup_behavior() {
             if (m_tab_rects[i].contains(e.local_position)) {
                 Rect close_r = close_rect_for(m_tab_rects[i]);
                 Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
-                if (m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
+                if (i < m_tabs.size() && m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
                     if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
                 } else if (static_cast<int>(i) != m_selected_index) {
                     trigger_tab_switch_anim(m_selected_index, static_cast<int>(i));
@@ -414,7 +414,7 @@ void RenderTabView::setup_behavior() {
             for (size_t i = 0; i < m_tab_rects.size(); ++i) {
                 if (m_tab_rects[i].contains(e.local_position)) {
                     ht = static_cast<int>(i);
-                    if (m_tabs[i].is_closable() && close_rect_for(m_tab_rects[i]).contains(e.local_position)) {
+                    if (i < m_tabs.size() && m_tabs[i].is_closable() && close_rect_for(m_tab_rects[i]).contains(e.local_position)) {
                         hc = static_cast<int>(i);
                     }
                     break;
@@ -463,7 +463,7 @@ void RenderTabView::setup_behavior() {
             if (m_tab_rects[i].contains(e.local_position)) {
                 Rect close_r = close_rect_for(m_tab_rects[i]);
                 Rect close_hit = e.is_touch() ? touch::expand_hit_rect(close_r, touch::kCompactTargetSize) : close_r;
-                if (m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
+                if (i < m_tabs.size() && m_tabs[i].is_closable() && close_hit.contains(e.local_position)) {
                     if (m_on_tab_close) m_on_tab_close(static_cast<int>(i));
                 } else if (static_cast<int>(i) != m_selected_index) {
                     trigger_tab_switch_anim(m_selected_index, static_cast<int>(i));

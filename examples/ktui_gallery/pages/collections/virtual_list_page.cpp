@@ -26,14 +26,13 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 WidgetPtr build_virtual_list_page(GalleryApp& app) {
     auto vl_feather  = std::make_shared<Property<bool>>(true);
     auto vl_rubber   = std::make_shared<Property<bool>>(true);
-    auto vl_hairline = std::make_shared<Property<bool>>(false);
     auto vl_status   = std::make_shared<Property<std::string>>("输出：100,000 条记录（O(1) 视口裁剪，点击任意条目查看索引）");
 
     auto log_status  = std::make_shared<Property<std::string>>("输出：20,000 条紧凑日志条目（item_height = 30px）");
 
     return app.make_scroll_page(VStack {
         page_header(app, "虚拟化列表 (VirtualList)",
-                    "高性能视口虚拟化滚动列表：仅实例化可见视口与少量 overscan 节点，100,000+ 条记录仍保持 O(1) 内存占用，支持边缘羽化、越界回弹与滚动细线。"),
+                    "高性能视口虚拟化滚动列表：仅实例化可见视口与少量 overscan 节点，100,000+ 条记录仍保持 O(1) 内存占用，支持边缘羽化与越界回弹。"),
 
         ControlExample {
             .title = "100,000 条记录视口虚拟化滚动列表",
@@ -67,8 +66,7 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
                     });
                 })
                 .bind(&RenderVirtualList::set_edge_feather_enabled, vl_feather)
-                .bind(&RenderVirtualList::set_rubber_band_enabled, vl_rubber)
-                .bind(&RenderVirtualList::set_scroll_hairline_enabled, vl_hairline),
+                .bind(&RenderVirtualList::set_rubber_band_enabled, vl_rubber),
             .output = TextBlock()
                 .font_size(12.5f)
                 .bind(&RenderTextBlock::set_text, vl_status)
@@ -76,8 +74,7 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
                 .bind(&RenderTextBlock::set_color, app.muted_text),
             .options = HStack {
                 Checkbox("边缘羽化").bind_two_way(vl_feather),
-                Checkbox("越界回弹").bind_two_way(vl_rubber),
-                Checkbox("滚动细线").bind_two_way(vl_hairline)
+                Checkbox("越界回弹").bind_two_way(vl_rubber)
             }
             .align_items(AlignItems::Center)
             .spacing(14.0f),
@@ -112,8 +109,7 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
         });
     })
     .bind(&RenderVirtualList::set_edge_feather_enabled, vl_feather)
-    .bind(&RenderVirtualList::set_rubber_band_enabled, vl_rubber)
-    .bind(&RenderVirtualList::set_scroll_hairline_enabled, vl_hairline))"
+    .bind(&RenderVirtualList::set_rubber_band_enabled, vl_rubber))"
         },
 
         ControlExample {
@@ -122,7 +118,6 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
                 .item_height(30.0f)
                 .height(210.0f)
                 .overscan(4)
-                .scroll_hairline(true)
                 .item_builder([&app, log_status](size_t idx) -> WidgetPtr {
                     static constexpr const char* kLevels[] = {"INFO", "TRACE", "PERF", "WARN"};
                     const int lv = static_cast<int>(idx % 4);
@@ -158,7 +153,6 @@ WidgetPtr build_virtual_list_page(GalleryApp& app) {
     .item_height(30.0f)
     .height(210.0f)
     .overscan(4)
-    .scroll_hairline(true)
     .item_builder([&app, log_status](size_t idx) -> WidgetPtr {
         static constexpr const char* kLevels[] = {"INFO", "TRACE", "PERF", "WARN"};
         const int lv = static_cast<int>(idx % 4);

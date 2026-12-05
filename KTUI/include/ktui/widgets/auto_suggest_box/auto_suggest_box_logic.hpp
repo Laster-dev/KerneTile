@@ -106,14 +106,27 @@ public:
     }
 
     ~RenderAutoSuggestBox() override {
+        invalidate_alive_token();
         close_popup();
         if (m_input) {
             m_input->remove_recognizer(&m_btn_tap);
             m_input->set_touch_tap_exclude_predicate(nullptr);
+            m_input->set_on_change(nullptr);
+            m_input->on_pointer_hover = nullptr;
+            m_input->on_pointer_exit = nullptr;
+            m_input->on_pointer_down = nullptr;
+            m_input->on_pointer_cancel = nullptr;
+            m_input->on_focus = nullptr;
+            m_input->on_key_event = nullptr;
             if (m_input->parent() == this) {
                 remove_child(m_input.get());
             }
         }
+    }
+
+    void on_unmounted() override {
+        close_popup();
+        RenderBox::on_unmounted();
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;

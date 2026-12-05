@@ -1166,6 +1166,7 @@ void RenderTextBox::update_password_mask_cache() const {
 void RenderTextBox::insert_text_internal(const std::string& str) {
     push_undo_snapshot();
     delete_selection_internal();
+    m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, m_cursor_index);
     m_data.text.insert(m_cursor_index, str);
     m_cursor_index += str.length();
     m_selection_anchor = m_cursor_index;
@@ -1369,6 +1370,7 @@ void RenderTextBox::open_context_menu(Vec2 client_pos, bool is_touch) {
     }
     const bool allow_copy_secret = (!m_data.is_password || m_data.is_password_revealed);
     TextContextMenuActions actions;
+    actions.owner_alive = alive_token();
     actions.can_undo = can_undo() && !m_state.is_read_only;
     actions.can_redo = can_redo() && !m_state.is_read_only;
     actions.can_cut = has_selection() && !m_state.is_read_only && allow_copy_secret;
@@ -1427,7 +1429,16 @@ void RenderTextBox::open_context_menu(Vec2 client_pos, bool is_touch) {
         const float handles_clear_y = g.y + bounds().max_y + 26.0f;
         menu_pos.y = std::max(menu_pos.y, handles_clear_y);
     }
-    show_winui_text_context_menu(menu_pos, actions);
+    m_context_popup.close();
+    auto alive = alive_token();
+    Window* win = Window::active_window();
+    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [this, alive]() {
+        if (alive.expired()) return;
+        m_context_popup.reset_tracking();
+    });
+    if (overlay_id != 0 && win) {
+        m_context_popup.attach_external(win, overlay_id);
+    }
 }
 
 bool RenderTextBox::accept_next_word() {

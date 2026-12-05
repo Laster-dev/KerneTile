@@ -241,7 +241,8 @@ void RenderSegmentedControl::setup_behavior() {
     m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
         if (m_disabled || e.button != PointerButton::Primary) return false;
         int idx = hit_segment(e.local_position);
-        return idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled();
+        return idx >= 0 && static_cast<size_t>(idx) < m_items.size() &&
+               !m_items[static_cast<size_t>(idx)].disabled();
     };
     m_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -298,7 +299,9 @@ void RenderSegmentedControl::setup_behavior() {
     on_pointer_hover = [this](PointerEvent& e) {
         if (m_disabled) return;
         int h = hit_segment(e.local_position);
-        if (h >= 0 && m_items[static_cast<size_t>(h)].disabled()) h = -1;
+        if (h >= 0 && (static_cast<size_t>(h) >= m_items.size() || m_items[static_cast<size_t>(h)].disabled())) {
+            h = -1;
+        }
         bool dirty = (h != m_hovered);
         m_hovered = h;
         if (e.device_kind != PointerDeviceKind::Touch &&

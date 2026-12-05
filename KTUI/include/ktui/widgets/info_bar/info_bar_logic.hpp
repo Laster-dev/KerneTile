@@ -73,7 +73,8 @@ public:
             set_size(Vec2{0.0f, 0.0f});
             return;
         }
-        float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 420.0f;
+        float w = m_constraints.constrain_width(
+            std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 420.0f);
         float h = m_constraints.constrain_height(48.0f);
         set_size(Vec2{w, h});
     }
@@ -186,7 +187,7 @@ private:
         d.title = m_desc.title;
         d.message = m_desc.message;
         d.severity = m_desc.severity;
-        d.is_open = m_desc.is_open;
+        d.is_open = has_bindings() ? node->is_open() : m_desc.is_open;
         d.is_closable = m_desc.is_closable;
         d.action_text = m_desc.action_text;
         d.on_action = m_desc.on_action;

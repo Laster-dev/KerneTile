@@ -224,7 +224,11 @@ std::string extract_filename(const std::string& path) {
 // ==================== Image 彩色位图与动图 ====================
 WidgetPtr build_image_page(GalleryApp& app) {
     ensure_demo_images(app);
-    refresh_image_status(app, "霓虹流体渐变");
+    static constexpr const char* kPresetNames[] = {"霓虹流体渐变", "半透明玻璃球", "色彩测试卡", "多帧雷达动图"};
+    if (!app.demo_img_custom || app.image_active_src.get() != app.demo_img_custom) {
+        int pi = std::clamp(app.image_preset_idx.get(), 0, 3);
+        refresh_image_status(app, kPresetNames[pi]);
+    }
 
     auto stretch_radius = std::make_shared<Property<float>>(4.0f);
     auto stretch_output = std::make_shared<Property<std::string>>(
@@ -330,6 +334,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                         SegmentedItem("色彩测试卡"),
                         SegmentedItem("雷达动图")
                     }
+                    .selected_index(app.image_preset_idx.get())
                     .on_change([&app](int idx) {
                         if (idx == 0) {
                             app.image_active_src.set(app.demo_img_gradient);
@@ -362,6 +367,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                             SegmentedItem("Fill"),
                             SegmentedItem("None")
                         }
+                        .selected_index(app.image_stretch_idx.get())
                         .on_change([&app](int idx) {
                             static constexpr ImageStretch kMap[] = {
                                 ImageStretch::Uniform,
@@ -386,6 +392,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                             SegmentedItem("冰蓝"),
                             SegmentedItem("霓虹粉")
                         }
+                        .selected_index(app.image_tint_idx.get())
                         .on_change([&app](int idx) {
                             static const Color kTints[] = {
                                 Color{1.00f, 1.00f, 1.00f, 1.0f},
@@ -407,7 +414,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                         .font_size(12.0f)
                         .bind(&RenderTextBlock::set_text, app.image_radius_label)
                         .bind(&RenderTextBlock::set_color, app.muted_text),
-                    Slider()
+                    Slider(app.image_corner_radius.get())
                         .range(0.0f, 48.0f)
                         .step(2.0f)
                         .width(140.0f)
@@ -419,7 +426,7 @@ WidgetPtr build_image_page(GalleryApp& app) {
                         .font_size(12.0f)
                         .bind(&RenderTextBlock::set_text, app.image_opacity_label)
                         .bind(&RenderTextBlock::set_color, app.muted_text),
-                    Slider()
+                    Slider(app.image_opacity.get())
                         .range(0.1f, 1.0f)
                         .step(0.05f)
                         .width(140.0f)

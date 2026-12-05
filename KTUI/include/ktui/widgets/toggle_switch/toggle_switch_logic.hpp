@@ -283,7 +283,9 @@ public:
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderToggleSwitch>& node, bool animate) {
-        node->set_checked(m_desc.checked, animate);
+        if (!has_bindings()) {
+            node->set_checked(m_desc.checked, animate);
+        }
         node->set_label(m_desc.label);
         node->set_disabled(m_desc.disabled);
         node->set_track_size(m_desc.track_width, m_desc.track_height);

@@ -87,7 +87,9 @@ void RenderToast::paint(PaintContext& ctx) {
             mark_needs_paint();
         }
         if (!m_is_os_popup) {
-            if (Window* w_host = Window::active_window(); w_host && m_overlay_id != 0) {
+            Window* w_host = (m_host_window && Window::is_live_window(m_host_window) && !m_host_window->is_closed())
+                ? m_host_window : Window::active_window();
+            if (w_host && m_overlay_id != 0) {
                 w_host->set_overlay_position(m_overlay_id, Vec2{std::round(m_current_x), std::round(m_current_y)});
             }
         }
@@ -98,7 +100,9 @@ void RenderToast::paint(PaintContext& ctx) {
         const float px = std::round(m_current_x + slide_x);
         const float py = std::round(m_current_y + slide_y);
         if (!m_has_pushed_pos || px != m_last_pushed_x || py != m_last_pushed_y) {
-            if (Window* w_host = Window::active_window(); w_host && m_overlay_id != 0) {
+            Window* w_host = (m_host_window && Window::is_live_window(m_host_window) && !m_host_window->is_closed())
+                ? m_host_window : Window::active_window();
+            if (w_host && m_overlay_id != 0) {
                 w_host->set_overlay_position(m_overlay_id, Vec2{px, py});
                 m_has_pushed_pos = true;
                 m_last_pushed_x = px;

@@ -25,9 +25,9 @@ WidgetPtr page_header(GalleryApp& app, const std::string& title, const std::stri
 
 // ==================== NavigationView ====================
 WidgetPtr build_navigation_view_page(GalleryApp& app) {
-    auto pane_open  = std::make_shared<Property<bool>>(true);
     auto nav_status = std::make_shared<Property<std::string>>(
-        "输出：当前页面 ID = " + app.demo_nav_selected.get() + " | 侧栏状态 = 展开");
+        "输出：当前页面 ID = " + app.demo_nav_selected.get() +
+        " | 侧栏状态 = " + (app.demo_nav_pane_open.get() ? "展开" : "折叠"));
 
     auto top_selected = std::make_shared<Property<std::string>>("home");
     auto top_status   = std::make_shared<Property<std::string>>(
@@ -52,7 +52,9 @@ WidgetPtr build_navigation_view_page(GalleryApp& app) {
                     NavigationViewItem("analytics", "性能遥测", NavigationIcon::Progress)
                 }
                 .pane_title("示例导航")
-                .is_pane_open(true)
+                .selected_id(app.demo_nav_selected.get())
+                .pane_display_mode(app.demo_nav_mode.get())
+                .is_pane_open(app.demo_nav_pane_open.get())
                 .is_pane_toggle_button_visible(true)
                 .is_back_button_visible(true)
                 .is_settings_visible(true)
@@ -72,18 +74,18 @@ WidgetPtr build_navigation_view_page(GalleryApp& app) {
                         .spacing(8.0f)
                     }.padding(18.0f, 20.0f);
                 })
-                .on_change([nav_status, pane_open](const std::string& pid) {
+                .on_change([&app, nav_status](const std::string& pid) {
                     nav_status->set("输出：当前页面 ID = " + pid +
-                                    " | 侧栏状态 = " + (pane_open->get() ? "展开" : "折叠"));
+                                    " | 侧栏状态 = " + (app.demo_nav_pane_open.get() ? "展开" : "折叠"));
                 })
-                .on_pane_toggled([pane_open, nav_status, &app](bool open) {
-                    pane_open->set(open);
+                .on_pane_toggled([nav_status, &app](bool open) {
+                    app.demo_nav_pane_open.set(open);
                     nav_status->set("输出：当前页面 ID = " + app.demo_nav_selected.get() +
                                     " | 侧栏状态 = " + (open ? "展开" : "折叠"));
                 })
                 .bind_two_way(app.demo_nav_selected)
                 .bind(&RenderNavigationView::set_pane_display_mode, app.demo_nav_mode)
-                .bind(pane_open, [](RenderNavigationView& n, bool open) {
+                .bind(app.demo_nav_pane_open, [](RenderNavigationView& n, bool open) {
                     n.set_pane_open(open, false);
                 })
             }
@@ -121,8 +123,8 @@ WidgetPtr build_navigation_view_page(GalleryApp& app) {
                 .spacing(8.0f),
                 ToggleSwitch()
                     .label("展开左侧面板 (is_pane_open)")
-                    .checked(true)
-                    .bind_two_way(pane_open)
+                    .checked(app.demo_nav_pane_open.get())
+                    .bind_two_way(app.demo_nav_pane_open)
             }
             .spacing(14.0f)
             .run_spacing(8.0f),

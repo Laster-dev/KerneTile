@@ -49,6 +49,14 @@ void RenderPivot::set_properties(std::vector<PivotItem> items,
 
     int max_idx = std::max(0, static_cast<int>(m_items.size()) - 1);
     int clamped = m_items.empty() ? 0 : std::clamp(selected_index, 0, max_idx);
+    if (!m_items.empty() && m_items[static_cast<size_t>(clamped)].disabled()) {
+        for (size_t i = 0; i < m_items.size(); ++i) {
+            if (!m_items[i].disabled()) {
+                clamped = static_cast<int>(i);
+                break;
+            }
+        }
+    }
     bool sel_changed = (clamped != m_selected);
     m_selected = clamped;
 
@@ -66,6 +74,7 @@ void RenderPivot::set_selected_index(int idx) {
     if (m_items.empty()) return;
     int max_idx = static_cast<int>(m_items.size()) - 1;
     int clamped = std::clamp(idx, 0, max_idx);
+    if (m_items[static_cast<size_t>(clamped)].disabled()) return;
     if (m_selected != clamped) {
         trigger_slide_anim(m_selected, clamped);
         m_selected = clamped;

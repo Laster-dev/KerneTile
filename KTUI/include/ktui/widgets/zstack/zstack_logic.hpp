@@ -49,6 +49,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override {
         if (!m_child) {
@@ -109,9 +110,9 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPositioned>(
             m_desc.left, m_desc.top, m_desc.right, m_desc.bottom, m_desc.width, m_desc.height);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -119,25 +120,16 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto p = std::static_pointer_cast<RenderPositioned>(node)) {
             p->set_edges(m_desc.left, m_desc.top, m_desc.right, m_desc.bottom, m_desc.width, m_desc.height);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    p->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                p->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *p,
+                [](const RenderPositioned& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderPositioned& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     PositionedProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline Positioned::operator WidgetPtr() const& {

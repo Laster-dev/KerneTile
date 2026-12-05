@@ -3,6 +3,7 @@
 #include "canvas_data.hpp"
 #include "canvas_style.hpp"
 #include <ktui/binding/binding.hpp>
+#include <ktui/event/gesture_recognizer.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
@@ -40,6 +41,7 @@ private:
 
     CanvasData m_data;
     bool m_dragging{false};
+    PanGestureRecognizer m_pan;
 };
 
 struct CanvasProps {

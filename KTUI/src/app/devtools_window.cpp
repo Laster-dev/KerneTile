@@ -28,8 +28,13 @@ struct DevToolsWindowHost {
     Property<std::string> node_geom{"位置: -  |  尺寸: -"};
     Property<std::string> node_constraints{"约束: -"};
 
-    // 树节点 ID -> 真实 RenderBox* 映射（刷新树时重建）
-    std::unordered_map<std::string, RenderBox*> id_to_node;
+    struct NodeRef {
+        RenderBox* box{nullptr};
+        std::weak_ptr<bool> alive;
+    };
+
+    // 树节点 ID -> 带存活令牌的 RenderBox* 映射（刷新树时重建）
+    std::unordered_map<std::string, NodeRef> id_to_node;
     std::weak_ptr<RenderTreeView> tree_view_ref;
     std::chrono::steady_clock::time_point last_sync{};
 
@@ -50,7 +55,7 @@ struct DevToolsWindowHost {
 
     TreeViewNode build_tree_node(RenderBox* box, int depth) {
         std::string nid = node_id_str(box);
-        id_to_node[nid] = box;
+        id_to_node[nid] = NodeRef{box, box->alive_token()};
 
         char sz_buf[32];
         Vec2 sz = box->size();
@@ -252,8 +257,10 @@ void UiInspector::toggle_devtools_window(Window* target) {
             if (auto h = weak_host.lock()) {
                 auto it = h->id_to_node.find(id);
                 if (h->target && it != h->id_to_node.end()) {
-                    h->target->inspector_state().selected_node = it->second;
-                    h->update_node_details(it->second);
+                    auto guard = it->second.alive.lock();
+                    RenderBox* safe_box = (guard && *guard) ? it->second.box : nullptr;
+                    h->target->inspector_state().selected_node = safe_box;
+                    h->update_node_details(safe_box);
                     h->target->request_redraw();
                 }
             }

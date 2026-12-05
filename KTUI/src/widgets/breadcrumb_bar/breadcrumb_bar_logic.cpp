@@ -173,13 +173,15 @@ void RenderBreadcrumbBar::open_collapsed_menu(const Rect& ell_rect) {
     Window* win = Window::active_window();
     if (!win || m_collapsed_count == 0) return;
 
+    auto alive = alive_token();
     std::vector<MenuFlyoutItem> menu_items;
     for (size_t i = 0; i < m_collapsed_count && i < m_items.size(); ++i) {
         const auto& item = m_items[i];
         size_t idx = i;
         menu_items.push_back(MenuFlyoutItem(item.label())
             .svg_path(item.svg_path())
-            .on_click([this, idx]() {
+            .on_click([this, alive, idx]() {
+                if (auto g = alive.lock(); !g || !*g) return;
                 if (idx < m_items.size() && m_on_item_clicked) {
                     m_on_item_clicked(idx, m_items[idx]);
                 }
@@ -188,7 +190,8 @@ void RenderBreadcrumbBar::open_collapsed_menu(const Rect& ell_rect) {
 
     Vec2 g = global_offset();
     g.y += win->titlebar_height();
-    MenuFlyout::show_at(menu_items, Vec2{g.x + ell_rect.min_x, g.y + size().y + 4.0f});
+    m_popup.close();
+    m_popup.attach_external(win, MenuFlyout::show_at(menu_items, Vec2{g.x + ell_rect.min_x, g.y + size().y + 4.0f}));
 }
 
 void RenderBreadcrumbBar::open_sibling_menu(size_t item_idx, const Rect& anchor) {
@@ -197,13 +200,15 @@ void RenderBreadcrumbBar::open_sibling_menu(size_t item_idx, const Rect& anchor)
     const auto& sibs = m_items[item_idx].siblings();
     if (sibs.empty()) return;
 
+    auto alive = alive_token();
     std::vector<MenuFlyoutItem> menu_items;
     menu_items.reserve(sibs.size());
     for (const auto& sib : sibs) {
         bool is_cur = (sib == m_items[item_idx].label());
         std::string chosen = sib;
         menu_items.push_back(MenuFlyoutItem(is_cur ? ("✓ " + sib) : sib)
-            .on_click([this, item_idx, chosen]() {
+            .on_click([this, alive, item_idx, chosen]() {
+                if (auto g = alive.lock(); !g || !*g) return;
                 if (item_idx >= m_items.size()) return;
                 m_items[item_idx].id(chosen).label(chosen);
                 if (item_idx + 1 < m_items.size()) m_items.resize(item_idx + 1);
@@ -215,7 +220,8 @@ void RenderBreadcrumbBar::open_sibling_menu(size_t item_idx, const Rect& anchor)
 
     Vec2 g = global_offset();
     g.y += win->titlebar_height();
-    MenuFlyout::show_at(menu_items, Vec2{g.x + anchor.min_x, g.y + size().y + 4.0f});
+    m_popup.close();
+    m_popup.attach_external(win, MenuFlyout::show_at(menu_items, Vec2{g.x + anchor.min_x, g.y + size().y + 4.0f}));
 }
 
 void RenderBreadcrumbBar::hit_test_slot(PointF p, int& out_slot, bool& out_chev) const noexcept {

@@ -443,18 +443,22 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
     size_t max_count = 0;
     float min_v = 1e30f;
     float max_v = -1e30f;
+    bool has_finite = false;
     for (const auto& s : active_series) {
         max_count = std::max(max_count, s.values().size());
         for (float v : s.values()) {
+            if (!std::isfinite(v)) continue;
+            has_finite = true;
             min_v = std::min(min_v, v);
             max_v = std::max(max_v, v);
         }
     }
     if (max_count < 2) return;
+    if (!has_finite) { min_v = 0.0f; max_v = 1.0f; }
 
     float y_lo = m_data.y_min;
     float y_hi = m_data.y_max;
-    if (y_hi <= y_lo) {
+    if (!std::isfinite(y_lo) || !std::isfinite(y_hi) || y_hi <= y_lo) {
         if (m_data.type == ChartType::Waveform && min_v < 0.0f && max_v > 0.0f) {
             float m = std::max(std::abs(min_v), std::abs(max_v)) * 1.12f;
             y_lo = -m;
@@ -468,6 +472,7 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
     const float y_span = std::max(1e-4f, y_hi - y_lo);
 
     auto map_y = [&](float v) {
+        if (!std::isfinite(v)) v = y_lo;
         const float norm = (v - y_lo) / y_span;
         return plot.max_y - norm * plot.height();
     };
@@ -586,8 +591,15 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
             if (s.values().size() < 2 || s.values().size() > 32) continue;
             const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             const size_t n = s.values().size();
+            const bool streaming_scroll = (m_stream_scroll_active && n >= 3);
+            const float dx = streaming_scroll
+                ? (plot.width() / static_cast<float>(n - 2))
+                : (plot.width() / static_cast<float>(n - 1));
             for (size_t i = 0; i < n; ++i) {
-                const float x = plot.min_x + (static_cast<float>(i) / static_cast<float>(n - 1)) * plot.width();
+                const float x = plot.min_x + (streaming_scroll
+                    ? ((static_cast<float>(i) - m_stream_scroll_phase) * dx)
+                    : (static_cast<float>(i) * dx));
+                if (x < plot.min_x - 2.0f || x > plot.max_x + 2.0f) continue;
                 const float y = map_y(s.values()[i]);
                 ctx.draw_rect(Rect::from_xywh(x - 3.0f, y - 3.0f, 6.0f, 6.0f), col, 3.0f, 0.0f);
             }
@@ -606,7 +618,11 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
         }
         const float cx = std::clamp(m_crosshair_x.value(), plot.min_x, plot.max_x);
         const float norm_x = (cx - plot.min_x) / std::max(1.0f, plot.width());
-        const size_t idx = std::min(max_count - 1, static_cast<size_t>(std::lround(norm_x * static_cast<float>(max_count - 1))));
+        const bool streaming_max = (m_stream_scroll_active && max_count >= 3);
+        const float fidx_max = streaming_max
+            ? (norm_x * static_cast<float>(max_count - 2) + m_stream_scroll_phase)
+            : (norm_x * static_cast<float>(max_count - 1));
+        const size_t idx = std::min(max_count - 1, static_cast<size_t>(std::max<long>(0L, std::lround(fidx_max))));
 
         ctx.draw_line(PointF{cx, plot.min_y}, PointF{cx, plot.max_y}, ChartStyle::axis_color(theme.is_dark), 1.0f);
 
@@ -620,11 +636,18 @@ void RenderChart::paint_line_or_waveform(PaintContext& ctx, const Rect& plot, co
             const auto& s = active_series[si];
             if (s.values().size() < 2) continue;
             // 沿平滑采样位置线性插值圆点 Y，使圆点紧贴曲线丝滑滑动
-            const float fidx = norm_x * static_cast<float>(s.values().size() - 1);
-            const size_t i0 = std::min(s.values().size() - 1, static_cast<size_t>(std::floor(fidx)));
-            const size_t i1 = std::min(s.values().size() - 1, i0 + 1);
+            const size_t sn = s.values().size();
+            const bool streaming_s = (m_stream_scroll_active && sn >= 3);
+            const float fidx = std::clamp(
+                streaming_s ? (norm_x * static_cast<float>(sn - 2) + m_stream_scroll_phase)
+                            : (norm_x * static_cast<float>(sn - 1)),
+                0.0f, static_cast<float>(sn - 1));
+            const size_t i0 = std::min(sn - 1, static_cast<size_t>(std::floor(fidx)));
+            const size_t i1 = std::min(sn - 1, i0 + 1);
             const float frac = fidx - static_cast<float>(i0);
-            const float interp_v = s.values()[i0] * (1.0f - frac) + s.values()[i1] * frac;
+            float v0 = std::isfinite(s.values()[i0]) ? s.values()[i0] : 0.0f;
+            float v1 = std::isfinite(s.values()[i1]) ? s.values()[i1] : v0;
+            const float interp_v = v0 * (1.0f - frac) + v1 * frac;
             const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             const float cy = map_y(interp_v);
             ctx.draw_rect(Rect::from_xywh(cx - 4.5f, cy - 4.5f, 9.0f, 9.0f), col, 4.5f, 0.0f);

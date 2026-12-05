@@ -60,9 +60,12 @@ void RenderTreeView::paint(PaintContext& ctx) {
     const float h = size().y;
 
     // 推进折叠/展开平滑高度动画、单选指示条平滑滑动动画、惯性平滑滚动与滚动条淡入淡出
-    bool anim_exp = step_expand_animations();
-    if (anim_exp) {
+    bool anim_exp_changed = step_expand_animations();
+    if (anim_exp_changed) {
         rebuild_flat_rows();
+        if (m_height <= 0.0f) {
+            mark_needs_layout();
+        }
     }
     bool anim_sel = false;
     float sel_target_y = -1.0f;
@@ -81,9 +84,10 @@ void RenderTreeView::paint(PaintContext& ctx) {
         }
     }
     if (sel_target_y >= 0.0f) {
-        if (!m_sel_anim_init) {
+        if (!m_sel_anim_init || anim_exp_changed || m_expand_anim_active) {
             m_sel_anim_y = sel_target_y;
             m_sel_anim_init = true;
+            m_has_sel_time = false;
         } else if (std::abs(m_sel_anim_y - sel_target_y) > 0.2f) {
             auto now = std::chrono::steady_clock::now();
             float dt = m_has_sel_time
@@ -102,7 +106,7 @@ void RenderTreeView::paint(PaintContext& ctx) {
         m_has_sel_time = false;
     }
     bool anim_scroll_or_bar = m_scroll.update_frame();
-    if (anim_exp || anim_sel || anim_scroll_or_bar) {
+    if (m_expand_anim_active || anim_sel || anim_scroll_or_bar) {
         mark_needs_paint();
     }
 
@@ -168,7 +172,15 @@ void RenderTreeView::paint(PaintContext& ctx) {
         float rh = kRowH * row.height_scale;
         if (rh < 0.5f) continue;
 
-        Rect rr = Rect::from_xywh(4.0f, y, std::max(0.0f, w - 8.0f), rh);
+        const float y0 = std::round(y);
+        const float y1 = std::round(y + rh);
+        const float snapped_rh = y1 - y0;
+        if (snapped_rh < 1.0f) {
+            y += rh;
+            continue;
+        }
+
+        Rect rr = Rect::from_xywh(4.0f, y0, std::max(0.0f, w - 8.0f), snapped_rh);
         if (rr.max_y >= body_vp.min_y && rr.min_y <= body_vp.max_y) {
             bool clip_row = (row.height_scale < 0.99f);
             if (clip_row) ctx.push_clip(rr);
@@ -189,7 +201,7 @@ void RenderTreeView::paint(PaintContext& ctx) {
             }
 
             float col0_max_x = (!m_columns.empty() && !m_col_widths.empty()) ? (4.0f + m_col_widths[0] - 6.0f) : (rr.max_x - 6.0f);
-            float row_cy = rr.min_y + kRowH * 0.5f;
+            float row_cy = y0 + kRowH * 0.5f;
             float x = rr.min_x + 10.0f + static_cast<float>(row.depth) * kIndent;
 
             // 平滑旋转折叠箭头 (0° = 右指 >, 90° = 下指 v)
@@ -216,7 +228,8 @@ void RenderTreeView::paint(PaintContext& ctx) {
             if (m_selection_mode == TreeViewSelectionMode::Multiple) {
                 if (auto* cb = find_checkbox(row.node->id())) {
                     cb->clear_needs_paint();
-                    PaintContext::OffsetScope scope(ctx, Vec2{std::round(x), row_cy - 9.0f});
+                    PaintContext::OpacityScope op_scope(ctx, alpha_s);
+                    PaintContext::OffsetScope scope(ctx, Vec2{std::round(x), std::round(row_cy - 9.0f)});
                     cb->paint(ctx);
                     if (cb->needs_paint()) any_cb_animating = true;
                 }
@@ -225,7 +238,7 @@ void RenderTreeView::paint(PaintContext& ctx) {
 
             Color tc = text_col; tc.a *= alpha_s;
             if (!row.node->svg_path().empty()) {
-                Rect ir = Rect::from_xywh(std::round(x), row_cy - 7.5f, 15.0f, 15.0f);
+                Rect ir = Rect::from_xywh(std::round(x), std::round(row_cy - 7.5f), 15.0f, 15.0f);
                 Color ic = is_sel ? resolved_style.accent : text_col;
                 ic.a *= alpha_s;
                 SvgEngine::draw_svg_path(ctx, row.node->svg_path(), 24.0f, 24.0f, ir, ic);
@@ -233,9 +246,9 @@ void RenderTreeView::paint(PaintContext& ctx) {
             }
 
             float label_w = std::max(8.0f, col0_max_x - x);
-            ctx.push_clip(Rect::from_xywh(x, rr.min_y, label_w, rh));
+            ctx.push_clip(Rect::from_xywh(x, rr.min_y, label_w, snapped_rh));
             Vec2 ts = TextMeasure::measure(row.node->label(), 13.5f);
-            ctx.draw_text(row.node->label(), PointF{std::round(x), row_cy - ts.y * 0.5f}, 13.5f, tc);
+            ctx.draw_text(row.node->label(), PointF{std::round(x), std::round(row_cy - ts.y * 0.5f)}, 13.5f, tc);
             ctx.pop_clip();
 
             // TreeListView 附加列绘制
@@ -246,9 +259,9 @@ void RenderTreeView::paint(PaintContext& ctx) {
                     float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
                     if (c - 1 < row.node->sub_columns().size() && !row.node->sub_columns()[c - 1].empty()) {
                         const std::string& cell = row.node->sub_columns()[c - 1];
-                        ctx.push_clip(Rect::from_xywh(col_x + 6.0f, rr.min_y, std::max(0.0f, cw - 12.0f), rh));
+                        ctx.push_clip(Rect::from_xywh(col_x + 6.0f, rr.min_y, std::max(0.0f, cw - 12.0f), snapped_rh));
                         Vec2 cs = TextMeasure::measure(cell, 12.5f);
-                        ctx.draw_text(cell, PointF{std::round(col_x + 10.0f), row_cy - cs.y * 0.5f}, 12.5f, sc);
+                        ctx.draw_text(cell, PointF{std::round(col_x + 10.0f), std::round(row_cy - cs.y * 0.5f)}, 12.5f, sc);
                         ctx.pop_clip();
                     }
                     col_x += cw;
@@ -261,14 +274,6 @@ void RenderTreeView::paint(PaintContext& ctx) {
     }
 
     ctx.pop_clip();
-
-    if (m_scroll_hairline && scroll_y > 0.25f) {
-        const float t = std::clamp(scroll_y / std::max(1.0f, m_hairline_fade_range), 0.0f, 1.0f);
-        const Color hl = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.14f * t}
-            : Color{0.0f, 0.0f, 0.0f, 0.12f * t};
-        ctx.draw_rect(Rect::from_xywh(body_vp.min_x, body_vp.min_y, body_vp.width(), 1.0f), hl, 0.0f, 0.0f);
-    }
 
     // 统一复用 ScrollableController 绘制滚动条
     ctx.push_clip(body_vp);
@@ -300,7 +305,7 @@ void RenderTreeView::compute_column_widths() {
     }
 }
 
-bool RenderTreeView::step_expand_recursive(const std::vector<TreeViewNode>& list, float k) {
+bool RenderTreeView::step_expand_recursive(const std::vector<TreeViewNode>& list, float k, bool& changed) {
     bool moving = false;
     for (const auto& n : list) {
         if (!n.children().empty()) {
@@ -309,10 +314,12 @@ bool RenderTreeView::step_expand_recursive(const std::vector<TreeViewNode>& list
             if (std::abs(cur - target) > 0.008f) {
                 set_expand_anim(n.id(), cur + (target - cur) * k);
                 moving = true;
+                changed = true;
             } else if (cur != target) {
                 set_expand_anim(n.id(), target);
+                changed = true;
             }
-            if (step_expand_recursive(n.children(), k)) moving = true;
+            if (step_expand_recursive(n.children(), k, changed)) moving = true;
         }
     }
     return moving;
@@ -324,9 +331,10 @@ bool RenderTreeView::step_expand_animations() {
     float dt = std::clamp(std::chrono::duration<float>(now - m_last_expand_time).count(), 0.001f, 0.05f);
     m_last_expand_time = now;
     float k = 1.0f - std::exp(-dt * 18.0f);
-    bool moving = step_expand_recursive(m_nodes, k);
+    bool changed = false;
+    bool moving = step_expand_recursive(m_nodes, k, changed);
     m_expand_anim_active = moving;
-    return moving;
+    return changed;
 }
 
 CheckState RenderTreeView::compute_check_state(const TreeViewNode& node) {
@@ -455,8 +463,8 @@ void RenderTreeView::setup_behavior() {
         int hdiv = hit_header_divider(e.local_position);
         return hdiv >= 0 && hdiv < static_cast<int>(m_col_widths.size());
     };
-    m_col_resize_drag.should_eager_accept_on_down = [this](const PointerEvent& e) {
-        return !e.is_touch();
+    m_col_resize_drag.should_eager_accept_on_down = [](const PointerEvent&) {
+        return true;
     };
     m_col_resize_drag.on_start = [this](const DragStartDetails& d) {
         m_arena_resize_active = true;
@@ -497,7 +505,6 @@ void RenderTreeView::setup_behavior() {
         m_arena_tap_active = true;
     };
     m_item_tap.on_tap = [this, activate_row_at](const PointerEvent& e) {
-        m_arena_tap_active = false;
         if (e.is_touch() && m_hovered_row != -1) {
             update_checkbox_hover(m_hovered_row, false);
             m_hovered_row = -1;
@@ -570,7 +577,10 @@ void RenderTreeView::setup_behavior() {
         if (m_resizing_col >= 0) { m_resizing_col = -1; mark_needs_paint(); return; }
         const bool suppress_tap = m_scroll.consume_touch_scroll_ended();
         if (m_scroll.handle_pointer_up(e, false)) return;
-        if (m_arena_tap_active) return;
+        if (m_arena_tap_active) {
+            m_arena_tap_active = false;
+            return;
+        }
         if (suppress_tap || e.button != PointerButton::Primary) return;
         activate_row_at(e.local_position, e.is_touch());
     };

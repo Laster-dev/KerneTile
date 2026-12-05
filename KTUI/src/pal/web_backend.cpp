@@ -1011,6 +1011,10 @@ public:
     }
 
     void shutdown() override {
+        if (m_initialized) {
+            emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_TRUE, nullptr);
+            emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_TRUE, nullptr);
+        }
         m_initialized = false;
         m_windows.clear();
         m_focused_window = nullptr;

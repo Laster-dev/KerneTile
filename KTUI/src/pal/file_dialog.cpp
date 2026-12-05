@@ -46,8 +46,10 @@ std::string wide_to_utf8(const wchar_t* wide) {
     if (!wide || !*wide) return {};
     int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
     if (needed <= 1) return {};
-    std::string out(static_cast<size_t>(needed - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), needed - 1, nullptr, nullptr);
+    std::string out(static_cast<size_t>(needed), '\0');
+    int written = WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), needed, nullptr, nullptr);
+    if (written <= 1) return {};
+    out.resize(static_cast<size_t>(written - 1));
     return out;
 }
 

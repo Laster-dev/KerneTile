@@ -37,6 +37,7 @@ public:
         if (m_child) append_child(m_child.get());
         mark_needs_layout();
     }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override {
         if (!m_child) {
@@ -84,9 +85,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderGridItem>(m_desc.column_span);
-        m_child_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_box) m_desc.child->set_render_node(m_child_box);
-        node->set_child_box(m_child_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) m_desc.child->set_render_node(cb);
+        node->set_child_box(std::move(cb));
         apply_bindings(node);
         return node;
     }
@@ -94,25 +95,16 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto gi = std::static_pointer_cast<RenderGridItem>(node)) {
             gi->set_column_span(m_desc.column_span);
-            if (m_desc.child) {
-                if (!m_child_box) {
-                    m_child_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_box);
-                    gi->set_child_box(m_child_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_box);
-                }
-            } else if (m_child_box) {
-                m_child_box = nullptr;
-                gi->set_child_box(nullptr);
-            }
+            reconcile_single_child(
+                m_desc.child, *gi,
+                [](const RenderGridItem& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderGridItem& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
         }
         apply_bindings(node);
     }
 
 private:
     GridItemProps m_desc;
-    std::shared_ptr<RenderBox> m_child_box;
 };
 
 inline GridItem::operator WidgetPtr() const& {
@@ -217,10 +209,10 @@ struct GridProps {
     float row_spacing{8.0f};
     float cell_height{-1.0f};
     EdgeInsets padding{EdgeInsets::zero()};
-    std::vector<WidgetPtr> children{};
     float max_item_width{0.0f};
     uint32_t min_columns{1};
     uint32_t max_columns{0};
+    std::vector<WidgetPtr> children{};
 };
 
 class Grid : public FluentMixin<Grid, RenderGrid> {

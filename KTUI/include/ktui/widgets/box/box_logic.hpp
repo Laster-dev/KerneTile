@@ -27,6 +27,7 @@ public:
                            std::optional<Alignment> alignment = std::nullopt);
 
     void set_child_box(std::shared_ptr<RenderBox> child);
+    [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child_box; }
 
     void perform_layout() override;
 
@@ -197,11 +198,11 @@ struct BoxProps {
     float min_height{-1.0f};
     float max_height{-1.0f};
     std::optional<Alignment> alignment{std::nullopt};
-    WidgetPtr child{nullptr};
     bool pointer_reveal{false};
     std::function<void()> on_click{nullptr};
     std::optional<std::array<float, 4>> corner_radii{std::nullopt};
     bool draw_bottom_border{true};
+    WidgetPtr child{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式装饰盒容器 (Box)
@@ -281,11 +282,11 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderDecoratedBox>();
-        m_child_render_box = m_desc.child ? m_desc.child->create_render_node() : nullptr;
-        if (m_desc.child && m_child_render_box) {
-            m_desc.child->set_render_node(m_child_render_box);
+        auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
+        if (m_desc.child && cb) {
+            m_desc.child->set_render_node(cb);
         }
-        node->set_child_box(m_child_render_box);
+        node->set_child_box(std::move(cb));
         apply_props(node);
         apply_bindings(node);
         return node;
@@ -293,19 +294,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto dec_box = std::static_pointer_cast<RenderDecoratedBox>(node)) {
-            if (m_desc.child) {
-                if (!m_child_render_box) {
-                    m_child_render_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_child_render_box);
-                    dec_box->set_child_box(m_child_render_box);
-                } else {
-                    m_desc.child->update_render_node(m_child_render_box);
-                }
-            } else if (m_child_render_box) {
-                m_child_render_box = nullptr;
-                dec_box->set_child_box(nullptr);
-            }
-
+            reconcile_single_child(
+                m_desc.child, *dec_box,
+                [](const RenderDecoratedBox& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
+                [](RenderDecoratedBox& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
             apply_props(dec_box);
         }
         apply_bindings(node);
@@ -339,7 +331,6 @@ private:
     }
 
     BoxProps m_desc;
-    std::shared_ptr<RenderBox> m_child_render_box{nullptr};
 };
 
 KTUI_NOINLINE inline Box::operator WidgetPtr() const& {

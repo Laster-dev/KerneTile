@@ -313,6 +313,7 @@ def generate_public_header(core_root: Path) -> tuple[str, set[Path]]:
         core_root / "include" / "kernetile" / "renderer.hpp",
         ROOT / "KTUI" / "include" / "ktui" / "ktui.hpp",
         ROOT / "KTUI" / "include" / "ktui" / "pal" / "system_tray.hpp",
+        ROOT / "KTUI" / "include" / "ktui" / "pal" / "android_bridge.hpp",
     ]
     for entry in public_entries:
         expand_file(entry, public_include_dirs, visited, lines, core_root=core_root, is_source=False)
@@ -351,20 +352,14 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         "#endif\n\n"
         '#include "kernetile.hpp"\n\n',
         "// Auto-link required Windows system libraries on MSVC / Clang-CL\n",
+        "// (d3d12.dll, dxgi.dll, d3dcompiler_47.dll, dwrite.dll, dwmapi.dll, shcore.dll are dynamically loaded for Win7+ compat)\n",
         "#if defined(_MSC_VER) && defined(_WIN32)\n",
         '#  pragma comment(lib, "user32.lib")\n',
         '#  pragma comment(lib, "gdi32.lib")\n',
         '#  pragma comment(lib, "imm32.lib")\n',
         '#  pragma comment(lib, "ole32.lib")\n',
         '#  pragma comment(lib, "oleaut32.lib")\n',
-        '#  pragma comment(lib, "dwrite.lib")\n',
-        '#  pragma comment(lib, "windowscodecs.lib")\n',
-        "#  if !defined(KERNETILE_PURE_GDI)\n",
-        '#    pragma comment(lib, "d3d12.lib")\n',
-        '#    pragma comment(lib, "dxgi.lib")\n',
-        '#    pragma comment(lib, "d3dcompiler.lib")\n',
-        "#  endif\n",
-        "#  if defined(KTUI_ENABLE_SYSTEM_TRAY)\n",
+        "#  if defined(KTUI_ENABLE_SYSTEM_TRAY) || defined(KTUI_ENABLE_RICH_CLIPBOARD)\n",
         '#    pragma comment(lib, "shell32.lib")\n',
         "#  endif\n",
         "#endif\n\n",
@@ -503,6 +498,9 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
     append_unit("src/text/pango_text_engine.cpp")
     append_unit("src/compute/ui_compute_null.cpp")
     append_unit("KTUI/src/pal/linux_backend.cpp")
+    lines.append("#  if defined(KTUI_HAS_WAYLAND)\n")
+    append_unit("KTUI/src/pal/wayland_backend.cpp")
+    lines.append("#  endif\n")
     lines.append("#endif\n")
 
     return "".join(lines)
@@ -650,6 +648,13 @@ module;
 #  include <CoreGraphics/CoreGraphics.h>
 #  include <CoreText/CoreText.h>
 #  include <dispatch/dispatch.h>
+#  if defined(__OBJC__)
+#    include <Cocoa/Cocoa.h>
+#    include <Metal/Metal.h>
+#    include <QuartzCore/CAMetalLayer.h>
+#    include <QuartzCore/QuartzCore.h>
+#    include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#  endif
 #else
 #  include <dlfcn.h>
 #  include <fcntl.h>

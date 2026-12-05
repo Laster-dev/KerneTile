@@ -591,6 +591,9 @@ void Window::ensure_renderer() {
     cfg.atlas_size = is_aux_window
         ? (m_render_scale >= 2.0f ? 1024u : 512u)
         : (m_render_scale >= 2.0f ? 2048u : 1024u);
+    cfg.color_atlas_size = is_aux_window
+        ? (m_render_scale >= 2.0f ? 1024u : 512u)
+        : (m_render_scale >= 2.0f ? 2048u : 1024u);
     cfg.enable_dithering = m_dithering_enabled;
     cfg.enable_pixel_snapping = m_pixel_snapping_enabled;
     cfg.enable_font_gamma = m_font_gamma_enabled;

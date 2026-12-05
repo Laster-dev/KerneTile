@@ -250,7 +250,7 @@ struct GalleryTileCard {
         .spacing(13.0f))
         .border_width(1.0f)
         .corner_radius(8.0f)
-        .padding(14.0f, 15.0f)
+        .padding(12.0f, 14.0f)
         .theme_card(true)
         .tactile_press(true)
         .tactile_press_scale(0.988f)

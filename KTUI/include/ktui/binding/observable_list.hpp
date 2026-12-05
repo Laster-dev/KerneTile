@@ -87,7 +87,9 @@ private:
     void notify(const ListChangeEvent& event) {
         auto current_listeners = m_listeners;
         for (auto& entry : current_listeners) {
-            if (entry.listener) {
+            const bool still_live = std::any_of(m_listeners.begin(), m_listeners.end(),
+                                                [&](const Entry& cur) { return cur.id == entry.id; });
+            if (still_live && entry.listener) {
                 entry.listener(event);
             }
         }

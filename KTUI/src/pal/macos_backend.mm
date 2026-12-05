@@ -175,12 +175,15 @@ public:
         m_size.x = std::clamp(new_size.x, m_min_size.x, m_max_size.x);
         m_size.y = std::clamp(new_size.y, m_min_size.y, m_max_size.y);
         if (m_window) {
+            const Vec2 before = m_size;
             @autoreleasepool {
                 [m_window setContentSize:NSMakeSize(m_size.x, m_size.y)];
                 sync_metrics_from_nswindow();
             }
+            if ((m_size.x == before.x && m_size.y == before.y) && m_resize_handler) {
+                m_resize_handler(m_size);
+            }
         }
-        if (m_resize_handler) m_resize_handler(m_size);
     }
 
     Vec2 min_size() const override { return m_min_size; }
@@ -578,7 +581,10 @@ public:
         if (m_close_handler && !m_close_handler()) {
             return false;
         }
-        close();
+        m_closed = true;
+        m_visible = false;
+        if (m_view) m_view.ktuiWindow = nullptr;
+        if (m_delegate) m_delegate.ktuiWindow = nullptr;
         return true;
     }
 
@@ -1697,6 +1703,7 @@ void macos_tray_set_menu(void* handle, const std::vector<std::pair<std::string, 
                 [menu addItem:[NSMenuItem separatorItem]];
             } else {
                 NSString* title = [NSString stringWithUTF8String:items[i].first.c_str()];
+                if (!title) title = @"";
                 NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:title
                                                             action:@selector(onMenuItem:)
                                                      keyEquivalent:@""];

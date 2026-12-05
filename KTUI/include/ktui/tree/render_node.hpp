@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <cassert>
+#include <memory>
 #include <ktui/core/fn.hpp>
 
 namespace ktui {
@@ -18,12 +19,29 @@ public:
     RenderNode() noexcept = default;
     virtual ~RenderNode() {
         m_destroying = true;
+        if (m_alive) {
+            *m_alive = false;
+        }
         // 析构时安全断开所有子节点
         while (m_first_child) {
             remove_child(m_first_child);
         }
         if (m_parent) {
             m_parent->remove_child(this);
+        }
+    }
+
+    // 惰性存活令牌：仅在异步浮层或跨节点回调需要守卫时分配，析构开始即置为 false
+    [[nodiscard]] std::weak_ptr<bool> alive_token() const {
+        if (!m_alive) {
+            m_alive = std::make_shared<bool>(!m_destroying);
+        }
+        return m_alive;
+    }
+
+    void invalidate_alive_token() noexcept {
+        if (m_alive) {
+            *m_alive = false;
         }
     }
 
@@ -38,6 +56,7 @@ public:
     [[nodiscard]] virtual RenderPositioned* as_positioned() noexcept { return nullptr; }
     [[nodiscard]] virtual const RenderPositioned* as_positioned() const noexcept { return nullptr; }
     [[nodiscard]] virtual ITextInputClient* as_text_input_client() noexcept { return nullptr; }
+    [[nodiscard]] virtual const ITextInputClient* as_text_input_client() const noexcept { return nullptr; }
 
     RenderNode(const RenderNode&) = delete;
     RenderNode& operator=(const RenderNode&) = delete;
@@ -122,7 +141,9 @@ public:
             child->on_unmounted();
         }
 
-        mark_needs_layout();
+        if (!m_destroying) {
+            mark_needs_layout();
+        }
     }
 
     // ==================== Relayout Boundary 阻断机制 ====================
@@ -201,6 +222,8 @@ protected:
     RenderNode* m_next_sibling{nullptr};
     RenderNode* m_prev_sibling{nullptr};
     size_t m_child_count{0};
+
+    mutable std::shared_ptr<bool> m_alive;
 
     bool m_needs_layout{true};
     bool m_child_needs_layout{false};

@@ -340,7 +340,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 | 圆角背景卡片 / 描边 / 阴影 / 剪裁容器 | `Box` | `.theme_card(true)` 自动适配深浅色 Fluent 卡片材质；可选 `directional_rim`、`inset_shadow`、`tactile_press`、`concentric_inner`、`acrylic_grain`；注意 `clip_content` 默认开启 |
 | 图层叠加 / 悬浮角标 / 绝对定位 | `ZStack` + `Positioned` | 背景层与悬浮控件叠加 |
 | 内边距 / 居中 / 对齐 / 宽高比 / 显隐 / 分割线 | `Padding`, `Center`, `Align`, `AspectRatio`, `Visibility`, `Divider` | `Align` 仅在父级 Tight 约束下扩展，不会撑爆有限列宽 |
-| 超出视口滚动区域 / 滚动视差吸顶容器 | `ScrollView` (核心), `StickyParallaxScrollView` `[KTUI-Extras]` | 大表单与长内容标配；支持橡皮筋越界 `rubber_band_overscroll`、边缘羽化 `edge_feather`、滚动吸顶分隔线 `scroll_hairline` 与触控惯性随时打断续滑 |
+| 超出视口滚动区域 / 滚动视差吸顶容器 | `ScrollView` (核心), `StickyParallaxScrollView` `[KTUI-Extras]` | 大表单与长内容标配；支持橡皮筋越界 `rubber_band_overscroll`、边缘羽化 `edge_feather` 与触控惯性随时打断续滑 |
 | 可拖拽调宽/调高的双栏分屏 | `SplitView` | 主从视图、侧栏历史抽屉、代码+预览分屏 |
 | IDE / 工作站多停靠面板（可拖拽停靠与拖出独立窗口） | `DockPanel` + `DockPane` `[KTUI-Extras]` | 类似 VS Code / Visual Studio 停靠工作区 |
 
@@ -448,7 +448,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 * `AspectRatio(ratio)` / `AspectRatio { child }.ratio(r)`
 * `Divider()`: `.vertical(bool)`, `.thickness(v)`, `.length(v)`, `.indent(v)`, `.end_indent(v)`, `.color(c)`
 * `Visibility { child }`: `.visible(bool)`, `.maintain_size(bool)`
-* `ScrollView { child }`: `.size(w, h)`, `.width(w)`, `.height(h)`, `.max_height(h)`, `.rubber_band(bool)` / `.rubber_band_overscroll(bool)`, `.edge_feather(bool)`, `.feather_size(v)`, `.scroll_hairline(bool)`, `.hairline_fade_range(v)`, `.on_scroll(fn)`
+* `ScrollView { child }`: `.size(w, h)`, `.width(w)`, `.height(h)`, `.max_height(h)`, `.rubber_band(bool)` / `.rubber_band_overscroll(bool)`, `.edge_feather(bool)`, `.feather_size(v)`, `.on_scroll(fn)`
 * `SplitView(first, second)` (or `SplitView().first(...).second(...)`): `.vertical(bool)`, `.ratio(v)`, `.min_first(v)`, `.min_second(v)`, `.splitter_size(v)`, `.on_ratio_changed(fn)`
 
 ### 7.3 Basic Input Controls & Toggles
@@ -495,7 +495,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 * `Expander("header")`: `.subtitle(str)`, `.svg_path(p)`, `.is_expanded(bool)`, `.disabled(bool)`, `.content_padding(...)`, `.child(w)`, `.corner_radii(...)`, `.on_expanded_changed(fn)`
 * `BreadcrumbItem("label")`: `.id(str)`, `.svg_path(p)`, `.siblings({...})`
 * `BreadcrumbBar { items... }`: `.font_size(v)`, `.on_item_clicked(fn)`, `.on_sibling_selected(fn)`
-* `VirtualList(item_count)`: `.item_height(h)`, `.width(w)`, `.height(h)`, `.overscan(n)`, `.item_builder(fn)`, `.rubber_band(bool)`, `.edge_feather(bool)`, `.feather_size(v)`, `.scroll_hairline(bool)`
+* `VirtualList(item_count)`: `.item_height(h)`, `.width(w)`, `.height(h)`, `.overscan(n)`, `.item_builder(fn)`, `.rubber_band(bool)`, `.edge_feather(bool)`, `.feather_size(v)`
 * `DataGridColumn("title")`: `.width(w)`, `.sortable(bool)`, `.numeric(bool)`
 * `DataGrid(columns, rows)`: `.columns({...})`, `.rows({...})`, `.row_height(h)`, `.width(w)`, `.height(h)`, `.on_row_selected(fn)`, `.cell_overflow(...)`, `.tabular_nums(bool)`, `.rubber_band(bool)`
 * `TreeViewNode("label")`: `.id(str)`, `.svg_path(p)`, `.is_expanded(bool)`, `.is_checked(bool)`, `.sub_columns({...})`, `.children({...})`

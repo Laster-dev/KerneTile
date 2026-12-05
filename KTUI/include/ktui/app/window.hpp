@@ -36,6 +36,10 @@ public:
     // 公开扩展 API：供外部多窗口控件（如 KTUI-Extras DockPanel）在子树迁移前安全清理输入/焦点/无障碍引用
     void forget_subtree(RenderNode* root) noexcept;
 
+    [[nodiscard]] static bool is_live_window(const Window* w) noexcept {
+        return w && std::find(s_live_windows.begin(), s_live_windows.end(), w) != s_live_windows.end();
+    }
+
     // ==================== IA11yBridge 无障碍桥接接口 ====================
     [[nodiscard]] const A11yTree& a11y_tree() const noexcept { return m_a11y_tree; }
     void ensure_a11y_tree_synced() override;

@@ -31,10 +31,10 @@ void RenderProgressRing::set_value(float val, bool animate) {
 }
 
 void RenderProgressRing::paint(PaintContext& ctx) {
-    update_animations();
     if (ctx.is_invisible()) {
         return;
     }
+    update_animations();
 
     const Theme& theme = ThemeContext::current();
     ResolvedProgressRingStyle style = ProgressRingStyleResolver::resolve(m_data, m_state, theme);
@@ -228,6 +228,10 @@ void RenderProgressRing::paint(PaintContext& ctx) {
 }
 
 void RenderProgressRing::update_animations() {
+    if (m_state.is_disabled) {
+        m_last_anim_time = {};
+        return;
+    }
     auto now = std::chrono::steady_clock::now();
     if (m_last_anim_time.time_since_epoch().count() == 0) {
         m_last_anim_time = now;

@@ -72,14 +72,20 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
     m_dispatcher.bind_current_thread_as_ui_thread();
     if (m_backend) {
         IPlatformBackend* backend_raw = m_backend.get();
-        m_dispatcher.set_wake_callback([backend_raw]() {
-            backend_raw->wake();
+        auto wake_mtx = m_wake_mutex;
+        auto alive = m_backend_alive;
+        m_dispatcher.set_wake_callback([backend_raw, wake_mtx, alive]() {
+            LightLock lock(*wake_mtx);
+            if (*alive && backend_raw) {
+                backend_raw->wake();
+            }
         });
     }
 
     // 主题切换时自动刷新全部窗口及其独立 OS 浮窗
-    theme.subscribe([this](const Theme&) {
-        for (auto& win : m_windows) {
+    m_theme_sub_id = theme.subscribe([this](const Theme&) {
+        auto wins = m_windows;
+        for (auto& win : wins) {
             if (win && !win->is_closed()) {
                 win->request_redraw();
                 if (win->platform_window()) {
@@ -92,7 +98,15 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
 }
 
 Application::~Application() {
-    m_dispatcher.set_wake_callback(nullptr);
+    {
+        LightLock lock(*m_wake_mutex);
+        if (m_backend_alive) *m_backend_alive = false;
+        m_dispatcher.set_wake_callback(nullptr);
+    }
+    if (m_theme_sub_id != 0) {
+        theme.unsubscribe(m_theme_sub_id);
+        m_theme_sub_id = 0;
+    }
     // 先销毁所有窗口
     m_windows.clear();
 
@@ -110,27 +124,33 @@ void Application::step_frame() {
     pump_events(false, 0);
     AnimationManager::instance().tick_all(FrameClock::global().dt());
 
-    for (auto& win : m_windows) {
-        if (win && !win->is_closed()) {
-            if (win->has_pending_gesture_timers()) {
-                win->tick_gestures();
+    {
+        auto wins = m_windows;
+        for (auto& win : wins) {
+            if (win && !win->is_closed()) {
+                if (win->has_pending_gesture_timers()) {
+                    win->tick_gestures();
+                }
+                if (win->has_blinking_cursor()) {
+                    win->tick_blinking_cursor();
+                }
+                win->tick_os_popups();
             }
-            if (win->has_blinking_cursor()) {
-                win->tick_blinking_cursor();
-            }
-            win->tick_os_popups();
         }
     }
 
-    for (auto& win : m_windows) {
-        if (win && !win->is_closed() && win->root_render_box()) {
-            bool needs_paint = win->needs_redraw() ||
-                win->root_render_box()->needs_paint() ||
-                win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout();
-            if (needs_paint) {
-                win->render_frame();
+    {
+        auto wins = m_windows;
+        for (auto& win : wins) {
+            if (win && !win->is_closed() && win->root_render_box()) {
+                bool needs_paint = win->needs_redraw() ||
+                    win->root_render_box()->needs_paint() ||
+                    win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout();
+                if (needs_paint) {
+                    win->render_frame();
+                }
+                win->render_dirty_os_popups();
             }
-            win->render_dirty_os_popups();
         }
     }
 
@@ -202,7 +222,8 @@ int Application::run() {
                 // 到达显示器原生刷新周期，准时推进并呈现新帧
                 last_render_time = now;
                 AnimationManager::instance().tick_all(FrameClock::global().dt());
-                for (auto& win : m_windows) {
+                auto wins = m_windows;
+                for (auto& win : wins) {
                     if (win && !win->is_closed() && win->root_render_box()) {
                         bool needs_paint = win->needs_redraw() ||
                             win->root_render_box()->needs_paint() ||
@@ -243,15 +264,18 @@ int Application::run() {
         }
 
         // 精确推进活跃手势定时器 (如长按) 与光标闪烁定时翻转
-        for (auto& win : m_windows) {
-            if (win && !win->is_closed()) {
-                if (win->has_pending_gesture_timers()) {
-                    win->tick_gestures();
+        {
+            auto wins = m_windows;
+            for (auto& win : wins) {
+                if (win && !win->is_closed()) {
+                    if (win->has_pending_gesture_timers()) {
+                        win->tick_gestures();
+                    }
+                    if (win->has_blinking_cursor()) {
+                        win->tick_blinking_cursor();
+                    }
+                    win->tick_os_popups();
                 }
-                if (win->has_blinking_cursor()) {
-                    win->tick_blinking_cursor();
-                }
-                win->tick_os_popups();
             }
         }
 

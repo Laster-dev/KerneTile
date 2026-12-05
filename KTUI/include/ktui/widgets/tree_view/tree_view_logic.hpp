@@ -62,6 +62,7 @@ public:
 
     void set_nodes(std::vector<TreeViewNode> nodes) {
         m_nodes = std::move(nodes);
+        prune_caches();
         sync_expand_anim_targets(m_nodes, true);
         rebuild_flat_rows();
         mark_needs_layout();
@@ -104,16 +105,6 @@ public:
         }
     }
     [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_edge_feather; }
-
-    void set_scroll_hairline(bool enabled, float fade_range = 18.0f) noexcept {
-        const float fr = std::max(1.0f, fade_range);
-        if (m_scroll_hairline != enabled || std::abs(m_hairline_fade_range - fr) > 0.01f) {
-            m_scroll_hairline = enabled;
-            m_hairline_fade_range = fr;
-            mark_needs_paint();
-        }
-    }
-    [[nodiscard]] bool scroll_hairline_enabled() const noexcept { return m_scroll_hairline; }
 
 private:
     static constexpr float kRowH = 34.0f;
@@ -178,7 +169,7 @@ private:
         }
     }
 
-    bool step_expand_recursive(const std::vector<TreeViewNode>& list, float k);
+    bool step_expand_recursive(const std::vector<TreeViewNode>& list, float k, bool& changed);
 
     bool step_expand_animations();
 
@@ -206,12 +197,34 @@ private:
         return nullptr;
     }
 
+    static bool contains_node_id(const std::vector<TreeViewNode>& list, const std::string& id) {
+        for (const auto& n : list) {
+            if (n.id() == id) return true;
+            if (contains_node_id(n.children(), id)) return true;
+        }
+        return false;
+    }
+
+    void prune_caches() {
+        m_expand_anim.erase(
+            std::remove_if(m_expand_anim.begin(), m_expand_anim.end(),
+                           [&](const auto& kv) { return !contains_node_id(m_nodes, kv.first); }),
+            m_expand_anim.end());
+        m_checkboxes.erase(
+            std::remove_if(m_checkboxes.begin(), m_checkboxes.end(),
+                           [&](const auto& kv) { return !contains_node_id(m_nodes, kv.first); }),
+            m_checkboxes.end());
+    }
+
     void sync_checkbox_node(const std::string& id, CheckState cs, bool animate);
 
     void flatten_recursive(std::vector<TreeViewNode>& list, int depth, bool animate_cb, float parent_scale, bool parent_collapsing);
 
     void rebuild_flat_rows(bool animate_cb = false) {
         m_rows.clear();
+        if (m_selection_mode != TreeViewSelectionMode::Multiple && !m_checkboxes.empty()) {
+            m_checkboxes.clear();
+        }
         flatten_recursive(m_nodes, 0, animate_cb, 1.0f, false);
         clamp_scroll();
     }
@@ -270,8 +283,6 @@ private:
 
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
-    bool m_scroll_hairline{false};
-    float m_hairline_fade_range{18.0f};
 
 public:
     void wrap_on_selection_changed(Fn<void(const std::string&, const std::string&)> extra) {
@@ -295,8 +306,6 @@ struct TreeViewProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
-    bool scroll_hairline{false};
-    float hairline_fade_range{18.0f};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 TreeView (支持 TreeListView 多列模式)
@@ -321,8 +330,6 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.scroll_hairline, scroll_hairline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.hairline_fade_range, hairline_fade_range, float)
 
     TreeView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     TreeView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
@@ -403,7 +410,6 @@ private:
             m_desc.columns);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
     }
 
     TreeViewProps m_desc;

@@ -29,12 +29,27 @@ struct TextContextMenuActions {
     Fn<void()> on_paste{nullptr};
     Fn<void()> on_delete{nullptr};
     Fn<void()> on_select_all{nullptr};
+    std::weak_ptr<bool> owner_alive;
 };
 
 // 弹出对标 WinUI 3 TextCommandBarFlyout / 文本右键菜单的 MenuFlyout
-inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextMenuActions& actions) {
+inline uint64_t show_winui_text_context_menu(Vec2 client_pos,
+                                             const TextContextMenuActions& actions,
+                                             Fn<void()> on_dismiss = nullptr) {
     Window* win = Window::active_window();
     if (!win) return 0;
+
+    const bool has_owner = actions.owner_alive.owner_before(std::weak_ptr<bool>{}) ||
+                           std::weak_ptr<bool>{}.owner_before(actions.owner_alive);
+    if (has_owner && actions.owner_alive.expired()) return 0;
+    auto guard_cb = [has_owner, alive = actions.owner_alive](Fn<void()> fn) -> Fn<void()> {
+        if (!fn) return nullptr;
+        if (!has_owner) return fn;
+        return [alive, fn = std::move(fn)]() mutable {
+            if (alive.expired()) return;
+            fn();
+        };
+    };
 
     // Fluent UI System Icons (24x24 filled path)
     static constexpr const char* kSvgUndo =
@@ -56,14 +71,14 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextM
     if (!actions.read_only) {
         if (actions.on_undo) {
             items.push_back(MenuFlyoutItem(FrameworkStrings::current().undo)
-                .on_click(actions.on_undo)
+                .on_click(guard_cb(actions.on_undo))
                 .shortcut("Ctrl+Z")
                 .svg_path(kSvgUndo)
                 .disabled(!actions.can_undo));
         }
         if (actions.on_redo) {
             items.push_back(MenuFlyoutItem(FrameworkStrings::current().redo)
-                .on_click(actions.on_redo)
+                .on_click(guard_cb(actions.on_redo))
                 .shortcut("Ctrl+Y")
                 .svg_path(kSvgRedo)
                 .disabled(!actions.can_redo));
@@ -73,27 +88,27 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextM
         }
 
         items.push_back(MenuFlyoutItem(FrameworkStrings::current().cut)
-            .on_click(actions.on_cut)
+            .on_click(guard_cb(actions.on_cut))
             .shortcut("Ctrl+X")
             .svg_path(kSvgCut)
             .disabled(!actions.can_cut || !actions.on_cut));
     }
 
     items.push_back(MenuFlyoutItem(FrameworkStrings::current().copy)
-        .on_click(actions.on_copy)
+        .on_click(guard_cb(actions.on_copy))
         .shortcut("Ctrl+C")
         .svg_path(kSvgCopy)
         .disabled(!actions.can_copy || !actions.on_copy));
 
     if (!actions.read_only) {
         items.push_back(MenuFlyoutItem(FrameworkStrings::current().paste)
-            .on_click(actions.on_paste)
+            .on_click(guard_cb(actions.on_paste))
             .shortcut("Ctrl+V")
             .svg_path(kSvgPaste)
             .disabled(!actions.can_paste || !actions.on_paste));
         if (actions.on_delete) {
             items.push_back(MenuFlyoutItem(FrameworkStrings::current().del)
-                .on_click(actions.on_delete)
+                .on_click(guard_cb(actions.on_delete))
                 .shortcut("Del")
                 .svg_path(kSvgDelete)
                 .disabled(!actions.can_delete));
@@ -102,14 +117,14 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos, const TextContextM
     }
 
     items.push_back(MenuFlyoutItem(FrameworkStrings::current().select_all)
-        .on_click(actions.on_select_all)
+        .on_click(guard_cb(actions.on_select_all))
         .shortcut("Ctrl+A")
         .svg_path(kSvgSelectAll)
         .disabled(!actions.can_select_all || !actions.on_select_all));
 
     Vec2 win_pos = client_pos;
     win_pos.y += win->titlebar_height();
-    return MenuFlyout::show_at(std::move(items), win_pos);
+    return MenuFlyout::show_at(std::move(items), win_pos, std::move(on_dismiss));
 }
 
 } // namespace ktui

@@ -275,7 +275,7 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
         if (y + row.height >= menu_vp.min_y && y <= menu_vp.max_y) {
             bool is_hov = (m_hovered_row == i && !m_hovered_in_footer);
             bool is_prs = (m_pressed_row == i && !m_pressed_in_footer);
-            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
+            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && !m_submenu_popup.is_open()) {
                 tooltip_label = row.item->label();
                 tooltip_cy = y + row.height * 0.5f;
             }
@@ -306,7 +306,7 @@ void RenderNavigationView::paint_left_pane(PaintContext& ctx, const ResolvedNavi
                 target_pill_y = fy + (row.height - 16.0f) * 0.5f;
                 target_pill_in_menu = false;
             }
-            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && m_submenu_overlay_id == 0) {
+            if (is_compact && is_hov && row.item->kind() == NavigationItemKind::Item && !m_submenu_popup.is_open()) {
                 tooltip_label = row.item->label();
                 tooltip_cy = fy + row.height * 0.5f;
             }
@@ -1600,6 +1600,18 @@ bool RenderNavigationView::hit_test_touch(HitTestResult& result, PointF local_po
 }
 
 void RenderNavigationView::sync_expand_anims() {
+    m_expand_anims.erase(
+        std::remove_if(m_expand_anims.begin(), m_expand_anims.end(),
+                       [&](const auto& kv) {
+                           for (const auto& item : m_data.menu_items) {
+                               if (item.kind() == NavigationItemKind::Item && !item.children().empty() &&
+                                   item.effective_id() == kv.first) {
+                                   return false;
+                               }
+                           }
+                           return true;
+                       }),
+        m_expand_anims.end());
     for (const auto& item : m_data.menu_items) {
         if (item.kind() == NavigationItemKind::Item && !item.children().empty()) {
             const std::string& id = item.effective_id();
@@ -1686,7 +1698,9 @@ void RenderNavigationView::rebuild_search_items() {
     collect_searchable(m_data.menu_items, labels, m_search_map);
     collect_searchable(m_data.footer_items, labels, m_search_map);
 
-    auto navigate_by_label = [this](const std::string& chosen) {
+    auto alive = alive_token();
+    auto navigate_by_label = [this, alive](const std::string& chosen) {
+        if (alive.expired()) return;
         std::string target_id;
         for (const auto& kv : m_search_map) {
             if (kv.first == chosen) { target_id = kv.second; break; }
@@ -1738,20 +1752,14 @@ float RenderNavigationView::compute_left_menu_total_height() const noexcept {
 }
 
 void RenderNavigationView::close_submenu_flyout() {
-    if (m_submenu_overlay_id != 0) {
-        uint64_t id = m_submenu_overlay_id;
-        m_submenu_overlay_id = 0;
-        m_submenu_parent_id.clear();
-        if (Window* win = Window::active_window()) {
-            win->hide_overlay(id);
-        }
-    }
+    m_submenu_popup.close();
+    m_submenu_parent_id.clear();
 }
 
 void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent, PointF anchor_local, bool below_anchor) {
     if (parent.children().empty()) return;
     std::string pid = parent.effective_id();
-    if (m_submenu_overlay_id != 0 && m_submenu_parent_id == pid) {
+    if (m_submenu_popup.is_open() && m_submenu_parent_id == pid) {
         close_submenu_flyout();
         return;
     }
@@ -1760,10 +1768,12 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     Window* win = Window::active_window();
     if (!win) return;
 
+    auto alive = alive_token();
     auto flyout = make_render_node<RenderNavigationSubmenuFlyout>(
         parent.children(),
         m_data.selected_id,
-        [this](const std::string& chosen_id) {
+        [this, alive](const std::string& chosen_id) {
+            if (alive.expired()) return;
             set_selected_id(chosen_id, true, true);
             close_submenu_flyout();
         });
@@ -1778,15 +1788,8 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
 
     float gx = base.x + anchor_local.x;
     float gy = base.y + anchor_local.y;
-    if (!below_anchor) {
-        // Compact 模式: 弹在 48px 图标栏右侧
-        gx = std::clamp(gx, bounds.min_x + 4.0f, std::max(bounds.min_x + 4.0f, bounds.max_x - fsz.x - 4.0f));
-        gy = std::clamp(gy, bounds.min_y + 4.0f, std::max(bounds.min_y + 4.0f, bounds.max_y - fsz.y - 4.0f));
-    } else {
-        // Top 模式: 弹在顶部导航项正下方
-        gx = std::clamp(gx, bounds.min_x + 4.0f, std::max(bounds.min_x + 4.0f, bounds.max_x - fsz.x - 4.0f));
-        gy = std::clamp(gy, bounds.min_y + 4.0f, std::max(bounds.min_y + 4.0f, bounds.max_y - fsz.y - 4.0f));
-    }
+    gx = std::clamp(gx, bounds.min_x + 4.0f, std::max(bounds.min_x + 4.0f, bounds.max_x - fsz.x - 4.0f));
+    gy = std::clamp(gy, bounds.min_y + 4.0f, std::max(bounds.min_y + 4.0f, bounds.max_y - fsz.y - 4.0f));
 
     OverlayEntry entry;
     entry.content = flyout;
@@ -1796,15 +1799,16 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     entry.is_modal = false;
     entry.allow_os_popup = true;
     entry.presentation_mode = m_data.popup_mode;
-    entry.on_dismiss = [this]() {
-        m_submenu_overlay_id = 0;
-        m_submenu_parent_id.clear();
-        m_last_submenu_dismiss = std::chrono::steady_clock::now();
-        mark_needs_paint();
-    };
 
     m_submenu_parent_id = pid;
-    m_submenu_overlay_id = win->show_overlay(std::move(entry));
+    if (!m_submenu_popup.open(*win, std::move(entry), [this, alive]() {
+            if (alive.expired()) return;
+            m_submenu_parent_id.clear();
+            m_last_submenu_dismiss = std::chrono::steady_clock::now();
+            mark_needs_paint();
+        })) {
+        m_submenu_parent_id.clear();
+    }
 }
 
 void RenderNavigationView::paint_item_pointer_reveal(PaintContext& ctx, Rect r, float corner_radius, bool enabled, float alpha_mul) const {

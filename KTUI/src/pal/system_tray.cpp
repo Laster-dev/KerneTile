@@ -229,8 +229,8 @@ void SystemTray::set_menu(std::vector<TrayMenuItem> items) {
         flat.emplace_back(it.label, it.separator);
     }
     macos_tray_set_menu(m_impl->handle, flat, [this](size_t idx) {
-        if (idx < m_menu.size() && m_menu[idx].on_click) {
-            m_menu[idx].on_click();
+        if (idx < m_menu.size() && m_menu[idx].enabled && !m_menu[idx].separator) {
+            simulate_menu_select(m_menu[idx].id);
         }
     });
 }

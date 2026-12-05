@@ -267,6 +267,15 @@ void AndroidBackend::unregister_window(AndroidWindow* win) {
 }
 
 void AndroidBackend::shutdown() {
+    if (g_pal_bridge_class) {
+        bool attached = false;
+        if (JNIEnv* env = get_pal_env(attached)) {
+            env->DeleteGlobalRef(g_pal_bridge_class);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+        release_pal_env(attached);
+        g_pal_bridge_class = nullptr;
+    }
     if (m_surface) {
         ANativeWindow_release(m_surface);
         m_surface = nullptr;

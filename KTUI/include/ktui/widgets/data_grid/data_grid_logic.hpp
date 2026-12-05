@@ -9,6 +9,7 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
 #include <chrono>
@@ -28,7 +29,15 @@ public:
         setup_behavior();
     }
 
-    ~RenderDataGrid() override = default;
+    ~RenderDataGrid() override {
+        invalidate_alive_token();
+        m_popup.close();
+    }
+
+    void on_unmounted() override {
+        m_popup.close();
+        RenderBox::on_unmounted();
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -54,9 +63,7 @@ public:
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
     [[nodiscard]] size_t selected_count() const noexcept {
-        size_t c = 0;
-        for (bool b : m_selected_mask) if (b) ++c;
-        return c;
+        return m_selected_count;
     }
     [[nodiscard]] size_t visible_row_count() const noexcept { return m_last_visible_count; }
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
@@ -86,16 +93,6 @@ public:
         }
     }
     [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_edge_feather; }
-
-    void set_scroll_hairline(bool enabled, float fade_range = 18.0f) noexcept {
-        const float fr = std::max(1.0f, fade_range);
-        if (m_scroll_hairline != enabled || std::abs(m_hairline_fade_range - fr) > 0.01f) {
-            m_scroll_hairline = enabled;
-            m_hairline_fade_range = fr;
-            mark_needs_paint();
-        }
-    }
-    [[nodiscard]] bool scroll_hairline_enabled() const noexcept { return m_scroll_hairline; }
 
     void set_tabular_nums(bool enabled) noexcept {
         if (m_tabular_nums != enabled) {
@@ -185,6 +182,9 @@ private:
     float m_marquee_start_cy{0.0f};
     float m_marquee_cur_x{0.0f};
     float m_marquee_cur_cy{0.0f};
+    float m_marquee_last_local_y{0.0f};
+    bool m_marquee_has_tick{false};
+    std::chrono::steady_clock::time_point m_marquee_last_tick{};
     size_t m_last_visible_count{0};
     ScrollableController m_scroll;
     TapGestureRecognizer m_tap{nullptr};
@@ -193,10 +193,10 @@ private:
     bool m_arena_resize_active{false};
     DataGridCellOverflow m_cell_overflow{DataGridCellOverflow::Ellipsis};
     Fn<void(size_t)> m_on_row_selected;
+    PopupHandle m_popup;
+    size_t m_selected_count{0};
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
-    bool m_scroll_hairline{false};
-    float m_hairline_fade_range{18.0f};
     bool m_tabular_nums{false};
 };
 
@@ -211,8 +211,6 @@ struct DataGridProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
-    bool scroll_hairline{false};
-    float hairline_fade_range{18.0f};
     bool tabular_nums{false};
 };
 
@@ -235,8 +233,6 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.scroll_hairline, scroll_hairline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.hairline_fade_range, hairline_fade_range, float)
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool)
 
     DataGrid& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
@@ -298,7 +294,6 @@ public:
         node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
         node->set_tabular_nums(m_desc.tabular_nums);
         apply_bindings(node);
         return node;
@@ -309,7 +304,6 @@ public:
             n->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-            n->set_scroll_hairline(m_desc.scroll_hairline, m_desc.hairline_fade_range);
             n->set_tabular_nums(m_desc.tabular_nums);
         }
         apply_bindings(node);

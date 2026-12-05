@@ -69,6 +69,9 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                 .width(160.0f)
                 .on_change([&app](int idx, const std::string&) {
                     app.app->set_theme(idx == 0 ? Theme::dark() : Theme::light());
+                })
+                .bind(app.app->theme, [](RenderComboBox& cb, const Theme& t) {
+                    cb.set_selected_index(t.is_dark ? 0 : 1, false);
                 })),
         SettingsCard("APP 缩放")
             .description("独立控制当前应用的整体界面缩放比例（与系统 DPI 叠加生效）")
@@ -179,7 +182,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
             .description("2D 瓦片计算着色器渲染引擎 + C++20 声明式跨平台 UI 框架")
             .header_icon_svg(kIconInfo)
             .expanded(false)
-            .header_content(Text("v2.0.0").font_size(12.5f).bind(&RenderText::set_color, app.muted_text))
+            .header_content(Text("v2.1.0").font_size(12.5f).bind(&RenderText::set_color, app.muted_text))
             .items({
                 SettingsCard("渲染管线")
 #if defined(__ANDROID__)

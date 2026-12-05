@@ -3,6 +3,7 @@
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/tree/render_box.hpp>
+#include <ktui/tree/deferred_unmount.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/hit_test_tree.hpp>
 #include <ktui/layout/box_constraints.hpp>
@@ -93,6 +94,9 @@ public:
             auto keep_alive = std::move(it->content);
             auto cb = std::move(it->on_dismiss);
             m_entries.erase(it);
+            if (DeferredUnmountQueue::global().is_dispatching() && keep_alive) {
+                DeferredUnmountQueue::global().defer(std::move(keep_alive));
+            }
             if (cb) {
                 cb();
             }
@@ -180,18 +184,7 @@ public:
             }
         }
 
-        // 1.5 动态同步需随视口居中的浮层坐标（确保最大化/缩放后绘制与命中测试同步居中）
-        for (auto& entry : m_entries) {
-            if (entry.center_in_viewport && entry.content) {
-                Vec2 sz = (entry.size.x > 0.0f && entry.size.y > 0.0f) ? entry.size : entry.content->size();
-                entry.global_pos = Vec2{
-                    std::max(12.0f, std::round((window_size.x - sz.x) * 0.5f)),
-                    std::max(44.0f, std::round((window_size.y - sz.y) * 0.5f))
-                };
-            }
-        }
-
-        // 2. 快照后依次在最顶层绘制各个浮层（防止 Toast 等在 paint 中调用 hide_overlay 导致迭代器失效与野指针）
+        // 2. 快照后先布局（确定真实尺寸再算居中偏移），再在最顶层绘制各个浮层
         std::vector<OverlayEntry> snapshot = m_entries;
         for (auto& entry : snapshot) {
             if (!entry.content) continue;
@@ -202,6 +195,21 @@ public:
                 : BoxConstraints::loose(window_size);
             entry.content->layout(constraints);
             entry.content->clear_dirty_recursive();
+
+            if (entry.center_in_viewport) {
+                Vec2 sz = (entry.size.x > 0.0f && entry.size.y > 0.0f) ? entry.size : entry.content->size();
+                Vec2 centered{
+                    std::max(12.0f, std::round((window_size.x - sz.x) * 0.5f)),
+                    std::max(44.0f, std::round((window_size.y - sz.y) * 0.5f))
+                };
+                entry.global_pos = centered;
+                for (auto& live : m_entries) {
+                    if (live.id == entry.id) {
+                        live.global_pos = centered;
+                        break;
+                    }
+                }
+            }
 
             // 更新浮层节点的全局绝对偏移
             entry.content->set_offset(entry.global_pos);
@@ -217,6 +225,7 @@ public:
     bool process_outside_clicks_on_down(Vec2 win_pos) {
         if (m_entries.empty()) return false;
         for (size_t i = m_entries.size(); i > 0; --i) {
+            if (i - 1 >= m_entries.size()) continue;
             auto& entry = m_entries[i - 1];
             if (!entry.content) continue;
             Vec2 sz = (entry.size.x > 0.0f && entry.size.y > 0.0f) ? entry.size : entry.content->size();
@@ -231,7 +240,9 @@ public:
                     auto req = entry.on_request_dismiss;
                     entry.dismiss_on_outside_click = false;
                     entry.allow_hit_passthrough = true;
-                    if (req()) {
+                    const bool handled = req();
+                    if (i - 1 > m_entries.size()) i = m_entries.size() + 1;
+                    if (handled) {
                         if (was_modal) return true;
                         continue;
                     }

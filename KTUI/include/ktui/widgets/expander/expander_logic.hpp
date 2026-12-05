@@ -162,9 +162,9 @@ struct ExpanderProps {
     bool compact{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     EdgeInsets content_padding{14.0f, 16.0f};
-    WidgetPtr child{nullptr};
     Fn<void(bool)> on_expanded_changed{nullptr};
     std::optional<std::array<float, 4>> corner_radii{std::nullopt};
+    WidgetPtr child{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 Expander
@@ -239,9 +239,9 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderExpander>();
         if (m_desc.child) {
-            m_content_box = m_desc.child->create_render_node();
-            m_desc.child->set_render_node(m_content_box);
-            node->set_content_box(m_content_box);
+            auto cb = m_desc.child->create_render_node();
+            if (cb) m_desc.child->set_render_node(cb);
+            node->set_content_box(std::move(cb));
         }
         apply(node);
         apply_bindings(node);
@@ -250,14 +250,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto ex = std::static_pointer_cast<RenderExpander>(node)) {
-            if (m_desc.child) {
-                if (m_content_box) m_desc.child->update_render_node(m_content_box);
-                else {
-                    m_content_box = m_desc.child->create_render_node();
-                    m_desc.child->set_render_node(m_content_box);
-                    ex->set_content_box(m_content_box);
-                }
-            }
+            reconcile_single_child(
+                m_desc.child, *ex,
+                [](const RenderExpander& n) -> const std::shared_ptr<RenderBox>& { return n.content_box(); },
+                [](RenderExpander& n, std::shared_ptr<RenderBox> c) { n.set_content_box(std::move(c)); });
             apply(ex);
         }
         apply_bindings(node);
@@ -265,9 +261,10 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderExpander>& ex) const {
+        bool exp = has_bindings() ? ex->is_expanded() : m_desc.is_expanded;
         ex->set_properties(
             m_desc.header, m_desc.subtitle, m_desc.svg_path,
-            m_desc.is_expanded, m_desc.disabled, m_desc.content_padding,
+            exp, m_desc.disabled, m_desc.content_padding,
             m_desc.on_expanded_changed, m_desc.compact);
         ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         ex->set_corner_radii(m_desc.corner_radii);
