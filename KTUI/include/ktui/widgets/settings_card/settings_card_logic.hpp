@@ -2,92 +2,33 @@
 
 #include "settings_card_data.hpp"
 #include "settings_card_style.hpp"
-#include "../common/fluent_icons.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-namespace detail {
-
-inline std::vector<std::string> wrap_settings_text(const std::string& text,
-                                                   float font_size,
-                                                   FontWeight weight,
-                                                   float max_width) {
-    std::vector<std::string> lines;
-    if (text.empty()) return lines;
-    if (max_width <= 24.0f) {
-        lines.push_back(text);
-        return lines;
-    }
-    if (TextMeasure::measure_width(text, font_size, weight) <= max_width) {
-        lines.push_back(text);
-        return lines;
-    }
-
-    auto next_utf8 = [&](size_t pos) -> size_t {
-        if (pos >= text.size()) return text.size();
-        size_t i = pos + 1;
-        while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0u) == 0x80u) {
-            ++i;
-        }
-        return i;
-    };
-
-    size_t line_start = 0;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t next = next_utf8(pos);
-        if (text[pos] == '\n' || text[pos] == '\r') {
-            lines.emplace_back(text.substr(line_start, pos - line_start));
-            line_start = next;
-            pos = next;
-            continue;
-        }
-        float w = TextMeasure::measure_width(
-            std::string_view(text).substr(line_start, next - line_start),
-            font_size, weight);
-        if (w > max_width && pos > line_start) {
-            lines.emplace_back(text.substr(line_start, pos - line_start));
-            line_start = pos;
-        } else {
-            pos = next;
-        }
-    }
-    if (line_start < text.size()) {
-        lines.emplace_back(text.substr(line_start));
-    }
-    if (lines.empty()) lines.push_back(text);
-    return lines;
-}
-
-} // namespace detail
-
-
 // ==============================================================================
-// WinUI 3 / Windows 11 设置卡片 (RenderSettingsCard & SettingsCard)
-// 完全对标 CommunityToolkit.WinUI.Controls.SettingsCard:
-//   - 左侧可选 20x20 NanoSVG 图标（或任意自定义前置 Widget）
-//   - 中部主标题 (14px) + 副标题描述 (12px)
-//   - 右侧任意真实 KTUI 控件 (ToggleSwitch / ComboBox / Button / Slider / NumberBox / SegmentedControl 等)
-//   - 支持可点击导航卡片模式 (is_click_enabled = true)：悬停高亮、按下反馈、右侧跳转箭头与 on_click 回调
-//   - 支持作为 SettingsExpander 子条目无边框内嵌 (is_nested = true)
+// WinUI 3 / Windows 11 设置卡片 (RenderSettingsCard - Logic Layer)
+// 所有视觉测量、文本折行、卡片底色/边框/方向光/Pointer Reveal 绘制委托给 ISettingsCardStyle
 // ==============================================================================
 class RenderSettingsCard : public RenderBox {
 public:
-    static constexpr float kPadX = 16.0f;
-    static constexpr float kPadY = 12.0f;
-    static constexpr float kIconSize = 20.0f;
-    static constexpr float kIconGap = 16.0f;
+    static constexpr float kPadX = FluentSettingsCardStyle::kPadX;
+    static constexpr float kPadY = FluentSettingsCardStyle::kPadY;
+    static constexpr float kIconSize = FluentSettingsCardStyle::kIconSize;
+    static constexpr float kIconGap = FluentSettingsCardStyle::kIconGap;
 
-    RenderSettingsCard() noexcept {
+    RenderSettingsCard() noexcept
+        : m_style(StyleRegistry::create<ISettingsCardStyle, FluentSettingsCardStyle>()) {
         setup_behavior();
     }
 
@@ -96,6 +37,14 @@ public:
             remove_child(m_content_box.get());
         }
     }
+
+    void set_style(std::unique_ptr<ISettingsCardStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ISettingsCardStyle, FluentSettingsCardStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ISettingsCardStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -109,13 +58,13 @@ public:
                         Fn<void()> on_click);
 
     [[nodiscard]] bool pointer_reveal_enabled() const noexcept {
-        return ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal);
+        return ThemeContext::current().resolve_pointer_reveal(m_style_config.enable_pointer_reveal);
     }
     void set_pointer_reveal_enabled(std::optional<bool> enabled) {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
             if (!pointer_reveal_enabled()) {
-                m_reveal_active = false;
+                m_pointer_active = false;
             }
             mark_needs_paint();
         }
@@ -124,14 +73,14 @@ public:
     void set_content_box(std::shared_ptr<RenderBox> content);
     [[nodiscard]] const std::shared_ptr<RenderBox>& content_box() const noexcept { return m_content_box; }
 
-    [[nodiscard]] const std::string& header() const noexcept { return m_header; }
-    [[nodiscard]] const std::string& description() const noexcept { return m_description; }
-    [[nodiscard]] bool is_click_enabled() const noexcept { return m_is_click_enabled; }
-    [[nodiscard]] bool is_nested() const noexcept { return m_is_nested; }
+    [[nodiscard]] const std::string& header() const noexcept { return m_data.header; }
+    [[nodiscard]] const std::string& description() const noexcept { return m_data.description; }
+    [[nodiscard]] bool is_click_enabled() const noexcept { return m_data.is_click_enabled; }
+    [[nodiscard]] bool is_nested() const noexcept { return m_data.is_nested; }
 
     void set_nested(bool nested) {
-        if (m_is_nested != nested) {
-            m_is_nested = nested;
+        if (m_data.is_nested != nested) {
+            m_data.is_nested = nested;
             mark_needs_layout();
         }
     }
@@ -144,43 +93,32 @@ public:
 
     void paint(PaintContext& ctx) override;
 
+    [[nodiscard]] float surface_corner_radius() const noexcept override {
+        return m_style ? m_style->corner_radius(m_data) : (m_data.is_nested ? 0.0f : 4.0f);
+    }
+    void set_directional_rim(bool enabled) noexcept {
+        if (m_style_config.directional_rim != enabled) {
+            m_style_config.directional_rim = enabled;
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] bool directional_rim_enabled() const noexcept { return m_style_config.directional_rim; }
+
 private:
     void setup_behavior();
 
+    std::unique_ptr<ISettingsCardStyle> m_style;
+    SettingsCardData m_data{};
+    SettingsCardStyleConfig m_style_config{};
+    SettingsCardLayoutMetrics m_metrics{};
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
-
-    std::string m_header;
-    std::string m_description;
-    std::string m_header_icon_svg;
-    std::string m_action_icon_svg;
-    bool m_is_click_enabled{false};
-    bool m_disabled{false};
-    bool m_is_nested{false};
     bool m_hovered{false};
     bool m_pressed{false};
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_directional_rim{false};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
+    bool m_pointer_active{false};
+    PointF m_pointer_pos{0.0f, 0.0f};
     Fn<void()> m_on_click;
     std::shared_ptr<RenderBox> m_content_box;
-    bool m_stacked{false};
-    float m_row1_h{56.0f};
-    float m_text_block_h{18.0f};
-    float m_header_line_h{18.0f};
-    float m_desc_line_h{16.0f};
-    std::vector<std::string> m_header_lines;
-    std::vector<std::string> m_desc_lines;
-
-public:
-    [[nodiscard]] float surface_corner_radius() const noexcept override {
-        return m_is_nested ? 0.0f : 4.0f;
-    }
-    void set_directional_rim(bool enabled) noexcept {
-        if (m_directional_rim != enabled) { m_directional_rim = enabled; mark_needs_paint(); }
-    }
-    [[nodiscard]] bool directional_rim_enabled() const noexcept { return m_directional_rim; }
 };
 
 struct SettingsCardProps {
@@ -195,6 +133,8 @@ struct SettingsCardProps {
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     bool directional_rim{false};
     WidgetPtr child{nullptr};
+    StyleFactory<ISettingsCardStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 class SettingsCard : public FluentMixin<SettingsCard, RenderSettingsCard> {
@@ -218,6 +158,40 @@ public:
     KTUI_FLUENT_PROP(SettingsCard, m_props.on_click, on_click, Fn<void()>)
     KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.directional_rim, directional_rim, bool)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsCardStyle, ConcreteStyle>
+    SettingsCard& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ISettingsCardStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsCardStyle, ConcreteStyle>
+    SettingsCard&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsCardStyle, std::decay_t<ConcreteStyle>>
+    SettingsCard& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<ISettingsCardStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsCardStyle, std::decay_t<ConcreteStyle>>
+    SettingsCard&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     SettingsCard& pointer_reveal(bool enabled) & noexcept {
         m_props.enable_pointer_reveal = enabled;
         return *this;
@@ -231,6 +205,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     SettingsCardProps m_props;
 };
 
@@ -241,6 +226,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSettingsCard>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.header, m_desc.description, m_desc.header_icon_svg,
                              m_desc.action_icon_svg, m_desc.is_click_enabled, m_desc.disabled,
                              m_desc.is_nested, m_desc.on_click);
@@ -257,6 +246,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto c = std::static_pointer_cast<RenderSettingsCard>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                c->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             c->set_properties(m_desc.header, m_desc.description, m_desc.header_icon_svg,
                               m_desc.action_icon_svg, m_desc.is_click_enabled, m_desc.disabled,
                               m_desc.is_nested, m_desc.on_click);
@@ -272,6 +265,7 @@ public:
 
 private:
     SettingsCardProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline SettingsCard::operator WidgetPtr() const& {
@@ -282,19 +276,18 @@ inline SettingsCard::operator WidgetPtr() && {
 }
 
 // ==============================================================================
-// WinUI 3 / Windows 11 可展开设置卡片组 (RenderSettingsExpander & SettingsExpander)
-// 完全对标 CommunityToolkit.WinUI.Controls.SettingsExpander:
-//   - 头部样式与 SettingsCard 像素级一致（图标 + 标题 + 副标题 + 右侧可选真实控件 + 展开旋转箭头）
-//   - 平滑展开/收起动效，内部依次排列子 SettingsCard / 任意子控件，并以 1px 细分割线连接
+// WinUI 3 / Windows 11 可展开设置卡片组 (RenderSettingsExpander - Logic Layer)
+// 所有视觉测量、文本折行、展开收起动画与绘制委托给可插拔的 ISettingsExpanderStyle
 // ==============================================================================
-class RenderSettingsExpander : public RenderBox {
+class RenderSettingsExpander : public RenderBox, public StyleHost {
 public:
-    static constexpr float kPadX = 16.0f;
-    static constexpr float kPadY = 12.0f;
-    static constexpr float kIconSize = 20.0f;
-    static constexpr float kIconGap = 16.0f;
+    static constexpr float kPadX = FluentSettingsExpanderStyle::kPadX;
+    static constexpr float kPadY = FluentSettingsExpanderStyle::kPadY;
+    static constexpr float kIconSize = FluentSettingsExpanderStyle::kIconSize;
+    static constexpr float kIconGap = FluentSettingsExpanderStyle::kIconGap;
 
-    RenderSettingsExpander() noexcept {
+    RenderSettingsExpander() noexcept
+        : m_style(StyleRegistry::create<ISettingsExpanderStyle, FluentSettingsExpanderStyle>()) {
         is_focusable = true;
         setup_behavior();
     }
@@ -307,6 +300,20 @@ public:
             if (it && it->parent() == this) remove_child(it.get());
         }
     }
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ISettingsExpanderStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ISettingsExpanderStyle, FluentSettingsExpanderStyle>();
+        if (m_initialized && m_style) {
+            m_style->sync_expanded(m_data.is_expanded, true, *this);
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ISettingsExpanderStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -330,27 +337,27 @@ public:
     [[nodiscard]] const std::shared_ptr<RenderBox>& header_content_box() const noexcept { return m_header_content_box; }
     [[nodiscard]] const std::vector<std::shared_ptr<RenderBox>>& item_boxes() const noexcept { return m_item_boxes; }
 
-    [[nodiscard]] bool is_expanded() const noexcept { return m_expanded; }
+    [[nodiscard]] bool is_expanded() const noexcept { return m_data.is_expanded; }
 
     [[nodiscard]] bool pointer_reveal_enabled() const noexcept {
-        return ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal);
+        return ThemeContext::current().resolve_pointer_reveal(m_style_config.enable_pointer_reveal);
     }
     void set_pointer_reveal_enabled(std::optional<bool> enabled) {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
             if (!pointer_reveal_enabled()) {
-                m_reveal_active = false;
+                m_pointer_in_header = false;
             }
             mark_needs_paint();
         }
     }
 
     void toggle() {
-        if (m_disabled) return;
-        m_expanded = !m_expanded;
-        m_anim_time = std::chrono::steady_clock::now();
+        if (m_data.disabled) return;
+        m_data.is_expanded = !m_data.is_expanded;
+        if (m_style) m_style->sync_expanded(m_data.is_expanded, false, *this);
         mark_needs_layout();
-        if (m_on_expanded_changed) m_on_expanded_changed(m_expanded);
+        if (m_on_expanded_changed) m_on_expanded_changed(m_data.is_expanded);
     }
 
     void perform_layout() override;
@@ -361,31 +368,31 @@ public:
 
     void paint(PaintContext& ctx) override;
 
-    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_disabled; }
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_data.disabled; }
 
     [[nodiscard]] Rect focus_ring_local_rect() const noexcept override {
-        return Rect::from_xywh(0.0f, 0.0f, size().x, m_header_h);
+        return Rect::from_xywh(0.0f, 0.0f, size().x, m_metrics.header_h);
     }
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::Button;
-        out.name = m_header;
-        out.description = m_description;
-        if (m_disabled) out.state |= A11yState_Disabled;
-        out.state |= m_expanded ? A11yState_Expanded : A11yState_Collapsed;
+        out.name = m_data.header;
+        out.description = m_data.description;
+        if (m_data.disabled) out.state |= A11yState_Disabled;
+        out.state |= m_data.is_expanded ? A11yState_Expanded : A11yState_Collapsed;
     }
 
     bool perform_a11y_action(const A11yAction& action) override {
-        if (m_disabled) return false;
+        if (m_data.disabled) return false;
         if (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle) {
             toggle();
             return true;
         }
-        if (action.kind == A11yActionKind::Expand && !m_expanded) {
+        if (action.kind == A11yActionKind::Expand && !m_data.is_expanded) {
             toggle();
             return true;
         }
-        if (action.kind == A11yActionKind::Collapse && m_expanded) {
+        if (action.kind == A11yActionKind::Collapse && m_data.is_expanded) {
             toggle();
             return true;
         }
@@ -393,38 +400,22 @@ public:
     }
 
 private:
-    void update_animation();
-
     void setup_behavior();
 
+    std::unique_ptr<ISettingsExpanderStyle> m_style;
+    SettingsExpanderData m_data{};
+    SettingsExpanderStyleConfig m_style_config{};
+    SettingsExpanderLayoutMetrics m_metrics{};
     TapGestureRecognizer m_header_tap{nullptr};
     bool m_arena_tap_active{false};
-
-    std::string m_header;
-    std::string m_description;
-    std::string m_header_icon_svg;
     bool m_initialized{false};
-    bool m_expanded{false};
-    bool m_disabled{false};
     bool m_header_hovered{false};
     bool m_pressed{false};
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
-    float m_header_h{66.0f};
-    float m_full_body_h{0.0f};
-    float m_expand_anim{0.0f};
-    std::chrono::steady_clock::time_point m_anim_time{std::chrono::steady_clock::now()};
+    bool m_pointer_in_header{false};
+    PointF m_pointer_pos{0.0f, 0.0f};
     Fn<void(bool)> m_on_expanded_changed;
     std::shared_ptr<RenderBox> m_header_content_box;
     std::vector<std::shared_ptr<RenderBox>> m_item_boxes;
-    bool m_header_stacked{false};
-    float m_header_row1_h{66.0f};
-    float m_text_block_h{18.0f};
-    float m_header_line_h{18.0f};
-    float m_desc_line_h{16.0f};
-    std::vector<std::string> m_header_lines;
-    std::vector<std::string> m_desc_lines;
 };
 
 struct SettingsExpanderProps {
@@ -437,6 +428,8 @@ struct SettingsExpanderProps {
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     WidgetPtr header_content{nullptr};
     std::vector<WidgetPtr> items;
+    StyleFactory<ISettingsExpanderStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 class SettingsExpander : public FluentMixin<SettingsExpander, RenderSettingsExpander> {
@@ -457,6 +450,40 @@ public:
     KTUI_FLUENT_PROP(SettingsExpander, m_props.header_content, header_content, WidgetPtr)
     KTUI_FLUENT_PROP(SettingsExpander, m_props.items, items, std::vector<WidgetPtr>)
     KTUI_FLUENT_PROP(SettingsExpander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>)
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsExpanderStyle, ConcreteStyle>
+    SettingsExpander& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ISettingsExpanderStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsExpanderStyle, ConcreteStyle>
+    SettingsExpander&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsExpanderStyle, std::decay_t<ConcreteStyle>>
+    SettingsExpander& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<ISettingsExpanderStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ISettingsExpanderStyle, std::decay_t<ConcreteStyle>>
+    SettingsExpander&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
 
     SettingsExpander& items(std::initializer_list<WidgetPtr> list) & {
         m_props.items.assign(list.begin(), list.end());
@@ -480,6 +507,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     SettingsExpanderProps m_props;
 };
 
@@ -490,6 +528,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSettingsExpander>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.header, m_desc.description, m_desc.header_icon_svg,
                              m_desc.expanded, m_desc.disabled, m_desc.on_expanded_changed);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
@@ -514,6 +556,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto ex = std::static_pointer_cast<RenderSettingsExpander>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                ex->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             ex->set_properties(m_desc.header, m_desc.description, m_desc.header_icon_svg,
                                m_desc.expanded, m_desc.disabled, m_desc.on_expanded_changed);
             ex->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
@@ -546,6 +592,7 @@ public:
 
 private:
     SettingsExpanderProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline SettingsExpander::operator WidgetPtr() const& {
@@ -554,5 +601,5 @@ inline SettingsExpander::operator WidgetPtr() const& {
 inline SettingsExpander::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<SettingsExpanderWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

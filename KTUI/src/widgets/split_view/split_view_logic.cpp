@@ -60,7 +60,6 @@ void RenderSplitView::perform_layout() {
 
 bool RenderSplitView::hit_test(HitTestResult& result, PointF position) {
     if (!bounds().contains(position)) return false;
-    // 分隔条优先命中并动态切换光标
     if (m_dragging || m_splitter_rect.contains(position)) {
         cursor_shape = m_vertical ? CursorShape::ResizeNS : CursorShape::ResizeEW;
         result.add(this, position);
@@ -71,54 +70,13 @@ bool RenderSplitView::hit_test(HitTestResult& result, PointF position) {
 }
 
 void RenderSplitView::paint_splitter(PaintContext& context,
-                               Rect splitter_rect,
-                               bool vertical,
-                               bool hovered,
-                               bool dragging,
-                               bool draw_resting_hairline) {
-    const Theme& t = ThemeContext::current();
-    const auto resolved_style = SplitViewStyleResolver::resolve(t);
-    const bool active = hovered || dragging;
-
-    if (draw_resting_hairline && !active) {
-        Color hairline = t.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{0.0f, 0.0f, 0.0f, 0.08f};
-        if (vertical) {
-            context.draw_rect(Rect::from_xywh(splitter_rect.min_x, std::round(splitter_rect.center().y),
-                                              splitter_rect.width(), 1.0f), hairline, 0.0f, 0.0f);
-        } else {
-            context.draw_rect(Rect::from_xywh(std::round(splitter_rect.center().x), splitter_rect.min_y,
-                                              1.0f, splitter_rect.height()), hairline, 0.0f, 0.0f);
-        }
-    }
-
-    Color track_c = active
-        ? Color{resolved_style.accent.r, resolved_style.accent.g, resolved_style.accent.b, dragging ? 0.22f : 0.12f}
-        : Color::transparent();
-    if (track_c.a > 0.001f) {
-        context.draw_rect(splitter_rect, track_c, 3.0f, 0.0f);
-    }
-
-    Color pill_c = active
-        ? resolved_style.accent
-        : (t.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.20f} : Color{0.0f, 0.0f, 0.0f, 0.20f});
-
-    if (vertical) {
-        float pill_w = std::min(36.0f, std::max(12.0f, splitter_rect.width() * 0.2f));
-        float pill_h = active ? 3.0f : 2.0f;
-        Rect pill = Rect::from_xywh(
-            splitter_rect.min_x + (splitter_rect.width() - pill_w) * 0.5f,
-            splitter_rect.min_y + (splitter_rect.height() - pill_h) * 0.5f,
-            pill_w, pill_h);
-        context.draw_rect(pill, pill_c, pill_h * 0.5f, 0.0f);
-    } else {
-        float pill_w = active ? 3.0f : 2.0f;
-        float pill_h = std::min(36.0f, std::max(12.0f, splitter_rect.height() * 0.2f));
-        Rect pill = Rect::from_xywh(
-            splitter_rect.min_x + (splitter_rect.width() - pill_w) * 0.5f,
-            splitter_rect.min_y + (splitter_rect.height() - pill_h) * 0.5f,
-            pill_w, pill_h);
-        context.draw_rect(pill, pill_c, pill_w * 0.5f, 0.0f);
-    }
+                                     Rect splitter_rect,
+                                     bool vertical,
+                                     bool hovered,
+                                     bool dragging,
+                                     bool draw_resting_hairline) {
+    FluentSplitViewStyle::paint_splitter_bar(
+        context, splitter_rect, vertical, hovered, dragging, draw_resting_hairline, ThemeContext::current());
 }
 
 void RenderSplitView::paint(PaintContext& context) {
@@ -140,8 +98,22 @@ void RenderSplitView::paint(PaintContext& context) {
         context.pop_clip();
     }
 
-    // 2. 绘制分隔条底座与拖拽胶囊把手
-    paint_splitter(context, m_splitter_rect, m_vertical, m_hovered, m_dragging, false);
+    // 2. 分隔条底座与拖拽胶囊把手绘制委托给样式层
+    if (!m_style) {
+        m_style = StyleRegistry::create<ISplitViewStyle, FluentSplitViewStyle>();
+    }
+    SplitViewStyleConfig cfg{
+        .vertical = m_vertical,
+        .splitter_size = m_splitter_size,
+        .draw_resting_hairline = false
+    };
+    SplitViewInteractiveState state{
+        .is_hovered = m_hovered,
+        .is_dragging = m_dragging,
+        .is_focused = false,
+        .is_disabled = false
+    };
+    m_style->paint_splitter(context, m_splitter_rect, cfg, state, ThemeContext::current());
 }
 
 void RenderSplitView::apply_drag_pos(PointF local_pos) {

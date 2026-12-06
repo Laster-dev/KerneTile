@@ -993,6 +993,85 @@ void test_pluggable_collection_and_dialog_styles() {
     }
 }
 
+void test_pluggable_layout_widget_styles() {
+    std::cout << "[Unit] 布局类可视控件 (SplitView / Expander / SettingsCard / SettingsExpander) 可插拔样式..." << std::endl;
+
+    // 1. SplitView
+    {
+        struct CustomSplitStyle final : public ISplitViewStyle {
+            int paint_calls{0};
+            void paint_splitter(PaintContext&, Rect, const SplitViewStyleConfig&,
+                                const SplitViewInteractiveState&, const Theme&) override {
+                ++paint_calls;
+            }
+        };
+        auto sv_w = WidgetPtr(SplitView(TextBlock("L"), TextBlock("R")).style<CustomSplitStyle>());
+        auto sv_n = std::static_pointer_cast<RenderSplitView>(sv_w->create_render_node());
+        sv_n->layout(BoxConstraints::tight(Vec2{400.0f, 200.0f}));
+        check(sv_n->style() != nullptr, "SplitView pluggable ISplitViewStyle installed");
+    }
+
+    // 2. Expander
+    {
+        struct CustomExpanderStyle final : public IExpanderStyle {
+            float header_height(const ExpanderData&, const ExpanderStyleConfig&) const noexcept override { return 64.0f; }
+            float expand_progress() const noexcept override { return 0.0f; }
+            void sync_expanded(bool, bool, StyleHost&) override {}
+            void paint_frame_and_header(PaintContext&, Vec2, float, float, const ExpanderData&,
+                                        const ExpanderInteractiveState&, const ExpanderStyleConfig&,
+                                        const Theme&, StyleHost&) override {}
+        };
+        auto ex_w = WidgetPtr(Expander("Advanced", TextBlock("Body")).style<CustomExpanderStyle>());
+        auto ex_n = std::static_pointer_cast<RenderExpander>(ex_w->create_render_node());
+        ex_n->layout(BoxConstraints::loose(Vec2{400.0f, 300.0f}));
+        check(std::abs(ex_n->size().y - 64.0f) < 0.01f, "Expander pluggable IExpanderStyle custom header height");
+    }
+
+    // 3. SettingsCard
+    {
+        struct CustomSettingsCardStyle final : public ISettingsCardStyle {
+            float corner_radius(const SettingsCardData&) const noexcept override { return 12.0f; }
+            SettingsCardLayoutMetrics layout(const SettingsCardData&, const SettingsCardStyleConfig&,
+                                             const BoxConstraints& c, RenderBox*) const override {
+                SettingsCardLayoutMetrics m;
+                m.total_size = c.constrain(Vec2{360.0f, 76.0f});
+                return m;
+            }
+            void paint(PaintContext&, const Rect&, const SettingsCardData&, const SettingsCardInteractiveState&,
+                       const SettingsCardStyleConfig&, const SettingsCardLayoutMetrics&, RenderBox*, const Theme&) override {}
+        };
+        auto sc_w = WidgetPtr(SettingsCard("Display").style<CustomSettingsCardStyle>());
+        auto sc_n = std::static_pointer_cast<RenderSettingsCard>(sc_w->create_render_node());
+        sc_n->layout(BoxConstraints::loose(Vec2{500.0f, 200.0f}));
+        check(std::abs(sc_n->size().y - 76.0f) < 0.01f && std::abs(sc_n->surface_corner_radius() - 12.0f) < 0.01f,
+              "SettingsCard pluggable ISettingsCardStyle layout & corner radius");
+    }
+
+    // 4. SettingsExpander
+    {
+        struct CustomSettingsExpanderStyle final : public ISettingsExpanderStyle {
+            float expand_progress() const noexcept override { return 0.0f; }
+            void sync_expanded(bool, bool, StyleHost&) override {}
+            SettingsExpanderLayoutMetrics layout(const SettingsExpanderData&, const SettingsExpanderStyleConfig&,
+                                                 const BoxConstraints& c, RenderBox*,
+                                                 const std::vector<std::shared_ptr<RenderBox>>&) const override {
+                SettingsExpanderLayoutMetrics m;
+                m.header_h = 82.0f;
+                m.total_size = c.constrain(Vec2{360.0f, 82.0f});
+                return m;
+            }
+            void paint(PaintContext&, const Rect&, const SettingsExpanderData&, const SettingsExpanderInteractiveState&,
+                       const SettingsExpanderStyleConfig&, const SettingsExpanderLayoutMetrics&, RenderBox*,
+                       const std::vector<std::shared_ptr<RenderBox>>&, const Theme&, StyleHost&) override {}
+        };
+        auto se_w = WidgetPtr(SettingsExpander("Privacy").style<CustomSettingsExpanderStyle>());
+        auto se_n = std::static_pointer_cast<RenderSettingsExpander>(se_w->create_render_node());
+        se_n->layout(BoxConstraints::loose(Vec2{500.0f, 300.0f}));
+        check(std::abs(se_n->size().y - 82.0f) < 0.01f,
+              "SettingsExpander pluggable ISettingsExpanderStyle layout");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1016,6 +1095,7 @@ int main() {
     test_nav_scroll_click_progress_ring_sdf_and_state_binding();
     test_pluggable_button_style_and_events();
     test_pluggable_collection_and_dialog_styles();
+    test_pluggable_layout_widget_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;
