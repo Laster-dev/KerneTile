@@ -375,6 +375,8 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
         device.queue.submit([encoder.finish()]);
 
         var target = state.target;
+        if (target.style.width !== '100%') target.style.width = '100%';
+        if (target.style.height !== '100%') target.style.height = '100%';
         var dpr = Math.max(0.25, window.devicePixelRatio || 1);
         var left = target.offsetLeft + 'px';
         var top = target.offsetTop + 'px';
