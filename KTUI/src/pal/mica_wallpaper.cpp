@@ -217,35 +217,45 @@ bool load_macos_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::vec
 }
 #endif
 
+void load_wallpaper_into_cache(BlurredWallpaperCache& c) {
+    uint32_t w = 0, h = 0;
+    std::vector<uint8_t> raw;
+#if defined(_WIN32)
+    if (!load_windows_wallpaper_downsampled(w, h, raw)) {
+        generate_fallback_ambient_wallpaper(w, h, raw);
+    }
+#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
+    if (!load_macos_wallpaper_downsampled(w, h, raw)) {
+        generate_fallback_ambient_wallpaper(w, h, raw);
+    }
+#else
+    generate_fallback_ambient_wallpaper(w, h, raw);
+#endif
+    kernetile::fx::BlurParams params{};
+    params.quality = kernetile::fx::BlurQuality::High;
+    params.radius = 12.0f;
+    params.offset_scale = 1.5f;
+    std::vector<uint8_t> blurred(raw.size());
+    kernetile::fx::DualKawaseBlur::blur_cpu(raw.data(), w, h, blurred.data(), params);
+
+    c.width = w;
+    c.height = h;
+    c.rgba = std::move(blurred);
+    c.loaded = true;
+    c.loading_async = false;
+}
+
 void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& holder) {
     if (holder->loaded || holder->loading_async) return;
     holder->loading_async = true;
     std::thread([holder]() {
-        uint32_t w = 0, h = 0;
-        std::vector<uint8_t> raw;
-#if defined(_WIN32)
-        if (!load_windows_wallpaper_downsampled(w, h, raw)) {
-            generate_fallback_ambient_wallpaper(w, h, raw);
-        }
-#elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
-        if (!load_macos_wallpaper_downsampled(w, h, raw)) {
-            generate_fallback_ambient_wallpaper(w, h, raw);
-        }
-#else
-        generate_fallback_ambient_wallpaper(w, h, raw);
-#endif
-        kernetile::fx::BlurParams params{};
-        params.quality = kernetile::fx::BlurQuality::High;
-        params.radius = 12.0f;
-        params.offset_scale = 1.5f;
-        std::vector<uint8_t> blurred(raw.size());
-        kernetile::fx::DualKawaseBlur::blur_cpu(raw.data(), w, h, blurred.data(), params);
-
+        BlurredWallpaperCache tmp;
+        load_wallpaper_into_cache(tmp);
         {
             LightLock lock(holder->mutex);
-            holder->width = w;
-            holder->height = h;
-            holder->rgba = std::move(blurred);
+            holder->width = tmp.width;
+            holder->height = tmp.height;
+            holder->rgba = std::move(tmp.rgba);
             holder->loaded = true;
             holder->loading_async = false;
         }
@@ -387,11 +397,20 @@ bool MicaBackdropEngine::build_mica_grid(WindowBackdrop backdrop,
     const auto& holder = cache_holder();
     LightLock lock(holder->mutex);
     if (!holder->loaded) {
-        // 首帧不阻塞 UI 线程：后台异步解码与模糊壁纸，首帧立即以官方 Mica Fallback 纯色秒开
-        start_wallpaper_load_async(holder);
-        const uint32_t solid = pack_rgba8(fallback_r, fallback_g, fallback_b, 1.0f);
-        out_grid.fill(solid);
-        return true;
+#if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
+        // 仅真实原生窗口走后台异步解码/模糊以实现首帧秒开；无头测试窗口保持同步以确保像素回归测试确定性
+        Window* active_win = Window::active_window();
+        const bool is_real_native_win = active_win && Window::is_live_window(active_win) &&
+                                        active_win->platform_window() != nullptr &&
+                                        active_win->platform_window()->get_native_handle() != nullptr;
+        if (is_real_native_win) {
+            start_wallpaper_load_async(holder);
+            const uint32_t solid = pack_rgba8(fallback_r, fallback_g, fallback_b, 1.0f);
+            out_grid.fill(solid);
+            return true;
+        }
+#endif
+        load_wallpaper_into_cache(*holder);
     }
     auto& c = *holder;
 
