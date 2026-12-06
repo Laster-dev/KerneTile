@@ -709,6 +709,7 @@ private:
         }
     }
 
+public:
     ~CoreTextEngine() override {
         m_glyphs.clear();
         m_glyph_lookup.clear();
@@ -722,6 +723,8 @@ private:
         }
         m_registered_cg_fonts.clear();
     }
+
+private:
 
     std::unordered_map<uint64_t, CFRef<CTFontRef>> m_font_cache;
     std::vector<CFRef<CGFontRef>> m_registered_cg_fonts;

@@ -46,10 +46,7 @@ public:
     }
 
     ~SystemTextEngine() override {
-        for (const auto& path : m_temp_font_files) {
-    ~SystemTextEngine() override {
         m_glyphs.clear();
-        m_glyph_lookup.clear();
         if (m_fontconfig_lib) {
             dlclose(m_fontconfig_lib);
             m_fontconfig_lib = nullptr;

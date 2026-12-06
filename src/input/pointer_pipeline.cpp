@@ -42,7 +42,6 @@ void PointerPipeline::push_raw_event(const PointerEvent& ev) {
         }
     }
 }
-}
 
 std::vector<PointerEvent> PointerPipeline::flush_coalesced_events(uint32_t pointer_id) {
     auto it = m_tracks.find(pointer_id);
