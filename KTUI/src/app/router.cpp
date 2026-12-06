@@ -40,7 +40,7 @@ EM_JS(void, ktui_js_router_set_hash, (const char* loc_ptr, int replace_mode), {
     var target = '#' + loc;
     if (window.location.hash === target) return;
     if (replace_mode && window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', target);
+        window.history.replaceState(null, "", target);
     } else {
         window.location.hash = target;
     }
