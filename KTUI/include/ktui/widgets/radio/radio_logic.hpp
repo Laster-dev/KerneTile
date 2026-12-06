@@ -1,42 +1,69 @@
 #pragma once
 
-// Classic WinUI 3 RadioButton + RadioGroup
-// Plus sharpened RadioCard + RadioCardGroup (单选卡片 / 单选卡片组)
-
 #include "radio_data.hpp"
 #include "radio_style.hpp"
-#include <ktui/animation/cubic_bezier.hpp>
 #include <ktui/binding/binding.hpp>
-#include <ktui/tree/render_box.hpp>
-#include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/core/fn.hpp>
 #include <ktui/event/event_types.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
-#include <ktui/widgets/widget.hpp>
+#include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/hstack/hstack_logic.hpp>
 #include <ktui/widgets/vstack/vstack_logic.hpp>
+#include <ktui/widgets/widget.hpp>
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
+#include <atomic>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktui {
 
 // =============================================================================
-// 1. 经典 WinUI 3 单选按钮 (RenderRadioButton / RadioButton / RadioGroup)
+// 1. 经典单选按钮 (RenderRadioButton / RadioButton / RadioGroup)
 // =============================================================================
-class RenderRadioButton : public RenderBox {
+class RenderRadioButton : public RenderBox, public StyleHost {
 public:
-    RenderRadioButton() noexcept {
+    RenderRadioButton()
+        : m_style(StyleRegistry::create<IRadioButtonStyle, FluentRadioButtonStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
     }
 
     ~RenderRadioButton() override = default;
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IRadioButtonStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IRadioButtonStyle, FluentRadioButtonStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        dispatch_style_event(RadioStyleEvent{RadioStyleEvent::Kind::CheckedChanged, m_data.checked, false, false, {}});
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IRadioButtonStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -47,7 +74,6 @@ public:
     [[nodiscard]] const RadioButtonData& data() const noexcept { return m_data; }
 
     void set_checked(bool checked, bool animate = true);
-
     void set_value(int val) noexcept { m_data.value = val; }
 
     void set_label(std::string label) {
@@ -68,30 +94,33 @@ public:
                 m_state.is_pressed = false;
                 is_hovered = false;
             }
+            dispatch_style_event(RadioStyleEvent{RadioStyleEvent::Kind::DisabledChanged, m_data.checked, false, false, {}});
             mark_needs_paint();
         }
     }
 
     void set_font_size(float fs) {
-        if (fs > 0.0f && m_data.font_size != fs) {
-            m_data.font_size = fs;
+        if (fs > 0.0f && m_style_config.font_size != fs) {
+            m_style_config.font_size = fs;
             mark_needs_layout();
         }
     }
 
-    void set_on_select(Fn<void(int)> cb) { m_data.on_select = std::move(cb); }
+    void set_on_select(Fn<void(int)> cb) { m_on_select = std::move(cb); }
+    [[nodiscard]] const Fn<void(int)>& on_select_handler() const noexcept { return m_on_select; }
 
     void select() {
         if (m_state.is_disabled) return;
         if (!m_data.checked) {
             set_checked(true, true);
         }
-        if (m_data.on_select) {
-            m_data.on_select(m_data.value);
+        if (m_on_select) {
+            m_on_select(m_data.value);
         }
     }
 
     void perform_layout() override;
+    void paint(PaintContext& ctx) override;
 
     bool hit_test_touch(HitTestResult& result, PointF position) override {
         if (touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(position)) {
@@ -101,23 +130,20 @@ public:
         return false;
     }
 
-    void paint(PaintContext& ctx) override;
-
 private:
+    void dispatch_style_event(const RadioStyleEvent& ev);
     void setup_behavior();
-
-    void update_animations();
 
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
+    bool m_checked_initialized{false};
+
     RadioButtonData m_data;
     RadioButtonInteractiveState m_state;
-    bool m_initialized{false};
-    float m_hover_progress{0.0f};
-    float m_press_progress{0.0f};
-    float m_check_progress{0.0f};
-    std::chrono::steady_clock::time_point m_last_anim_time{};
-    std::vector<std::string> m_wrapped_lines;
+    RadioButtonStyleConfig m_style_config;
+    std::unique_ptr<IRadioButtonStyle> m_style;
+    uintptr_t m_style_tag{0};
+    Fn<void(int)> m_on_select{nullptr};
 };
 
 struct RadioButtonProps {
@@ -127,9 +153,10 @@ struct RadioButtonProps {
     bool disabled{false};
     float font_size{13.0f};
     Fn<void(int)> on_change{nullptr};
+    StyleFactory<IRadioButtonStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
-// SwiftUI / Flutter 风格流式链式经典 WinUI 3 单选按钮 (RadioButton)
 class RadioButton : public FluentMixin<RadioButton, RenderRadioButton> {
 public:
     RadioButton() = default;
@@ -141,6 +168,35 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.disabled, disabled, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.font_size, font_size, float)
     KTUI_FLUENT_PROP(RadioButton, m_props.on_change, on_change, Fn<void(int)>)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IRadioButtonStyle> && std::default_initializable<ConcreteStyle>
+    RadioButton& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IRadioButtonStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderRadioButton::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IRadioButtonStyle> && std::default_initializable<ConcreteStyle>
+    RadioButton&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    RadioButton& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IRadioButtonStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderRadioButton::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    RadioButton&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -158,7 +214,7 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioButton>& node, Pr
             if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
         }
     });
-    auto prev = node->data().on_select;
+    auto prev = node->on_select_handler();
     Property<int>* p = &prop;
     auto alive = prop.alive_token();
     node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
@@ -177,6 +233,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderRadioButton>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         apply_desc_to_node(node, false);
         apply_bindings(node);
         return node;
@@ -184,6 +243,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto rb = std::static_pointer_cast<RenderRadioButton>(node)) {
+            if (m_desc.style_factory && rb->style_tag() != m_desc.style_tag) {
+                rb->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             apply_desc_to_node(rb, true);
         }
         apply_bindings(node);
@@ -211,7 +273,6 @@ inline RadioButton::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<RadioButtonWidget>(std::move(m_props)));
 }
 
-// SwiftUI / Flutter 风格流式链式单选按钮组 (RadioGroup)
 class RadioGroup {
 public:
     RadioGroup() = default;
@@ -266,7 +327,7 @@ public:
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
         items.reserve(m_options.size());
-        int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
+        const int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
         for (const auto& opt : m_options) {
             auto rb = RadioButton(opt.label())
                 .selected_value(cur_val)
@@ -303,17 +364,47 @@ private:
 };
 
 // =============================================================================
-// 2. 单选卡片 (RenderRadioCard / RadioCard / RadioCardGroup) — 像素锐化版
+// 2. 单选卡片 (RenderRadioCard / RadioCard / RadioCardGroup)
 // =============================================================================
-class RenderRadioCard : public RenderBox {
+class RenderRadioCard : public RenderBox, public StyleHost {
 public:
-    RenderRadioCard() noexcept {
+    RenderRadioCard()
+        : m_style(StyleRegistry::create<IRadioCardStyle, FluentRadioCardStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
     }
 
     ~RenderRadioCard() override = default;
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IRadioCardStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IRadioCardStyle, FluentRadioCardStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        dispatch_style_event(RadioStyleEvent{RadioStyleEvent::Kind::CheckedChanged, m_data.checked, false, false, {}});
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IRadioCardStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -324,7 +415,6 @@ public:
     [[nodiscard]] const RadioCardData& data() const noexcept { return m_data; }
 
     void set_checked(bool checked, bool animate = true);
-
     void set_value(int val) noexcept { m_data.value = val; }
 
     void set_label(std::string label) {
@@ -350,31 +440,32 @@ public:
 
     void set_tile_size(float w, float h) {
         bool changed = false;
-        if (w > 0.0f && m_data.tile_width != w) { m_data.tile_width = w; changed = true; }
-        if (h > 0.0f && m_data.tile_height != h) { m_data.tile_height = h; changed = true; }
+        if (w > 0.0f && m_style_config.tile_width != w) { m_style_config.tile_width = w; changed = true; }
+        if (h > 0.0f && m_style_config.tile_height != h) { m_style_config.tile_height = h; changed = true; }
         if (changed) mark_needs_layout();
     }
 
     void set_corner_radius(float r) {
-        if (r > 0.0f && m_data.corner_radius != r) {
-            m_data.corner_radius = r;
+        if (r > 0.0f && m_style_config.corner_radius != r) {
+            m_style_config.corner_radius = r;
             mark_needs_paint();
         }
     }
 
     void set_font_size(float fs) {
-        if (fs > 0.0f && m_data.font_size != fs) {
-            m_data.font_size = fs;
+        if (fs > 0.0f && m_style_config.font_size != fs) {
+            m_style_config.font_size = fs;
             mark_needs_layout();
         }
     }
 
-    void set_on_select(Fn<void(int)> cb) { m_data.on_select = std::move(cb); }
+    void set_on_select(Fn<void(int)> cb) { m_on_select = std::move(cb); }
+    [[nodiscard]] const Fn<void(int)>& on_select_handler() const noexcept { return m_on_select; }
 
     void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
-            if (!ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) m_reveal_active = false;
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
+            dispatch_style_event(RadioStyleEvent{RadioStyleEvent::Kind::DisabledChanged, m_data.checked, false, false, {}});
             mark_needs_paint();
         }
     }
@@ -382,62 +473,26 @@ public:
     void select() {
         if (m_state.is_disabled) return;
         if (!m_data.checked) set_checked(true, true);
-        if (m_data.on_select) m_data.on_select(m_data.value);
+        if (m_on_select) m_on_select(m_data.value);
     }
 
-    void perform_layout() override {
-        const Theme& theme = ThemeContext::current();
-        auto style = RadioStyleResolver::resolve(m_data, m_state, theme);
-        m_size = m_constraints.constrain(Vec2{std::round(style.tile_width), std::round(style.tile_height)});
-    }
-
+    void perform_layout() override;
     void paint(PaintContext& ctx) override;
 
 private:
-    static Color lerp_color(const Color& a, const Color& b, float t) noexcept {
-        float c = std::clamp(t, 0.0f, 1.0f);
-        return Color{
-            a.r + (b.r - a.r) * c,
-            a.g + (b.g - a.g) * c,
-            a.b + (b.b - a.b) * c,
-            a.a + (b.a - a.a) * c
-        };
-    }
-
-    static bool step_track(float from, float to, float& val, float& elapsed, float dur, float dt) noexcept;
-
-    void sync_targets_immediate() noexcept;
-
-    void update_anim_targets() {
-        const float b_target = (!m_state.is_disabled && (m_data.checked || m_state.is_hovered)) ? 1.0f : 0.0f;
-        const float c_target = m_data.checked ? 1.0f : 0.0f;
-
-        if (m_border_to != b_target) { m_border_from = m_border_val; m_border_to = b_target; m_border_elapsed = 0.0f; }
-        if (m_dot_to != b_target)    { m_dot_from = m_dot_val;       m_dot_to = b_target;    m_dot_elapsed = 0.0f; }
-        if (m_checked_to != c_target){ m_checked_from = m_checked_val; m_checked_to = c_target; m_checked_elapsed = 0.0f; }
-        m_last_tick_time = std::chrono::steady_clock::now();
-    }
-
+    void dispatch_style_event(const RadioStyleEvent& ev);
     void setup_behavior();
-
-    static constexpr float kBorderDurSec = 0.15f;
-    static constexpr float kDotDurSec = 0.22f;
-    static constexpr float kLabelDurSec = 0.28f;
-    static constexpr CubicBezier kEaseCurve{0.25f, 0.10f, 0.25f, 1.00f};
 
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
+    bool m_checked_initialized{false};
+
     RadioCardData m_data;
     RadioButtonInteractiveState m_state;
-
-    bool m_initialized{false};
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
-    float m_border_from{0.0f}, m_border_to{0.0f}, m_border_val{0.0f}, m_border_elapsed{kBorderDurSec};
-    float m_dot_from{0.0f}, m_dot_to{0.0f}, m_dot_val{0.0f}, m_dot_elapsed{kDotDurSec};
-    float m_checked_from{0.0f}, m_checked_to{0.0f}, m_checked_val{0.0f}, m_checked_elapsed{kLabelDurSec};
-    std::chrono::steady_clock::time_point m_last_tick_time{};
+    RadioCardStyleConfig m_style_config;
+    std::unique_ptr<IRadioCardStyle> m_style;
+    uintptr_t m_style_tag{0};
+    Fn<void(int)> m_on_select{nullptr};
 };
 
 struct RadioCardProps {
@@ -453,9 +508,10 @@ struct RadioCardProps {
     float font_size{13.0f};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     Fn<void(int)> on_change{nullptr};
+    StyleFactory<IRadioCardStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
-// SwiftUI / Flutter 风格流式链式单个单选卡片 (RadioCard)
 class RadioCard : public FluentMixin<RadioCard, RenderRadioCard> {
 public:
     RadioCard() = default;
@@ -472,6 +528,35 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.corner_radius, corner_radius, float)
     KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.font_size, font_size, float)
     KTUI_FLUENT_PROP(RadioCard, m_props.on_change, on_change, Fn<void(int)>)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IRadioCardStyle> && std::default_initializable<ConcreteStyle>
+    RadioCard& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IRadioCardStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderRadioCard::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IRadioCardStyle> && std::default_initializable<ConcreteStyle>
+    RadioCard&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioCardStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    RadioCard& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IRadioCardStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderRadioCard::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioCardStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    RadioCard&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
     RadioCard& tile_size(float w, float h) & noexcept {
         m_props.tile_width = w;
@@ -509,7 +594,7 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioCard>& node, Prop
             if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
         }
     });
-    auto prev = node->data().on_select;
+    auto prev = node->on_select_handler();
     Property<int>* p = &prop;
     auto alive = prop.alive_token();
     node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
@@ -528,6 +613,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderRadioCard>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         apply_desc_to_node(node, false);
         apply_bindings(node);
         return node;
@@ -535,6 +623,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto rc = std::static_pointer_cast<RenderRadioCard>(node)) {
+            if (m_desc.style_factory && rc->style_tag() != m_desc.style_tag) {
+                rc->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             apply_desc_to_node(rc, true);
         }
         apply_bindings(node);
@@ -567,7 +658,6 @@ inline RadioCard::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<RadioCardWidget>(std::move(m_props)));
 }
 
-// SwiftUI / Flutter 风格流式链式单选卡片组 (RadioCardGroup)
 class RadioCardGroup {
 public:
     RadioCardGroup() = default;
@@ -635,7 +725,7 @@ public:
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
         items.reserve(m_options.size());
-        int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
+        const int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
         for (const auto& opt : m_options) {
             auto rc = RadioCard(opt.label())
                 .selected_value(cur_val)

@@ -1,37 +1,32 @@
 #pragma once
 
-// From Uiverse.io by Galahhad - https://uiverse.io/Galahhad/modern-quail-75
-// MIT License, Copyright (c) Galahhad (Galahad)
-
 #include "toggle_switch_data.hpp"
 #include "toggle_switch_style.hpp"
-#include <ktui/animation/cubic_bezier.hpp>
-#include <ktui/animation/motion.hpp>
 #include <ktui/binding/binding.hpp>
-#include <ktui/tree/render_box.hpp>
-#include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/core/fn.hpp>
 #include <ktui/event/event_types.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/widget.hpp>
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace ktui {
 
-// 开关逻辑与渲染盒 (RenderToggleSwitch - Logic Layer)
-// 复刻 Galahhad/modern-quail-75 四路弹性动效：
-//   1. 轨道颜色过渡 (200ms cubic-bezier(0.27, 0.2, 0.25, 1.51))
-//   2. 圆球弹性回弹滑动 (200ms cubic-bezier(0.27, 0.2, 0.25, 1.51))
-//   3. 尾随拉伸高光条 ::before (200ms ease-in-out)
-//   4. 圆球内 × 与 ✓ 缩放交替切换 (200ms cubic-bezier(0.27, 0.2, 0.25, 1.51))
-class RenderToggleSwitch : public RenderBox {
+// ==============================================================================
+// RenderToggleSwitch (Logic Layer)
+// 职责：只负责点击/触控横拖/键盘/焦点/无障碍事件处理与开关状态切换
+// 胶囊轨道、弹性回弹曲线、尾随高光、×/✓动画及文字排版 100% 委托给 IToggleSwitchStyle！
+// ==============================================================================
+class RenderToggleSwitch : public RenderBox, public StyleHost {
 public:
-    RenderToggleSwitch() noexcept {
+    RenderToggleSwitch()
+        : m_style(StyleRegistry::create<IToggleSwitchStyle, FluentToggleSwitchStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
@@ -39,27 +34,62 @@ public:
 
     ~RenderToggleSwitch() override = default;
 
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IToggleSwitchStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IToggleSwitchStyle, FluentToggleSwitchStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        dispatch_style_event(ToggleSwitchStyleEvent{ToggleSwitchStyleEvent::Kind::CheckedChanged, m_data.checked, false, 0.0f});
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IToggleSwitchStyle> && std::default_initializable<ConcreteStyle>
+    void set_style() {
+        set_style(std::make_unique<ConcreteStyle>(), style_type_tag<ConcreteStyle>());
+    }
+
+    [[nodiscard]] IToggleSwitchStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
+    // ==================== 数据读写 ====================
     [[nodiscard]] bool checked() const noexcept { return m_data.checked; }
     [[nodiscard]] const std::string& label() const noexcept { return m_data.label; }
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
     [[nodiscard]] const ToggleSwitchData& data() const noexcept { return m_data; }
     [[nodiscard]] const ToggleSwitchInteractiveState& state() const noexcept { return m_state; }
+    [[nodiscard]] const ToggleSwitchStyleConfig& style_config() const noexcept { return m_style_config; }
 
     void set_checked(bool checked, bool animate = true);
 
     void toggle() {
         if (m_state.is_disabled) return;
         set_checked(!m_data.checked, true);
-        if (m_data.on_change) {
-            m_data.on_change(m_data.checked);
+        if (m_on_change) {
+            m_on_change(m_data.checked);
         }
     }
 
-    [[nodiscard]] bool is_focus_disabled() const noexcept override {
-        return m_state.is_disabled;
-    }
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_state.is_disabled; }
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::Switch;
@@ -120,35 +150,36 @@ public:
         }
     }
 
+    // ==================== 样式配置转发 ====================
     void set_track_size(float width, float height);
 
     void set_font_size(float fs) {
-        if (fs > 0.0f && m_data.font_size != fs) {
-            m_data.font_size = fs;
+        if (fs > 0.0f && m_style_config.font_size != fs) {
+            m_style_config.font_size = fs;
             mark_needs_layout();
         }
     }
 
     void set_gap(float gap) {
-        if (m_data.gap != gap) {
-            m_data.gap = gap;
+        if (m_style_config.gap != gap) {
+            m_style_config.gap = gap;
             mark_needs_layout();
         }
     }
 
-    void set_on_change(Fn<void(bool)> cb) {
-        m_data.on_change = std::move(cb);
-    }
-
     void set_inset_shadow(bool enabled) {
-        if (m_data.inset_shadow != enabled) {
-            m_data.inset_shadow = enabled;
+        if (m_style_config.inset_shadow != enabled) {
+            m_style_config.inset_shadow = enabled;
             mark_needs_paint();
         }
     }
 
-    void perform_layout() override;
+    // ==================== 逻辑层回调 ====================
+    void set_on_change(Fn<void(bool)> cb) { m_on_change = std::move(cb); }
+    [[nodiscard]] const Fn<void(bool)>& on_change_handler() const noexcept { return m_on_change; }
 
+    // ==================== 布局与绘制（完全委托给 Style 层） ====================
+    void perform_layout() override;
     void paint(PaintContext& ctx) override;
 
     bool hit_test_touch(HitTestResult& result, PointF position) override {
@@ -160,51 +191,42 @@ public:
     }
 
 private:
-    static Color lerp_color(const Color& a, const Color& b, float t) noexcept {
-        return Motion::lerp(a, b, std::clamp(t, 0.0f, 1.0f));
-    }
-
+    void dispatch_style_event(const ToggleSwitchStyleEvent& ev);
     void setup_behavior();
-
-    static constexpr float kDurationSec = 0.20f; // 200ms
-    static constexpr CubicBezier kBounceCurve{0.27f, 0.20f, 0.25f, 1.51f};
-    static constexpr CubicBezier kEffectCurve{0.42f, 0.00f, 0.58f, 1.00f};
 
     ToggleSwitchData m_data;
     ToggleSwitchInteractiveState m_state;
-    bool m_touch_dragging{false};
+    ToggleSwitchStyleConfig m_style_config;
+    std::unique_ptr<IToggleSwitchStyle> m_style;
+    uintptr_t m_style_tag{0};
+    bool m_checked_initialized{false};
+
     float m_touch_start_x{0.0f};
     HorizontalDragGestureRecognizer m_touch_drag;
     TapGestureRecognizer m_tap;
-
-    bool m_anim_initialized{false};
-    float m_from{0.0f};
-    float m_to{0.0f};
-    float m_bounce_val{0.0f};
-    float m_effect_val{0.0f};
-    float m_elapsed{kDurationSec};
-    std::chrono::steady_clock::time_point m_last_tick_time{};
-    std::vector<std::string> m_wrapped_lines;
+    Fn<void(bool)> m_on_change{nullptr};
 };
 
 struct ToggleSwitchProps {
     bool checked{false};
     std::string label{""};
     bool disabled{false};
+    std::string header{""};
+    std::string on_content{""};
+    std::string off_content{""};
+
+    Fn<void(bool)> on_change{nullptr};
+
+    StyleFactory<IToggleSwitchStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
+
     float track_width{40.0f};
     float track_height{20.0f};
     float font_size{13.0f};
     float gap{8.0f};
     bool inset_shadow{false};
-
-    Fn<void(bool)> on_change{nullptr};
-
-    std::string header{""};
-    std::string on_content{""};
-    std::string off_content{""};
 };
 
-// SwiftUI / Flutter 风格流式链式开关控件 (ToggleSwitch)
 class ToggleSwitch : public FluentMixin<ToggleSwitch, RenderToggleSwitch> {
 public:
     ToggleSwitch() = default;
@@ -222,6 +244,41 @@ public:
     KTUI_FLUENT_PROP(ToggleSwitch, m_props.header, header, std::string)
     KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_content, on_content, std::string)
     KTUI_FLUENT_PROP(ToggleSwitch, m_props.off_content, off_content, std::string)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IToggleSwitchStyle> && std::default_initializable<ConcreteStyle>
+    ToggleSwitch& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IToggleSwitchStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderToggleSwitch::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IToggleSwitchStyle> && std::default_initializable<ConcreteStyle>
+    ToggleSwitch&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IToggleSwitchStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    ToggleSwitch& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IToggleSwitchStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderToggleSwitch::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IToggleSwitchStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    ToggleSwitch&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
 
     ToggleSwitch& track_size(float w, float h) & noexcept {
         m_props.track_width = w;
@@ -250,7 +307,7 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleSwitch>& node, P
             if (auto n = weak.lock()) n->set_checked(v, true);
         }
     });
-    auto prev = node->data().on_change;
+    auto prev = node->on_change_handler();
     Property<bool>* p = &prop;
     auto alive = prop.alive_token();
     node->set_on_change([prev = std::move(prev), p, guard, alive](bool val) {
@@ -269,6 +326,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderToggleSwitch>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         apply_desc_to_node(node, false);
         apply_bindings(node);
         return node;
@@ -276,6 +336,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto sw = std::static_pointer_cast<RenderToggleSwitch>(node)) {
+            if (m_desc.style_factory && sw->style_tag() != m_desc.style_tag) {
+                sw->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             apply_desc_to_node(sw, true);
         }
         apply_bindings(node);

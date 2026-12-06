@@ -3,26 +3,29 @@
 #include "dropdown_button_data.hpp"
 #include "dropdown_button_style.hpp"
 #include <ktui/event/event_types.hpp>
-#include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <memory>
 
 namespace ktui {
 
-
 // =============================================================================
-// 1. WinUI 3 DropDownButton (复用真实 RenderButton + 右侧下拉箭头)
+// 1. RenderDropDownButton (Logic Layer)
 // =============================================================================
 class RenderDropDownButton : public RenderBox {
 public:
-    RenderDropDownButton() noexcept {
+    RenderDropDownButton()
+        : m_style(StyleRegistry::create<IDropDownButtonStyle, FluentDropDownButtonStyle>()) {
         m_btn = make_render_node<RenderButton>();
         m_btn->set_variant(ButtonVariant::Standard);
-        m_btn->set_custom_padding(EdgeInsets{5.0f, 28.0f, 5.0f, 12.0f});
+        m_btn->set_custom_padding(m_style->content_padding(false));
         m_btn->set_click_handler([this]() { open_menu(); });
         append_child(m_btn.get());
     }
@@ -36,6 +39,32 @@ public:
                 remove_child(m_btn.get());
             }
         }
+    }
+
+    void set_style(std::unique_ptr<IDropDownButtonStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IDropDownButtonStyle, FluentDropDownButtonStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        update_content_padding();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IDropDownButtonStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
     }
 
     void on_unmounted() override {
@@ -72,13 +101,8 @@ public:
         }
     }
 
-    void set_items(std::vector<MenuFlyoutItem> items) {
-        m_items = std::move(items);
-    }
-
-    void set_items_builder(Fn<std::vector<MenuFlyoutItem>()> builder) {
-        m_items_builder = std::move(builder);
-    }
+    void set_items(std::vector<MenuFlyoutItem> items) { m_items = std::move(items); }
+    void set_items_builder(Fn<std::vector<MenuFlyoutItem>()> builder) { m_items_builder = std::move(builder); }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
         if (m_btn) {
@@ -95,7 +119,6 @@ public:
     [[nodiscard]] const std::shared_ptr<RenderButton>& button() const noexcept { return m_btn; }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
 
     void describe_semantics(SemanticInfo& out) const override {
@@ -109,13 +132,15 @@ private:
     void update_content_padding();
     void open_menu();
 
+    std::unique_ptr<IDropDownButtonStyle> m_style;
+    uintptr_t m_style_tag{0};
     std::shared_ptr<RenderButton> m_btn;
     std::vector<MenuFlyoutItem> m_items;
     Fn<std::vector<MenuFlyoutItem>()> m_items_builder{nullptr};
     bool m_disabled{false};
     bool m_menu_open{false};
     PopupHandle m_popup;
-    std::chrono::steady_clock::time_point m_last_dismiss;
+    std::chrono::steady_clock::time_point m_last_dismiss{};
 };
 
 struct DropDownButtonProps {
@@ -139,6 +164,9 @@ struct DropDownButtonProps {
     float icon_gap{-1.0f};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
     WidgetPtr child{nullptr};
+
+    StyleFactory<IDropDownButtonStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
 class DropDownButton : public FluentMixin<DropDownButton, RenderDropDownButton> {
@@ -164,6 +192,35 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_gap, icon_gap, float)
     KTUI_FLUENT_PROP(DropDownButton, m_props.child, child, WidgetPtr)
     KTUI_FLUENT_PROP(DropDownButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IDropDownButtonStyle> && std::default_initializable<ConcreteStyle>
+    DropDownButton& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IDropDownButtonStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderDropDownButton::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IDropDownButtonStyle> && std::default_initializable<ConcreteStyle>
+    DropDownButton&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IDropDownButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    DropDownButton& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IDropDownButtonStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderDropDownButton::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IDropDownButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    DropDownButton&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
     DropDownButton& items(std::initializer_list<MenuFlyoutItem> list) & {
         m_props.items.assign(list.begin(), list.end());
@@ -191,6 +248,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderDropDownButton>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && cb) {
             m_desc.child->set_render_node(cb);
@@ -203,6 +263,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto b = std::static_pointer_cast<RenderDropDownButton>(node)) {
+            if (m_desc.style_factory && b->style_tag() != m_desc.style_tag) {
+                b->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             reconcile_single_child(
                 m_desc.child, *b,
                 [](const RenderDropDownButton& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
@@ -249,11 +312,12 @@ inline DropDownButton::operator WidgetPtr() && {
 }
 
 // =============================================================================
-// 2. WinUI 3 SplitButton (复用真实 RenderButton + 完整涟漪 + 一体化外框与中间竖分隔线)
+// 2. RenderSplitButton (Logic Layer)
 // =============================================================================
 class RenderSplitButton : public RenderBox {
 public:
-    RenderSplitButton() noexcept {
+    RenderSplitButton()
+        : m_style(StyleRegistry::create<ISplitButtonStyle, FluentSplitButtonStyle>()) {
         m_main_btn = make_render_node<RenderButton>();
         m_main_btn->set_corner_radii(4.0f, 0.0f, 0.0f, 4.0f);
         m_main_btn->set_border_width(0.0f);
@@ -270,10 +334,10 @@ public:
         append_child(m_main_btn.get());
         append_child(m_drop_btn.get());
 
-        // 兼容直接向 RenderSplitButton 派发指针事件的调用方，按点击区域转发给对应子 RenderButton
         on_pointer_down = [this](PointerEvent& e) {
-            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, touch::kMinTargetSize) : kDropW;
-            float split_x = std::max(0.0f, size().x - drop_w);
+            const float dw = m_style ? m_style->drop_width() : 30.0f;
+            const float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(dw, touch::kMinTargetSize) : dw;
+            const float split_x = std::max(0.0f, size().x - drop_w);
             auto& target = (e.local_position.x >= split_x) ? m_drop_btn : m_main_btn;
             if (target && target->on_pointer_down) {
                 PointerEvent child_e = e;
@@ -282,8 +346,9 @@ public:
             }
         };
         on_pointer_up = [this](PointerEvent& e) {
-            float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(kDropW, touch::kMinTargetSize) : kDropW;
-            float split_x = std::max(0.0f, size().x - drop_w);
+            const float dw = m_style ? m_style->drop_width() : 30.0f;
+            const float drop_w = (e.device_kind == PointerDeviceKind::Touch) ? std::max(dw, touch::kMinTargetSize) : dw;
+            const float split_x = std::max(0.0f, size().x - drop_w);
             auto& target = (e.local_position.x >= split_x) ? m_drop_btn : m_main_btn;
             if (target && target->on_pointer_up) {
                 PointerEvent child_e = e;
@@ -310,6 +375,31 @@ public:
         }
     }
 
+    void set_style(std::unique_ptr<ISplitButtonStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<ISplitButtonStyle, FluentSplitButtonStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ISplitButtonStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     void on_unmounted() override {
         m_popup.close();
         RenderBox::on_unmounted();
@@ -334,7 +424,7 @@ public:
     void set_accent(bool accent) {
         if (m_accent != accent) {
             m_accent = accent;
-            ButtonVariant v = accent ? ButtonVariant::Accent : ButtonVariant::Standard;
+            const ButtonVariant v = accent ? ButtonVariant::Accent : ButtonVariant::Standard;
             if (m_main_btn) m_main_btn->set_variant(v);
             if (m_drop_btn) m_drop_btn->set_variant(v);
             mark_needs_paint();
@@ -349,13 +439,8 @@ public:
         }
     }
 
-    void set_items(std::vector<MenuFlyoutItem> items) {
-        m_items = std::move(items);
-    }
-
-    void set_items_builder(Fn<std::vector<MenuFlyoutItem>()> builder) {
-        m_items_builder = std::move(builder);
-    }
+    void set_items(std::vector<MenuFlyoutItem> items) { m_items = std::move(items); }
+    void set_items_builder(Fn<std::vector<MenuFlyoutItem>()> builder) { m_items_builder = std::move(builder); }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
         if (m_main_btn) {
@@ -372,11 +457,8 @@ public:
     [[nodiscard]] const std::shared_ptr<RenderButton>& drop_button() const noexcept { return m_drop_btn; }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
-
     bool hit_test_touch(HitTestResult& result, PointF position) override;
-
     void set_visual_polish(std::optional<bool> pointer_reveal, bool tactile_press);
 
     void describe_semantics(SemanticInfo& out) const override {
@@ -387,10 +469,10 @@ public:
     }
 
 private:
-    static constexpr float kDropW = 30.0f;
-
     void open_menu();
 
+    std::unique_ptr<ISplitButtonStyle> m_style;
+    uintptr_t m_style_tag{0};
     std::shared_ptr<RenderButton> m_main_btn;
     std::shared_ptr<RenderButton> m_drop_btn;
     bool m_accent{false};
@@ -400,7 +482,7 @@ private:
     Fn<void()> m_on_click;
     bool m_menu_open{false};
     PopupHandle m_popup;
-    std::chrono::steady_clock::time_point m_last_dismiss;
+    std::chrono::steady_clock::time_point m_last_dismiss{};
 };
 
 struct SplitButtonProps {
@@ -425,6 +507,9 @@ struct SplitButtonProps {
     float icon_gap{-1.0f};
     Fn<std::vector<MenuFlyoutItem>()> items_builder{nullptr};
     WidgetPtr child{nullptr};
+
+    StyleFactory<ISplitButtonStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
 class SplitButton : public FluentMixin<SplitButton, RenderSplitButton> {
@@ -452,6 +537,35 @@ public:
     KTUI_FLUENT_PROP(SplitButton, m_props.child, child, WidgetPtr)
     KTUI_FLUENT_PROP(SplitButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
 
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, ISplitButtonStyle> && std::default_initializable<ConcreteStyle>
+    SplitButton& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ISplitButtonStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderSplitButton::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, ISplitButtonStyle> && std::default_initializable<ConcreteStyle>
+    SplitButton&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, ISplitButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    SplitButton& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ISplitButtonStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderSplitButton::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, ISplitButtonStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    SplitButton&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
+
     SplitButton& items(std::initializer_list<MenuFlyoutItem> list) & {
         m_props.items.assign(list.begin(), list.end());
         return *this;
@@ -478,6 +592,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSplitButton>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && cb) {
             m_desc.child->set_render_node(cb);
@@ -490,6 +607,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto b = std::static_pointer_cast<RenderSplitButton>(node)) {
+            if (m_desc.style_factory && b->style_tag() != m_desc.style_tag) {
+                b->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             reconcile_single_child(
                 m_desc.child, *b,
                 [](const RenderSplitButton& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
@@ -536,5 +656,5 @@ inline SplitButton::operator WidgetPtr() const& {
 inline SplitButton::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<SplitButtonWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

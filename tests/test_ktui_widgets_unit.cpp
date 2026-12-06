@@ -29,14 +29,14 @@ void test_style_resolvers_dark_and_light() {
 
     // ButtonStyleResolver
     {
-        ButtonData bd;
-        bd.variant = ButtonVariant::Accent;
+        ButtonStyleConfig bcfg;
+        bcfg.variant = ButtonVariant::Accent;
         ButtonInteractiveState idle{};
         ButtonInteractiveState hovered{};
         hovered.is_hovered = true;
-        auto s_dark = ButtonStyleResolver::resolve(bd, idle, dark);
-        auto s_dark_hov = ButtonStyleResolver::resolve(bd, hovered, dark);
-        auto s_light = ButtonStyleResolver::resolve(bd, idle, light);
+        auto s_dark = ButtonStyleResolver::resolve(bcfg, idle, dark);
+        auto s_dark_hov = ButtonStyleResolver::resolve(bcfg, hovered, dark);
+        auto s_light = ButtonStyleResolver::resolve(bcfg, idle, light);
         check(s_dark.height > 0.0f && s_light.height > 0.0f, "Button resolved height > 0");
         check(s_dark.background.a > 0.0f && s_light.background.a > 0.0f, "Accent button visible bg");
         check(s_dark.background != s_dark_hov.background, "Button hover changes background");
@@ -44,10 +44,10 @@ void test_style_resolvers_dark_and_light() {
 
     // ComboBoxStyleResolver
     {
-        ComboBoxData cd;
+        ComboBoxStyleConfig ccfg;
         ComboBoxInteractiveState st{};
-        auto s_dark = ComboBoxStyleResolver::resolve(cd, st, dark);
-        auto s_light = ComboBoxStyleResolver::resolve(cd, st, light);
+        auto s_dark = ComboBoxStyleResolver::resolve(ccfg, st, dark);
+        auto s_light = ComboBoxStyleResolver::resolve(ccfg, st, light);
         check(s_dark.height >= 24.0f && s_dark.popup_corner_radius > 0.0f, "ComboBox dark style valid");
         check(s_light.text != s_dark.text, "ComboBox text color adapts to dark/light theme");
     }
@@ -725,6 +725,191 @@ void test_nav_scroll_click_progress_ring_sdf_and_state_binding() {
     }
 }
 
+void test_pluggable_button_style_and_events() {
+    std::cout << "[Unit] Button 三层分离 + 可插拔 IButtonStyle (单控件 / 局部 / 全局)..." << std::endl;
+
+    struct MockMaterialButtonStyle final : public IButtonStyle {
+        float pill_radius{18.0f};
+        float fixed_height{44.0f};
+        int event_count{0};
+        int press_down_count{0};
+        int double_click_count{0};
+
+        MockMaterialButtonStyle() = default;
+        MockMaterialButtonStyle(float r, float h) : pill_radius(r), fixed_height(h) {}
+
+        Vec2 measure(const ButtonData&,
+                     const ButtonInteractiveState&,
+                     const ButtonStyleConfig&,
+                     const BoxConstraints& constraints,
+                     const Theme&,
+                     RenderBox*) override {
+            return constraints.constrain(Vec2{120.0f, fixed_height});
+        }
+
+        void paint(PaintContext&,
+                   const Rect&,
+                   const ButtonData&,
+                   const ButtonInteractiveState&,
+                   const ButtonStyleConfig&,
+                   const Theme&,
+                   const SurfaceMaterial*,
+                   RenderBox*,
+                   StyleHost&) override {}
+
+        void on_event(const ButtonStyleEvent& ev,
+                      const ButtonData&,
+                      const ButtonInteractiveState&,
+                      const ButtonStyleConfig&,
+                      const Theme&,
+                      StyleHost&) override {
+            ++event_count;
+            if (ev.kind == ButtonStyleEvent::Kind::PressDown) ++press_down_count;
+            if (ev.kind == ButtonStyleEvent::Kind::DoubleClick) ++double_click_count;
+        }
+
+        float surface_corner_radius(const ButtonStyleConfig&,
+                                    const ButtonInteractiveState&,
+                                    const Theme&) const noexcept override {
+            return pill_radius;
+        }
+    };
+
+    // 1. 单控件 .style<T>() 与带参数原型 .style(T{...})
+    {
+        WidgetPtr w1 = Button("Material").style<MockMaterialButtonStyle>();
+        auto n1 = std::static_pointer_cast<RenderButton>(w1->create_render_node());
+        n1->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(n1->size().y - 44.0f) < 0.01f, "Per-widget .style<T>() measures with custom style");
+        check(std::abs(n1->surface_corner_radius() - 18.0f) < 0.01f, "Per-widget .style<T>() reports custom corner radius");
+
+        WidgetPtr w2 = Button("Custom").style(MockMaterialButtonStyle(22.0f, 50.0f));
+        auto n2 = std::static_pointer_cast<RenderButton>(w2->create_render_node());
+        n2->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(n2->size().y - 50.0f) < 0.01f && std::abs(n2->surface_corner_radius() - 22.0f) < 0.01f,
+              "Per-widget .style(prototype) preserves custom parameters");
+    }
+
+    // 2. 局部 StyleScopeGuard 覆盖与退出自动恢复
+    {
+        WidgetPtr before_w = Button("Before");
+        auto before_n = std::static_pointer_cast<RenderButton>(before_w->create_render_node());
+        before_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(before_n->surface_corner_radius() - 4.0f) < 0.01f, "Default button uses FluentButtonStyle (r=4)");
+
+        {
+            StyleScopeGuard scope;
+            scope.use<IButtonStyle>(MockMaterialButtonStyle(20.0f, 48.0f));
+            WidgetPtr scoped_w = Button("Scoped");
+            auto scoped_n = std::static_pointer_cast<RenderButton>(scoped_w->create_render_node());
+            scoped_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+            check(std::abs(scoped_n->size().y - 48.0f) < 0.01f &&
+                  std::abs(scoped_n->surface_corner_radius() - 20.0f) < 0.01f,
+                  "StyleScopeGuard overrides button style within scope");
+        }
+
+        WidgetPtr after_w = Button("After");
+        auto after_n = std::static_pointer_cast<RenderButton>(after_w->create_render_node());
+        after_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(after_n->surface_corner_radius() - 4.0f) < 0.01f, "StyleScopeGuard restores default style on exit");
+    }
+
+    // 3. 全局 ktui::use_style + 逻辑层按下/抬起/单击/双击事件派发到样式层
+    {
+        ktui::use_style<IButtonStyle, MockMaterialButtonStyle>();
+
+        int presses = 0;
+        int releases = 0;
+        int clicks = 0;
+        int dbl_clicks = 0;
+        WidgetPtr w = Button("Global")
+            .on_press([&] { ++presses; })
+            .on_release([&] { ++releases; })
+            .on_click([&] { ++clicks; })
+            .on_double_click([&] { ++dbl_clicks; });
+        auto node = std::static_pointer_cast<RenderButton>(w->create_render_node());
+        node->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(node->size().y - 44.0f) < 0.01f, "Global ktui::use_style applies to newly created Button");
+
+        PointerEvent enter{};
+        enter.local_position = PointF{20.0f, 20.0f};
+        node->on_pointer_enter(enter);
+
+        auto do_click = [&]() {
+            PointerEvent down{};
+            down.button = PointerButton::Primary;
+            down.local_position = PointF{20.0f, 20.0f};
+            node->on_pointer_down(down);
+
+            PointerEvent up{};
+            up.button = PointerButton::Primary;
+            up.local_position = PointF{20.0f, 20.0f};
+            node->on_pointer_up(up);
+        };
+
+        do_click();
+        do_click();
+
+        auto* custom_style = static_cast<MockMaterialButtonStyle*>(node->style());
+        check(presses == 2 && releases == 2 && clicks == 2 && dbl_clicks == 1,
+              "Button logic fires press, release, click, and double-click callbacks");
+        check(custom_style && custom_style->press_down_count == 2 && custom_style->double_click_count == 1,
+              "Button logic forwards PressDown and DoubleClick semantic events to IButtonStyle");
+
+        ktui::reset_style<IButtonStyle>();
+    }
+
+    // 4. 全基础输入控件可插拔样式接口 (Checkbox / ToggleSwitch / Radio / Slider / SegmentedControl / ComboBox / DropDown / Split)
+    {
+        struct CustomCheckboxStyle final : public ICheckboxStyle {
+            Vec2 measure(const CheckboxData&, const CheckboxInteractiveState&, const CheckboxStyleConfig&,
+                         const BoxConstraints& c, const Theme&) override { return c.constrain(Vec2{111.0f, 26.0f}); }
+            void paint(PaintContext&, const Rect&, const CheckboxData&, const CheckboxInteractiveState&,
+                       const CheckboxStyleConfig&, const Theme&, StyleHost&) override {}
+        };
+        struct CustomSwitchStyle final : public IToggleSwitchStyle {
+            Vec2 measure(const ToggleSwitchData&, const ToggleSwitchInteractiveState&, const ToggleSwitchStyleConfig&,
+                         const BoxConstraints& c, const Theme&) override { return c.constrain(Vec2{72.0f, 30.0f}); }
+            void paint(PaintContext&, const Rect&, const ToggleSwitchData&, const ToggleSwitchInteractiveState&,
+                       const ToggleSwitchStyleConfig&, const Theme&, StyleHost&) override {}
+        };
+        struct CustomSliderStyle final : public ISliderStyle {
+            Vec2 measure(const SliderData&, const SliderInteractiveState&, const SliderStyleConfig&,
+                         const BoxConstraints& c, const Theme&) override { return c.constrain(Vec2{210.0f, 36.0f}); }
+            void paint(PaintContext&, const Rect&, const SliderData&, const SliderInteractiveState&,
+                       const SliderStyleConfig&, const Theme&, StyleHost&) override {}
+        };
+        struct CustomComboStyle final : public IComboBoxStyle {
+            Vec2 measure(const ComboBoxData&, const ComboBoxInteractiveState&, const ComboBoxStyleConfig&,
+                         const BoxConstraints& c, const Theme&) override { return c.constrain(Vec2{195.0f, 38.0f}); }
+            void paint_trigger(PaintContext&, const Rect&, const ComboBoxData&, const ComboBoxInteractiveState&,
+                               const ComboBoxStyleConfig&, const Theme&, StyleHost&) override {}
+            void paint_popup(PaintContext&, const Rect&, const ComboBoxPopupPaintState&,
+                             const ComboBoxStyleConfig&, const Theme&) override {}
+        };
+
+        auto cb_w = WidgetPtr(Checkbox("Agree").style<CustomCheckboxStyle>());
+        auto cb_n = std::static_pointer_cast<RenderCheckbox>(cb_w->create_render_node());
+        cb_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(cb_n->size().x - 111.0f) < 0.01f, "Checkbox pluggable ICheckboxStyle measure");
+
+        auto sw_w = WidgetPtr(ToggleSwitch("Wi-Fi").style<CustomSwitchStyle>());
+        auto sw_n = std::static_pointer_cast<RenderToggleSwitch>(sw_w->create_render_node());
+        sw_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(sw_n->size().x - 72.0f) < 0.01f, "ToggleSwitch pluggable IToggleSwitchStyle measure");
+
+        auto sl_w = WidgetPtr(Slider(50.0f).style<CustomSliderStyle>());
+        auto sl_n = std::static_pointer_cast<RenderSlider>(sl_w->create_render_node());
+        sl_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(sl_n->size().x - 210.0f) < 0.01f, "Slider pluggable ISliderStyle measure");
+
+        auto cm_w = WidgetPtr(ComboBox({"A", "B"}).style<CustomComboStyle>());
+        auto cm_n = std::static_pointer_cast<RenderComboBox>(cm_w->create_render_node());
+        cm_n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(cm_n->size().x - 195.0f) < 0.01f, "ComboBox pluggable IComboBoxStyle measure");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -746,6 +931,7 @@ int main() {
     test_text_block_selection_and_zstack_alignment();
     test_media_widgets_property_bindings();
     test_nav_scroll_click_progress_ring_sdf_and_state_binding();
+    test_pluggable_button_style_and_events();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

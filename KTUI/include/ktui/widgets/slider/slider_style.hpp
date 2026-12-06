@@ -1,37 +1,134 @@
 #pragma once
 
 #include "slider_data.hpp"
+#include <ktui/layout/box_constraints.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
-#include <algorithm>
+
+#include <chrono>
 
 namespace ktui {
 
-// 滑块视觉样式解析 (Slider Style Layer - 严格对齐 WinUI 3 / Windows 11 Fluent 2 规范)
+// 滑块通用样式配置 (Style Layer)
+struct SliderStyleConfig {
+    float track_height{4.0f};
+    float thumb_radius{10.0f};
+    float width{180.0f};
+    float height{32.0f};
+    float tick_frequency{0.0f};
+    bool show_ticks{false};
+    bool inset_shadow{false};
+};
+
+// 逻辑层 -> 样式层的语义事件
+struct SliderStyleEvent {
+    enum class Kind {
+        InteractionChanged,
+        ValueChanged,
+        FocusChanged
+    };
+    Kind kind{Kind::InteractionChanged};
+};
+
 struct ResolvedSliderStyle {
-    Color track_inactive;    // 未激活导轨底色 (SliderTrackFill / ControlStrongFillColorDefault)
-    Color track_active;      // 激活高亮导轨色 (SliderTrackValueFill / AccentFillColorDefault)
-    Color thumb_fill;        // 手柄外圈表面色 (SliderThumbBackground / ControlSolidFillColorDefault)
-    Color thumb_border;      // 手柄外圈立体微描边 (ControlElevationBorder)
-    Color thumb_core;        // 手柄中心强调色圆点 (SliderThumb Inner Dot)
-    Color shadow_color;      // 柔和圆形投影色
-    Color tick_color;        // 步进刻度色 (SliderTickBarFill)
-    Color focus_ring;        // 键盘焦点环色
+    Color track_inactive;
+    Color track_active;
+    Color thumb_fill;
+    Color thumb_border;
+    Color thumb_core;
+    Color shadow_color;
+    Color tick_color;
+    Color focus_ring;
 
     float track_height{4.0f};
     float thumb_radius{10.0f};
-    float thumb_scale{1.0f}; // WinUI 3 外圈恒定 20px，仅内圆做悬停扩张 / 按下收缩
+    float thumb_scale{1.0f};
     float border_width{1.0f};
-    float core_radius{5.5f}; // 静止 11px (5.5r) -> 悬停 14px (7.0r) -> 按下 9px (4.5r)
+    float core_radius{5.5f};
 };
 
 class SliderStyleResolver {
 public:
-    static ResolvedSliderStyle resolve(const SliderData& data,
+    static ResolvedSliderStyle resolve(const SliderStyleConfig& cfg,
                                        const SliderInteractiveState& state,
                                        const Theme& theme,
                                        float hover_progress = 0.0f,
                                        float press_progress = 0.0f);
+};
+
+// ==============================================================================
+// ISliderStyle — 可插拔滑块样式抽象接口
+// ==============================================================================
+class ISliderStyle {
+public:
+    virtual ~ISliderStyle() = default;
+
+    [[nodiscard]] virtual Vec2 measure(const SliderData& data,
+                                       const SliderInteractiveState& state,
+                                       const SliderStyleConfig& cfg,
+                                       const BoxConstraints& constraints,
+                                       const Theme& theme) = 0;
+
+    virtual void paint(PaintContext& ctx,
+                       const Rect& bounds,
+                       const SliderData& data,
+                       const SliderInteractiveState& state,
+                       const SliderStyleConfig& cfg,
+                       const Theme& theme,
+                       StyleHost& host) = 0;
+
+    virtual void on_event(const SliderStyleEvent& ev,
+                          const SliderData& data,
+                          const SliderInteractiveState& state,
+                          const SliderStyleConfig& cfg,
+                          const Theme& theme,
+                          StyleHost& host) {
+        (void)ev; (void)data; (void)state; (void)cfg; (void)theme; (void)host;
+    }
+
+    // 样式层返回手柄碰撞半径（供逻辑层将指针坐标精确映射到归一化数值）
+    [[nodiscard]] virtual float thumb_hit_radius(const SliderStyleConfig& cfg) const noexcept {
+        return cfg.thumb_radius > 0.0f ? cfg.thumb_radius : 10.0f;
+    }
+};
+
+// ==============================================================================
+// FluentSliderStyle — 框架内置默认 WinUI 3 / Fluent 2 滑块样式
+// ==============================================================================
+class FluentSliderStyle : public ISliderStyle {
+public:
+    FluentSliderStyle() = default;
+    ~FluentSliderStyle() override = default;
+
+    [[nodiscard]] Vec2 measure(const SliderData& data,
+                               const SliderInteractiveState& state,
+                               const SliderStyleConfig& cfg,
+                               const BoxConstraints& constraints,
+                               const Theme& theme) override;
+
+    void paint(PaintContext& ctx,
+               const Rect& bounds,
+               const SliderData& data,
+               const SliderInteractiveState& state,
+               const SliderStyleConfig& cfg,
+               const Theme& theme,
+               StyleHost& host) override;
+
+    void on_event(const SliderStyleEvent& ev,
+                  const SliderData& data,
+                  const SliderInteractiveState& state,
+                  const SliderStyleConfig& cfg,
+                  const Theme& theme,
+                  StyleHost& host) override;
+
+private:
+    void update_animations(const SliderInteractiveState& state, StyleHost& host);
+
+    float m_hover_progress{0.0f};
+    float m_press_progress{0.0f};
+    std::chrono::steady_clock::time_point m_last_anim_time{};
 };
 
 } // namespace ktui

@@ -1,14 +1,13 @@
 #pragma once
 
-#include <ktui/core/strings.hpp>
-
 #include "combobox_data.hpp"
 #include "combobox_style.hpp"
 #include <ktui/app/window.hpp>
 #include <ktui/binding/binding.hpp>
+#include <ktui/core/fn.hpp>
+#include <ktui/core/strings.hpp>
 #include <ktui/event/event_types.hpp>
-#include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/render_box.hpp>
@@ -16,29 +15,36 @@
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktui {
 
-// 下拉弹出面板渲染盒 (WinUI 3 Flyout Surface - 挂载于 OverlayManager 顶层)
+// ==============================================================================
+// RenderComboBoxPopup — 下拉弹出面板逻辑节点（绘制委托给宿主 IComboBoxStyle）
+// ==============================================================================
 class RenderComboBoxPopup : public RenderBox {
 public:
     RenderComboBoxPopup(std::vector<ComboBoxItem> items,
                         int selected_index,
-                        float item_height,
-                        float font_size,
-                        int max_visible_items,
+                        ComboBoxStyleConfig style_cfg,
+                        std::shared_ptr<IComboBoxStyle> style,
                         bool open_upward,
                         Fn<void(int)> on_select)
         : m_items(std::move(items)),
           m_selected_index(selected_index),
-          m_item_height(item_height > 0.0f ? item_height : 32.0f),
-          m_font_size(font_size > 0.0f ? font_size : 13.0f),
-          m_max_visible_items(std::max(1, max_visible_items)),
+          m_style_cfg(style_cfg),
+          m_style(std::move(style)),
+          m_item_height(style_cfg.item_height > 0.0f ? style_cfg.item_height : 32.0f),
+          m_font_size(style_cfg.font_size > 0.0f ? style_cfg.font_size : 13.0f),
+          m_max_visible_items(std::max(1, style_cfg.max_visible_items)),
           m_open_upward(open_upward),
           m_on_select(std::move(on_select)) {
         cursor_shape = CursorShape::Arrow;
@@ -72,9 +78,9 @@ public:
     void perform_layout() override;
 
     [[nodiscard]] float compute_ideal_height() const noexcept {
-        int count = static_cast<int>(m_items.size());
-        int visible = std::min(std::max(1, count), m_max_visible_items);
-        return static_cast<float>(visible) * m_item_height + 8.0f; // 上下各 4px 内边距
+        const int count = static_cast<int>(m_items.size());
+        const int visible = std::min(std::max(1, count), m_max_visible_items);
+        return static_cast<float>(visible) * m_item_height + 8.0f;
     }
 
     void paint(PaintContext& ctx) override;
@@ -87,23 +93,24 @@ private:
         return Rect::from_xywh(0.0f, kPad, size().x, std::max(1.0f, size().y - kPad * 2.0f));
     }
 
-    int hit_test_item_index(float local_y) const noexcept {
+    [[nodiscard]] int hit_test_item_index(float local_y) const noexcept {
         constexpr float kPad = 4.0f;
-        float y = local_y - kPad + m_scroll_ctrl.offset();
+        const float y = local_y - kPad + m_scroll_ctrl.offset();
         if (y < 0.0f) return -1;
-        int idx = static_cast<int>(std::floor(y / m_item_height));
+        const int idx = static_cast<int>(std::floor(y / m_item_height));
         if (idx < 0 || idx >= static_cast<int>(m_items.size())) return -1;
         return idx;
     }
 
     void setup_behavior();
-
     void update_open_animation();
 
     std::vector<ComboBoxItem> m_items;
     int m_selected_index{-1};
     int m_hovered_index{-1};
     int m_pressed_index{-1};
+    ComboBoxStyleConfig m_style_cfg;
+    std::shared_ptr<IComboBoxStyle> m_style;
     float m_item_height{32.0f};
     float m_font_size{13.0f};
     int m_max_visible_items{8};
@@ -122,10 +129,15 @@ private:
     Fn<void(int)> m_on_select;
 };
 
-// 下拉选择框逻辑与渲染盒 (RenderComboBox - Logic Layer)
-class RenderComboBox : public RenderBox {
+// ==============================================================================
+// RenderComboBox (Logic Layer)
+// 职责：只负责选中项管理、下拉弹窗生命周期、键盘/鼠标/触控事件与无障碍语义
+// 触发框与弹出面板的全部视觉呈现、箭头翻转动画、光效 100% 委托给 IComboBoxStyle！
+// ==============================================================================
+class RenderComboBox : public RenderBox, public StyleHost {
 public:
-    RenderComboBox() noexcept {
+    RenderComboBox()
+        : m_style(StyleRegistry::create<IComboBoxStyle, FluentComboBoxStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::PointingHand;
         setup_behavior();
@@ -134,6 +146,34 @@ public:
     ~RenderComboBox() override {
         invalidate_alive_token();
         close_popup(true);
+    }
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IComboBoxStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IComboBoxStyle, FluentComboBoxStyle>();
+            tag = 0;
+        }
+        m_style = std::shared_ptr<IComboBoxStyle>(std::move(style));
+        m_style_tag = tag;
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IComboBoxStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
     }
 
     void on_unmounted() override {
@@ -149,6 +189,7 @@ public:
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
     [[nodiscard]] const ComboBoxData& data() const noexcept { return m_data; }
     [[nodiscard]] const ComboBoxInteractiveState& state() const noexcept { return m_state; }
+    [[nodiscard]] const ComboBoxStyleConfig& style_config() const noexcept { return m_style_config; }
 
     [[nodiscard]] bool is_focus_disabled() const noexcept override { return m_state.is_disabled; }
 
@@ -187,31 +228,25 @@ public:
     }
 
     void set_dimensions(float w, float h, float item_h, float font_sz, int max_vis, float max_dd_h = 280.0f);
-
     void set_disabled(bool disabled);
 
-    void set_on_change(Fn<void(int, const std::string&)> cb) {
-        m_data.on_change = std::move(cb);
-    }
+    void set_on_change(Fn<void(int, const std::string&)> cb) { m_on_change = std::move(cb); }
+    [[nodiscard]] const Fn<void(int, const std::string&)>& on_change_handler() const noexcept { return m_on_change; }
 
     void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
-            if (!ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) m_reveal_active = false;
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
+            dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::StateReset});
             mark_needs_paint();
         }
     }
 
     void open_popup();
-
     void close_popup(bool immediate = false);
 
     void toggle_popup() {
-        if (m_state.is_open) {
-            close_popup();
-        } else {
-            open_popup();
-        }
+        if (m_state.is_open) close_popup();
+        else open_popup();
     }
 
     bool hit_test_touch(HitTestResult& result, PointF position) override {
@@ -222,12 +257,7 @@ public:
         return false;
     }
 
-    void perform_layout() override {
-        float w = m_constraints.constrain_width(m_data.width > 0.0f ? m_data.width : 180.0f);
-        float h = m_constraints.constrain_height(m_data.height > 0.0f ? m_data.height : 32.0f);
-        set_size(Vec2{w, h});
-    }
-
+    void perform_layout() override;
     void paint(PaintContext& ctx) override;
 
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_data.popup_mode = mode; }
@@ -235,47 +265,48 @@ public:
 
 private:
     void step_selection(int delta);
-
+    void dispatch_style_event(const ComboBoxStyleEvent& ev);
     void setup_behavior();
-
-    void update_animations();
 
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
     bool m_suppress_next_open{false};
+
     ComboBoxData m_data;
     ComboBoxInteractiveState m_state;
+    ComboBoxStyleConfig m_style_config;
+    std::shared_ptr<IComboBoxStyle> m_style;
+    uintptr_t m_style_tag{0};
+    Fn<void(int, const std::string&)> m_on_change{nullptr};
+
     uint64_t m_overlay_id{0};
     Window* m_overlay_win{nullptr};
     bool m_closing_popup{false};
     std::weak_ptr<RenderComboBoxPopup> m_popup_weak;
-    float m_open_anim{0.0f};
-    float m_chevron_offset{0.0f};
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
-    std::chrono::steady_clock::time_point m_last_anim_time;
-    std::chrono::steady_clock::time_point m_last_dismiss_time;
+    std::chrono::steady_clock::time_point m_last_dismiss_time{};
 };
 
 struct ComboBoxProps {
     std::vector<ComboBoxItem> items;
     int selected_index{-1};
     std::string placeholder{FrameworkStrings::current().select_placeholder};
+    bool disabled{false};
+    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+
+    Fn<void(int, const std::string&)> on_change{nullptr};
+
+    StyleFactory<IComboBoxStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
+
     float width{180.0f};
     float height{32.0f};
     float item_height{32.0f};
     float font_size{13.0f};
     int max_visible_items{8};
     float max_dropdown_height{280.0f};
-    bool disabled{false};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
-
-    Fn<void(int, const std::string&)> on_change{nullptr};
-    PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };
 
-// SwiftUI / Flutter 风格流式链式下拉选择框控件 (ComboBox)
 class ComboBox : public FluentMixin<ComboBox, RenderComboBox> {
 public:
     ComboBox() = default;
@@ -298,6 +329,35 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.disabled, disabled, bool)
     KTUI_FLUENT_PROP(ComboBox, m_props.on_change, on_change, Fn<void(int, const std::string&)>)
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.popup_mode, popup_mode, PopupPresentationMode)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IComboBoxStyle> && std::default_initializable<ConcreteStyle>
+    ComboBox& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IComboBoxStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderComboBox::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IComboBoxStyle> && std::default_initializable<ConcreteStyle>
+    ComboBox&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IComboBoxStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    ComboBox& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IComboBoxStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderComboBox::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IComboBoxStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    ComboBox&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
     ComboBox& items(std::initializer_list<ComboBoxItem> list) & {
         m_props.items.assign(list.begin(), list.end());
@@ -333,7 +393,7 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Prope
             if (auto n = weak.lock()) n->set_selected_index(idx, false);
         }
     });
-    auto prev = node->data().on_change;
+    auto prev = node->on_change_handler();
     Property<int>* p = &prop;
     auto alive = prop.alive_token();
     node->set_on_change([prev = std::move(prev), p, guard, alive](int idx, const std::string& label) {
@@ -352,6 +412,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderComboBox>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -359,6 +422,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto cb = std::static_pointer_cast<RenderComboBox>(node)) {
+            if (m_desc.style_factory && cb->style_tag() != m_desc.style_tag) {
+                cb->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             apply_desc_to_node(cb);
         }
         apply_bindings(node);

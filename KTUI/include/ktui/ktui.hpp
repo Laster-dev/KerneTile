@@ -42,6 +42,7 @@
 #include <ktui/theme/design_tokens.hpp>
 #include <ktui/theme/theme.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/theme/style_registry.hpp>
 
 // 全局应用宿主与窗口调度
 #include <ktui/app/dispatcher.hpp>

@@ -1,9 +1,6 @@
 #pragma once
 
 #include "../widget.hpp"
-#include <ktui/binding/binding.hpp>
-#include <ktui/pal/platform_types.hpp>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,6 +36,23 @@ private:
         std::string svg_path;
         bool disabled{false};
     } m_props;
+};
+
+// 分段选择器交互状态快照 (由 Logic 层维护，只读提供给 Style 层)
+struct SegmentedControlInteractiveState {
+    int hovered_index{-1};
+    int pressed_index{-1};
+    bool is_disabled{false};
+};
+
+// ==============================================================================
+// 分段选择器数据层 (Data Layer)
+// 职责：只保存分段项列表、当前选中索引、禁用态
+// ==============================================================================
+struct SegmentedControlData {
+    std::vector<SegmentedItem> items;
+    int selected_index{0};
+    bool disabled{false};
 };
 
 } // namespace ktui
