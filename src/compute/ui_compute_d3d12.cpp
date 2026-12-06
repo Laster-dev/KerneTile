@@ -18,10 +18,12 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace kernetile::compute {
 namespace {
@@ -63,16 +65,58 @@ std::shared_ptr<ComputePipeline> acquire_shared_compute_pipeline(D3D12Device& de
     return shared;
 }
 
+// 纯内存后台 GPU 预热槽：在窗口创建时与 UI 树构建 / DirectWrite 首帧排版完全并行
+struct PrewarmState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started{false};
+    bool finished{false};
+    bool prefer_warp{false};
+    std::shared_ptr<D3D12Device> device;
+    std::shared_ptr<ComputePipeline> pipeline;
+};
+
+const std::shared_ptr<PrewarmState>& prewarm_state() {
+    static auto s_state = std::make_shared<PrewarmState>();
+    return s_state;
+}
+
+std::shared_ptr<D3D12Device> take_prewarmed_device(bool prefer_warp, void* window) {
+    const auto& st = prewarm_state();
+    std::unique_lock<std::mutex> lock(st->mutex);
+    if (st->started && st->prefer_warp == prefer_warp) {
+        st->cv.wait(lock, [&]() { return st->finished; });
+        if (st->device && st->device->is_valid()) {
+            auto dev = std::move(st->device);
+            // pipeline 仍由调用方通过 acquire_shared_compute_pipeline 零开销命中 s_pso_cache，
+            // 保持引用直到本次返回后再释放预热槽
+            return dev;
+        }
+    }
+    lock.unlock();
+    return D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window);
+}
+
+void release_prewarm_pipeline_hold() {
+    const auto& st = prewarm_state();
+    std::lock_guard<std::mutex> lock(st->mutex);
+    if (st->finished) {
+        st->device.reset();
+        st->pipeline.reset();
+    }
+}
+
 class D3D12Backend final : public Backend {
 public:
     static constexpr size_t kMaxFramesInFlight = 4;
 
     explicit D3D12Backend(void* window, bool prefer_warp)
         : m_window(window),
-          m_device(D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window)),
+          m_device(take_prewarmed_device(prefer_warp, window)),
           m_slot_count(2),
           m_external(false) {
         init_common(true);
+        release_prewarm_pipeline_hold();
     }
 
     explicit D3D12Backend(const ExternalD3D12Target& target)
@@ -538,6 +582,7 @@ private:
     }
 
     void compose(D3D12CommandRecorder& commands, FrameSlot& slot, const Frame& frame) {
+        const bool had_previous_atlas = (m_atlas != nullptr);
         const bool recreate_atlas = !m_atlas ||
             m_atlas->get_desc().width != frame.atlas_width ||
             m_atlas->get_desc().height != frame.atlas_height;
@@ -553,7 +598,9 @@ private:
         using DirtyRect = std::remove_cvref_t<decltype(frame.atlas_updates)>::value_type;
         std::vector<DirtyRect> full_rect_storage;
         std::span<const DirtyRect> rects = frame.atlas_updates;
-        if (recreate_atlas && frame.atlas_width > 0 && frame.atlas_height > 0 && !frame.atlas.empty()) {
+        // 仅当扩容重建或首帧无增量脏区时才全量上传；首帧已有精确增量脏区时只上传实际字形区域
+        if (recreate_atlas && (had_previous_atlas || rects.empty()) &&
+            frame.atlas_width > 0 && frame.atlas_height > 0 && !frame.atlas.empty()) {
             full_rect_storage.push_back(DirtyRect{0, 0, frame.atlas_width, frame.atlas_height});
             rects = full_rect_storage;
         }
@@ -781,6 +828,31 @@ private:
     bool m_failed{false};
 };
 } // namespace
+
+void prewarm(void* window, bool prefer_warp) {
+    if (!window) return;
+    const auto& st = prewarm_state();
+    {
+        std::lock_guard<std::mutex> lock(st->mutex);
+        if (st->started) return;
+        st->started = true;
+        st->prefer_warp = prefer_warp;
+    }
+    std::thread([st, window, prefer_warp]() {
+        auto dev = D3D12Device::acquire_shared(prefer_warp, prefer_warp, false, window);
+        std::shared_ptr<ComputePipeline> pso;
+        if (dev && dev->is_valid()) {
+            pso = acquire_shared_compute_pipeline(*dev);
+        }
+        {
+            std::lock_guard<std::mutex> lock(st->mutex);
+            st->device = std::move(dev);
+            st->pipeline = std::move(pso);
+            st->finished = true;
+        }
+        st->cv.notify_all();
+    }).detach();
+}
 
 std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
     if (!window) return nullptr;

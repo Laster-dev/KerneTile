@@ -61,7 +61,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
                         output.Reset();
                     }
                     if (owns_monitor &&
-                        SUCCEEDED(api.create_device(cand.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
+                        SUCCEEDED(api.create_device(cand.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)))) {
                         m_adapter = cand;
                         break;
                     }
@@ -75,7 +75,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
                 DXGI_ADAPTER_DESC1 desc{};
                 m_adapter->GetDesc1(&desc);
                 if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
-                    if (SUCCEEDED(api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
+                    if (SUCCEEDED(api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)))) {
                         break;
                     }
                 }
@@ -96,10 +96,12 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
     WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1, name_buf, sizeof(name_buf), nullptr, nullptr);
     m_device_name = name_buf;
 
-    if (!throw_if_failed(
-        api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)),
-        "D3D12CreateDevice failed"
-    )) return;
+    if (!m_device) {
+        if (!throw_if_failed(
+            api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)),
+            "D3D12CreateDevice failed"
+        )) return;
+    }
 
     // 创建直接命令队列 (Direct Command Queue)
     D3D12_COMMAND_QUEUE_DESC queue_desc{};

@@ -11,8 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstring>
 #include <cstdio>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace kernetile::compute {
@@ -29,6 +33,51 @@ struct Image {
     VkImageView view{};
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
+
+// 后台预热 VkInstance（跳过驱动 ICD 发现阻塞，且不依赖 ANativeWindow / VkSurfaceKHR）
+struct VulkanPrewarmSlot {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started{false};
+    bool finished{false};
+    VkInstance instance{VK_NULL_HANDLE};
+};
+
+const std::shared_ptr<VulkanPrewarmSlot>& vulkan_prewarm_slot() {
+    static auto s_slot = std::make_shared<VulkanPrewarmSlot>();
+    return s_slot;
+}
+
+VkInstance create_vulkan_instance_raw() {
+#if defined(__ANDROID__)
+    const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+#else
+    const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+#endif
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    info.pApplicationInfo = &app;
+    info.enabledExtensionCount = 2;
+    info.ppEnabledExtensionNames = instance_ext;
+    VkInstance inst = VK_NULL_HANDLE;
+    if (vkCreateInstance(&info, nullptr, &inst) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return inst;
+}
+
+VkInstance take_prewarmed_vulkan_instance() {
+    const auto& slot = vulkan_prewarm_slot();
+    std::unique_lock<std::mutex> lock(slot->mutex);
+    if (slot->started) {
+        slot->cv.wait(lock, [&]() { return slot->finished; });
+        VkInstance inst = slot->instance;
+        slot->instance = VK_NULL_HANDLE;
+        return inst;
+    }
+    return VK_NULL_HANDLE;
+}
 
 class VulkanBackend final : public Backend {
 public:
@@ -82,21 +131,25 @@ public:
     }
 
     void setup(void* window, void* display) {
+        m_instance = take_prewarmed_vulkan_instance();
+        if (m_instance == VK_NULL_HANDLE) {
+#if defined(__ANDROID__)
+            (void)display;
+            const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+#else
+            const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+#endif
+            VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+            app.apiVersion = VK_API_VERSION_1_1;
+            VkInstanceCreateInfo instance{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+            instance.pApplicationInfo = &app;
+            instance.enabledExtensionCount = 2;
+            instance.ppEnabledExtensionNames = instance_ext;
+            check(vkCreateInstance(&instance, nullptr, &m_instance), "Vulkan instance");
+            if (m_failed) return;
+        }
 #if defined(__ANDROID__)
         (void)display;
-        const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
-#else
-        const char* instance_ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
-#endif
-        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo instance{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-        instance.pApplicationInfo = &app;
-        instance.enabledExtensionCount = 2;
-        instance.ppEnabledExtensionNames = instance_ext;
-        check(vkCreateInstance(&instance, nullptr, &m_instance), "Vulkan instance");
-        if (m_failed) return;
-#if defined(__ANDROID__)
         VkAndroidSurfaceCreateInfoKHR surface{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
         surface.window = static_cast<ANativeWindow*>(window);
         check(vkCreateAndroidSurfaceKHR(m_instance, &surface, nullptr, &m_surface), "Android Vulkan surface");
@@ -489,6 +542,7 @@ private:
     }
 
     void upload_atlas(FrameSlot& slot, const Frame& frame) {
+        const bool had_prev = (m_atlas.handle != VK_NULL_HANDLE);
         const bool recreate = !m_atlas.handle || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             if (m_atlas.handle) {
@@ -502,7 +556,9 @@ private:
         }
         if (!recreate && frame.atlas_updates.empty()) return;
         const atlas::RectU32 full{0, 0, frame.atlas_width, frame.atlas_height};
-        const auto rects = recreate ? std::span(&full, 1) : frame.atlas_updates;
+        const auto rects = (recreate && (had_prev || frame.atlas_updates.empty()))
+            ? std::span(&full, 1)
+            : frame.atlas_updates;
         size_t total = 0;
         std::vector<VkBufferImageCopy> regions;
         for (const auto& rect : rects) {
@@ -674,6 +730,24 @@ private:
     bool m_failed = false, m_recreate = false;
 };
 } // namespace
+
+void prewarm(void*, bool) {
+    const auto& slot = vulkan_prewarm_slot();
+    {
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        if (slot->started) return;
+        slot->started = true;
+    }
+    std::thread([slot]() {
+        VkInstance inst = create_vulkan_instance_raw();
+        {
+            std::lock_guard<std::mutex> lock(slot->mutex);
+            slot->instance = inst;
+            slot->finished = true;
+        }
+        slot->cv.notify_all();
+    }).detach();
+}
 
 std::unique_ptr<Backend> create(void* window, void* display, bool) {
 #if defined(__ANDROID__)

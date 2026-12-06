@@ -93,6 +93,7 @@ struct FrameStats {
 class KerneTileRenderer {
 public:
     static std::unique_ptr<KerneTileRenderer> create(const RendererConfig& config = {});
+    static void prewarm_gpu_async(void* native_handle, bool prefer_warp = false);
     virtual ~KerneTileRenderer() = default;
 
     virtual void resize(uint32_t new_width, uint32_t new_height) = 0;

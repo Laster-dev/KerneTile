@@ -1295,4 +1295,8 @@ std::unique_ptr<KerneTileRenderer> KerneTileRenderer::create(const RendererConfi
     return std::make_unique<KerneTileRendererImpl>(config);
 }
 
+void KerneTileRenderer::prewarm_gpu_async(void* native_handle, bool prefer_warp) {
+    compute::prewarm(native_handle, prefer_warp);
+}
+
 } // namespace kernetile

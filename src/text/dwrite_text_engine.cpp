@@ -498,16 +498,48 @@ public:
         DWRITE_TEXT_METRICS metrics{};
         if (SUCCEEDED(layout->GetMetrics(&metrics))) {
             result.total_width = metrics.widthIncludingTrailingWhitespace;
-            result.total_height = metrics.height;
+            float h = metrics.height;
+            DWRITE_OVERHANG_METRICS overhang{};
+            if (SUCCEEDED(layout->GetOverhangMetrics(&overhang)) && overhang.bottom > 0.0f) {
+                h += overhang.bottom;
+            }
+            result.total_height = std::ceil(h);
         }
         Collector collector(*this, result, offsets);
         layout->Draw(nullptr, &collector, 0, 0);
-        for (const auto byte : grapheme_boundaries(text)) {
-            float x = 0, y = 0;
-            DWRITE_HIT_TEST_METRICS hit{};
-            const auto position = static_cast<UINT32>(std::lower_bound(offsets.begin(), offsets.end(), byte) - offsets.begin());
-            layout->HitTestTextPosition(position, FALSE, &x, &y, &hit);
-            result.carets.push_back({byte, x});
+        // 直接复用已转换的 wide / offsets 计算字素边界，消除重复 UTF-16 转换与纯 ASCII 下的 GetStringTypeW
+        bool pure_ascii_no_cr = true;
+        for (unsigned char ch : text) {
+            if (ch >= 0x80 || ch == '\r') { pure_ascii_no_cr = false; break; }
+        }
+        result.carets.reserve(wide.size() + 1);
+        if (pure_ascii_no_cr) {
+            for (UINT32 pos = 0; pos <= static_cast<UINT32>(wide.size()); ++pos) {
+                float x = 0, y = 0;
+                DWRITE_HIT_TEST_METRICS hit{};
+                layout->HitTestTextPosition(pos, FALSE, &x, &y, &hit);
+                result.carets.push_back({static_cast<size_t>(pos), x});
+            }
+        } else {
+            std::vector<WORD> categories(wide.size());
+            if (!wide.empty()) GetStringTypeW(CT_CTYPE3, wide.data(), static_cast<int>(wide.size()), categories.data());
+            auto push_caret = [&](UINT32 pos, size_t byte) {
+                float x = 0, y = 0;
+                DWRITE_HIT_TEST_METRICS hit{};
+                layout->HitTestTextPosition(pos, FALSE, &x, &y, &hit);
+                result.carets.push_back({byte, x});
+            };
+            push_caret(0, 0);
+            for (UINT32 i = 1; i < static_cast<UINT32>(wide.size()); ++i) {
+                const auto ch = wide[i];
+                const bool joins = is_low_surrogate(ch) || (categories[i] & (C3_NONSPACING | C3_DIACRITIC | C3_VOWELMARK)) ||
+                    ch == 0x200d || wide[i - 1] == 0x200d || (ch >= 0xfe00 && ch <= 0xfe0f) ||
+                    (ch == L'\n' && wide[i - 1] == L'\r');
+                if (!joins && offsets[i] < text.size()) {
+                    push_caret(i, offsets[i]);
+                }
+            }
+            push_caret(static_cast<UINT32>(wide.size()), text.size());
         }
         if (tabular_nums) {
             enforce_tabular_digits(result, text, size, family, font_weight, italic);
@@ -801,17 +833,36 @@ private:
         if (name.empty()) {
             name = resolve_family(family);
         }
-        wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
-        GetUserDefaultLocaleName(locale, static_cast<int>(std::size(locale)));
-        ComPtr<IDWriteTextFormat> format;
+        if (!m_locale_init) {
+            GetUserDefaultLocaleName(m_locale, static_cast<int>(std::size(m_locale)));
+            m_locale_init = true;
+        }
         const auto weight = static_cast<DWRITE_FONT_WEIGHT>(
             font_weight > 0 ? std::clamp<uint16_t>(font_weight, 100, 950)
                             : (m_font.lfWeight ? m_font.lfWeight : FW_NORMAL));
-        if (FAILED(m_factory->CreateTextFormat(name.c_str(), font_collection,
-            weight,
-            (italic || m_font.lfItalic) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL, size, locale, &format))) return {};
-        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        const auto style_flag = (italic || m_font.lfItalic) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+
+        // 按 (name, font_collection, weight, style, size) 缓存 IDWriteTextFormat，避免首帧 200+ 次 COM 重复创建
+        uint64_t fh = 14695981039346656037ULL;
+        for (wchar_t ch : name) { fh ^= static_cast<uint64_t>(ch); fh *= 1099511628211ULL; }
+        fh ^= reinterpret_cast<uintptr_t>(font_collection); fh *= 1099511628211ULL;
+        fh ^= static_cast<uint64_t>(weight); fh *= 1099511628211ULL;
+        fh ^= static_cast<uint64_t>(style_flag); fh *= 1099511628211ULL;
+        const uint32_t sz_bits = static_cast<uint32_t>(std::lround(size * 100.0f));
+        fh ^= static_cast<uint64_t>(sz_bits); fh *= 1099511628211ULL;
+
+        ComPtr<IDWriteTextFormat> format;
+        if (auto it = m_format_cache.find(fh); it != m_format_cache.end()) {
+            format = it->second;
+        } else {
+            if (FAILED(m_factory->CreateTextFormat(name.c_str(), font_collection,
+                weight, style_flag,
+                DWRITE_FONT_STRETCH_NORMAL, size, m_locale, &format))) return {};
+            format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (m_format_cache.size() < 512) {
+                m_format_cache.emplace(fh, format);
+            }
+        }
         ComPtr<IDWriteTextLayout> layout;
         if (FAILED(m_factory->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format.Get(), 65536, 65536, &layout)) || !layout)
             return {};
@@ -984,7 +1035,10 @@ private:
 
     LOGFONTW m_font;
     std::wstring m_mono_family;
+    wchar_t m_locale[LOCALE_NAME_MAX_LENGTH]{};
+    bool m_locale_init{false};
     std::unordered_map<uint64_t, FontMetrics> m_metrics_cache;
+    std::unordered_map<uint64_t, ComPtr<IDWriteTextFormat>> m_format_cache;
     ComPtr<IDWriteFactory> m_factory;
     ComPtr<IDWriteFactory2> m_factory2;
     ComPtr<IDWriteFactory5> m_factory5;

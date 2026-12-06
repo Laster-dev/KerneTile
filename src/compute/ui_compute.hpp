@@ -79,6 +79,7 @@ public:
 };
 
 std::unique_ptr<Backend> create(void* window, void* display, bool prefer_warp = false);
+void prewarm(void* window, bool prefer_warp = false);
 std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target& target);
 std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target);
 std::unique_ptr<Backend> create_external_d3d9(const ExternalD3D9Target& target);

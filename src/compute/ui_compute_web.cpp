@@ -7,6 +7,52 @@
 namespace kernetile::compute {
 namespace {
 
+EM_JS(void, prewarm_webgpu, (const char* code), {
+    if (!navigator.gpu || Module['ktuiGpuSharedPromise']) return;
+    var source = UTF8ToString(code);
+    Module['ktuiGpuSharedPromise'] = navigator.gpu.requestAdapter().then(function(adapter) {
+        if (!adapter) throw new Error('No WebGPU adapter');
+        return adapter.requestDevice();
+    }).then(function(device) {
+        var module = device.createShaderModule({code: source});
+        var format = navigator.gpu.getPreferredCanvasFormat();
+        return Promise.all([
+            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'compose'}}),
+            device.createRenderPipelineAsync({
+                layout: 'auto',
+                vertex: {module: module, entryPoint: 'fullscreen'},
+                fragment: {module: module, entryPoint: 'present', targets: [{format: format}]}
+            }),
+            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_h'}}),
+            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_v'}})
+        ]).then(function(pipelines) {
+            var shared = {
+                device: device,
+                format: format,
+                compute: pipelines[0],
+                blit: pipelines[1],
+                blurH: pipelines[2],
+                blurV: pipelines[3],
+                sampler: device.createSampler({minFilter: 'linear', magFilter: 'linear'})
+            };
+            device.lost.then(function(info) {
+                Module['ktuiGpuSharedPromise'] = null;
+                if (Module['ktuiGpuStates']) {
+                    Module['ktuiGpuStates'].forEach(function(st) {
+                        st.ready = false;
+                        if (st.canvas) st.canvas.style.display = 'none';
+                    });
+                }
+                console.warn('KerneTile WebGPU device lost:', info);
+            });
+            return shared;
+        });
+    }).catch(function(err) {
+        Module['ktuiGpuSharedPromise'] = null;
+        throw err;
+    });
+});
+
 EM_JS(int, start_webgpu, (const char* code, int win_id), {
     var target = (Module['ktuiCanvases'] && Module['ktuiCanvases'].get(win_id)) || document.getElementById('canvas');
     if (!target || !navigator.gpu) return 0;
@@ -429,6 +475,10 @@ private:
     int m_id;
 };
 } // namespace
+
+void prewarm(void*, bool) {
+    prewarm_webgpu(shader_source);
+}
 
 std::unique_ptr<Backend> create(void* window, void*, bool) {
     if (window) {

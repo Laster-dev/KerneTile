@@ -11,9 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <span>
 
 namespace kernetile::compute {
@@ -32,6 +35,121 @@ struct alignas(16) MetalFrameUniform {
 static_assert(sizeof(MetalFrameUniform) == 96, "MetalFrameUniform must be 96 bytes");
 
 constexpr size_t kFramesInFlight = 3;
+
+// 进程级 Metal 共享设备与预热管线槽（GCD 后台并发编译 shader + 4 条 PSO，零磁盘持久化）
+struct MetalSharedContext {
+    id<MTLDevice> device{nil};
+    id<MTLCommandQueue> queue{nil};
+    id<MTLComputePipelineState> compose_pso{nil};
+    id<MTLComputePipelineState> blur_h_pso{nil};
+    id<MTLComputePipelineState> blur_v_pso{nil};
+    id<MTLRenderPipelineState> present_pso{nil};
+    id<MTLSamplerState> sampler{nil};
+    id<MTLTexture> dummy_tex{nil};
+    bool ready{false};
+};
+
+struct MetalPrewarmSlot {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started{false};
+    bool finished{false};
+    MetalSharedContext ctx;
+};
+
+MetalPrewarmSlot& metal_prewarm_slot() {
+    static MetalPrewarmSlot s_slot;
+    return s_slot;
+}
+
+MetalSharedContext build_metal_shared_context() {
+    MetalSharedContext ctx;
+    @autoreleasepool {
+        ctx.device = MTLCreateSystemDefaultDevice();
+        if (!ctx.device) {
+            KT_LOG_INFO("KerneTile Metal: no Metal GPU device available, falling back to CPU rasterizer.");
+            return ctx;
+        }
+        ctx.queue = [ctx.device newCommandQueue];
+        if (!ctx.queue) return ctx;
+
+        NSError* err = nil;
+        NSString* src = [[NSString alloc] initWithBytes:shader_source
+                                                 length:std::strlen(shader_source)
+                                               encoding:NSUTF8StringEncoding];
+        MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
+        id<MTLLibrary> lib = [ctx.device newLibraryWithSource:src options:opts error:&err];
+        if (!lib) {
+            KT_LOG_WARN("KerneTile Metal shader compile failed: %s",
+                        err ? [[err localizedDescription] UTF8String] : "unknown");
+            return ctx;
+        }
+        id<MTLFunction> compose_fn = [lib newFunctionWithName:@"compose"];
+        id<MTLFunction> blur_h_fn = [lib newFunctionWithName:@"blur_h"];
+        id<MTLFunction> blur_v_fn = [lib newFunctionWithName:@"blur_v"];
+        id<MTLFunction> vs_fn = [lib newFunctionWithName:@"fullscreen"];
+        id<MTLFunction> ps_fn = [lib newFunctionWithName:@"present"];
+        if (!compose_fn || !blur_h_fn || !blur_v_fn || !vs_fn || !ps_fn) return ctx;
+
+        ctx.compose_pso = [ctx.device newComputePipelineStateWithFunction:compose_fn error:&err];
+        ctx.blur_h_pso = [ctx.device newComputePipelineStateWithFunction:blur_h_fn error:&err];
+        ctx.blur_v_pso = [ctx.device newComputePipelineStateWithFunction:blur_v_fn error:&err];
+        if (!ctx.compose_pso || !ctx.blur_h_pso || !ctx.blur_v_pso) {
+            KT_LOG_WARN("KerneTile Metal compute pipeline error: %s",
+                        err ? [[err localizedDescription] UTF8String] : "unknown");
+            return ctx;
+        }
+
+        MTLRenderPipelineDescriptor* rpd = [[MTLRenderPipelineDescriptor alloc] init];
+        rpd.vertexFunction = vs_fn;
+        rpd.fragmentFunction = ps_fn;
+        rpd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        ctx.present_pso = [ctx.device newRenderPipelineStateWithDescriptor:rpd error:&err];
+        if (!ctx.present_pso) {
+            KT_LOG_WARN("KerneTile Metal render pipeline error: %s",
+                        err ? [[err localizedDescription] UTF8String] : "unknown");
+            return ctx;
+        }
+
+        MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
+        sd.minFilter = MTLSamplerMinMagFilterLinear;
+        sd.magFilter = MTLSamplerMinMagFilterLinear;
+        sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        ctx.sampler = [ctx.device newSamplerStateWithDescriptor:sd];
+        if (!ctx.sampler) return ctx;
+
+        MTLTextureDescriptor* dummy_desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                            width:1
+                                                                                           height:1
+                                                                                        mipmapped:NO];
+        dummy_desc.usage = MTLTextureUsageShaderRead;
+        dummy_desc.storageMode = MTLStorageModeShared;
+        ctx.dummy_tex = [ctx.device newTextureWithDescriptor:dummy_desc];
+        if (!ctx.dummy_tex) return ctx;
+        const uint32_t zero_px = 0;
+        [ctx.dummy_tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zero_px bytesPerRow:4];
+        ctx.ready = true;
+    }
+    return ctx;
+}
+
+MetalSharedContext acquire_metal_shared_context() {
+    auto& slot = metal_prewarm_slot();
+    std::unique_lock<std::mutex> lock(slot.mutex);
+    if (!slot.started) {
+        slot.started = true;
+        lock.unlock();
+        MetalSharedContext built = build_metal_shared_context();
+        lock.lock();
+        slot.ctx = built;
+        slot.finished = true;
+        slot.cv.notify_all();
+        return slot.ctx;
+    }
+    slot.cv.wait(lock, [&]() { return slot.finished; });
+    return slot.ctx;
+}
 
 class MetalBackend final : public Backend {
 public:
@@ -60,63 +178,16 @@ public:
     bool setup(void* window, void* display) {
         if (!window && !display) return false;
 
-        m_device = MTLCreateSystemDefaultDevice();
-        if (!m_device) {
-            KT_LOG_INFO("KerneTile Metal: no Metal GPU device available, falling back to CPU rasterizer.");
-            return false;
-        }
-
-        m_queue = [m_device newCommandQueue];
-        if (!m_queue) return false;
-
-        NSError* err = nil;
-        NSString* src = [[NSString alloc] initWithBytes:shader_source
-                                                 length:std::strlen(shader_source)
-                                               encoding:NSUTF8StringEncoding];
-        MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
-        id<MTLLibrary> lib = [m_device newLibraryWithSource:src options:opts error:&err];
-        if (!lib) {
-            KT_LOG_WARN("KerneTile Metal shader compile failed: %s",
-                        err ? [[err localizedDescription] UTF8String] : "unknown");
-            return false;
-        }
-
-        id<MTLFunction> compose_fn = [lib newFunctionWithName:@"compose"];
-        id<MTLFunction> blur_h_fn = [lib newFunctionWithName:@"blur_h"];
-        id<MTLFunction> blur_v_fn = [lib newFunctionWithName:@"blur_v"];
-        id<MTLFunction> vs_fn = [lib newFunctionWithName:@"fullscreen"];
-        id<MTLFunction> ps_fn = [lib newFunctionWithName:@"present"];
-        if (!compose_fn || !blur_h_fn || !blur_v_fn || !vs_fn || !ps_fn) {
-            return false;
-        }
-
-        m_compose_pso = [m_device newComputePipelineStateWithFunction:compose_fn error:&err];
-        m_blur_h_pso = [m_device newComputePipelineStateWithFunction:blur_h_fn error:&err];
-        m_blur_v_pso = [m_device newComputePipelineStateWithFunction:blur_v_fn error:&err];
-        if (!m_compose_pso || !m_blur_h_pso || !m_blur_v_pso) {
-            KT_LOG_WARN("KerneTile Metal compute pipeline error: %s",
-                        err ? [[err localizedDescription] UTF8String] : "unknown");
-            return false;
-        }
-
-        MTLRenderPipelineDescriptor* rpd = [[MTLRenderPipelineDescriptor alloc] init];
-        rpd.vertexFunction = vs_fn;
-        rpd.fragmentFunction = ps_fn;
-        rpd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        m_present_pso = [m_device newRenderPipelineStateWithDescriptor:rpd error:&err];
-        if (!m_present_pso) {
-            KT_LOG_WARN("KerneTile Metal render pipeline error: %s",
-                        err ? [[err localizedDescription] UTF8String] : "unknown");
-            return false;
-        }
-
-        MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
-        sd.minFilter = MTLSamplerMinMagFilterLinear;
-        sd.magFilter = MTLSamplerMinMagFilterLinear;
-        sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
-        sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
-        m_sampler = [m_device newSamplerStateWithDescriptor:sd];
-        if (!m_sampler) return false;
+        MetalSharedContext shared = acquire_metal_shared_context();
+        if (!shared.ready) return false;
+        m_device = shared.device;
+        m_queue = shared.queue;
+        m_compose_pso = shared.compose_pso;
+        m_blur_h_pso = shared.blur_h_pso;
+        m_blur_v_pso = shared.blur_v_pso;
+        m_present_pso = shared.present_pso;
+        m_sampler = shared.sampler;
+        m_dummy_tex = shared.dummy_tex;
 
         if (display) {
             m_layer = (__bridge CAMetalLayer*)display;
@@ -151,17 +222,6 @@ public:
         m_layer.displaySyncEnabled = YES;
 
         m_inflight_sem = dispatch_semaphore_create(kFramesInFlight);
-
-        MTLTextureDescriptor* dummy_desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                                                            width:1
-                                                                                           height:1
-                                                                                        mipmapped:NO];
-        dummy_desc.usage = MTLTextureUsageShaderRead;
-        dummy_desc.storageMode = MTLStorageModeShared;
-        m_dummy_tex = [m_device newTextureWithDescriptor:dummy_desc];
-        if (!m_dummy_tex) return false;
-        const uint32_t zero_px = 0;
-        [m_dummy_tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zero_px bytesPerRow:4];
 
         m_ready = true;
         KT_LOG_INFO("KerneTile Metal GPU compute pipeline active (%s).",
@@ -418,6 +478,7 @@ private:
 
     void upload_r8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
         if (frame.atlas.empty() || frame.atlas_width == 0 || frame.atlas_height == 0) return;
+        const bool had_prev = (m_atlas_tex != nil);
         const bool recreate = !m_atlas_tex || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
@@ -432,7 +493,9 @@ private:
         }
         if (!m_atlas_tex) return;
         const atlas::RectU32 full{0, 0, frame.atlas_width, frame.atlas_height};
-        const auto rects = recreate ? std::span(&full, 1) : frame.atlas_updates;
+        const auto rects = (recreate && (had_prev || frame.atlas_updates.empty()))
+            ? std::span(&full, 1)
+            : frame.atlas_updates;
         if (rects.empty()) return;
 
         size_t total = 0;
@@ -569,6 +632,24 @@ private:
 };
 
 } // namespace
+
+void prewarm(void*, bool) {
+    auto& slot = metal_prewarm_slot();
+    {
+        std::lock_guard<std::mutex> lock(slot.mutex);
+        if (slot.started) return;
+        slot.started = true;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        MetalSharedContext built = build_metal_shared_context();
+        {
+            std::lock_guard<std::mutex> lock(slot.mutex);
+            slot.ctx = built;
+            slot.finished = true;
+        }
+        slot.cv.notify_all();
+    });
+}
 
 std::unique_ptr<Backend> create(void* window, void* display, bool) {
     if (!window && !display) return nullptr;
