@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTile VERSION 2.2.0 LANGUAGES CXX)
+project(KerneTile VERSION 2.2.1 LANGUAGES CXX)
 
 # 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -190,7 +190,7 @@ endif()
 # ==================== 引入外部绘制内核 (KerneTile-Core) ====================
 include(FetchContent)
 set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
-set(KERNETILE_CORE_GIT_TAG "v2.1.0" CACHE STRING "KerneTile-Core Git tag or commit")
+set(KERNETILE_CORE_GIT_TAG "v2.1.1" CACHE STRING "KerneTile-Core Git tag or commit")
 set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
 
 if (NOT KERNETILE_CORE_LOCAL_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core/CMakeLists.txt")
@@ -246,6 +246,12 @@ target_link_libraries(ktui_gallery PRIVATE
 )
 if (MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     target_compile_options(ktui_gallery PRIVATE $<$<CONFIG:Release>:/Ob0>)
+endif()
+if (WIN32)
+    set_target_properties(ktui_gallery PROPERTIES WIN32_EXECUTABLE TRUE)
+    if (MSVC)
+        target_link_options(ktui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+    endif()
 endif()
 if (ANDROID)
     target_link_libraries(ktui_gallery PRIVATE android log)
