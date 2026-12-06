@@ -40,4 +40,13 @@ private:
     } m_props;
 };
 
+// TabView 交互状态模型 (Data Layer)
+struct TabViewInteractiveState {
+    int hovered_tab{-1};
+    int hovered_close{-1};
+    bool add_hovered{false};
+    bool pointer_active{false};
+    PointF pointer_local_pos{0.0f, 0.0f};
+};
+
 } // namespace ktui

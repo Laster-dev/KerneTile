@@ -158,4 +158,25 @@ struct NavigationViewData {
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };
 
+enum class NavigationChromeButton : uint8_t {
+    None = 0,
+    Back = 1,
+    Toggle = 2
+};
+
+struct NavigationFlatRow {
+    const NavigationViewItem* item{nullptr};
+    const NavigationViewItem* parent{nullptr};
+    int depth{0};
+    bool is_footer{false};
+    bool is_settings{false};
+    float height{36.0f};
+};
+
+struct NavigationTopItemLayout {
+    const NavigationViewItem* item{nullptr};
+    Rect rect{};
+    bool is_settings{false};
+};
+
 } // namespace ktui

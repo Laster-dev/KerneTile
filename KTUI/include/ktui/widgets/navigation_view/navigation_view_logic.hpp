@@ -11,6 +11,7 @@
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/popup_handle.hpp>
@@ -19,22 +20,36 @@
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "navigation_view_submenu.hpp"
 
 namespace ktui {
 
-class RenderNavigationView : public RenderBox {
+class RenderNavigationView : public RenderBox, public StyleHost {
 public:
-    RenderNavigationView() noexcept {
+    RenderNavigationView() noexcept
+        : m_style(StyleRegistry::create<INavigationViewStyle, FluentNavigationViewStyle>()) {
         is_focusable = true;
         setup_behavior();
     }
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<INavigationViewStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<INavigationViewStyle, FluentNavigationViewStyle>();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] INavigationViewStyle* style() const noexcept { return m_style.get(); }
 
     ~RenderNavigationView() override {
         invalidate_alive_token();
@@ -139,14 +154,7 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    struct FlatRow {
-        const NavigationViewItem* item{nullptr};
-        const NavigationViewItem* parent{nullptr};
-        int depth{0};
-        bool is_footer{false};
-        bool is_settings{false};
-        float height{36.0f};
-    };
+    using FlatRow = NavigationFlatRow;
 
     [[nodiscard]] float get_expand_anim(const std::string& id, bool fallback_expanded) const noexcept {
         for (const auto& kv : m_expand_anims) {
@@ -157,11 +165,7 @@ private:
 
     void sync_expand_anims();
 
-    enum class ChromeButton {
-        None,
-        Back,
-        Toggle
-    };
+    using ChromeButton = NavigationChromeButton;
 
 public:
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_data.popup_mode = mode; }
@@ -255,31 +259,9 @@ private:
 
     void open_submenu_flyout(const NavigationViewItem& parent, PointF anchor_local, bool below_anchor);
 
-    void paint_content_area(PaintContext& ctx, const ResolvedNavigationViewStyle& style, NavigationPaneDisplayMode eff);
-
-    void paint_item_pointer_reveal(PaintContext& ctx, Rect r, float corner_radius, bool enabled, float alpha_mul = 1.0f) const;
-
-    void paint_chrome_button(PaintContext& ctx, Rect r, ChromeButton btn,
-                             const ResolvedNavigationViewStyle& style, bool enabled) const;
-
-    void paint_compact_tooltip(PaintContext& ctx, float pane_w, float item_cy,
-                               const std::string& label, const ResolvedNavigationViewStyle& style) const;
-
-    void paint_left_pane(PaintContext& ctx, const ResolvedNavigationViewStyle& style, NavigationPaneDisplayMode eff);
-
-    void paint_left_row(PaintContext& ctx, Rect r, const FlatRow& row,
-                        const ResolvedNavigationViewStyle& style,
-                        bool is_selected, bool is_hov, bool is_prs, float label_alpha) const;
-
-    struct TopItemLayout {
-        const NavigationViewItem* item{nullptr};
-        Rect rect;
-        bool is_settings{false};
-    };
+    using TopItemLayout = NavigationTopItemLayout;
 
     std::vector<TopItemLayout> compute_top_layouts() const;
-
-    void paint_top_nav(PaintContext& ctx, const ResolvedNavigationViewStyle& style);
 
     ChromeButton hit_test_chrome(PointF p, NavigationPaneDisplayMode eff) const noexcept;
 
@@ -315,6 +297,7 @@ public:
     }
 
 private:
+    std::unique_ptr<INavigationViewStyle> m_style;
     bool m_kbd_focused{false};
     int m_kbd_focus_idx{-1};
 
@@ -347,20 +330,9 @@ private:
     std::chrono::steady_clock::time_point m_last_submenu_dismiss;
 
     float m_pane_open_anim{1.0f};
-    bool m_pill_initialized{false};
-    bool m_pill_in_menu{true};
     float m_pill_last_scroll_y{0.0f};
-    float m_pill_last_menu_top{0.0f};
     float m_saved_expanded_scroll_y{0.0f};
     bool m_restore_expanded_scroll{false};
-    float m_pill_head{0.0f};
-    float m_pill_tail{0.0f};
-    float m_pill_size{16.0f};
-    float m_pill_target_pos{0.0f};
-    float m_pill_target_size{16.0f};
-    float m_settings_spin_base{0.0f};
-    float m_settings_gear_angle{0.0f};
-    float m_page_enter_progress{1.0f};
 
     HorizontalDragGestureRecognizer m_edge_swipe_drag;
     TapGestureRecognizer m_nav_tap{nullptr};
@@ -405,6 +377,8 @@ struct NavigationViewProps {
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
     WidgetPtr child{nullptr};
+    StyleFactory<INavigationViewStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 NavigationView 控件
@@ -470,10 +444,55 @@ public:
         return std::move(*this);
     }
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<INavigationViewStyle, ConcreteStyle>
+    NavigationView& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<INavigationViewStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<INavigationViewStyle, ConcreteStyle>
+    NavigationView&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<INavigationViewStyle, std::decay_t<ConcreteStyle>>
+    NavigationView& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<INavigationViewStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<INavigationViewStyle, std::decay_t<ConcreteStyle>>
+    NavigationView&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     NavigationViewProps m_props;
 };
 
@@ -533,6 +552,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderNavigationView>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -540,6 +563,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto nav = std::static_pointer_cast<RenderNavigationView>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                nav->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             apply_desc_to_node(nav);
         }
         apply_bindings(node);
@@ -574,6 +601,7 @@ private:
     }
 
     NavigationViewProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline NavigationView::operator WidgetPtr() const& {

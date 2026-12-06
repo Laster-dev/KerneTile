@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../menu_flyout/menu_flyout_logic.hpp"
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -47,6 +47,22 @@ private:
 
         bool operator==(const Props&) const = default;
     } m_props;
+};
+
+// 面包屑单个可视化槽位（由样式层排版计算，供逻辑层命中测试与绘制共用）
+struct BreadcrumbSlot {
+    bool is_ellipsis{false};
+    size_t item_idx{0};
+    Rect rect{};
+    Rect chev_rect{};
+};
+
+// BreadcrumbBar 交互状态模型 (Data Layer)
+struct BreadcrumbBarInteractiveState {
+    int hovered_slot{-1};
+    bool hovered_chev{false};
+    int pressed_slot{-1};
+    bool pressed_chev{false};
 };
 
 } // namespace ktui

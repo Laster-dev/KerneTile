@@ -2,25 +2,28 @@
 
 #include "breadcrumb_bar_data.hpp"
 #include "breadcrumb_bar_style.hpp"
-#include "../common/fluent_icons.hpp"
+#include "../menu_flyout/menu_flyout_logic.hpp"
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 BreadcrumbBar 面包屑导航渲染盒
-// 支持层级点击回溯、Fluent 右箭头分隔符、末项加亮、窄宽度自动折叠前段路径至 "..." 浮层菜单，
-// 以及可选的路径段同级兄弟节点下拉横跳（点击 › / ▾ 弹出 MenuFlyout）。
+// WinUI 3 BreadcrumbBar 面包屑导航渲染盒 (Logic Layer)
+// 专注路径回溯点击、折叠菜单与同级兄弟下拉弹窗交互；测量排版与绘制完全委托给 IBreadcrumbBarStyle
 class RenderBreadcrumbBar : public RenderBox {
 public:
-    RenderBreadcrumbBar() noexcept {
+    RenderBreadcrumbBar() noexcept
+        : m_style(StyleRegistry::create<IBreadcrumbBarStyle, FluentBreadcrumbBarStyle>()) {
         is_focusable = true;
         setup_behavior();
     }
@@ -35,6 +38,14 @@ public:
         RenderBox::on_unmounted();
     }
 
+    void set_style(std::unique_ptr<IBreadcrumbBarStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IBreadcrumbBarStyle, FluentBreadcrumbBarStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IBreadcrumbBarStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_properties(std::vector<BreadcrumbItem> items,
@@ -47,8 +58,8 @@ public:
 
     void set_font_size(float fs) {
         const float clamped = std::max(10.0f, fs);
-        if (std::abs(m_font_size - clamped) > 0.001f) {
-            m_font_size = clamped;
+        if (std::abs(m_style_config.font_size - clamped) > 0.001f) {
+            m_style_config.font_size = clamped;
             mark_needs_layout();
         }
     }
@@ -70,23 +81,6 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    static constexpr float kChevGap = 18.0f;
-
-    struct Slot {
-        bool is_ellipsis{false};
-        size_t item_idx{0};
-        Rect rect;
-        Rect chev_rect;
-    };
-
-    [[nodiscard]] float measure_item_w(const BreadcrumbItem& item) const {
-        float w = 12.0f + std::ceil(TextMeasure::measure(item.label(), m_font_size).x);
-        if (!item.svg_path().empty()) w += std::clamp(m_font_size, 13.0f, 16.0f) + 6.0f;
-        return w;
-    }
-
-    void rebuild_layout(float max_w, float h);
-
     void open_collapsed_menu(const Rect& ell_rect);
 
     void open_sibling_menu(size_t item_idx, const Rect& anchor);
@@ -103,15 +97,16 @@ private:
 
     void setup_behavior();
 
+    std::unique_ptr<IBreadcrumbBarStyle> m_style;
+    BreadcrumbBarStyleConfig m_style_config{};
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
 
     std::vector<BreadcrumbItem> m_items;
-    float m_font_size{14.0f};
     Fn<void(size_t, const BreadcrumbItem&)> m_on_item_clicked;
     Fn<void(size_t, const std::string&)> m_on_sibling_selected;
 
-    std::vector<Slot> m_slots;
+    std::vector<BreadcrumbSlot> m_slots;
     size_t m_collapsed_count{0};
     int m_hovered_slot{-1};
     bool m_hovered_chev{false};
@@ -125,6 +120,8 @@ struct BreadcrumbBarProps {
     float font_size{14.0f};
     Fn<void(size_t, const BreadcrumbItem&)> on_item_clicked{nullptr};
     Fn<void(size_t, const std::string&)> on_sibling_selected{nullptr};
+    StyleFactory<IBreadcrumbBarStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 BreadcrumbBar
@@ -143,6 +140,40 @@ public:
     KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_item_clicked, on_item_clicked, Fn<void(size_t, const BreadcrumbItem&)>)
     KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_sibling_selected, on_sibling_selected, Fn<void(size_t, const std::string&)>)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IBreadcrumbBarStyle, ConcreteStyle>
+    BreadcrumbBar& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IBreadcrumbBarStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IBreadcrumbBarStyle, ConcreteStyle>
+    BreadcrumbBar&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IBreadcrumbBarStyle, std::decay_t<ConcreteStyle>>
+    BreadcrumbBar& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<IBreadcrumbBarStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IBreadcrumbBarStyle, std::decay_t<ConcreteStyle>>
+    BreadcrumbBar&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     BreadcrumbBar& items(std::initializer_list<BreadcrumbItem> list) & {
         m_props.items.assign(list.begin(), list.end());
         return *this;
@@ -156,6 +187,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     BreadcrumbBarProps m_props;
 };
 
@@ -167,6 +209,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderBreadcrumbBar>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.items, m_desc.font_size, m_desc.on_item_clicked, m_desc.on_sibling_selected);
         apply_bindings(node);
         return node;
@@ -174,6 +220,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto bb = std::static_pointer_cast<RenderBreadcrumbBar>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                bb->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             bb->set_properties(m_desc.items, m_desc.font_size, m_desc.on_item_clicked, m_desc.on_sibling_selected);
         }
         apply_bindings(node);
@@ -181,6 +231,7 @@ public:
 
 private:
     BreadcrumbBarProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline BreadcrumbBar::operator WidgetPtr() const& {
@@ -190,5 +241,5 @@ inline BreadcrumbBar::operator WidgetPtr() const& {
 inline BreadcrumbBar::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<BreadcrumbBarWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

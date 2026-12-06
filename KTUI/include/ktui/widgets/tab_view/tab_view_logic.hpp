@@ -4,21 +4,24 @@
 #include "tab_view_style.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 TabView 多标签页渲染盒 (对标 Windows Terminal / Edge 标签栏)
-// 支持选中标签无缝融合内容区、独立关闭按钮 (×)、新建标签 (+) 与动态内容构建
-class RenderTabView : public RenderBox {
+// WinUI 3 TabView 多标签页渲染盒 (Logic Layer)
+// 专注标签切换、关闭/新建回调、动态内容挂载与键盘/指针交互；视觉与滑块/滑入动效全部委托给 ITabViewStyle
+class RenderTabView : public RenderBox, public StyleHost {
 public:
-    RenderTabView() noexcept {
+    RenderTabView() noexcept
+        : m_style(StyleRegistry::create<ITabViewStyle, FluentTabViewStyle>()) {
         is_focusable = true;
         setup_behavior();
         on_key_event = [this](const KeyEvent& ev) -> KeyEventResult {
@@ -29,7 +32,9 @@ public:
                                    ? ((m_selected_index <= 0) ? (n - 1) : (m_selected_index - 1))
                                    : ((m_selected_index + 1) % n);
                     if (next != m_selected_index) {
+                        int old_idx = m_selected_index;
                         m_selected_index = next;
+                        if (m_style) m_style->on_tab_switched(old_idx, next, *this);
                         rebuild_active_content();
                         mark_needs_layout();
                         if (m_on_selection_changed) m_on_selection_changed(m_selected_index);
@@ -41,6 +46,19 @@ public:
         };
     }
 
+    ~RenderTabView() override = default;
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ITabViewStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ITabViewStyle, FluentTabViewStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ITabViewStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void describe_semantics(SemanticInfo& out) const override {
@@ -49,8 +67,6 @@ public:
             out.name = m_tabs[static_cast<size_t>(m_selected_index)].header();
         }
     }
-
-    ~RenderTabView() override = default;
 
     void set_properties(std::vector<TabViewItem> tabs,
                         int selected_index,
@@ -65,8 +81,8 @@ public:
     void set_tabs_value(const std::vector<TabViewItem>& tabs);
 
     void set_add_tab_button_visible(bool visible) {
-        if (m_show_add_button != visible) {
-            m_show_add_button = visible;
+        if (m_style_config.show_add_button != visible) {
+            m_style_config.show_add_button = visible;
             mark_needs_layout();
         }
     }
@@ -75,7 +91,7 @@ public:
     void set_selected_index_value(int idx) {
         int clamped = m_tabs.empty() ? -1 : std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);
         if (m_selected_index != clamped) {
-            trigger_tab_switch_anim(m_selected_index, clamped);
+            if (m_style) m_style->on_tab_switched(m_selected_index, clamped, *this);
             m_selected_index = clamped;
             rebuild_active_content();
             mark_needs_layout();
@@ -93,68 +109,16 @@ public:
 
     void paint(PaintContext& ctx) override;
 
-private:
-    static constexpr float kStripH = 38.0f;
-
-    [[nodiscard]] static Rect close_rect_for(const Rect& tab_rect) noexcept {
-        return Rect::from_xywh(tab_rect.max_x - 26.0f, tab_rect.min_y + (tab_rect.height() - 20.0f) * 0.5f, 20.0f, 20.0f);
-    }
-
-    void compute_tab_rects(float w);
-
-    void rebuild_active_content();
-
-    void setup_behavior();
-
-    TapGestureRecognizer m_strip_tap{nullptr};
-    bool m_arena_tap_active{false};
-
-    void trigger_tab_switch_anim(int old_idx, int new_idx) noexcept {
-        if (old_idx >= 0 && new_idx >= 0 && old_idx != new_idx) {
-            m_content_slide_x = (new_idx > old_idx ? 1.0f : -1.0f) * 18.0f;
-            m_last_anim_time = std::chrono::steady_clock::now();
-            m_has_anim_time = true;
-            mark_needs_paint();
-        }
-    }
-
-    std::vector<TabViewItem> m_tabs;
-    int m_selected_index{0};
-    bool m_show_add_button{true};
-    float m_height{260.0f};
-    Fn<WidgetPtr(const std::string&)> m_content_builder;
-    Fn<void(int)> m_on_selection_changed;
-    Fn<void(int)> m_on_tab_close;
-    Fn<void()> m_on_add_tab;
-
-    std::vector<Rect> m_tab_rects;
-    Rect m_add_btn_rect;
-    int m_hovered_tab{-1};
-    int m_hovered_close{-1};
-    bool m_add_hovered{false};
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
-    float m_strip_h{kStripH};
-    float m_ind_x{0.0f};
-    float m_ind_y{4.0f};
-    float m_ind_w{0.0f};
-    float m_ind_h{kStripH - 4.0f};
-    bool m_ind_init{false};
-    float m_content_slide_x{0.0f};
-    bool m_has_anim_time{false};
-    std::chrono::steady_clock::time_point m_last_anim_time{};
-    WidgetPtr m_active_content_widget;
-    std::shared_ptr<RenderBox> m_active_content_box;
-
-public:
     void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
-            if (!ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) m_reveal_active = false;
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
+            if (!ThemeContext::current().resolve_pointer_reveal(m_style_config.enable_pointer_reveal)) {
+                m_pointer_active = false;
+            }
             mark_needs_paint();
         }
     }
+
     void wrap_on_selection_changed(Fn<void(int)> extra) {
         auto prev = std::move(m_on_selection_changed);
         m_on_selection_changed = [prev = std::move(prev), extra = std::move(extra)](int idx) {
@@ -162,6 +126,37 @@ public:
             if (prev) prev(idx);
         };
     }
+
+private:
+    [[nodiscard]] Rect close_rect_for(const Rect& tab_rect) const noexcept {
+        return m_style ? m_style->close_button_rect(tab_rect)
+                       : Rect::from_xywh(tab_rect.max_x - 26.0f, tab_rect.min_y + (tab_rect.height() - 20.0f) * 0.5f, 20.0f, 20.0f);
+    }
+
+    void rebuild_active_content();
+
+    void setup_behavior();
+
+    std::unique_ptr<ITabViewStyle> m_style;
+    TabViewStyleConfig m_style_config{};
+    TabViewStripLayout m_strip{};
+    TapGestureRecognizer m_strip_tap{nullptr};
+    bool m_arena_tap_active{false};
+
+    std::vector<TabViewItem> m_tabs;
+    int m_selected_index{0};
+    Fn<WidgetPtr(const std::string&)> m_content_builder;
+    Fn<void(int)> m_on_selection_changed;
+    Fn<void(int)> m_on_tab_close;
+    Fn<void()> m_on_add_tab;
+
+    int m_hovered_tab{-1};
+    int m_hovered_close{-1};
+    bool m_add_hovered{false};
+    bool m_pointer_active{false};
+    PointF m_pointer_pos{0.0f, 0.0f};
+    WidgetPtr m_active_content_widget;
+    std::shared_ptr<RenderBox> m_active_content_box;
 };
 
 struct TabViewProps {
@@ -174,6 +169,8 @@ struct TabViewProps {
     Fn<void(int)> on_change{nullptr};
     Fn<void(int)> on_tab_close{nullptr};
     Fn<void()> on_add_tab{nullptr};
+    StyleFactory<ITabViewStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 TabView
@@ -197,6 +194,40 @@ public:
     KTUI_FLUENT_PROP(TabView, m_props.on_tab_close, on_tab_close, Fn<void(int)>)
     KTUI_FLUENT_PROP(TabView, m_props.on_add_tab, on_add_tab, Fn<void()>)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ITabViewStyle, ConcreteStyle>
+    TabView& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ITabViewStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ITabViewStyle, ConcreteStyle>
+    TabView&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ITabViewStyle, std::decay_t<ConcreteStyle>>
+    TabView& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<ITabViewStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ITabViewStyle, std::decay_t<ConcreteStyle>>
+    TabView&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     TabView& tabs(std::initializer_list<TabViewItem> list) & {
         m_props.tabs.assign(list.begin(), list.end());
         return *this;
@@ -219,6 +250,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     TabViewProps m_props;
 };
 
@@ -248,6 +290,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTabView>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         apply(node);
         apply_bindings(node);
         return node;
@@ -255,6 +301,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto tv = std::static_pointer_cast<RenderTabView>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                tv->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             apply(tv);
         }
         apply_bindings(node);
@@ -270,6 +320,7 @@ private:
     }
 
     TabViewProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline TabView::operator WidgetPtr() const& {
@@ -278,5 +329,5 @@ inline TabView::operator WidgetPtr() const& {
 inline TabView::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<TabViewWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

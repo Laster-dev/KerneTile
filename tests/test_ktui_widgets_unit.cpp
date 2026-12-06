@@ -1072,6 +1072,66 @@ void test_pluggable_layout_widget_styles() {
     }
 }
 
+void test_pluggable_navigation_widget_styles() {
+    std::cout << "[Unit] 导航类控件 (BreadcrumbBar / TabView / NavigationView) 可插拔样式..." << std::endl;
+
+    // 1. BreadcrumbBar
+    {
+        struct CustomBreadcrumbStyle final : public IBreadcrumbBarStyle {
+            BreadcrumbBarLayoutResult layout(const std::vector<BreadcrumbItem>&, const BreadcrumbBarStyleConfig&,
+                                             const BoxConstraints& c) const override {
+                BreadcrumbBarLayoutResult r;
+                r.size = c.constrain(Vec2{240.0f, 40.0f});
+                return r;
+            }
+            void paint(PaintContext&, Vec2, const std::vector<BreadcrumbItem>&, const std::vector<BreadcrumbSlot>&,
+                       const BreadcrumbBarInteractiveState&, const BreadcrumbBarStyleConfig&, const Theme&) override {}
+        };
+        auto bb_w = WidgetPtr(BreadcrumbBar({"Home", "Docs"}).style<CustomBreadcrumbStyle>());
+        auto bb_n = std::static_pointer_cast<RenderBreadcrumbBar>(bb_w->create_render_node());
+        bb_n->layout(BoxConstraints::loose(Vec2{500.0f, 100.0f}));
+        check(std::abs(bb_n->size().x - 240.0f) < 0.01f && std::abs(bb_n->size().y - 40.0f) < 0.01f,
+              "BreadcrumbBar pluggable IBreadcrumbBarStyle layout");
+    }
+
+    // 2. TabView
+    {
+        struct CustomTabViewStyle final : public ITabViewStyle {
+            TabViewStripLayout layout_strip(float width, const std::vector<TabViewItem>&,
+                                            const TabViewStyleConfig&) const override {
+                TabViewStripLayout s;
+                s.strip_height = 46.0f;
+                s.tab_rects.push_back(Rect::from_xywh(0.0f, 0.0f, width * 0.5f, 46.0f));
+                return s;
+            }
+            void paint(PaintContext&, Vec2, const std::vector<TabViewItem>&, int, const TabViewStripLayout&,
+                       const TabViewInteractiveState&, const TabViewStyleConfig&, RenderBox*,
+                       const Theme&, StyleHost&) override {}
+        };
+        auto tv_w = WidgetPtr(TabView({TabViewItem("Tab 1")}).height(120.0f).style<CustomTabViewStyle>());
+        auto tv_n = std::static_pointer_cast<RenderTabView>(tv_w->create_render_node());
+        tv_n->layout(BoxConstraints::loose(Vec2{400.0f, 400.0f}));
+        check(tv_n->style() != nullptr && std::abs(tv_n->size().y - 120.0f) < 0.01f,
+              "TabView pluggable ITabViewStyle installed");
+    }
+
+    // 3. NavigationView
+    {
+        struct CustomNavStyle final : public INavigationViewStyle {
+            void paint_content_area(PaintContext&, const NavigationViewPaintState&,
+                                    const ResolvedNavigationViewStyle&, const Theme&) override {}
+            void paint_left_pane(PaintContext&, const NavigationViewPaintState&,
+                                 const ResolvedNavigationViewStyle&, const Theme&, StyleHost&) override {}
+            void paint_top_nav(PaintContext&, const NavigationViewPaintState&,
+                               const ResolvedNavigationViewStyle&, const Theme&, StyleHost&) override {}
+        };
+        auto nv_w = WidgetPtr(NavigationView({NavigationViewItem("home", "Home")}).style<CustomNavStyle>());
+        auto nv_n = std::static_pointer_cast<RenderNavigationView>(nv_w->create_render_node());
+        nv_n->layout(BoxConstraints::tight(Vec2{800.0f, 600.0f}));
+        check(nv_n->style() != nullptr, "NavigationView pluggable INavigationViewStyle installed");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1096,6 +1156,7 @@ int main() {
     test_pluggable_button_style_and_events();
     test_pluggable_collection_and_dialog_styles();
     test_pluggable_layout_widget_styles();
+    test_pluggable_navigation_widget_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;
