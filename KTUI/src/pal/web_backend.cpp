@@ -122,7 +122,7 @@ EM_JS(void, ktui_js_init_stage, (), {
         input.disabled = true;
         input.autocomplete = 'off';
         input.spellcheck = false;
-        input.style.cssText = 'position:fixed;opacity:0;pointer-events:none;width:1px;height:1px;z-index:999999;';
+        input.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none;width:1px;height:1px;border:0;padding:0;margin:0;z-index:999999;';
         document.body.appendChild(input);
 
         var composing = false;
@@ -159,7 +159,7 @@ EM_JS(void, ktui_js_init_stage, (), {
         });
         input.addEventListener('input', function(e) {
             if (input.disabled || composing || e.isComposing) return;
-            var text = e.data ?? input.value;
+            var text = (e.data !== undefined && e.data !== null && e.data.length > 0) ? e.data : input.value;
             var inputType = e.inputType || '';
             var duplicate = pendingCommit !== null &&
                 (inputType === 'insertFromComposition' ||
@@ -217,12 +217,19 @@ EM_JS(void, ktui_js_create_canvas, (int win_id, const char* title), {
     };
 
     canvas.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
         _ktui_web_on_focus_window(win_id);
         var pt = getLocal(e);
         var btn = e.button === 0 ? 1 : (e.button === 2 ? 2 : (e.button === 1 ? 3 : 0));
         var touchFlag = (e.pointerType === 'touch') ? 16 : 0;
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         _ktui_web_on_pointer(win_id, 1, pt[0], pt[1], btn, getMods(e) | touchFlag);
+        var ime = document.getElementById('ktui_ime_input');
+        if (ime && !ime.disabled) {
+            if (document.activeElement !== ime) ime.focus({ preventScroll: true });
+        } else if (document.activeElement !== canvas) {
+            canvas.focus({ preventScroll: true });
+        }
     });
 
     canvas.addEventListener('pointermove', function(e) {
@@ -243,7 +250,10 @@ EM_JS(void, ktui_js_create_canvas, (int win_id, const char* title), {
     canvas.addEventListener('wheel', function(e) {
         e.preventDefault();
         var pt = getLocal(e);
-        _ktui_web_on_wheel(win_id, pt[0], pt[1], e.deltaX, e.deltaY, getMods(e));
+        var scale = 0.36;
+        if (e.deltaMode === 1) scale = 12.0;
+        else if (e.deltaMode === 2) scale = 360.0;
+        _ktui_web_on_wheel(win_id, pt[0], pt[1], e.deltaX * scale, e.deltaY * scale, getMods(e));
     }, { passive: false });
 
     canvas.addEventListener('contextmenu', function(e) { e.preventDefault(); });
@@ -415,6 +425,13 @@ EM_JS(void, ktui_js_set_ime_enabled, (int win_id, bool enabled), {
     if (enabled) {
         input.disabled = false;
         if (document.activeElement !== input) input.focus({preventScroll: true});
+        if (typeof queueMicrotask === 'function') {
+            queueMicrotask(function() {
+                if (!input.disabled && document.activeElement !== input) {
+                    input.focus({preventScroll: true});
+                }
+            });
+        }
     } else if (!input.disabled) {
         var wasFocused = document.activeElement === input;
         input.disabled = true;
@@ -1170,6 +1187,27 @@ private:
         pe_down.modifiers = mods;
         pe_down.timestamp_ms = static_cast<uint64_t>(emscripten_get_now());
         self->dispatch_event(pe_down);
+
+        // 若焦点仍在 canvas（未切到隐藏 IME 输入框，或浏览器阻止焦点切换），将可打印字符作为 ImeCommit 兜底派发
+        if (target == 1 && !mods.ctrl && !mods.alt && !mods.meta && e->key[0] != '\0') {
+            const unsigned char c0 = static_cast<unsigned char>(e->key[0]);
+            size_t len = 0;
+            while (len < sizeof(e->key) && e->key[len] != '\0') ++len;
+            const bool single_utf8_char =
+                (len == 1 && c0 >= 0x20 && c0 != 0x7F) ||
+                (len == 2 && (c0 & 0xE0) == 0xC0) ||
+                (len == 3 && (c0 & 0xF0) == 0xE0) ||
+                (len == 4 && (c0 & 0xF8) == 0xF0);
+            if (single_utf8_char) {
+                PlatformEvent pe_text{};
+                pe_text.type = PlatformEventType::ImeCommit;
+                pe_text.window_handle = self->m_focused_window->get_native_handle();
+                pe_text.text.assign(e->key, len);
+                pe_text.timestamp_ms = pe_down.timestamp_ms;
+                self->dispatch_event(pe_text);
+                return EM_TRUE;
+            }
+        }
 
         if (target == 2 && (mods.ctrl || mods.meta) && !mods.alt &&
             (vk == 'A' || vk == 'C' || vk == 'X' || vk == 'Y' || vk == 'Z')) return EM_TRUE;
