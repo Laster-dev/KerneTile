@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTileCore VERSION 2.1.1 LANGUAGES CXX)
+project(KerneTileCore VERSION 2.1.2 LANGUAGES CXX)
 
 # 仅作为顶层工程构建时生效的全局编译/链接策略，作为子工程 (FetchContent) 引入时由父工程控制
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
