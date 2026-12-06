@@ -2,31 +2,70 @@
 
 #include "tree_view_data.hpp"
 #include "tree_view_style.hpp"
+#include "../checkbox/checkbox_logic.hpp"
 #include "../common/fluent_icons.hpp"
 #include "../scroll/scrollable_controller.hpp"
+#include <ktui/binding/binding.hpp>
 #include <ktui/event/event_types.hpp>
-#include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace ktui {
 
-// WinUI 3 TreeView 树形视图渲染盒
-// 支持多级缩进折叠/展开、Fluent 选中指示条、Multiple 模式父子三态复选框联动、滚轮与触控滚动
-class RenderTreeView : public RenderBox {
+// ==============================================================================
+// RenderTreeView (Logic Layer)
+// 职责：只负责树形数据展平、展开/折叠状态、三态复选框联动、列宽拖拽、滚动与点击交互
+// 视觉绘制、表头、选中条滑动动画、折叠箭头旋转与行排版 100% 委托给 ITreeViewStyle！
+// ==============================================================================
+class RenderTreeView : public RenderBox, public StyleHost {
 public:
-    RenderTreeView() noexcept {
+    RenderTreeView()
+        : m_style(StyleRegistry::create<ITreeViewStyle, FluentTreeViewStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }
 
     ~RenderTreeView() override = default;
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ITreeViewStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<ITreeViewStyle, FluentTreeViewStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ITreeViewStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -42,8 +81,8 @@ public:
         m_columns = std::move(columns);
         m_selection_mode = selection_mode;
         m_selected_id = std::move(selected_id);
-        m_width = width;
-        m_height = height;
+        m_style_config.width = width;
+        m_style_config.height = height;
         m_on_selection_changed = std::move(on_selection_changed);
         m_on_checked_changed = std::move(on_checked_changed);
         m_user_resized = false;
@@ -56,6 +95,7 @@ public:
     void set_selected_id_value(const std::string& id) {
         if (m_selected_id != id) {
             m_selected_id = id;
+            if (m_style) m_style->on_selection_changed(*this);
             mark_needs_paint();
         }
     }
@@ -78,7 +118,6 @@ public:
     [[nodiscard]] const std::string& selected_id() const noexcept { return m_selected_id; }
 
     bool toggle_expand_by_id(const std::string& id);
-
     bool toggle_check_by_id(const std::string& id);
 
     [[nodiscard]] std::vector<std::string> checked_ids() const {
@@ -88,56 +127,51 @@ public:
     }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
 
-    void set_rubber_band_enabled(bool enabled) noexcept {
-        m_scroll.set_rubber_band_enabled(enabled);
-    }
+    void set_rubber_band_enabled(bool enabled) noexcept { m_scroll.set_rubber_band_enabled(enabled); }
     [[nodiscard]] bool rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
 
     void set_edge_feather(bool enabled, float feather_px = 20.0f) noexcept {
         const float f = std::max(0.0f, feather_px);
-        if (m_edge_feather != enabled || std::abs(m_feather_size - f) > 0.01f) {
-            m_edge_feather = enabled;
-            m_feather_size = f;
+        if (m_style_config.edge_feather != enabled || std::abs(m_style_config.feather_size - f) > 0.01f) {
+            m_style_config.edge_feather = enabled;
+            m_style_config.feather_size = f;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_edge_feather; }
+    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_style_config.edge_feather; }
 
-private:
-    static constexpr float kRowH = 34.0f;
-    static constexpr float kHeaderH = 32.0f;
-    static constexpr float kIndent = 20.0f;
-
-    struct FlatRow {
-        TreeViewNode* node{nullptr};
-        int depth{0};
-        CheckState check_state{CheckState::Unchecked};
-        float height_scale{1.0f};
-        bool collapsing{false};
-    };
-
-    [[nodiscard]] float header_height() const noexcept {
-        return m_columns.empty() ? 0.0f : kHeaderH;
+    void wrap_on_selection_changed(Fn<void(const std::string&, const std::string&)> extra) {
+        auto prev = std::move(m_on_selection_changed);
+        m_on_selection_changed = [prev = std::move(prev), extra = std::move(extra)](const std::string& id, const std::string& label) {
+            if (extra) extra(id, label);
+            if (prev) prev(id, label);
+        };
     }
 
+private:
+    [[nodiscard]] float row_height() const noexcept { return m_style ? m_style->row_height() : 34.0f; }
+    [[nodiscard]] float header_height() const noexcept { return m_style ? m_style->header_height(!m_columns.empty()) : (m_columns.empty() ? 0.0f : 32.0f); }
+    [[nodiscard]] float indent_width() const noexcept { return m_style ? m_style->indent_width() : 20.0f; }
+
     [[nodiscard]] Rect body_rect() const noexcept {
-        float hh = header_height();
+        const float hh = header_height();
         return Rect::from_xywh(1.0f, 1.0f + hh, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - hh - 2.0f));
     }
 
     [[nodiscard]] float total_rows_height() const noexcept {
+        const float rh = row_height();
         float sum = 0.0f;
-        for (const auto& r : m_rows) sum += kRowH * r.height_scale;
+        for (const auto& r : m_rows) sum += rh * r.height_scale;
         return sum;
     }
 
     void compute_column_widths();
 
-    int hit_header_divider(Vec2 local) const noexcept {
-        if (m_columns.empty() || local.y < 1.0f || local.y > kHeaderH + 2.0f) return -1;
+    [[nodiscard]] int hit_header_divider(Vec2 local) const noexcept {
+        const float hh = header_height();
+        if (m_columns.empty() || local.y < 1.0f || local.y > hh + 2.0f) return -1;
         float x = 4.0f;
         for (size_t i = 0; i + 1 < m_col_widths.size(); ++i) {
             x += m_col_widths[i];
@@ -146,7 +180,7 @@ private:
         return -1;
     }
 
-    float get_expand_anim(const std::string& id, bool fallback_expanded) const noexcept {
+    [[nodiscard]] float get_expand_anim(const std::string& id, bool fallback_expanded) const noexcept {
         for (const auto& kv : m_expand_anim) {
             if (kv.first == id) return kv.second;
         }
@@ -170,7 +204,6 @@ private:
     }
 
     bool step_expand_recursive(const std::vector<TreeViewNode>& list, float k, bool& changed);
-
     bool step_expand_animations();
 
     static TreeViewNode* find_node(std::vector<TreeViewNode>& list, const std::string& id) {
@@ -187,7 +220,6 @@ private:
     }
 
     static CheckState compute_check_state(const TreeViewNode& node);
-
     static void collect_checked(const std::vector<TreeViewNode>& list, std::vector<std::string>& out);
 
     RenderCheckbox* find_checkbox(const std::string& id) const noexcept {
@@ -217,7 +249,6 @@ private:
     }
 
     void sync_checkbox_node(const std::string& id, CheckState cs, bool animate);
-
     void flatten_recursive(std::vector<TreeViewNode>& list, int depth, bool animate_cb, float parent_scale, bool parent_collapsing);
 
     void rebuild_flat_rows(bool animate_cb = false) {
@@ -230,14 +261,13 @@ private:
     }
 
     void clamp_scroll() {
-        float body_h = std::max(1.0f, size().y - header_height() - 2.0f);
-        float max_scroll = std::max(0.0f, total_rows_height() + 8.0f - body_h);
+        const float body_h = std::max(1.0f, size().y - header_height() - 2.0f);
+        const float max_scroll = std::max(0.0f, total_rows_height() + 8.0f - body_h);
         m_scroll.physics().set_viewport_extent(body_h);
         m_scroll.physics().set_max_scroll(max_scroll);
     }
 
-    int hit_row(Vec2 local) const noexcept;
-
+    [[nodiscard]] int hit_row(Vec2 local) const noexcept;
     void setup_behavior();
 
     void update_checkbox_hover(int row_idx, bool hovered) {
@@ -253,22 +283,19 @@ private:
     std::vector<TreeViewNode> m_nodes;
     std::vector<TreeListColumn> m_columns;
     std::vector<float> m_col_widths;
-    std::vector<FlatRow> m_rows;
+    std::vector<TreeViewFlatRow> m_rows;
     std::vector<std::pair<std::string, std::shared_ptr<RenderCheckbox>>> m_checkboxes;
     std::vector<std::pair<std::string, float>> m_expand_anim;
     bool m_expand_anim_active{false};
     std::chrono::steady_clock::time_point m_last_expand_time{};
     TreeViewSelectionMode m_selection_mode{TreeViewSelectionMode::Single};
     std::string m_selected_id;
-    float m_sel_anim_y{0.0f};
-    bool m_sel_anim_init{false};
-    bool m_has_sel_time{false};
-    std::chrono::steady_clock::time_point m_last_sel_time{};
-    float m_width{0.0f};
-    float m_height{0.0f};
-    int m_hovered_row{-1};
-    int m_hover_divider{-1};
-    int m_resizing_col{-1};
+
+    TreeViewInteractiveState m_state;
+    TreeViewStyleConfig m_style_config;
+    std::unique_ptr<ITreeViewStyle> m_style;
+    uintptr_t m_style_tag{0};
+
     float m_resize_start_x{0.0f};
     float m_resize_start_w{0.0f};
     bool m_user_resized{false};
@@ -280,18 +307,6 @@ private:
 
     Fn<void(const std::string&, const std::string&)> m_on_selection_changed;
     Fn<void(const std::vector<std::string>&)> m_on_checked_changed;
-
-    bool m_edge_feather{true};
-    float m_feather_size{20.0f};
-
-public:
-    void wrap_on_selection_changed(Fn<void(const std::string&, const std::string&)> extra) {
-        auto prev = std::move(m_on_selection_changed);
-        m_on_selection_changed = [prev = std::move(prev), extra = std::move(extra)](const std::string& id, const std::string& label) {
-            if (extra) extra(id, label);
-            if (prev) prev(id, label);
-        };
-    }
 };
 
 struct TreeViewProps {
@@ -306,9 +321,11 @@ struct TreeViewProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
+
+    StyleFactory<ITreeViewStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
-// SwiftUI / Flutter 风格流式链式 WinUI 3 TreeView (支持 TreeListView 多列模式)
 class TreeView : public FluentMixin<TreeView, RenderTreeView> {
 public:
     TreeView() = default;
@@ -330,6 +347,35 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float)
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, ITreeViewStyle> && std::default_initializable<ConcreteStyle>
+    TreeView& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ITreeViewStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderTreeView::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, ITreeViewStyle> && std::default_initializable<ConcreteStyle>
+    TreeView&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, ITreeViewStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    TreeView& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ITreeViewStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderTreeView::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, ITreeViewStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    TreeView&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
     TreeView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     TreeView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
@@ -385,6 +431,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTreeView>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         apply(node);
         apply_bindings(node);
         return node;
@@ -392,6 +441,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderTreeView>(node)) {
+            if (m_desc.style_factory && n->style_tag() != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             apply(n);
         }
         apply_bindings(node);
@@ -421,5 +473,5 @@ inline TreeView::operator WidgetPtr() const& {
 inline TreeView::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<TreeViewWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

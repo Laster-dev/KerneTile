@@ -2,28 +2,33 @@
 
 #include "data_grid_data.hpp"
 #include "data_grid_style.hpp"
-#include "../common/fluent_icons.hpp"
 #include "../menu_flyout/menu_flyout_logic.hpp"
 #include "../scroll/scrollable_controller.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <numeric>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 高性能虚拟化数据表格 (RenderDataGrid)
-// 固定表头 + 点击表头升/降序排序 + O(1) 视口虚拟化渲染 (万行 120 FPS) + SmoothScrollPhysics & WinUIScrollBar
-class RenderDataGrid : public RenderBox {
+// WinUI 3 高性能虚拟化数据表格 (RenderDataGrid - Logic Layer)
+// 固定表头 + 点击表头升/降序排序 + 列宽拖拽/列重排/右键显隐 + 拉框多选 + O(1) 视口虚拟化
+// 所有绘制与选中条动画完全委托给可插拔的 IDataGridStyle
+class RenderDataGrid : public RenderBox, public StyleHost {
 public:
-    RenderDataGrid() noexcept {
+    RenderDataGrid() noexcept
+        : m_style(StyleRegistry::create<IDataGridStyle, FluentDataGridStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
@@ -39,6 +44,17 @@ public:
         RenderBox::on_unmounted();
     }
 
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IDataGridStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IDataGridStyle, FluentDataGridStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IDataGridStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_properties(std::vector<DataGridColumn> columns,
@@ -50,21 +66,19 @@ public:
                         DataGridCellOverflow cell_overflow = DataGridCellOverflow::Ellipsis);
 
     void set_cell_overflow(DataGridCellOverflow mode) noexcept {
-        if (m_cell_overflow != mode) {
-            m_cell_overflow = mode;
+        if (m_style_config.cell_overflow != mode) {
+            m_style_config.cell_overflow = mode;
             mark_needs_paint();
         }
     }
 
-    [[nodiscard]] DataGridCellOverflow cell_overflow() const noexcept { return m_cell_overflow; }
+    [[nodiscard]] DataGridCellOverflow cell_overflow() const noexcept { return m_style_config.cell_overflow; }
 
     [[nodiscard]] size_t row_count() const noexcept { return m_rows.size(); }
     [[nodiscard]] int sorted_column() const noexcept { return m_sort_col; }
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
-    [[nodiscard]] size_t selected_count() const noexcept {
-        return m_selected_count;
-    }
+    [[nodiscard]] size_t selected_count() const noexcept { return m_selected_count; }
     [[nodiscard]] size_t visible_row_count() const noexcept { return m_last_visible_count; }
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
     [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
@@ -86,28 +100,28 @@ public:
 
     void set_edge_feather(bool enabled, float feather_px = 20.0f) noexcept {
         const float f = std::max(0.0f, feather_px);
-        if (m_edge_feather != enabled || std::abs(m_feather_size - f) > 0.01f) {
-            m_edge_feather = enabled;
-            m_feather_size = f;
+        if (m_style_config.edge_feather != enabled || std::abs(m_style_config.feather_size - f) > 0.01f) {
+            m_style_config.edge_feather = enabled;
+            m_style_config.feather_size = f;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_edge_feather; }
+    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_style_config.edge_feather; }
 
     void set_tabular_nums(bool enabled) noexcept {
-        if (m_tabular_nums != enabled) {
-            m_tabular_nums = enabled;
+        if (m_style_config.tabular_nums != enabled) {
+            m_style_config.tabular_nums = enabled;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] bool tabular_nums_enabled() const noexcept { return m_tabular_nums; }
+    [[nodiscard]] bool tabular_nums_enabled() const noexcept { return m_style_config.tabular_nums; }
 
 private:
-    static constexpr float kHeaderH = 36.0f;
     inline static const std::string kEmpty{};
 
-    // UTF-8 安全省略号截断 (列宽不足时将超出部分替换为 "...")
-    static std::string truncate_with_ellipsis(const std::string& text, float max_w, float font_size);
+    [[nodiscard]] float header_height() const noexcept {
+        return m_style ? m_style->header_height() : 36.0f;
+    }
 
     int find_visible_index(int orig_row) const noexcept {
         if (orig_row < 0) return -1;
@@ -134,17 +148,21 @@ private:
     void show_header_column_menu(PointF global_pos);
 
     int hit_body_row(Vec2 local) const noexcept {
-        if (local.y <= kHeaderH || local.y >= size().y - 1.0f) return -1;
-        int idx = static_cast<int>(std::floor((local.y - kHeaderH - 1.0f + m_scroll.offset()) / m_row_height));
+        const float hh = header_height();
+        if (local.y <= hh || local.y >= size().y - 1.0f) return -1;
+        int idx = static_cast<int>(std::floor((local.y - hh - 1.0f + m_scroll.offset()) / m_style_config.row_height));
         return (idx >= 0 && idx < static_cast<int>(m_order.size())) ? idx : -1;
     }
 
     Rect body_rect() const noexcept {
-        return Rect::from_xywh(1.0f, kHeaderH + 1.0f, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - kHeaderH - 2.0f));
+        const float hh = header_height();
+        return Rect::from_xywh(1.0f, hh + 1.0f, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - hh - 2.0f));
     }
 
     void setup_behavior();
 
+    std::unique_ptr<IDataGridStyle> m_style;
+    DataGridStyleConfig m_style_config{};
     std::vector<DataGridColumn> m_columns;
     std::vector<std::vector<std::string>> m_rows;
     std::vector<size_t> m_order;
@@ -158,9 +176,6 @@ private:
     float m_drag_start_x{0.0f};
     float m_drag_cur_x{0.0f};
     std::vector<bool> m_selected_mask;
-    float m_row_height{34.0f};
-    float m_width{0.0f};
-    float m_height{320.0f};
     int m_sort_col{-1};
     DataGridSortDirection m_sort_dir{DataGridSortDirection::None};
     int m_hovered_col{-1};
@@ -172,10 +187,6 @@ private:
     int m_hovered_vis_row{-1};
     int m_selected_orig_row{-1};
     int m_anchor_vis_row{-1};
-    float m_sel_anim_y{0.0f};
-    bool m_sel_anim_init{false};
-    bool m_has_sel_time{false};
-    std::chrono::steady_clock::time_point m_last_sel_time{};
     bool m_marquee_tracking{false};
     bool m_marquee_active{false};
     float m_marquee_start_x{0.0f};
@@ -191,13 +202,9 @@ private:
     HorizontalDragGestureRecognizer m_col_resize_drag{nullptr};
     bool m_arena_tap_active{false};
     bool m_arena_resize_active{false};
-    DataGridCellOverflow m_cell_overflow{DataGridCellOverflow::Ellipsis};
     Fn<void(size_t)> m_on_row_selected;
     PopupHandle m_popup;
     size_t m_selected_count{0};
-    bool m_edge_feather{true};
-    float m_feather_size{20.0f};
-    bool m_tabular_nums{false};
 };
 
 struct DataGridProps {
@@ -212,6 +219,8 @@ struct DataGridProps {
     bool edge_feather{true};
     float feather_size{20.0f};
     bool tabular_nums{false};
+    StyleFactory<IDataGridStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 DataGrid
@@ -234,6 +243,42 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float)
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool)
+
+    // 控件级样式注入：按类型绑定自定义样式
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IDataGridStyle, ConcreteStyle>
+    DataGrid& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IDataGridStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IDataGridStyle, ConcreteStyle>
+    DataGrid&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    // 控件级样式注入：按带配置原型实例绑定自定义样式
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IDataGridStyle, std::decay_t<ConcreteStyle>>
+    DataGrid& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<IDataGridStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IDataGridStyle, std::decay_t<ConcreteStyle>>
+    DataGrid&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
 
     DataGrid& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     DataGrid&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
@@ -280,6 +325,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     DataGridProps m_props;
 };
 
@@ -291,6 +347,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderDataGrid>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
@@ -301,6 +361,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderDataGrid>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             n->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
@@ -311,6 +375,7 @@ public:
 
 private:
     DataGridProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline DataGrid::operator WidgetPtr() const& {
@@ -319,5 +384,5 @@ inline DataGrid::operator WidgetPtr() const& {
 inline DataGrid::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<DataGridWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

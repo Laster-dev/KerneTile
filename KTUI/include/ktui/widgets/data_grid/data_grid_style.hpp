@@ -2,9 +2,18 @@
 
 #include "data_grid_data.hpp"
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+#include <chrono>
+#include <cstddef>
+#include <string>
+#include <vector>
 
 namespace ktui {
+
+class PaintContext;
+class ScrollableController;
+struct BoxConstraints;
 
 // DataGrid 解析后视觉样式快照 (Fluent 2 Resolved Visual Tokens)
 struct ResolvedDataGridStyle {
@@ -26,6 +35,84 @@ struct ResolvedDataGridStyle {
 class DataGridStyleResolver {
 public:
     [[nodiscard]] static ResolvedDataGridStyle resolve(const Theme& theme) noexcept;
+};
+
+// DataGrid 视觉样式配置 (Style Layer)
+struct DataGridStyleConfig {
+    float row_height{34.0f};
+    float width{0.0f};
+    float height{320.0f};
+    DataGridCellOverflow cell_overflow{DataGridCellOverflow::Ellipsis};
+    bool edge_feather{true};
+    float feather_size{20.0f};
+    bool tabular_nums{false};
+};
+
+// DataGrid 绘制期状态快照 (由逻辑层构造并传给样式层)
+struct DataGridPaintState {
+    const std::vector<DataGridColumn>& columns;
+    const std::vector<std::vector<std::string>>& rows;
+    const std::vector<size_t>& order;
+    const std::vector<size_t>& vis_cols;
+    const std::vector<float>& col_widths;
+    const std::vector<bool>& selected_mask;
+    size_t selected_count{0};
+    int primary_vis_row{-1};
+    int sort_col{-1};
+    DataGridSortDirection sort_dir{DataGridSortDirection::None};
+    DataGridInteractiveState interactive{};
+    Rect body_rect{};
+    ScrollableController* scroll{nullptr};
+    size_t* out_visible_count{nullptr};
+};
+
+// 可插拔 DataGrid 样式接口 (Style Layer)
+class IDataGridStyle {
+public:
+    virtual ~IDataGridStyle() = default;
+
+    [[nodiscard]] virtual float header_height() const noexcept { return 36.0f; }
+
+    [[nodiscard]] virtual Vec2 measure(const DataGridStyleConfig& config,
+                                       const BoxConstraints& constraints) const noexcept = 0;
+
+    virtual void paint(PaintContext& ctx,
+                       Vec2 size,
+                       const DataGridStyleConfig& config,
+                       const DataGridPaintState& state,
+                       const Theme& theme,
+                       StyleHost& host) = 0;
+
+    virtual void on_selection_changed(StyleHost& host) { (void)host; }
+    virtual void reset_selection_anim() noexcept {}
+};
+
+// 默认内置 Fluent 2 / WinUI 3 样式实现
+class FluentDataGridStyle : public IDataGridStyle {
+public:
+    [[nodiscard]] float header_height() const noexcept override { return 36.0f; }
+
+    [[nodiscard]] Vec2 measure(const DataGridStyleConfig& config,
+                               const BoxConstraints& constraints) const noexcept override;
+
+    void paint(PaintContext& ctx,
+               Vec2 size,
+               const DataGridStyleConfig& config,
+               const DataGridPaintState& state,
+               const Theme& theme,
+               StyleHost& host) override;
+
+    void on_selection_changed(StyleHost& host) override;
+    void reset_selection_anim() noexcept override;
+
+    // UTF-8 安全省略号截断 (列宽不足时将超出部分替换为 "...")
+    static std::string truncate_with_ellipsis(const std::string& text, float max_w, float font_size);
+
+private:
+    float m_sel_anim_y{0.0f};
+    bool m_sel_anim_init{false};
+    bool m_has_sel_time{false};
+    std::chrono::steady_clock::time_point m_last_sel_time{};
 };
 
 } // namespace ktui

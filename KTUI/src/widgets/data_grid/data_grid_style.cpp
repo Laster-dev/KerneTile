@@ -1,4 +1,12 @@
 #include <ktui/widgets/data_grid/data_grid_style.hpp>
+#include <ktui/widgets/common/fluent_icons.hpp>
+#include <ktui/widgets/scroll/scrollable_controller.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/presentation/text_measure.hpp>
+#include <ktui/tree/render_box.hpp>
+#include <algorithm>
+#include <cmath>
+#include <string_view>
 
 namespace ktui {
 
@@ -17,6 +25,286 @@ ResolvedDataGridStyle DataGridStyleResolver::resolve(const Theme& theme) noexcep
     style.font_size = theme.typography.base;
     style.padding = EdgeInsets(theme.spacing.xs, theme.spacing.md);
     return style;
+}
+
+Vec2 FluentDataGridStyle::measure(const DataGridStyleConfig& config,
+                                  const BoxConstraints& constraints) const noexcept {
+    float w = (config.width > 0.0f)
+        ? config.width
+        : (std::isfinite(constraints.max_width) ? constraints.max_width : 640.0f);
+    float h = (config.height > 0.0f)
+        ? config.height
+        : (std::isfinite(constraints.max_height) ? constraints.max_height : 360.0f);
+    return constraints.constrain(Vec2{w, h});
+}
+
+void FluentDataGridStyle::on_selection_changed(StyleHost& host) {
+    m_last_sel_time = std::chrono::steady_clock::now();
+    m_has_sel_time = true;
+    host.request_paint();
+}
+
+void FluentDataGridStyle::reset_selection_anim() noexcept {
+    m_sel_anim_init = false;
+    m_has_sel_time = false;
+}
+
+std::string FluentDataGridStyle::truncate_with_ellipsis(const std::string& text, float max_w, float font_size) {
+    if (text.empty() || max_w <= 4.0f) return {};
+    if (TextMeasure::measure_width(text, font_size) <= max_w) return text;
+    static constexpr const char* kEllipsis = "...";
+    float ell_w = TextMeasure::measure_width(kEllipsis, font_size);
+    if (max_w <= ell_w) return ".";
+    float target_w = max_w - ell_w;
+
+    // 收集 UTF-8 字符边界偏移量并二分查找最大可容纳前缀
+    std::vector<size_t> bounds;
+    bounds.reserve(text.size() + 1);
+    for (size_t i = 0; i < text.size(); ) {
+        bounds.push_back(i);
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t step = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+        i = std::min(text.size(), i + step);
+    }
+    bounds.push_back(text.size());
+
+    size_t lo = 0, hi = bounds.size() - 1;
+    while (lo < hi) {
+        size_t mid = (lo + hi + 1) / 2;
+        std::string_view sv(text.data(), bounds[mid]);
+        if (TextMeasure::measure_width(sv, font_size) <= target_w) lo = mid;
+        else hi = mid - 1;
+    }
+    std::string out(text.data(), bounds[lo]);
+    out += kEllipsis;
+    return out;
+}
+
+void FluentDataGridStyle::paint(PaintContext& ctx,
+                                Vec2 size,
+                                const DataGridStyleConfig& config,
+                                const DataGridPaintState& state,
+                                const Theme& theme,
+                                StyleHost& host) {
+    const float kHeaderH = header_height();
+    const float row_h = config.row_height;
+
+    // 推进单选高亮指示条平滑滑动动画
+    bool anim_sel = false;
+    if (state.primary_vis_row >= 0) {
+        float target_y = static_cast<float>(state.primary_vis_row) * row_h;
+        if (!m_sel_anim_init) {
+            m_sel_anim_y = target_y;
+            m_sel_anim_init = true;
+        } else if (std::abs(m_sel_anim_y - target_y) > 0.2f) {
+            auto now = std::chrono::steady_clock::now();
+            float dt = m_has_sel_time
+                ? std::clamp(std::chrono::duration<float>(now - m_last_sel_time).count(), 0.001f, 0.05f)
+                : (1.0f / 60.0f);
+            m_last_sel_time = now;
+            m_has_sel_time = true;
+            m_sel_anim_y += (target_y - m_sel_anim_y) * (1.0f - std::exp(-dt * 24.0f));
+            anim_sel = true;
+        } else {
+            m_sel_anim_y = target_y;
+            m_has_sel_time = false;
+        }
+    }
+    if (anim_sel) host.request_paint();
+
+    const auto resolved_style = DataGridStyleResolver::resolve(theme);
+    const float w = size.x;
+    const float h = size.y;
+
+    Rect panel = Rect::from_xywh(0.0f, 0.0f, w, h);
+    ctx.draw_rect(panel, theme.colors.card_surface, 6.0f, 0.0f);
+    ctx.draw_rect(panel, theme.colors.card_stroke, 6.0f, 1.0f);
+
+    Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.94f} : Color{0.0f, 0.0f, 0.0f, 0.90f};
+    Color head_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.78f} : Color{0.0f, 0.0f, 0.0f, 0.72f};
+    Color stripe = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.022f} : Color{0.0f, 0.0f, 0.0f, 0.020f};
+    Color head_bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{0.0f, 0.0f, 0.0f, 0.035f};
+
+    // 1. 固定表头
+    const auto& vis_cols = state.vis_cols;
+    const auto& inter = state.interactive;
+    ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), 5.0f);
+    ctx.draw_rect(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), head_bg, 0.0f, 0.0f);
+
+    float cx = 1.0f;
+    for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
+        size_t c = vis_cols[vc];
+        float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
+        Rect hr = Rect::from_xywh(cx, 1.0f, cw, kHeaderH - 1.0f);
+        bool is_drag_src = (inter.dragging_col == static_cast<int>(c));
+        if (is_drag_src) {
+            Color drag_dim = resolved_style.accent;
+            drag_dim.a = theme.is_dark ? 0.14f : 0.10f;
+            ctx.draw_rect(hr, drag_dim, 0.0f, 0.0f);
+        } else if (static_cast<int>(c) == inter.hovered_col && inter.hover_divider < 0 &&
+                   inter.resizing_col < 0 && inter.dragging_col < 0 && state.columns[c].sortable()) {
+            ctx.draw_rect(hr, theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
+        }
+        bool has_sort_icon = (state.sort_col == static_cast<int>(c) && state.sort_dir != DataGridSortDirection::None);
+        float title_max_w = std::max(0.0f, hr.width() - (has_sort_icon ? 34.0f : 20.0f));
+        ctx.push_clip(Rect::from_xywh(hr.min_x + 8.0f, hr.min_y, std::max(0.0f, hr.width() - 16.0f), hr.height()));
+        std::string htext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
+            ? truncate_with_ellipsis(state.columns[c].title(), title_max_w, 12.5f)
+            : state.columns[c].title();
+        Vec2 ts = TextMeasure::measure(htext, 12.5f);
+        Color hc_col = (state.sort_col == static_cast<int>(c)) ? resolved_style.accent : head_c;
+        if (is_drag_src) hc_col.a *= 0.45f;
+        ctx.draw_text(htext,
+                      PointF{hr.min_x + 12.0f, std::round(hr.min_y + (hr.height() - ts.y) * 0.5f)},
+                      12.5f, hc_col);
+        ctx.pop_clip();
+
+        if (has_sort_icon) {
+            Rect sr = Rect::from_xywh(hr.max_x - 22.0f, hr.min_y, 18.0f, hr.height());
+            const char* icon = (state.sort_dir == DataGridSortDirection::Ascending)
+                ? fluent_icons::kChevronUp : fluent_icons::kChevronDown;
+            fluent_icons::draw_centered(ctx, icon, sr, 10.0f, resolved_style.accent);
+        }
+
+        if (vc + 1 < vis_cols.size()) {
+            bool div_hot = (inter.resizing_col == static_cast<int>(c) || inter.hover_divider == static_cast<int>(c));
+            Color dc = div_hot ? resolved_style.accent : theme.colors.divider_stroke;
+            ctx.draw_rect(Rect::from_xywh(hr.max_x - 1.0f, hr.min_y + (div_hot ? 2.0f : 8.0f),
+                                          div_hot ? 2.0f : 1.0f, hr.height() - (div_hot ? 4.0f : 16.0f)),
+                          dc, 0.0f, 0.0f);
+        }
+        cx += cw;
+    }
+
+    // 表头拖拽重排时的 2px 强调色插入指示线 + 跟随鼠标的浮动幽灵表头
+    if (inter.dragging_col >= 0 && inter.dragging_col < static_cast<int>(state.columns.size())) {
+        if (inter.drop_vis_slot >= 0 && inter.drop_vis_slot <= static_cast<int>(vis_cols.size())) {
+            float ix = 1.0f;
+            for (int s = 0; s < inter.drop_vis_slot && s < static_cast<int>(vis_cols.size()); ++s) {
+                size_t col_i = vis_cols[static_cast<size_t>(s)];
+                ix += (col_i < state.col_widths.size()) ? state.col_widths[col_i] : 120.0f;
+            }
+            ctx.draw_rect(Rect::from_xywh(std::clamp(ix - 1.0f, 1.0f, std::max(1.0f, w - 3.0f)), 2.0f, 2.5f, kHeaderH - 4.0f),
+                          resolved_style.accent, 1.0f, 0.0f);
+        }
+        float gw = (static_cast<size_t>(inter.dragging_col) < state.col_widths.size())
+            ? state.col_widths[static_cast<size_t>(inter.dragging_col)] : 120.0f;
+        float gx = std::clamp(inter.drag_cur_x - gw * 0.5f, 2.0f, std::max(2.0f, w - gw - 2.0f));
+        Rect gr = Rect::from_xywh(gx, 3.0f, gw, kHeaderH - 6.0f);
+        Color gbg = theme.colors.flyout_surface;
+        gbg.a = 0.92f;
+        ctx.draw_rect(gr, gbg, 4.0f, 0.0f);
+        ctx.draw_rect(gr, resolved_style.accent, 4.0f, 1.0f);
+        const std::string& drag_title = state.columns[static_cast<size_t>(inter.dragging_col)].title();
+        Vec2 gts = TextMeasure::measure(drag_title, 12.5f);
+        ctx.push_clip(Rect::from_xywh(gr.min_x + 6.0f, gr.min_y, std::max(0.0f, gr.width() - 12.0f), gr.height()));
+        ctx.draw_text(drag_title,
+                      PointF{gr.min_x + 10.0f, std::round(gr.min_y + (gr.height() - gts.y) * 0.5f)},
+                      12.5f, text_c);
+        ctx.pop_clip();
+    }
+    ctx.pop_clip();
+    ctx.draw_rect(Rect::from_xywh(1.0f, kHeaderH, std::max(0.0f, w - 2.0f), 1.0f),
+                  theme.colors.divider_stroke, 0.0f, 0.0f);
+
+    // 2. O(1) 视口虚拟化数据行绘制
+    Rect body_vp = state.body_rect;
+    float scroll_y = state.scroll ? std::round(state.scroll->offset()) : 0.0f;
+    if (state.scroll) {
+        ScrollableController::push_feathered_clip(
+            ctx, body_vp, 4.0f, state.scroll->physics(), config.edge_feather, config.feather_size);
+    } else {
+        ctx.push_clip(body_vp, 4.0f);
+    }
+
+    size_t first = static_cast<size_t>(std::max(0.0f, std::floor(scroll_y / row_h)));
+    size_t vis = static_cast<size_t>(std::ceil(body_vp.height() / row_h)) + 2;
+    size_t end = std::min(state.order.size(), first + vis);
+    if (state.out_visible_count) {
+        *state.out_visible_count = (end > first) ? (end - first) : 0;
+    }
+
+    Color multi_sel_bg = resolved_style.accent;
+    multi_sel_bg.a = theme.is_dark ? 0.18f : 0.13f;
+
+    for (size_t vi = first; vi < end; ++vi) {
+        size_t orig = state.order[vi];
+        float ry = body_vp.min_y + static_cast<float>(vi) * row_h - scroll_y;
+        Rect rr = Rect::from_xywh(body_vp.min_x, ry, body_vp.width(), row_h);
+
+        bool is_sel = (orig < state.selected_mask.size() && state.selected_mask[orig]);
+        bool is_hov = (!inter.marquee_active && static_cast<int>(vi) == inter.hovered_vis_row);
+        if (is_sel) {
+            ctx.draw_rect(rr, (state.selected_count > 1) ? multi_sel_bg : theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
+            if (state.selected_count > 1) {
+                ctx.draw_rect(Rect::from_xywh(rr.min_x + 2.0f, rr.min_y + 6.0f, 3.0f, rr.height() - 12.0f),
+                              resolved_style.accent, 1.5f, 0.0f);
+            }
+        } else if (is_hov) {
+            ctx.draw_rect(rr, theme.colors.subtle_fill_tertiary, 0.0f, 0.0f);
+        } else if (vi % 2 == 1) {
+            ctx.draw_rect(rr, stripe, 0.0f, 0.0f);
+        }
+
+        float cell_x = body_vp.min_x;
+        const auto& row_data = state.rows[orig];
+        for (size_t c : vis_cols) {
+            float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
+            if (c < row_data.size() && !row_data[c].empty()) {
+                float avail_w = std::max(0.0f, cw - 20.0f);
+                Rect cell_clip = Rect::from_xywh(cell_x + 8.0f, ry, std::max(0.0f, cw - 16.0f), row_h);
+                ctx.push_clip(cell_clip);
+                std::string ctext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
+                    ? truncate_with_ellipsis(row_data[c], avail_w, 13.0f)
+                    : row_data[c];
+                Vec2 ts = TextMeasure::measure(ctext, 13.0f, FontWeight::Regular, false, "", config.tabular_nums);
+                ctx.draw_text(ctext,
+                              PointF{cell_x + 12.0f, std::round(ry + (row_h - ts.y) * 0.5f)},
+                              13.0f, text_c, FontWeight::Regular, false, "", config.tabular_nums);
+                ctx.pop_clip();
+            }
+            cell_x += cw;
+        }
+        ctx.draw_rect(Rect::from_xywh(rr.min_x, rr.max_y - 1.0f, rr.width(), 1.0f),
+                      Color{theme.colors.divider_stroke.r, theme.colors.divider_stroke.g, theme.colors.divider_stroke.b,
+                            theme.colors.divider_stroke.a * 0.5f},
+                      0.0f, 0.0f);
+    }
+
+    // 单选态平滑滑动的 Fluent 2 左侧主题色指示条
+    if (m_sel_anim_init && state.primary_vis_row >= 0 && state.selected_count <= 1) {
+        float ay = body_vp.min_y + m_sel_anim_y - scroll_y;
+        if (ay + row_h >= body_vp.min_y && ay <= body_vp.max_y) {
+            ctx.draw_rect(Rect::from_xywh(body_vp.min_x + 2.0f, ay + 6.0f, 3.0f, row_h - 12.0f),
+                          resolved_style.accent, 1.5f, 0.0f);
+        }
+    }
+
+    // 3. 拉框多选橡皮筋矩形 (Rubber-band Marquee Selection)
+    if (inter.marquee_active) {
+        float x0 = std::min(inter.marquee_start_x, inter.marquee_cur_x);
+        float x1 = std::max(inter.marquee_start_x, inter.marquee_cur_x);
+        float y0 = body_vp.min_y + std::min(inter.marquee_start_cy, inter.marquee_cur_cy) - scroll_y;
+        float y1 = body_vp.min_y + std::max(inter.marquee_start_cy, inter.marquee_cur_cy) - scroll_y;
+        y0 = std::max(y0, body_vp.min_y - 2.0f);
+        y1 = std::min(y1, body_vp.max_y);
+        Rect mr = Rect::from_xywh(x0, y0, std::max(1.0f, x1 - x0), std::max(1.0f, y1 - y0));
+        Color mfill = resolved_style.accent;
+        mfill.a = theme.is_dark ? 0.22f : 0.16f;
+        Color mstroke = resolved_style.accent;
+        mstroke.a = 0.85f;
+        ctx.draw_rect(mr, mfill, 2.0f, 0.0f);
+        ctx.draw_rect(mr, mstroke, 2.0f, 1.0f);
+    }
+
+    ctx.pop_clip();
+
+    if (state.scroll) {
+        ctx.push_clip(body_vp, 4.0f);
+        float total_h = static_cast<float>(state.rows.size()) * row_h;
+        state.scroll->paint_scrollbar(ctx, body_vp, total_h, theme);
+        ctx.pop_clip();
+    }
 }
 
 } // namespace ktui

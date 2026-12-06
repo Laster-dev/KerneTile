@@ -3,27 +3,58 @@
 #include "virtual_list_data.hpp"
 #include "virtual_list_style.hpp"
 #include "../scroll/scrollable_controller.hpp"
+#include <ktui/binding/binding.hpp>
 #include <ktui/event/event_types.hpp>
-#include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace ktui {
 
-
-// 高性能视口虚拟化列表渲染盒 (RenderVirtualList)
-// 仅在可见视口 [scroll_offset - overscan, scroll_offset + viewport_h + overscan] 内按需实例化、排版与绘制子项，
-// 100,000+ 行数据依然保持 O(1) 内存与 120 FPS 恒定帧率，完整复用 SmoothScrollPhysics 与 WinUI 3 滚动条。
+// ==============================================================================
+// RenderVirtualList (Logic Layer)
+// 职责：视口虚拟化节点池管理、滚动物理与命中测试
+// 容器外观、边框与裁剪区 100% 委托给可插拔的 IVirtualListStyle！
+// ==============================================================================
 class RenderVirtualList : public RenderBox {
 public:
-    RenderVirtualList() noexcept {
+    RenderVirtualList()
+        : m_style(StyleRegistry::create<IVirtualListStyle, FluentVirtualListStyle>()) {
         setup_behavior();
     }
 
-    ~RenderVirtualList() override {
-        clear_pool();
+    ~RenderVirtualList() override { clear_pool(); }
+
+    void set_style(std::unique_ptr<IVirtualListStyle> style, uintptr_t tag = 0) {
+        if (!style) {
+            style = StyleRegistry::create<IVirtualListStyle, FluentVirtualListStyle>();
+            tag = 0;
+        }
+        m_style = std::move(style);
+        m_style_tag = tag;
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IVirtualListStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    template <typename T>
+    [[nodiscard]] static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    [[nodiscard]] static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
     }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
@@ -35,45 +66,36 @@ public:
                         size_t overscan,
                         Fn<WidgetPtr(size_t)> item_builder);
 
-    [[nodiscard]] size_t item_count() const noexcept { return m_item_count; }
+    [[nodiscard]] size_t item_count() const noexcept { return m_data.item_count; }
     [[nodiscard]] size_t rendered_item_count() const noexcept { return m_pool.size(); }
     [[nodiscard]] size_t first_visible_index() const noexcept { return m_first_visible; }
     [[nodiscard]] size_t last_visible_index() const noexcept { return m_last_visible; }
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
     [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
 
-    void set_rubber_band_enabled(bool enabled) noexcept {
-        m_scroll.set_rubber_band_enabled(enabled);
-    }
+    void set_rubber_band_enabled(bool enabled) noexcept { m_scroll.set_rubber_band_enabled(enabled); }
     [[nodiscard]] bool is_rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
     [[nodiscard]] bool rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
 
     void set_edge_feather(bool enabled, float feather_px = 28.0f) noexcept {
         const float f = std::max(0.0f, feather_px);
-        if (m_edge_feather != enabled || std::abs(m_feather_size - f) > 0.01f) {
-            m_edge_feather = enabled;
-            m_feather_size = f;
+        if (m_style_config.edge_feather != enabled || std::abs(m_style_config.feather_size - f) > 0.01f) {
+            m_style_config.edge_feather = enabled;
+            m_style_config.feather_size = f;
             mark_needs_paint();
         }
     }
-    void set_edge_feather_enabled(bool enabled) noexcept {
-        set_edge_feather(enabled, m_feather_size);
-    }
-    void set_feather_size(float feather_px) noexcept {
-        set_edge_feather(m_edge_feather, feather_px);
-    }
-    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_edge_feather; }
-    [[nodiscard]] float feather_size() const noexcept { return m_feather_size; }
+    void set_edge_feather_enabled(bool enabled) noexcept { set_edge_feather(enabled, m_style_config.feather_size); }
+    void set_feather_size(float feather_px) noexcept { set_edge_feather(m_style_config.edge_feather, feather_px); }
+    [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_style_config.edge_feather; }
+    [[nodiscard]] float feather_size() const noexcept { return m_style_config.feather_size; }
 
     void scroll_to(float offset) { m_scroll.scroll_to(offset); }
     void scroll_by(float delta_px) { m_scroll.scroll_by(delta_px); }
 
     void perform_layout() override;
-
     bool hit_test(HitTestResult& result, PointF position) override;
-
     bool hit_test_touch(HitTestResult& result, PointF position) override;
-
     void paint(PaintContext& ctx) override;
 
 private:
@@ -91,27 +113,20 @@ private:
     }
 
     void clear_pool();
-
     void sync_visible_window();
-
     void setup_behavior();
 
-    size_t m_item_count{0};
-    float m_item_height{36.0f};
-    float m_width{0.0f};
-    float m_height{300.0f};
-    size_t m_overscan{3};
-    Fn<WidgetPtr(size_t)> m_item_builder;
+    VirtualListData m_data;
+    VirtualListStyleConfig m_style_config;
+    std::unique_ptr<IVirtualListStyle> m_style;
+    uintptr_t m_style_tag{0};
 
     ScrollableController m_scroll;
     std::vector<PoolEntry> m_pool;
     bool m_pool_dirty{false};
     size_t m_first_visible{0};
     size_t m_last_visible{0};
-
     float m_last_synced_offset{0.0f};
-    bool m_edge_feather{true};
-    float m_feather_size{20.0f};
 };
 
 struct VirtualListProps {
@@ -124,9 +139,11 @@ struct VirtualListProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
+
+    StyleFactory<IVirtualListStyle> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
-// SwiftUI / Flutter 风格流式链式虚拟化列表 VirtualList
 class VirtualList : public FluentMixin<VirtualList, RenderVirtualList> {
 public:
     VirtualList() = default;
@@ -142,17 +159,40 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.edge_feather, edge_feather, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.feather_size, feather_size, float)
 
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IVirtualListStyle> && std::default_initializable<ConcreteStyle>
+    VirtualList& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IVirtualListStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = RenderVirtualList::style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<ConcreteStyle, IVirtualListStyle> && std::default_initializable<ConcreteStyle>
+    VirtualList&& style() && { style<ConcreteStyle>(); return std::move(*this); }
+
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IVirtualListStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    VirtualList& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IVirtualListStyle> {
+            return std::make_unique<T>(proto);
+        };
+        m_props.style_tag = RenderVirtualList::next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::derived_from<std::decay_t<ConcreteStyle>, IVirtualListStyle> &&
+                 std::copy_constructible<std::decay_t<ConcreteStyle>>
+    VirtualList&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
+
     VirtualList& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     VirtualList&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    VirtualList& rubber_band(bool enabled) & noexcept {
-        m_props.rubber_band_overscroll = enabled;
-        return *this;
-    }
-    VirtualList&& rubber_band(bool enabled) && noexcept {
-        m_props.rubber_band_overscroll = enabled;
-        return std::move(*this);
-    }
+    VirtualList& rubber_band(bool enabled) & noexcept { m_props.rubber_band_overscroll = enabled; return *this; }
+    VirtualList&& rubber_band(bool enabled) && noexcept { m_props.rubber_band_overscroll = enabled; return std::move(*this); }
 
     VirtualList& feather(bool enabled, float size = 28.0f) & noexcept {
         m_props.edge_feather = enabled;
@@ -180,6 +220,9 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderVirtualList>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
+        }
         node->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
@@ -189,6 +232,9 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderVirtualList>(node)) {
+            if (m_desc.style_factory && n->style_tag() != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory(), m_desc.style_tag);
+            }
             n->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
@@ -206,5 +252,5 @@ inline VirtualList::operator WidgetPtr() const& {
 inline VirtualList::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<VirtualListWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

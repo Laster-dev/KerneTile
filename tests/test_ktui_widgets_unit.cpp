@@ -910,6 +910,89 @@ void test_pluggable_button_style_and_events() {
     }
 }
 
+void test_pluggable_collection_and_dialog_styles() {
+    std::cout << "[Unit] 集合类控件 (VirtualList / TreeView / DataGrid) 与 ContentDialog 可插拔样式..." << std::endl;
+
+    // 1. VirtualList
+    {
+        struct CustomVirtualListStyle final : public IVirtualListStyle {
+            Vec2 measure(const VirtualListStyleConfig&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{260.0f, 180.0f});
+            }
+            void paint_container(PaintContext&, const Rect&, const VirtualListStyleConfig&, const Theme&) override {}
+        };
+        auto vl_w = WidgetPtr(VirtualList(100)
+                                  .item_height(32.0f)
+                                  .item_builder([](size_t) -> WidgetPtr { return TextBlock("row"); })
+                                  .style<CustomVirtualListStyle>());
+        auto vl_n = std::static_pointer_cast<RenderVirtualList>(vl_w->create_render_node());
+        vl_n->layout(BoxConstraints::loose(Vec2{400.0f, 400.0f}));
+        check(std::abs(vl_n->size().x - 260.0f) < 0.01f && std::abs(vl_n->size().y - 180.0f) < 0.01f,
+              "VirtualList pluggable IVirtualListStyle measure");
+    }
+
+    // 2. TreeView
+    {
+        struct CustomTreeViewStyle final : public ITreeViewStyle {
+            float row_height() const noexcept override { return 40.0f; }
+            Vec2 measure(const TreeViewStyleConfig&, float, bool, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{280.0f, 220.0f});
+            }
+            void paint(PaintContext&, const Rect&, const TreeViewPaintState&,
+                       const TreeViewStyleConfig&, const Theme&, StyleHost&) override {}
+        };
+        std::vector<TreeViewNode> roots;
+        roots.push_back(TreeViewNode("root", "Root"));
+        auto tv_w = WidgetPtr(TreeView(std::move(roots)).style<CustomTreeViewStyle>());
+        auto tv_n = std::static_pointer_cast<RenderTreeView>(tv_w->create_render_node());
+        tv_n->layout(BoxConstraints::loose(Vec2{400.0f, 400.0f}));
+        check(std::abs(tv_n->size().x - 280.0f) < 0.01f && std::abs(tv_n->size().y - 220.0f) < 0.01f,
+              "TreeView pluggable ITreeViewStyle measure");
+    }
+
+    // 3. DataGrid
+    {
+        struct CustomDataGridStyle final : public IDataGridStyle {
+            float header_height() const noexcept override { return 44.0f; }
+            Vec2 measure(const DataGridStyleConfig&, const BoxConstraints& c) const noexcept override {
+                return c.constrain(Vec2{320.0f, 240.0f});
+            }
+            void paint(PaintContext&, Vec2, const DataGridStyleConfig&,
+                       const DataGridPaintState&, const Theme&, StyleHost&) override {}
+        };
+        auto dg_w = WidgetPtr(DataGrid({DataGridColumn("Name", 120.0f)}, {{"Alice"}, {"Bob"}})
+                                  .style<CustomDataGridStyle>());
+        auto dg_n = std::static_pointer_cast<RenderDataGrid>(dg_w->create_render_node());
+        dg_n->layout(BoxConstraints::loose(Vec2{500.0f, 500.0f}));
+        check(std::abs(dg_n->size().x - 320.0f) < 0.01f && std::abs(dg_n->size().y - 240.0f) < 0.01f,
+              "DataGrid pluggable IDataGridStyle measure");
+    }
+
+    // 4. ContentDialog (via StyleScopeGuard)
+    {
+        struct CustomDialogStyle final : public IContentDialogStyle {
+            Vec2 measure(const ContentDialogData&, const ContentDialogStyleConfig&,
+                         const BoxConstraints& c, Vec2, const Theme&) const override {
+                return c.constrain(Vec2{380.0f, 210.0f});
+            }
+            bool paint(PaintContext&, const Rect&, Vec2, Vec2, const ContentDialogData&,
+                       const ContentDialogInteractiveState&, const ContentDialogStyleConfig&,
+                       const Theme&, std::vector<ContentDialogButtonHit>&, StyleHost&) override {
+                return false;
+            }
+        };
+        StyleScopeGuard scope;
+        scope.use<IContentDialogStyle, CustomDialogStyle>();
+        ContentDialogDesc desc;
+        desc.title = "Confirm";
+        desc.content = "Proceed?";
+        RenderContentDialog dlg(desc, nullptr);
+        dlg.layout(BoxConstraints::loose(Vec2{800.0f, 600.0f}));
+        check(std::abs(dlg.size().x - 380.0f) < 0.01f && std::abs(dlg.size().y - 210.0f) < 0.01f,
+              "ContentDialog pluggable IContentDialogStyle via StyleScopeGuard");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -932,6 +1015,7 @@ int main() {
     test_media_widgets_property_bindings();
     test_nav_scroll_click_progress_ring_sdf_and_state_binding();
     test_pluggable_button_style_and_events();
+    test_pluggable_collection_and_dialog_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

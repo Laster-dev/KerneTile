@@ -47,4 +47,20 @@ private:
     } m_props;
 };
 
+// 交互状态快照 (只读传递给样式层)
+struct DataGridInteractiveState {
+    int hovered_col{-1};
+    int hover_divider{-1};
+    int resizing_col{-1};
+    int dragging_col{-1};
+    int drop_vis_slot{-1};
+    float drag_cur_x{0.0f};
+    int hovered_vis_row{-1};
+    bool marquee_active{false};
+    float marquee_start_x{0.0f};
+    float marquee_start_cy{0.0f};
+    float marquee_cur_x{0.0f};
+    float marquee_cur_cy{0.0f};
+};
+
 } // namespace ktui

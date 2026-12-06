@@ -1,12 +1,9 @@
 #pragma once
 
-#include "../checkbox/checkbox_logic.hpp"
+#include "../checkbox/checkbox_data.hpp"
 #include "../widget.hpp"
-#include <ktui/binding/binding.hpp>
-#include <ktui/pal/platform_types.hpp>
-#include <memory>
+#include <cstdint>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace ktui {
@@ -99,6 +96,23 @@ private:
 
         bool operator==(const Props&) const = default;
     } m_props;
+};
+
+// 展平后的树节点行视图快照 (供 Logic 命中测试与 Style 绘制共享)
+struct TreeViewFlatRow {
+    TreeViewNode* node{nullptr};
+    int depth{0};
+    CheckState check_state{CheckState::Unchecked};
+    float height_scale{1.0f};
+    float expand_anim{0.0f};
+    bool collapsing{false};
+};
+
+// TreeView 交互状态快照 (由 Logic 层维护，只读提供给 Style 层)
+struct TreeViewInteractiveState {
+    int hovered_row{-1};
+    int hover_divider{-1};
+    int resizing_col{-1};
 };
 
 } // namespace ktui
