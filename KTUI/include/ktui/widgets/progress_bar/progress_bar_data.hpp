@@ -21,6 +21,7 @@ struct ProgressBarData {
     float width{180.0f};           // 默认组件宽度
     float corner_radius{-1.0f};    // 导轨圆角 (-1 代表默认自动胶囊圆角 height * 0.5)
     bool disabled{false};
+    bool inset_shadow{false};      // 是否为底槽启用凹槽解析内阴影
 };
 
 struct ProgressBarInteractiveState {

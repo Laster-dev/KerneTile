@@ -1,15 +1,14 @@
 #pragma once
 
 #include <ktui/core/fn.hpp>
-
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/tree/overlay.hpp>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace ktui {
-
 
 enum class ToastSeverity : uint8_t {
     Informational = 0,
@@ -24,6 +23,7 @@ enum class ToastPlacement : uint8_t {
     BottomCenter = 2
 };
 
+// Toast 数据层契约 (Toast Data Layer)
 struct ToastDesc {
     std::string title;
     std::string message;
@@ -37,6 +37,19 @@ struct ToastDesc {
     Fn<void()> on_action{nullptr};
     Fn<void()> on_close{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+};
+
+// Toast 交互与生命周期只读状态快照 (Toast Data Layer)
+struct ToastInteractiveState {
+    bool is_hovered{false};
+    bool is_close_hovered{false};
+    bool is_action_hovered{false};
+    bool is_closing{false};
+    bool is_os_popup{false};
+    float alpha{1.0f};
+    float slide_x{0.0f};
+    float slide_y{0.0f};
+    float remaining_fraction{1.0f};    // 倒计时剩余比例 [0, 1]
 };
 
 } // namespace ktui

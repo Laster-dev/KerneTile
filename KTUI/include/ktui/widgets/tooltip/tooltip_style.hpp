@@ -1,8 +1,13 @@
 #pragma once
 
 #include "tooltip_data.hpp"
+#include "../common/fluent_chrome.hpp"
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+
+#include <memory>
 
 namespace ktui {
 
@@ -26,6 +31,53 @@ struct ResolvedTooltipStyle {
 class TooltipStyleResolver {
 public:
     [[nodiscard]] static ResolvedTooltipStyle resolve(const Theme& theme) noexcept;
+};
+
+// =========================================================================
+// Tooltip 样式抽象接口 (Tooltip Pluggable Style Interface)
+// =========================================================================
+class ITooltipStyle {
+public:
+    virtual ~ITooltipStyle() = default;
+
+    [[nodiscard]] virtual std::unique_ptr<ITooltipStyle> clone() const = 0;
+
+    [[nodiscard]] virtual Vec2 measure(const TooltipData& data,
+                                       const Theme& theme) const = 0;
+
+    virtual void paint(PaintContext& ctx,
+                       Vec2 size,
+                       const TooltipData& data,
+                       const TooltipInteractiveState& state,
+                       const Theme& theme,
+                       StyleHost& host) = 0;
+};
+
+// =========================================================================
+// 默认 WinUI 3 / Fluent 2 Tooltip 样式 (FluentTooltipStyle)
+// =========================================================================
+class FluentTooltipStyle : public ITooltipStyle {
+public:
+    FluentTooltipStyle() = default;
+    ~FluentTooltipStyle() override = default;
+
+    [[nodiscard]] std::unique_ptr<ITooltipStyle> clone() const override {
+        return std::make_unique<FluentTooltipStyle>();
+    }
+
+    [[nodiscard]] Vec2 measure(const TooltipData& data,
+                               const Theme& theme) const override;
+
+    void paint(PaintContext& ctx,
+               Vec2 size,
+               const TooltipData& data,
+               const TooltipInteractiveState& state,
+               const Theme& theme,
+               StyleHost& host) override;
+
+private:
+    static constexpr float kFontSize = 12.0f;
+    FluentPopupSurface m_surface;
 };
 
 } // namespace ktui

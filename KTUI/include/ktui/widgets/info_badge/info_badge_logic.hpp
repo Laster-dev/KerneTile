@@ -3,20 +3,31 @@
 #include "info_badge_data.hpp"
 #include "info_badge_style.hpp"
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
-#include <cmath>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 InfoBadge 状态角标渲染盒 (支持数字 99+、圆点、图标三形态与 5 种语义色)
+// WinUI 3 InfoBadge 状态角标渲染盒 (Logic Layer)
 class RenderInfoBadge : public RenderBox {
 public:
-    RenderInfoBadge() noexcept = default;
+    RenderInfoBadge() noexcept
+        : m_style(StyleRegistry::create<IInfoBadgeStyle, FluentInfoBadgeStyle>()) {}
     ~RenderInfoBadge() override = default;
+
+    void set_style(std::unique_ptr<IInfoBadgeStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IInfoBadgeStyle, FluentInfoBadgeStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IInfoBadgeStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -24,56 +35,48 @@ public:
                         InfoBadgeSeverity severity,
                         std::string svg_path,
                         int max_value) {
-        if (m_value != value || m_severity != severity || m_svg_path != svg_path || m_max_value != max_value) {
-            m_value = value;
-            m_severity = severity;
-            m_svg_path = std::move(svg_path);
-            m_max_value = std::max(1, max_value);
+        const int clamped_max = std::max(1, max_value);
+        if (m_data.value != value || m_data.severity != severity ||
+            m_data.svg_path != svg_path || m_data.max_value != clamped_max) {
+            m_data.value = value;
+            m_data.severity = severity;
+            m_data.svg_path = std::move(svg_path);
+            m_data.max_value = clamped_max;
             mark_needs_layout();
         }
     }
 
     void set_value(int v) {
-        if (m_value != v) {
-            m_value = v;
+        if (m_data.value != v) {
+            m_data.value = v;
             mark_needs_layout();
         }
     }
 
     void set_severity(InfoBadgeSeverity sev) {
-        if (m_severity != sev) {
-            m_severity = sev;
+        if (m_data.severity != sev) {
+            m_data.severity = sev;
             mark_needs_paint();
         }
     }
 
     void set_max_value(int max_v) {
         const int clamped = std::max(1, max_v);
-        if (m_max_value != clamped) {
-            m_max_value = clamped;
+        if (m_data.max_value != clamped) {
+            m_data.max_value = clamped;
             mark_needs_layout();
         }
     }
 
-    [[nodiscard]] int value() const noexcept { return m_value; }
-
-    [[nodiscard]] std::string formatted_text() const {
-        if (m_value < 0) return {};
-        if (m_value > m_max_value) return std::to_string(m_max_value) + "+";
-        return std::to_string(m_value);
-    }
+    [[nodiscard]] int value() const noexcept { return m_data.value; }
+    [[nodiscard]] std::string formatted_text() const { return m_data.formatted_text(); }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
 
 private:
-    Color resolve_bg(const Theme& theme) const noexcept;
-
-    int m_value{-1}; // < 0 表示圆点或图标模式
-    InfoBadgeSeverity m_severity{InfoBadgeSeverity::Attention};
-    std::string m_svg_path;
-    int m_max_value{99};
+    std::unique_ptr<IInfoBadgeStyle> m_style;
+    InfoBadgeData m_data{};
 };
 
 struct InfoBadgeProps {
@@ -81,6 +84,8 @@ struct InfoBadgeProps {
     InfoBadgeSeverity severity{InfoBadgeSeverity::Attention};
     std::string svg_path;
     int max_value{99};
+    StyleFactory<IInfoBadgeStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 InfoBadge
@@ -94,10 +99,55 @@ public:
     KTUI_FLUENT_PROP(InfoBadge, m_props.svg_path, svg_path, std::string)
     KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.max_value, max_value, int)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBadgeStyle, ConcreteStyle>
+    InfoBadge& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IInfoBadgeStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBadgeStyle, ConcreteStyle>
+    InfoBadge&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBadgeStyle, std::decay_t<ConcreteStyle>>
+    InfoBadge& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<IInfoBadgeStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBadgeStyle, std::decay_t<ConcreteStyle>>
+    InfoBadge&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     InfoBadgeProps m_props;
 };
 
@@ -109,6 +159,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderInfoBadge>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.value, m_desc.severity, m_desc.svg_path, m_desc.max_value);
         apply_bindings(node);
         return node;
@@ -116,6 +170,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderInfoBadge>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             n->set_properties(m_desc.value, m_desc.severity, m_desc.svg_path, m_desc.max_value);
         }
         apply_bindings(node);
@@ -123,6 +181,7 @@ public:
 
 private:
     InfoBadgeProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline InfoBadge::operator WidgetPtr() const& {
@@ -131,5 +190,5 @@ inline InfoBadge::operator WidgetPtr() const& {
 inline InfoBadge::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<InfoBadgeWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

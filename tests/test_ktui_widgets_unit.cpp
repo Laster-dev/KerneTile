@@ -1203,6 +1203,131 @@ void test_pluggable_menu_and_toolbar_styles() {
     }
 }
 
+void test_pluggable_status_and_feedback_styles() {
+    std::cout << "[Unit] 状态与反馈类控件 (InfoBadge / InfoBar / ProgressBar / ProgressRing / Toast / Tooltip) 可插拔样式..." << std::endl;
+
+    // 1. InfoBadge
+    {
+        struct CustomInfoBadgeStyle final : public IInfoBadgeStyle {
+            Vec2 measure(const InfoBadgeData&, const BoxConstraints& c) const override {
+                return c.constrain(Vec2{28.0f, 22.0f});
+            }
+            void paint(PaintContext&, Vec2, const InfoBadgeData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(InfoBadge(9).style<CustomInfoBadgeStyle>());
+        auto n = std::static_pointer_cast<RenderInfoBadge>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{100.0f, 100.0f}));
+        check(std::abs(n->size().x - 28.0f) < 0.01f && std::abs(n->size().y - 22.0f) < 0.01f,
+              "InfoBadge pluggable IInfoBadgeStyle layout");
+    }
+
+    // 2. InfoBar
+    {
+        struct CustomInfoBarStyle final : public IInfoBarStyle {
+            Vec2 measure(const InfoBarData&, const BoxConstraints& c) const noexcept override {
+                return c.constrain(Vec2{360.0f, 56.0f});
+            }
+            void paint(PaintContext&, const Rect&, const InfoBarData&, const InfoBarInteractiveState&,
+                       const Theme&, InfoBarHitRegions&) override {}
+        };
+        auto w = WidgetPtr(InfoBar("Alert").style<CustomInfoBarStyle>());
+        auto n = std::static_pointer_cast<RenderInfoBar>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{500.0f, 100.0f}));
+        check(std::abs(n->size().x - 360.0f) < 0.01f && std::abs(n->size().y - 56.0f) < 0.01f,
+              "InfoBar pluggable IInfoBarStyle layout");
+    }
+
+    // 3. ProgressBar
+    {
+        struct CustomProgressBarStyle final : public IProgressBarStyle {
+            std::unique_ptr<IProgressBarStyle> clone() const override {
+                return std::make_unique<CustomProgressBarStyle>();
+            }
+            Vec2 measure(const ProgressBarData&, const ProgressBarInteractiveState&,
+                         const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{240.0f, 16.0f});
+            }
+            void paint(PaintContext&, Vec2, const ProgressBarData&, const ProgressBarInteractiveState&,
+                       const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(ProgressBar(0.6f).style<CustomProgressBarStyle>());
+        auto n = std::static_pointer_cast<RenderProgressBar>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}));
+        check(std::abs(n->size().x - 240.0f) < 0.01f && std::abs(n->size().y - 16.0f) < 0.01f,
+              "ProgressBar pluggable IProgressBarStyle layout");
+    }
+
+    // 4. ProgressRing
+    {
+        struct CustomProgressRingStyle final : public IProgressRingStyle {
+            std::unique_ptr<IProgressRingStyle> clone() const override {
+                return std::make_unique<CustomProgressRingStyle>();
+            }
+            Vec2 measure(const ProgressRingData&, const ProgressRingInteractiveState&,
+                         const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{44.0f, 44.0f});
+            }
+            void paint(PaintContext&, Vec2, const ProgressRingData&, const ProgressRingInteractiveState&,
+                       const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(ProgressRing(0.4f).style<CustomProgressRingStyle>());
+        auto n = std::static_pointer_cast<RenderProgressRing>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{100.0f, 100.0f}));
+        check(std::abs(n->size().x - 44.0f) < 0.01f && std::abs(n->size().y - 44.0f) < 0.01f,
+              "ProgressRing pluggable IProgressRingStyle layout");
+    }
+
+    // 5. Toast (via StyleScopeGuard)
+    {
+        struct CustomToastStyle final : public IToastStyle {
+            std::unique_ptr<IToastStyle> clone() const override {
+                return std::make_unique<CustomToastStyle>();
+            }
+            Vec2 measure(const ToastDesc&, const Theme&) const override {
+                return Vec2{310.0f, 64.0f};
+            }
+            ToastHitRegions compute_hit_regions(Vec2, const ToastDesc&, const Theme&) const override {
+                return ToastHitRegions{};
+            }
+            void paint(PaintContext&, Vec2, const ToastDesc&, const ToastInteractiveState&,
+                       const Theme&, StyleHost&, ToastHitRegions&) override {}
+        };
+        StyleScopeGuard scope;
+        scope.use<IToastStyle, CustomToastStyle>();
+        ToastDesc desc;
+        desc.message = "Saved";
+        RenderToast toast(desc, nullptr);
+        Vec2 sz = toast.compute_size();
+        check(std::abs(sz.x - 310.0f) < 0.01f && std::abs(sz.y - 64.0f) < 0.01f,
+              "Toast pluggable IToastStyle via StyleScopeGuard");
+    }
+
+    // 6. Tooltip (via StyleScopeGuard & Tooltip::style<T>())
+    {
+        struct CustomTooltipStyle final : public ITooltipStyle {
+            std::unique_ptr<ITooltipStyle> clone() const override {
+                return std::make_unique<CustomTooltipStyle>();
+            }
+            Vec2 measure(const TooltipData&, const Theme&) const override {
+                return Vec2{128.0f, 30.0f};
+            }
+            void paint(PaintContext&, Vec2, const TooltipData&, const TooltipInteractiveState&,
+                       const Theme&, StyleHost&) override {}
+        };
+        {
+            StyleScopeGuard scope;
+            scope.use<ITooltipStyle, CustomTooltipStyle>();
+            RenderTooltipPopup popup("Hello Tooltip");
+            Vec2 sz = popup.compute_ideal_size();
+            check(std::abs(sz.x - 128.0f) < 0.01f && std::abs(sz.y - 30.0f) < 0.01f,
+                  "TooltipPopup pluggable ITooltipStyle via StyleScopeGuard");
+        }
+        auto tw = WidgetPtr(Tooltip("Tip", Button("Hover")).style<CustomTooltipStyle>());
+        auto tn = std::static_pointer_cast<RenderTooltipArea>(tw->create_render_node());
+        check(static_cast<bool>(tn->style_factory()), "TooltipArea installed custom style factory");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1229,6 +1354,7 @@ int main() {
     test_pluggable_layout_widget_styles();
     test_pluggable_navigation_widget_styles();
     test_pluggable_menu_and_toolbar_styles();
+    test_pluggable_status_and_feedback_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

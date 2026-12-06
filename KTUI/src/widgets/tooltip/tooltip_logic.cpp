@@ -17,47 +17,11 @@ InputMessageResult RenderTooltipPopup::handle_input_message(const InputMessage& 
 }
 
 void RenderTooltipPopup::paint(PaintContext& ctx) {
-    auto st = m_surface.tick(0.11f);
-    if (st.animating) mark_needs_paint();
-
-    const Theme& theme = ThemeContext::current();
-    const auto resolved_style = TooltipStyleResolver::resolve(theme);
-    const float alpha = st.alpha;
-    Rect r = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-
-    ctx.draw_elevation_shadow(r, 4.0f, theme.is_dark, 14.0f, alpha);
-    Color bg = theme.colors.flyout_surface;
-    bg.a *= alpha;
-    Color stroke = theme.colors.flyout_stroke;
-    stroke.a *= alpha;
-    Color fg = resolved_style.text_primary;
-    fg.a *= alpha;
-
-    ctx.draw_backdrop_blur(r, bg, 4.0f, 32.0f);
-    ctx.draw_rect(r, stroke, 4.0f, 1.0f);
-
-    const float content_w = std::max(12.0f, size().x - 20.0f);
-    const auto lines = TextMeasure::wrap_lines(m_text, kFontSize, content_w);
-    ctx.push_clip(Rect::from_xywh(8.0f, 2.0f, std::max(0.0f, size().x - 16.0f), std::max(0.0f, size().y - 4.0f)), 0.0f);
-    if (lines.size() <= 1u) {
-        Vec2 ts = TextMeasure::measure(m_text, kFontSize);
-        ctx.draw_text(m_text, PointF{10.0f, std::round((size().y - ts.y) * 0.5f)}, kFontSize, fg);
-    } else {
-        float single_h = 15.0f;
-        for (const auto& line : lines) {
-            single_h = std::max(single_h, TextMeasure::measure(line, kFontSize).y);
-        }
-        const float line_h = std::max(16.0f, std::ceil(single_h * 1.15f));
-        const float total_h = static_cast<float>(lines.size()) * line_h;
-        float y = std::round((size().y - total_h) * 0.5f);
-        for (const auto& line : lines) {
-            if (!line.empty()) {
-                ctx.draw_text(line, PointF{10.0f, std::round(y)}, kFontSize, fg);
-            }
-            y += line_h;
-        }
+    if (!m_style) {
+        return;
     }
-    ctx.pop_clip();
+    const Theme& theme = ThemeContext::current();
+    m_style->paint(ctx, size(), m_data, m_state, theme, *this);
 }
 
 InputMessageResult RenderTooltipArea::handle_input_message(const InputMessage& msg) {
@@ -100,6 +64,9 @@ void RenderTooltipArea::show_tooltip() {
     if (!win) return;
 
     auto popup = make_render_node<RenderTooltipPopup>(m_text);
+    if (m_style_factory) {
+        popup->set_style(m_style_factory());
+    }
     Vec2 sz = popup->compute_ideal_size();
     Vec2 g = global_offset();
     float th = win->titlebar_height();

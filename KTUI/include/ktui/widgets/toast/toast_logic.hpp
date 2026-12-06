@@ -5,23 +5,27 @@
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 / Windows 11 悬浮通知吐司 (RenderToast)
-// 具备原生高斯软阴影、滑入/滑出动效、底部倒计时进度条 (悬停自动暂停)、操作按钮与多条自动堆叠
-class RenderToast : public RenderBox {
+// WinUI 3 / Windows 11 悬浮通知吐司 (RenderToast - Pure Logic Layer)
+class RenderToast : public RenderBox, public StyleHost {
 public:
     RenderToast(ToastDesc desc, Fn<void()> on_finish_close)
-        : m_desc(std::move(desc)), m_on_finish_close(std::move(on_finish_close)) {
+        : m_desc(std::move(desc)),
+          m_on_finish_close(std::move(on_finish_close)),
+          m_style(StyleRegistry::create<IToastStyle, FluentToastStyle>()) {
         m_last_tick = std::chrono::steady_clock::now();
         m_open_start = m_last_tick;
         setup_behavior();
@@ -29,9 +33,26 @@ public:
 
     ~RenderToast() override = default;
 
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IToastStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IToastStyle, FluentToastStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IToastStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const ToastDesc& desc() const noexcept { return m_desc; }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     [[nodiscard]] Vec2 compute_size() const {
+        const Theme& theme = ThemeContext::current();
+        if (m_style) {
+            return m_style->measure(m_desc, theme);
+        }
         float w = std::clamp(m_desc.width > 0.0f ? m_desc.width : 340.0f, 260.0f, 460.0f);
         bool has_both = !m_desc.title.empty() && !m_desc.message.empty();
         float h = has_both ? 70.0f : 52.0f;
@@ -69,16 +90,16 @@ public:
     void set_host_window(Window* win) noexcept { m_host_window = win; }
 
     void perform_layout() override {
-        set_size(compute_size());
+        Vec2 sz = compute_size();
+        set_size(sz);
+        if (m_style) {
+            m_hits = m_style->compute_hit_regions(sz, m_desc, ThemeContext::current());
+        }
     }
 
     void paint(PaintContext& ctx) override;
 
 private:
-    [[nodiscard]] Color severity_color(bool is_dark) const noexcept;
-
-    void paint_severity_glyph(PaintContext& ctx, Rect r, Color col) const;
-
     void setup_behavior();
 
     TapGestureRecognizer m_tap{nullptr};
@@ -99,8 +120,7 @@ private:
     float m_current_y{0.0f};
     float m_target_y{0.0f};
     bool m_pos_animating{false};
-    Rect m_close_rect;
-    Rect m_action_rect;
+    ToastHitRegions m_hits{};
     bool m_hovered{false};
     bool m_close_hovered{false};
     bool m_action_hovered{false};
@@ -114,11 +134,13 @@ private:
     std::chrono::steady_clock::time_point m_open_start{};
     std::chrono::steady_clock::time_point m_close_start{};
     std::chrono::steady_clock::time_point m_last_tick{};
+    std::unique_ptr<IToastStyle> m_style;
 };
 
 // 链式 / 静态便捷弹出器 (Toast("消息").title(...).show() 或 Toast::show(desc))
 struct Toast {
     ToastDesc desc;
+    std::function<std::unique_ptr<IToastStyle>()> style_factory;
 
     Toast() = default;
     explicit Toast(std::string message) { desc.message = std::move(message); }
@@ -136,7 +158,42 @@ struct Toast {
     KTUI_FLUENT_PROP(Toast, desc.on_close, on_close, Fn<void()>)
     KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.popup_mode, popup_mode, PopupPresentationMode)
 
-    uint64_t show() const { return show(desc); }
+    // 方式 1: 按样式类型直接替换 (例如 Toast("已保存").style<MaterialToastStyle>().show())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IToastStyle>
+    Toast& style() & {
+        style_factory = []() -> std::unique_ptr<IToastStyle> {
+            return std::make_unique<StyleT>();
+        };
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IToastStyle>
+    Toast&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IToastStyle>
+    Toast& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        style_factory = [shared_proto]() -> std::unique_ptr<IToastStyle> {
+            return shared_proto->clone();
+        };
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IToastStyle>
+    Toast&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
+    uint64_t show() const {
+        return show(desc, style_factory ? style_factory() : nullptr);
+    }
 
     static void reflow_placement(ToastPlacement placement, bool is_os_popup = false, Window* preferred_win = nullptr) {
         Window* win = (preferred_win && Window::is_live_window(preferred_win) && !preferred_win->is_closed())
@@ -162,7 +219,7 @@ struct Toast {
         }
     }
 
-    static uint64_t show(const ToastDesc& desc) {
+    static uint64_t show(const ToastDesc& desc, std::unique_ptr<IToastStyle> custom_style = nullptr) {
         Window* win = Window::active_window();
         if (!win) return 0;
 
@@ -205,6 +262,9 @@ struct Toast {
                 reflow_placement(placement, use_os, win);
                 if (user_cb) user_cb();
             });
+        if (custom_style) {
+            toast->set_style(std::move(custom_style));
+        }
         toast->set_os_popup_mode(use_os);
         toast->set_host_window(win);
 
@@ -282,5 +342,5 @@ private:
         return s;
     }
 };
+
 } // namespace ktui
- // namespace ktui

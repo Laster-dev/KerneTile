@@ -114,138 +114,32 @@ void RenderToast::paint(PaintContext& ctx) {
         alpha = 1.0f;
     }
 
+    if (!m_style) {
+        return;
+    }
+
+    ToastInteractiveState st{};
+    st.is_hovered = m_hovered;
+    st.is_close_hovered = m_close_hovered;
+    st.is_action_hovered = m_action_hovered;
+    st.is_closing = m_closing;
+    st.is_os_popup = m_is_os_popup;
+    st.alpha = alpha;
+    st.slide_x = slide_x;
+    st.slide_y = slide_y;
+    st.remaining_fraction = (m_desc.duration_sec > 0.0f)
+        ? std::clamp(1.0f - m_elapsed_life / m_desc.duration_sec, 0.0f, 1.0f)
+        : 1.0f;
+
     const Theme& theme = ThemeContext::current();
-    Rect panel = Rect::from_xywh(slide_x, slide_y, w, h);
-
-    // 超高模糊半透磨砂亚克力底板 (对齐 Fluent 2 Acrylic Flyout)
-    Color bg = theme.is_dark
-        ? Color{36.0f / 255.0f, 38.0f / 255.0f, 44.0f / 255.0f, 0.78f * alpha}
-        : Color{248.0f / 255.0f, 249.0f / 255.0f, 252.0f / 255.0f, 0.82f * alpha};
-    Color border = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.14f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.12f * alpha};
-    Color title_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.96f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.92f * alpha};
-    Color msg_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.78f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.70f * alpha};
-    Color accent = severity_color(theme.is_dark);
-    accent.a *= alpha;
-
-    // 1. WinUI 3 Flyout 32dp 双层真实高斯软阴影
-    ctx.draw_elevation_shadow(panel, 8.0f, theme.is_dark, 32.0f, alpha);
-
-    // 2. WinUI 3 标准重度模糊亚克力卡片底板 + 极细 1px 描边
-    ctx.draw_backdrop_blur(panel, bg, 8.0f, 44.0f);
-    ctx.draw_rect(panel, border, 8.0f, 1.0f);
-
-    // 3. 左侧语义徽标圆点 + 图标
-    Rect badge_r = Rect::from_xywh(std::round(panel.min_x + 14.0f), std::round(panel.min_y + 15.0f), 18.0f, 18.0f);
-    ctx.draw_rect(badge_r, accent, 9.0f, 0.0f);
-    Color glyph_fg = theme.is_dark ? Color{0.06f, 0.08f, 0.12f, alpha} : Color{1.0f, 1.0f, 1.0f, alpha};
-    paint_severity_glyph(ctx, badge_r, glyph_fg);
-
-    // 4. 标题与正文
-    float text_x = panel.min_x + 42.0f;
-    float text_w = std::max(40.0f, w - 42.0f - 36.0f);
-    ctx.push_clip(Rect::from_xywh(text_x, panel.min_y + 8.0f, text_w, h - 16.0f), 0.0f);
-    float cur_y = panel.min_y + 13.0f;
-    if (!m_desc.title.empty()) {
-        ctx.draw_text(m_desc.title, PointF{std::round(text_x), std::round(cur_y)}, 13.5f, title_col);
-        cur_y += 20.0f;
-    }
-    if (!m_desc.message.empty()) {
-        ctx.draw_text(m_desc.message, PointF{std::round(text_x), std::round(cur_y)}, 12.5f, msg_col);
-        cur_y += 20.0f;
-    }
-    ctx.pop_clip();
-
-    // 5. 可选操作按钮
-    m_action_rect = Rect::from_xywh(0, 0, 0, 0);
-    if (!m_desc.action_text.empty()) {
-        Vec2 asz = TextMeasure::measure(m_desc.action_text, 12.0f);
-        float bw = std::ceil(asz.x + 18.0f);
-        float bh = 24.0f;
-        m_action_rect = Rect::from_xywh(std::round(text_x), std::round(panel.max_y - bh - 10.0f), bw, bh);
-        Color abg = m_action_hovered
-            ? (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.12f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.08f * alpha})
-            : (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.07f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.045f * alpha});
-        ctx.draw_rect(m_action_rect, abg, 4.0f, 0.0f);
-        ctx.draw_rect(m_action_rect, border, 4.0f, 1.0f);
-        ctx.draw_text(m_desc.action_text,
-                      PointF{std::round(m_action_rect.min_x + (bw - asz.x) * 0.5f),
-                             std::round(m_action_rect.min_y + (bh - asz.y) * 0.5f)},
-                      12.0f, title_col);
-    }
-
-    // 6. 右上角关闭按钮 (×)
-    m_close_rect = Rect::from_xywh(panel.max_x - 32.0f, panel.min_y + 10.0f, 24.0f, 24.0f);
-    if (m_close_hovered) {
-        Color cbg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.05f * alpha};
-        ctx.draw_rect(m_close_rect, cbg, 4.0f, 0.0f);
-    }
-    Color xc = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.72f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.64f * alpha};
-    float xcx = m_close_rect.min_x + 12.0f;
-    float xcy = m_close_rect.min_y + 12.0f;
-    ctx.draw_line(PointF{xcx - 4.0f, xcy - 4.0f}, PointF{xcx + 4.0f, xcy + 4.0f}, xc, 1.4f);
-    ctx.draw_line(PointF{xcx + 4.0f, xcy - 4.0f}, PointF{xcx - 4.0f, xcy + 4.0f}, xc, 1.4f);
-
-    // 7. 底部倒计时细进度条
-    if (m_desc.duration_sec > 0.0f && !m_closing) {
-        float remain = std::clamp(1.0f - m_elapsed_life / m_desc.duration_sec, 0.0f, 1.0f);
-        float bar_w = std::max(0.0f, (w - 16.0f) * remain);
-        Color bar_col = accent;
-        bar_col.a *= 0.85f;
-        ctx.draw_rect(Rect::from_xywh(panel.min_x + 8.0f, panel.max_y - 3.0f, bar_w, 2.0f), bar_col, 1.0f, 0.0f);
-    }
-}
-
-Color RenderToast::severity_color(bool is_dark) const noexcept {
-    if (is_dark) {
-        switch (m_desc.severity) {
-            case ToastSeverity::Success: return Color{108.0f / 255.0f, 203.0f / 255.0f, 95.0f / 255.0f, 1.0f};
-            case ToastSeverity::Warning: return Color{252.0f / 255.0f, 225.0f / 255.0f, 0.0f, 1.0f};
-            case ToastSeverity::Error:   return Color{255.0f / 255.0f, 153.0f / 255.0f, 164.0f / 255.0f, 1.0f};
-            default:                     return Color{96.0f / 255.0f, 205.0f / 255.0f, 255.0f / 255.0f, 1.0f};
-        }
-    }
-    switch (m_desc.severity) {
-        case ToastSeverity::Success: return Color{15.0f / 255.0f, 123.0f / 255.0f, 15.0f / 255.0f, 1.0f};
-        case ToastSeverity::Warning: return Color{157.0f / 255.0f, 93.0f / 255.0f, 0.0f, 1.0f};
-        case ToastSeverity::Error:   return Color{196.0f / 255.0f, 43.0f / 255.0f, 28.0f / 255.0f, 1.0f};
-        default:                     return Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};
-    }
-}
-
-void RenderToast::paint_severity_glyph(PaintContext& ctx, Rect r, Color col) const {
-    float cx = r.min_x + r.width() * 0.5f;
-    float cy = r.min_y + r.height() * 0.5f;
-    switch (m_desc.severity) {
-        case ToastSeverity::Success:
-            ctx.draw_line(PointF{cx - 3.5f, cy + 0.2f}, PointF{cx - 0.8f, cy + 3.0f}, col, 1.6f);
-            ctx.draw_line(PointF{cx - 0.8f, cy + 3.0f}, PointF{cx + 4.0f, cy - 2.8f}, col, 1.6f);
-            break;
-        case ToastSeverity::Warning:
-            ctx.draw_line(PointF{cx, cy - 3.8f}, PointF{cx, cy + 1.0f}, col, 1.6f);
-            ctx.draw_rect(Rect::from_xywh(cx - 0.9f, cy + 2.6f, 1.8f, 1.8f), col, 0.9f, 0.0f);
-            break;
-        case ToastSeverity::Error:
-            ctx.draw_line(PointF{cx - 3.0f, cy - 3.0f}, PointF{cx + 3.0f, cy + 3.0f}, col, 1.6f);
-            ctx.draw_line(PointF{cx + 3.0f, cy - 3.0f}, PointF{cx - 3.0f, cy + 3.0f}, col, 1.6f);
-            break;
-        default:
-            ctx.draw_rect(Rect::from_xywh(cx - 0.9f, cy - 4.0f, 1.8f, 1.8f), col, 0.9f, 0.0f);
-            ctx.draw_line(PointF{cx, cy - 1.0f}, PointF{cx, cy + 4.0f}, col, 1.6f);
-            break;
-    }
+    m_style->paint(ctx, size(), m_desc, st, theme, *this, m_hits);
 }
 
 void RenderToast::setup_behavior() {
     auto hit_close_or_action = [this](const PointerEvent& e, bool& is_close, bool& is_action) {
-        Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, touch::kMinTargetSize) : m_close_rect;
-        Rect act_hit = (m_action_rect.width() > 0.0f)
-            ? (e.is_touch() ? touch::expand_hit_rect(m_action_rect, touch::kMinTargetSize) : m_action_rect)
+        Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_hits.close_rect, touch::kMinTargetSize) : m_hits.close_rect;
+        Rect act_hit = (m_hits.action_rect.width() > 0.0f)
+            ? (e.is_touch() ? touch::expand_hit_rect(m_hits.action_rect, touch::kMinTargetSize) : m_hits.action_rect)
             : Rect{};
         is_close = close_hit.contains(e.local_position);
         is_action = !is_close && (act_hit.width() > 0.0f && act_hit.contains(e.local_position));
@@ -332,8 +226,8 @@ void RenderToast::setup_behavior() {
 
     on_pointer_hover = [this](PointerEvent& e) {
         m_hovered = true;
-        bool ch = m_close_rect.contains(e.local_position);
-        bool ah = m_action_rect.width() > 0.0f && m_action_rect.contains(e.local_position);
+        bool ch = m_hits.close_rect.contains(e.local_position);
+        bool ah = m_hits.action_rect.width() > 0.0f && m_hits.action_rect.contains(e.local_position);
         if (ch != m_close_hovered || ah != m_action_hovered) {
             m_close_hovered = ch;
             m_action_hovered = ah;
@@ -357,9 +251,9 @@ void RenderToast::setup_behavior() {
     on_pointer_down = [this](PointerEvent& e) {
         if (m_arena_tap_active || m_arena_swipe_active) return;
         if (e.button != PointerButton::Primary) return;
-        Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_close_rect, 40.0f) : m_close_rect;
-        Rect act_hit = (m_action_rect.width() > 0.0f)
-            ? (e.is_touch() ? touch::expand_hit_rect(m_action_rect, 40.0f) : m_action_rect)
+        Rect close_hit = e.is_touch() ? touch::expand_hit_rect(m_hits.close_rect, 40.0f) : m_hits.close_rect;
+        Rect act_hit = (m_hits.action_rect.width() > 0.0f)
+            ? (e.is_touch() ? touch::expand_hit_rect(m_hits.action_rect, 40.0f) : m_hits.action_rect)
             : Rect{};
         if (close_hit.contains(e.local_position)) {
             begin_dismiss();

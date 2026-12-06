@@ -4,23 +4,35 @@
 #include "info_bar_style.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 内联状态提示条渲染盒 (RenderInfoBar)
+// WinUI 3 内联状态提示条渲染盒 (RenderInfoBar - Logic Layer)
 class RenderInfoBar : public RenderBox {
 public:
-    RenderInfoBar() noexcept {
+    RenderInfoBar() noexcept
+        : m_style(StyleRegistry::create<IInfoBarStyle, FluentInfoBarStyle>()) {
         setup_behavior();
     }
 
     ~RenderInfoBar() override = default;
+
+    void set_style(std::unique_ptr<IInfoBarStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IInfoBarStyle, FluentInfoBarStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IInfoBarStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -68,37 +80,9 @@ public:
         }
     }
 
-    void perform_layout() override {
-        if (!m_data.is_open) {
-            set_size(Vec2{0.0f, 0.0f});
-            return;
-        }
-        float w = m_constraints.constrain_width(
-            std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 420.0f);
-        float h = m_constraints.constrain_height(48.0f);
-        set_size(Vec2{w, h});
-    }
-
+    void perform_layout() override;
     void paint(PaintContext& ctx) override;
 
-private:
-    static const char* severity_svg_path(InfoBarSeverity sev) noexcept;
-
-    void resolve_colors(const Theme& theme, Color& bg, Color& border,
-                        Color& icon_col, Color& text_col, Color& msg_col) const noexcept;
-
-    void setup_behavior();
-
-    TapGestureRecognizer m_tap{nullptr};
-    bool m_arena_tap_active{false};
-
-    InfoBarData m_data;
-    Rect m_close_rect;
-    Rect m_action_rect;
-    bool m_close_hovered{false};
-    bool m_action_hovered{false};
-
-public:
     void wrap_on_close(Fn<void()> extra) {
         auto prev = std::move(m_data.on_close);
         m_data.on_close = [prev = std::move(prev), extra = std::move(extra)]() {
@@ -106,6 +90,18 @@ public:
             if (prev) prev();
         };
     }
+
+private:
+    void setup_behavior();
+
+    std::unique_ptr<IInfoBarStyle> m_style;
+    TapGestureRecognizer m_tap{nullptr};
+    bool m_arena_tap_active{false};
+
+    InfoBarData m_data;
+    InfoBarHitRegions m_hits{};
+    bool m_close_hovered{false};
+    bool m_action_hovered{false};
 };
 
 struct InfoBarProps {
@@ -117,6 +113,8 @@ struct InfoBarProps {
     std::string action_text{""};
     Fn<void()> on_action{nullptr};
     Fn<void()> on_close{nullptr};
+    StyleFactory<IInfoBarStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 InfoBar 控件
@@ -136,10 +134,55 @@ public:
     KTUI_FLUENT_PROP(InfoBar, m_props.on_action, on_action, Fn<void()>)
     KTUI_FLUENT_PROP(InfoBar, m_props.on_close, on_close, Fn<void()>)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBarStyle, ConcreteStyle>
+    InfoBar& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IInfoBarStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBarStyle, ConcreteStyle>
+    InfoBar&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBarStyle, std::decay_t<ConcreteStyle>>
+    InfoBar& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<IInfoBarStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IInfoBarStyle, std::decay_t<ConcreteStyle>>
+    InfoBar&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     InfoBarProps m_props;
 };
 
@@ -169,6 +212,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderInfoBar>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         apply(node);
         apply_bindings(node);
         return node;
@@ -176,6 +223,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto ib = std::static_pointer_cast<RenderInfoBar>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                ib->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             apply(ib);
         }
         apply_bindings(node);
@@ -196,6 +247,7 @@ private:
     }
 
     InfoBarProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline InfoBar::operator WidgetPtr() const& {
@@ -204,5 +256,5 @@ inline InfoBar::operator WidgetPtr() const& {
 inline InfoBar::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<InfoBarWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

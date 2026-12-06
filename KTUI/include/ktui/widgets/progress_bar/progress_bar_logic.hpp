@@ -5,24 +5,42 @@
 #include <ktui/binding/binding.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// 线性进度条渲染盒 (RenderProgressBar - Logic Layer)
-class RenderProgressBar : public RenderBox {
+// 线性进度条渲染盒 (RenderProgressBar - Pure Logic Layer)
+class RenderProgressBar : public RenderBox, public StyleHost {
 public:
-    RenderProgressBar() noexcept {
-        setup_behavior();
-    }
+    RenderProgressBar() noexcept
+        : m_style(StyleRegistry::create<IProgressBarStyle, FluentProgressBarStyle>()) {}
 
     ~RenderProgressBar() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IProgressBarStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IProgressBarStyle, FluentProgressBarStyle>();
+        if (m_style) {
+            m_style->on_value_changed(m_data.value, false, *this);
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IProgressBarStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -36,8 +54,9 @@ public:
     void set_indeterminate(bool ind) {
         if (m_data.indeterminate != ind) {
             m_data.indeterminate = ind;
-            m_phase = 0.0f;
-            m_last_anim_time = std::chrono::steady_clock::now();
+            if (m_style) {
+                m_style->on_indeterminate_changed(ind, *this);
+            }
             mark_needs_paint();
         }
     }
@@ -74,12 +93,20 @@ public:
         if (m_state.is_disabled != disabled) {
             m_state.is_disabled = disabled;
             m_data.disabled = disabled;
-            if (!disabled) {
-                m_last_anim_time = std::chrono::steady_clock::now();
+            if (m_style) {
+                m_style->on_disabled_changed(disabled, *this);
             }
             mark_needs_paint();
         }
     }
+
+    void set_inset_shadow(bool enabled) noexcept {
+        if (m_data.inset_shadow != enabled) {
+            m_data.inset_shadow = enabled;
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] bool inset_shadow_enabled() const noexcept { return m_data.inset_shadow; }
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::ProgressBar;
@@ -91,35 +118,22 @@ public:
     }
 
     void perform_layout() override {
-        float w = m_constraints.constrain_width(m_data.width > 0.0f ? m_data.width : 180.0f);
-        float h = m_constraints.constrain_height(std::max(m_data.track_height, 12.0f));
-        set_size(Vec2{w, h});
+        const Theme& theme = ThemeContext::current();
+        if (m_style) {
+            set_size(m_style->measure(m_data, m_state, m_constraints, theme));
+        } else {
+            float w = m_constraints.constrain_width(m_data.width > 0.0f ? m_data.width : 180.0f);
+            float h = m_constraints.constrain_height(std::max(m_data.track_height, 12.0f));
+            set_size(Vec2{w, h});
+        }
     }
 
     void paint(PaintContext& ctx) override;
 
 private:
-    void setup_behavior() {
-        m_displayed_val = m_data.value;
-    }
-
-    void update_animations();
-
     ProgressBarData m_data;
     ProgressBarInteractiveState m_state;
-    float m_displayed_val{0.0f};
-    float m_phase{0.0f};
-    bool m_inset_shadow{false};
-    std::chrono::steady_clock::time_point m_last_anim_time;
-
-public:
-    void set_inset_shadow(bool enabled) noexcept {
-        if (m_inset_shadow != enabled) {
-            m_inset_shadow = enabled;
-            mark_needs_paint();
-        }
-    }
-    [[nodiscard]] bool inset_shadow_enabled() const noexcept { return m_inset_shadow; }
+    std::unique_ptr<IProgressBarStyle> m_style;
 };
 
 struct ProgressBarProps {
@@ -131,6 +145,8 @@ struct ProgressBarProps {
     float corner_radius{-1.0f};
     bool disabled{false};
     bool inset_shadow{false};
+    std::function<std::unique_ptr<IProgressBarStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式进度条控件 (ProgressBar)
@@ -148,10 +164,56 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.disabled, disabled, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.inset_shadow, inset_shadow, bool)
 
+    // 方式 1: 按样式类型直接替换 (例如 ProgressBar(0.5f).style<MaterialProgressBarStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IProgressBarStyle>
+    ProgressBar& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IProgressBarStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IProgressBarStyle>
+    ProgressBar&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IProgressBarStyle>
+    ProgressBar& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IProgressBarStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IProgressBarStyle>
+    ProgressBar&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     ProgressBarProps m_props;
 };
 
@@ -163,6 +225,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderProgressBar>();
+        apply_style_to_node(node);
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -170,12 +233,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto pb = std::static_pointer_cast<RenderProgressBar>(node)) {
+            apply_style_to_node(pb);
             apply_desc_to_node(pb);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderProgressBar>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply_desc_to_node(const std::shared_ptr<RenderProgressBar>& node) {
         node->set_value(m_desc.value, false);
         node->set_inset_shadow(m_desc.inset_shadow);
@@ -188,6 +259,7 @@ private:
     }
 
     ProgressBarProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline ProgressBar::operator WidgetPtr() const& {

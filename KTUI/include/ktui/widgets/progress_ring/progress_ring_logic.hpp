@@ -5,28 +5,42 @@
 #include <ktui/binding/binding.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <vector>
+#include <type_traits>
 
 namespace ktui {
 
-// 环形加载圈渲染盒 (RenderProgressRing - Logic Layer)
-// 像素级对齐 Windows 11 WinUI 3 官方 ProgressRing (流动伸缩高亮弧 + 圆润 Round Cap 端点)
-class RenderProgressRing : public RenderBox {
+// 环形加载圈渲染盒 (RenderProgressRing - Pure Logic Layer)
+class RenderProgressRing : public RenderBox, public StyleHost {
 public:
-    RenderProgressRing() noexcept {
-        setup_behavior();
-    }
+    RenderProgressRing() noexcept
+        : m_style(StyleRegistry::create<IProgressRingStyle, FluentProgressRingStyle>()) {}
 
     ~RenderProgressRing() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IProgressRingStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IProgressRingStyle, FluentProgressRingStyle>();
+        if (m_style) {
+            m_style->on_value_changed(m_data.value, false, *this);
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IProgressRingStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -40,7 +54,9 @@ public:
     void set_indeterminate(bool ind) {
         if (m_data.indeterminate != ind) {
             m_data.indeterminate = ind;
-            m_last_anim_time = std::chrono::steady_clock::now();
+            if (m_style) {
+                m_style->on_indeterminate_changed(ind, *this);
+            }
             mark_needs_paint();
         }
     }
@@ -70,57 +86,30 @@ public:
         if (m_state.is_disabled != disabled) {
             m_state.is_disabled = disabled;
             m_data.disabled = disabled;
-            if (disabled) {
-                m_last_anim_time = {};
-            } else {
-                m_last_anim_time = std::chrono::steady_clock::now();
+            if (m_style) {
+                m_style->on_disabled_changed(disabled, *this);
             }
             mark_needs_paint();
         }
     }
 
     void perform_layout() override {
-        float d = m_constraints.constrain_width(m_data.size > 0.0f ? m_data.size : 32.0f);
-        d = m_constraints.constrain_height(d);
-        set_size(Vec2{d, d});
+        const Theme& theme = ThemeContext::current();
+        if (m_style) {
+            set_size(m_style->measure(m_data, m_state, m_constraints, theme));
+        } else {
+            float d = m_constraints.constrain_width(m_data.size > 0.0f ? m_data.size : 32.0f);
+            d = m_constraints.constrain_height(d);
+            set_size(Vec2{d, d});
+        }
     }
 
     void paint(PaintContext& ctx) override;
 
 private:
-    void setup_behavior() {
-        m_displayed_val = m_data.value;
-        static std::atomic<uint64_t> s_next_ring_id{1};
-        const uint64_t id = s_next_ring_id.fetch_add(1, std::memory_order_relaxed);
-        m_ring_cache_key = 0xB7069107ULL ^ (id * 0x9E3779B97F4A7C15ULL);
-    }
-
-    void update_animations();
-
-    struct CachedRingKey {
-        uint32_t box_px{0};
-        float scale{0.0f};
-        float radius{0.0f};
-        float stroke_width{0.0f};
-        bool show_track{false};
-        Color track_color{};
-        bool has_arc{false};
-        Color indicator_color{};
-        float start_ang{0.0f};
-        float span{0.0f};
-    };
-
     ProgressRingData m_data;
     ProgressRingInteractiveState m_state;
-    float m_displayed_val{0.0f};
-    float m_time{0.0f};
-    std::chrono::steady_clock::time_point m_last_anim_time;
-    uint64_t m_ring_cache_key{0};
-    uint32_t m_ring_rev{1};
-    uint32_t m_ring_cap_px{0};
-    std::vector<uint8_t> m_ring_rgba;
-    CachedRingKey m_cached_key{};
-    bool m_ring_valid{false};
+    std::unique_ptr<IProgressRingStyle> m_style;
 };
 
 struct ProgressRingProps {
@@ -130,6 +119,8 @@ struct ProgressRingProps {
     float stroke_width{-1.0f};
     bool show_track{false};
     bool disabled{false};
+    std::function<std::unique_ptr<IProgressRingStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式环形加载圈控件 (ProgressRing)
@@ -149,10 +140,56 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.show_track, show_track, bool)
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.disabled, disabled, bool)
 
+    // 方式 1: 按样式类型直接替换 (例如 ProgressRing().style<MaterialProgressRingStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IProgressRingStyle>
+    ProgressRing& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IProgressRingStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IProgressRingStyle>
+    ProgressRing&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IProgressRingStyle>
+    ProgressRing& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IProgressRingStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IProgressRingStyle>
+    ProgressRing&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     ProgressRingProps m_props;
 };
 
@@ -164,6 +201,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderProgressRing>();
+        apply_style_to_node(node);
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -171,12 +209,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto pr = std::static_pointer_cast<RenderProgressRing>(node)) {
+            apply_style_to_node(pr);
             apply_desc_to_node(pr);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderProgressRing>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply_desc_to_node(const std::shared_ptr<RenderProgressRing>& node) {
         node->set_value(m_desc.value, false);
         node->set_indeterminate(m_desc.indeterminate);
@@ -187,6 +233,7 @@ private:
     }
 
     ProgressRingProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline ProgressRing::operator WidgetPtr() const& {
