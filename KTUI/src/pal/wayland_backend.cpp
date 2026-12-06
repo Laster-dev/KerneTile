@@ -725,7 +725,7 @@ void WaylandBackend::unregister_window(WaylandWindow* win) {
     if (m_keyboard_window == win) m_keyboard_window = nullptr;
     if (m_dnd_window == win) m_dnd_window = nullptr;
     for (auto it = m_touch_points.begin(); it != m_touch_points.end(); ) {
-        if (it->second.window == win) {
+        if (it->second.win == win) {
             it = m_touch_points.erase(it);
         } else {
             ++it;

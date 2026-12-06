@@ -2674,7 +2674,7 @@ void test_flutter_full_input_parity_and_mandatory_contract() {
                         .on_submit([&](const std::string&) { submitted = true; })
                 }.width(140.0f),
                 Box { Button("NextTarget").height(34.0f) }.width(120.0f)
-            }.spacing(12.0f).padding(12.0f)
+            }.align_items(AlignItems::FlexStart).spacing(12.0f).padding(12.0f)
         }.size(360.0f, 360.0f));
         win->render_frame();
 
