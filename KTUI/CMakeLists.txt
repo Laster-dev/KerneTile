@@ -15,6 +15,7 @@ set(KTUI_PAL_SOURCES
     src/pal/platform_backend.cpp
     src/app/application.cpp
     src/app/window.cpp
+    src/app/router.cpp
     src/app/devtools_window.cpp
 )
 

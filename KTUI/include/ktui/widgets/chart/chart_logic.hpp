@@ -53,6 +53,7 @@ public:
     void set_slices(std::vector<ChartSlice> slices);
     void set_x_labels(std::vector<std::string> labels) {
         m_data.x_labels = std::move(labels);
+        if (m_style) m_style->on_plot_invalidated();
         mark_needs_paint();
     }
     void set_title(std::string title) {

@@ -86,7 +86,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
                                 const DataGridPaintState& state,
                                 const Theme& theme,
                                 StyleHost& host) {
-    const float kHeaderH = header_height();
+    const float kHeaderH = header_height_for(state.has_summary_header);
     const float row_h = config.row_height;
 
     // 推进单选高亮指示条平滑滑动动画
@@ -146,24 +146,52 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
             ctx.draw_rect(hr, theme.colors.subtle_fill_secondary, 0.0f, 0.0f);
         }
         bool has_sort_icon = (state.sort_col == static_cast<int>(c) && state.sort_dir != DataGridSortDirection::None);
-        float title_max_w = std::max(0.0f, hr.width() - (has_sort_icon ? 34.0f : 20.0f));
-        ctx.push_clip(Rect::from_xywh(hr.min_x + 8.0f, hr.min_y, std::max(0.0f, hr.width() - 16.0f), hr.height()));
-        std::string htext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
-            ? truncate_with_ellipsis(state.columns[c].title(), title_max_w, 12.5f)
-            : state.columns[c].title();
-        Vec2 ts = TextMeasure::measure(htext, 12.5f);
         Color hc_col = (state.sort_col == static_cast<int>(c)) ? resolved_style.accent : head_c;
         if (is_drag_src) hc_col.a *= 0.45f;
-        ctx.draw_text(htext,
-                      PointF{hr.min_x + 12.0f, std::round(hr.min_y + (hr.height() - ts.y) * 0.5f)},
-                      12.5f, hc_col);
-        ctx.pop_clip();
 
-        if (has_sort_icon) {
-            Rect sr = Rect::from_xywh(hr.max_x - 22.0f, hr.min_y, 18.0f, hr.height());
-            const char* icon = (state.sort_dir == DataGridSortDirection::Ascending)
-                ? fluent_icons::kChevronUp : fluent_icons::kChevronDown;
-            fluent_icons::draw_centered(ctx, icon, sr, 10.0f, resolved_style.accent);
+        if (state.has_summary_header) {
+            // Windows 11 任务管理器双行汇总表头：顶部居中排序箭头 + 上行大号 KPI 汇总 + 下行小号列名
+            if (has_sort_icon) {
+                Rect sr = Rect::from_xywh(hr.min_x, hr.min_y + 1.0f, hr.width(), 12.0f);
+                const char* icon = (state.sort_dir == DataGridSortDirection::Ascending)
+                    ? fluent_icons::kChevronUp : fluent_icons::kChevronDown;
+                fluent_icons::draw_centered(ctx, icon, sr, 9.0f, resolved_style.accent);
+            }
+            const bool is_num = state.columns[c].numeric();
+            const std::string& sum_txt = state.columns[c].summary();
+            ctx.push_clip(Rect::from_xywh(hr.min_x + 6.0f, hr.min_y, std::max(0.0f, hr.width() - 12.0f), hr.height()));
+            if (!sum_txt.empty()) {
+                Vec2 sts = TextMeasure::measure(sum_txt, 15.5f, FontWeight::SemiBold, false, "", true);
+                const float sx = is_num ? std::max(hr.min_x + 8.0f, hr.max_x - 10.0f - sts.x) : (hr.min_x + 12.0f);
+                ctx.draw_text(sum_txt, PointF{sx, std::round(hr.min_y + 11.0f)},
+                              15.5f, text_c, FontWeight::SemiBold, false, "", true);
+            }
+            float title_max_w = std::max(0.0f, hr.width() - 18.0f);
+            std::string htext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
+                ? truncate_with_ellipsis(state.columns[c].title(), title_max_w, 11.5f)
+                : state.columns[c].title();
+            Vec2 ts = TextMeasure::measure(htext, 11.5f);
+            const float tx = is_num ? std::max(hr.min_x + 8.0f, hr.max_x - 10.0f - ts.x) : (hr.min_x + 12.0f);
+            ctx.draw_text(htext, PointF{tx, std::round(hr.max_y - ts.y - 6.0f)}, 11.5f, hc_col);
+            ctx.pop_clip();
+        } else {
+            float title_max_w = std::max(0.0f, hr.width() - (has_sort_icon ? 34.0f : 20.0f));
+            ctx.push_clip(Rect::from_xywh(hr.min_x + 8.0f, hr.min_y, std::max(0.0f, hr.width() - 16.0f), hr.height()));
+            std::string htext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
+                ? truncate_with_ellipsis(state.columns[c].title(), title_max_w, 12.5f)
+                : state.columns[c].title();
+            Vec2 ts = TextMeasure::measure(htext, 12.5f);
+            ctx.draw_text(htext,
+                          PointF{hr.min_x + 12.0f, std::round(hr.min_y + (hr.height() - ts.y) * 0.5f)},
+                          12.5f, hc_col);
+            ctx.pop_clip();
+
+            if (has_sort_icon) {
+                Rect sr = Rect::from_xywh(hr.max_x - 22.0f, hr.min_y, 18.0f, hr.height());
+                const char* icon = (state.sort_dir == DataGridSortDirection::Ascending)
+                    ? fluent_icons::kChevronUp : fluent_icons::kChevronDown;
+                fluent_icons::draw_centered(ctx, icon, sr, 10.0f, resolved_style.accent);
+            }
         }
 
         if (vc + 1 < vis_cols.size()) {
@@ -246,20 +274,83 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
             ctx.draw_rect(rr, stripe, 0.0f, 0.0f);
         }
 
+        const DataGridRowVisual* rv = (state.row_visuals && orig < state.row_visuals->size())
+            ? &(*state.row_visuals)[orig]
+            : nullptr;
+
+        if (rv && rv->is_group_header) {
+            // 跨列分组标题行（如 "应用 (14)"）
+            const std::string& gtitle = (!state.rows[orig].empty()) ? state.rows[orig][0] : std::string{};
+            if (!gtitle.empty()) {
+                Vec2 ts = TextMeasure::measure(gtitle, 13.5f, FontWeight::SemiBold);
+                ctx.draw_text(gtitle,
+                              PointF{body_vp.min_x + 12.0f, std::round(ry + (row_h - ts.y) * 0.5f)},
+                              13.5f, text_c, FontWeight::SemiBold);
+            }
+            ctx.draw_rect(Rect::from_xywh(rr.min_x, rr.max_y - 1.0f, rr.width(), 1.0f),
+                          theme.colors.divider_stroke, 0.0f, 0.0f);
+            continue;
+        }
+
         float cell_x = body_vp.min_x;
         const auto& row_data = state.rows[orig];
-        for (size_t c : vis_cols) {
-            float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
+        for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
+            const size_t c = vis_cols[vc];
+            const float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
+            const DataGridCellMeta* cmeta = (rv && c < rv->cell_meta.size()) ? &rv->cell_meta[c] : nullptr;
+
+            // 单元格热力图底色（如任务管理器 CPU / 内存 / GPU 蓝色热力渐变）
+            if (cmeta && cmeta->heat > 0.001f) {
+                const float h_clamped = std::clamp(cmeta->heat, 0.0f, 1.0f);
+                Color heat_c = resolved_style.accent;
+                heat_c.a = theme.is_dark ? (0.07f + h_clamped * 0.42f) : (0.05f + h_clamped * 0.28f);
+                ctx.draw_rect(Rect::from_xywh(cell_x, ry, cw, row_h - 1.0f), heat_c, 0.0f, 0.0f);
+            }
+
+            float text_left = cell_x + 12.0f;
+            const bool is_num = (c < state.columns.size() && state.columns[c].numeric());
+
+            // 第 0 列：树形缩进 + 展开/折叠箭头 + 前置图标
+            if (vc == 0 && rv) {
+                const float indent_px = static_cast<float>(rv->depth) * 18.0f;
+                float cur_x = cell_x + 6.0f + indent_px;
+                if (rv->has_children) {
+                    Rect chev_r = Rect::from_xywh(cur_x, ry, 18.0f, row_h);
+                    const char* chev = rv->is_expanded ? fluent_icons::kChevronDown : fluent_icons::kChevronRight;
+                    fluent_icons::draw_centered(ctx, chev, chev_r, 10.0f, head_c);
+                }
+                cur_x += 20.0f;
+                if (!rv->icon_svg.empty()) {
+                    Rect icon_r = Rect::from_xywh(cur_x, ry, 16.0f, row_h);
+                    fluent_icons::draw_centered(ctx, rv->icon_svg.c_str(), icon_r, 13.0f, text_c);
+                    cur_x += 20.0f;
+                }
+                text_left = cur_x;
+            }
+
+            // 单元格右侧/内嵌图标（如效率模式绿叶）
+            float right_icon_reserve = 0.0f;
+            if (cmeta && !cmeta->icon_svg.empty()) {
+                right_icon_reserve = 22.0f;
+                Rect ir = Rect::from_xywh(cell_x + cw - 24.0f, ry, 16.0f, row_h);
+                Color ic = cmeta->icon_tint.value_or(head_c);
+                fluent_icons::draw_centered(ctx, cmeta->icon_svg.c_str(), ir, 13.0f, ic);
+            }
+
             if (c < row_data.size() && !row_data[c].empty()) {
-                float avail_w = std::max(0.0f, cw - 20.0f);
-                Rect cell_clip = Rect::from_xywh(cell_x + 8.0f, ry, std::max(0.0f, cw - 16.0f), row_h);
+                const float right_pad = 10.0f + right_icon_reserve;
+                const float avail_w = std::max(0.0f, (cell_x + cw - right_pad) - text_left);
+                Rect cell_clip = Rect::from_xywh(text_left - 2.0f, ry, std::max(0.0f, avail_w + 4.0f), row_h);
                 ctx.push_clip(cell_clip);
                 std::string ctext = (config.cell_overflow == DataGridCellOverflow::Ellipsis)
                     ? truncate_with_ellipsis(row_data[c], avail_w, 13.0f)
                     : row_data[c];
                 Vec2 ts = TextMeasure::measure(ctext, 13.0f, FontWeight::Regular, false, "", config.tabular_nums);
+                const float draw_x = is_num
+                    ? std::max(text_left, cell_x + cw - right_pad - ts.x)
+                    : text_left;
                 ctx.draw_text(ctext,
-                              PointF{cell_x + 12.0f, std::round(ry + (row_h - ts.y) * 0.5f)},
+                              PointF{draw_x, std::round(ry + (row_h - ts.y) * 0.5f)},
                               13.0f, text_c, FontWeight::Regular, false, "", config.tabular_nums);
                 ctx.pop_clip();
             }

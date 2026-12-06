@@ -1,9 +1,13 @@
 #include <ktui/presentation/mica_backdrop.hpp>
+#include <ktui/app/window.hpp>
 #include <ktui/core/light_mutex.hpp>
 #include <kernetile/fx/dual_kawase_blur.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -31,14 +35,19 @@ namespace {
 struct BlurredWallpaperCache {
     LightMutex mutex;
     bool loaded{false};
+    bool loading_async{false};
     uint32_t width{0};
     uint32_t height{0};
     std::vector<uint8_t> rgba; // 降采样并 DualKawase 强模糊后的壁纸 RGBA8
 };
 
-BlurredWallpaperCache& cache() {
-    static BlurredWallpaperCache s_cache;
+const std::shared_ptr<BlurredWallpaperCache>& cache_holder() {
+    static auto s_cache = std::make_shared<BlurredWallpaperCache>();
     return s_cache;
+}
+
+BlurredWallpaperCache& cache() {
+    return *cache_holder();
 }
 
 uint32_t pack_rgba8(float r, float g, float b, float a) noexcept {
@@ -208,36 +217,42 @@ bool load_macos_wallpaper_downsampled(uint32_t& out_w, uint32_t& out_h, std::vec
 }
 #endif
 
-void ensure_wallpaper_loaded(BlurredWallpaperCache& c) {
-    if (c.loaded) return;
-
-    uint32_t w = 0, h = 0;
-    std::vector<uint8_t> raw;
+void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& holder) {
+    if (holder->loaded || holder->loading_async) return;
+    holder->loading_async = true;
+    std::thread([holder]() {
+        uint32_t w = 0, h = 0;
+        std::vector<uint8_t> raw;
 #if defined(_WIN32)
-    if (!load_windows_wallpaper_downsampled(w, h, raw)) {
-        generate_fallback_ambient_wallpaper(w, h, raw);
-    }
+        if (!load_windows_wallpaper_downsampled(w, h, raw)) {
+            generate_fallback_ambient_wallpaper(w, h, raw);
+        }
 #elif defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND)
-    if (!load_macos_wallpaper_downsampled(w, h, raw)) {
-        generate_fallback_ambient_wallpaper(w, h, raw);
-    }
+        if (!load_macos_wallpaper_downsampled(w, h, raw)) {
+            generate_fallback_ambient_wallpaper(w, h, raw);
+        }
 #else
-    generate_fallback_ambient_wallpaper(w, h, raw);
+        generate_fallback_ambient_wallpaper(w, h, raw);
 #endif
+        kernetile::fx::BlurParams params{};
+        params.quality = kernetile::fx::BlurQuality::High;
+        params.radius = 12.0f;
+        params.offset_scale = 1.5f;
+        std::vector<uint8_t> blurred(raw.size());
+        kernetile::fx::DualKawaseBlur::blur_cpu(raw.data(), w, h, blurred.data(), params);
 
-    // 使用 KerneTile 自研 DualKawaseBlur 执行单次离线强模糊 (在 <=256px 缓冲上 radius=12/offset=1.5 ≈ 全屏 90px 高斯核)
-    // 既彻底抹除壁纸高频细节，又完整保留桌面宏观色彩空间梯度（避免过度双遍模糊坍缩为单一灰平均色）
-    kernetile::fx::BlurParams params{};
-    params.quality = kernetile::fx::BlurQuality::High;
-    params.radius = 12.0f;
-    params.offset_scale = 1.5f;
-    std::vector<uint8_t> blurred(raw.size());
-    kernetile::fx::DualKawaseBlur::blur_cpu(raw.data(), w, h, blurred.data(), params);
-
-    c.width = w;
-    c.height = h;
-    c.rgba = std::move(blurred);
-    c.loaded = true;
+        {
+            LightLock lock(holder->mutex);
+            holder->width = w;
+            holder->height = h;
+            holder->rgba = std::move(blurred);
+            holder->loaded = true;
+            holder->loading_async = false;
+        }
+        if (Window* win = Window::active_window(); win && Window::is_live_window(win) && !win->is_closed()) {
+            win->request_redraw();
+        }
+    }).detach();
 }
 
 // W3C / Direct2D D2D1_BLEND_MODE_LUMINOSITY 精确亮度计算与色度保留 SetLum 实现
@@ -369,9 +384,16 @@ bool MicaBackdropEngine::build_mica_grid(WindowBackdrop backdrop,
     const float tint_lum = w3c_lum(tint_r, tint_g, tint_b);
     const float sat_boost = is_dark ? 1.15f : 1.05f;
 
-    auto& c = cache();
-    LightLock lock(c.mutex);
-    ensure_wallpaper_loaded(c);
+    const auto& holder = cache_holder();
+    LightLock lock(holder->mutex);
+    if (!holder->loaded) {
+        // 首帧不阻塞 UI 线程：后台异步解码与模糊壁纸，首帧立即以官方 Mica Fallback 纯色秒开
+        start_wallpaper_load_async(holder);
+        const uint32_t solid = pack_rgba8(fallback_r, fallback_g, fallback_b, 1.0f);
+        out_grid.fill(solid);
+        return true;
+    }
+    auto& c = *holder;
 
     for (uint32_t iy = 0; iy < 4; ++iy) {
         const float ty = static_cast<float>(iy) / 3.0f;

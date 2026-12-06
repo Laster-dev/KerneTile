@@ -39,6 +39,88 @@ void RenderVirtualList::set_properties(size_t item_count,
     mark_needs_layout();
 }
 
+void RenderVirtualList::apply_list_change(const ListChangeEvent& ev, size_t new_count) {
+    m_data.item_count = new_count;
+
+    const double total_hd = static_cast<double>(m_data.item_count) * static_cast<double>(m_style_config.item_height);
+    const float total_h = static_cast<float>(std::min<double>(total_hd, 1e9));
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - size().y));
+
+    if (ev.type == ListChangeType::Updated) {
+        // 仅局部重建被更新的可见行；若该行在视口之外则零开销
+        const float item_h = m_style_config.item_height;
+        const float scroll_y = std::round(m_scroll.offset());
+        const float reserve = m_style ? m_style->row_horizontal_reserve() : 14.0f;
+        const float left_inset = m_style ? m_style->row_left_inset() : 2.0f;
+        const float row_w = std::max(1.0f, size().x - reserve);
+        const BoxConstraints row_c = BoxConstraints::tight(Vec2{row_w, item_h});
+        bool touched_visible = false;
+        for (auto& entry : m_pool) {
+            if (entry.index >= ev.index && entry.index < ev.index + std::max<size_t>(1, ev.count)) {
+                if (m_data.item_builder) {
+                    if (WidgetPtr w = m_data.item_builder(entry.index)) {
+                        if (entry.node && entry.node->parent() == this) {
+                            remove_child(entry.node.get());
+                        }
+                        if (auto created = w->create_render_node()) {
+                            w->set_render_node(created);
+                            append_child(created.get());
+                            created->layout(row_c, false);
+                            created->set_offset(Vec2{left_inset, static_cast<float>(entry.index) * item_h - scroll_y});
+                            entry.node = std::move(created);
+                            entry.widget = std::move(w);
+                        }
+                    }
+                }
+                touched_visible = true;
+            }
+        }
+        if (touched_visible) {
+            mark_needs_paint();
+        }
+        return;
+    }
+
+    if (ev.type == ListChangeType::Added) {
+        const size_t delta = std::max<size_t>(1, ev.count);
+        for (auto& entry : m_pool) {
+            if (entry.index >= ev.index) {
+                entry.index += delta;
+            }
+        }
+        sync_visible_window();
+        mark_needs_paint();
+        return;
+    }
+
+    if (ev.type == ListChangeType::Removed) {
+        const size_t delta = std::max<size_t>(1, ev.count);
+        const size_t end_removed = ev.index + delta;
+        for (size_t i = 0; i < m_pool.size(); ) {
+            if (m_pool[i].index >= ev.index && m_pool[i].index < end_removed) {
+                if (m_pool[i].node && m_pool[i].node->parent() == this) {
+                    remove_child(m_pool[i].node.get());
+                }
+                m_pool[i] = std::move(m_pool.back());
+                m_pool.pop_back();
+            } else {
+                if (m_pool[i].index >= end_removed) {
+                    m_pool[i].index -= delta;
+                }
+                ++i;
+            }
+        }
+        sync_visible_window();
+        mark_needs_paint();
+        return;
+    }
+
+    // ListChangeType::Reset
+    clear_pool();
+    sync_visible_window();
+    mark_needs_paint();
+}
+
 void RenderVirtualList::perform_layout() {
     if (!m_style) {
         m_style = StyleRegistry::create<IVirtualListStyle, FluentVirtualListStyle>();

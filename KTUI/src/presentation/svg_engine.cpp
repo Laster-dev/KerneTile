@@ -142,6 +142,19 @@ void rotate_r8_bilinear(const uint8_t* src, uint32_t w, uint32_t h, float angle_
     }
 }
 
+// 线程内复用单个 NanoSVG 光栅器，避免首帧每个 SVG 图标重复分配/销毁
+NSVGrasterizer* thread_svg_rasterizer() {
+    struct Holder {
+        NSVGrasterizer* ptr{nullptr};
+        ~Holder() { if (ptr) nsvgDeleteRasterizer(ptr); }
+    };
+    static thread_local Holder s_holder;
+    if (!s_holder.ptr) {
+        s_holder.ptr = nsvgCreateRasterizer();
+    }
+    return s_holder.ptr;
+}
+
 // 缓存未旋转的基础 NanoSVG 光栅化 R8 蒙版，返回 shared_ptr 杜绝并发扩容悬空引用
 std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key, std::string_view svg_xml,
                                                               uint32_t px_w, uint32_t px_h) {
@@ -164,7 +177,7 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key,
     NSVGimage* image = nsvgParse(mutable_xml.data(), "px", 96.0f);
     if (image) {
         if (image->width > 0.0f && image->height > 0.0f) {
-            NSVGrasterizer* rast = nsvgCreateRasterizer();
+            NSVGrasterizer* rast = thread_svg_rasterizer();
             if (rast) {
                 std::vector<uint8_t> rgba(static_cast<size_t>(px_w) * px_h * 4, 0);
                 float scale_x = static_cast<float>(px_w) / image->width;
@@ -180,7 +193,6 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key,
                 for (size_t i = 0; i < alpha_mask->size(); ++i) {
                     (*alpha_mask)[i] = rgba[i * 4 + 3];
                 }
-                nsvgDeleteRasterizer(rast);
                 ok = true;
             }
         }
@@ -222,7 +234,7 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_k
     NSVGimage* image = nsvgParse(mutable_xml.data(), "px", 96.0f);
     if (image) {
         if (image->width > 0.0f && image->height > 0.0f) {
-            NSVGrasterizer* rast = nsvgCreateRasterizer();
+            NSVGrasterizer* rast = thread_svg_rasterizer();
             if (rast) {
                 float scale_x = static_cast<float>(px_w) / image->width;
                 float scale_y = static_cast<float>(px_h) / image->height;
@@ -233,7 +245,6 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_k
                 nsvgRasterize(rast, image, tx, ty, scale, rgba->data(),
                               static_cast<int>(px_w), static_cast<int>(px_h),
                               static_cast<int>(px_w) * 4);
-                nsvgDeleteRasterizer(rast);
                 ok = true;
             }
         }

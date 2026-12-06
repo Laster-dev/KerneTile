@@ -40,6 +40,12 @@ public:
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::StaticText;
+        out.name = m_data.text;
+        if (m_data.disabled) out.state |= A11yState_Disabled;
+    }
+
     void set_properties(const std::string& text,
                         LabelVariant variant,
                         bool pill,

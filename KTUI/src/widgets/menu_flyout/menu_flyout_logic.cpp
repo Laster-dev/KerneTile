@@ -256,18 +256,42 @@ void RenderMenuFlyout::setup_behavior() {
             open_submenu_for(idx);
             return;
         }
+        auto apply_radio_group = [&](int target_idx) {
+            // 在相邻分割线之间对同组 radio 项执行互斥选中
+            int start = target_idx;
+            while (start > 0 && !m_items[static_cast<size_t>(start - 1)].is_separator()) --start;
+            int end = target_idx;
+            while (end + 1 < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(end + 1)].is_separator()) ++end;
+            for (int i = start; i <= end; ++i) {
+                auto& sibling = m_items[static_cast<size_t>(i)];
+                if (sibling.is_radio()) {
+                    sibling.checked(i == target_idx);
+                }
+            }
+        };
         if (item.keep_open_on_click()) {
-            if (item.is_checkable()) item.checked(!item.checked());
+            if (item.is_radio()) {
+                apply_radio_group(idx);
+            } else if (item.is_checkable()) {
+                item.checked(!item.checked());
+            }
+            const bool cur_checked = item.checked();
             auto tcb = item.on_toggle();
             auto ccb = item.on_click();
             mark_needs_paint();
-            if (tcb) tcb(item.checked());
+            if (tcb) tcb(cur_checked);
             if (ccb) ccb();
             return;
         }
         auto cb = item.on_click();
         auto tcb = item.on_toggle();
-        bool next_chk = item.is_checkable() ? !item.checked() : item.checked();
+        bool next_chk = item.checked();
+        if (item.is_radio()) {
+            apply_radio_group(idx);
+            next_chk = true;
+        } else if (item.is_checkable()) {
+            next_chk = !item.checked();
+        }
         auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
         if (close_cb) close_cb();
         if (tcb) tcb(next_chk);

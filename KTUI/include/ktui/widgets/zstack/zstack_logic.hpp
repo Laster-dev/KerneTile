@@ -246,6 +246,8 @@ public:
     ZStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
     ZStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ZStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+    ZStack& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; } ///< 设置四边内边距
+    ZStack&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
     ZStack& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));

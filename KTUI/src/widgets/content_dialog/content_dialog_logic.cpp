@@ -74,7 +74,7 @@ void RenderContentDialog::setup_behavior() {
     };
 
     m_btn_tap.allow_pointer_predicate = [this, hit_btn](const PointerEvent& e) {
-        return e.button == PointerButton::Primary && hit_btn(e) >= 0;
+        return !m_state.is_closing && e.button == PointerButton::Primary && hit_btn(e) >= 0;
     };
     m_btn_tap.on_tap_down = [this, hit_btn](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -101,7 +101,27 @@ void RenderContentDialog::setup_behavior() {
     };
     add_recognizer(&m_btn_tap);
 
+    on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+        if (!e.is_down() || m_state.is_closing) return KeyEventResult::Ignored;
+        if (e.logical_key == LogicalKey::escape) {
+            if (m_on_close) m_on_close(ContentDialogResult::None);
+            return KeyEventResult::Handled;
+        }
+        if (e.logical_key == LogicalKey::enter || e.logical_key == LogicalKey::numpad_enter) {
+            if (!m_data.primary_button_text.empty()) {
+                if (m_on_close) m_on_close(ContentDialogResult::Primary);
+                return KeyEventResult::Handled;
+            }
+            if (!m_data.close_button_text.empty()) {
+                if (m_on_close) m_on_close(ContentDialogResult::None);
+                return KeyEventResult::Handled;
+            }
+        }
+        return KeyEventResult::Ignored;
+    };
+
     on_pointer_hover = [this](PointerEvent& e) {
+        if (m_state.is_closing) return;
         int hov = -1;
         for (int i = 0; i < static_cast<int>(m_buttons.size()); ++i) {
             if (m_buttons[static_cast<size_t>(i)].rect.contains(e.local_position)) {

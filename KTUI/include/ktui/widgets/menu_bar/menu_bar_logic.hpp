@@ -43,17 +43,20 @@ public:
     void request_paint() override { mark_needs_paint(); }
     void request_layout() override { mark_needs_layout(); }
 
-    void set_style(std::unique_ptr<IMenuBarStyle> style) {
+    void set_style(std::unique_ptr<IMenuBarStyle> style, uintptr_t tag = 0) {
         m_style = style ? std::move(style) : StyleRegistry::create<IMenuBarStyle, FluentMenuBarStyle>();
+        m_style_tag = tag;
         mark_needs_layout();
         mark_needs_paint();
     }
 
     [[nodiscard]] IMenuBarStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_items(std::vector<MenuBarItem> items) {
+        close_active_menu();
         m_items = std::move(items);
         m_item_rects.clear();
         m_open_index = -1;
@@ -68,6 +71,7 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
+    uintptr_t m_style_tag{0};
     static constexpr int64_t kAimDwellMs = 300;
 
     [[nodiscard]] float bar_height() const noexcept {
@@ -214,8 +218,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderMenuBar>();
         if (m_desc.style_factory) {
-            node->set_style(m_desc.style_factory());
-            m_applied_style_tag = m_desc.style_tag;
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
         }
         node->set_items(m_desc.items);
         apply_bindings(node);
@@ -224,9 +227,8 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderMenuBar>(node)) {
-            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
-                n->set_style(m_desc.style_factory());
-                m_applied_style_tag = m_desc.style_tag;
+            if (m_desc.style_factory && n->style_tag() != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory(), m_desc.style_tag);
             }
             n->set_items(m_desc.items);
         }
@@ -235,7 +237,6 @@ public:
 
 private:
     MenuBarProps m_desc;
-    uintptr_t m_applied_style_tag{0};
 };
 
 inline MenuBar::operator WidgetPtr() const& {

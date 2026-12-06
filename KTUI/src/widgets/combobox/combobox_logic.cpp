@@ -593,10 +593,14 @@ void RenderComboBox::setup_behavior() {
             step_selection(+1);
             return KeyEventResult::Handled;
         } else if (e.logical_key == LogicalKey::home) {
-            if (!m_data.items.empty()) set_selected_index(0, true);
+            for (size_t i = 0; i < m_data.items.size(); ++i) {
+                if (!m_data.items[i].disabled()) { set_selected_index(static_cast<int>(i), true); break; }
+            }
             return KeyEventResult::Handled;
         } else if (e.logical_key == LogicalKey::end) {
-            if (!m_data.items.empty()) set_selected_index(static_cast<int>(m_data.items.size()) - 1, true);
+            for (size_t i = m_data.items.size(); i > 0; --i) {
+                if (!m_data.items[i - 1].disabled()) { set_selected_index(static_cast<int>(i - 1), true); break; }
+            }
             return KeyEventResult::Handled;
         } else if (e.logical_key == LogicalKey::enter ||
                    e.logical_key == LogicalKey::numpad_enter ||

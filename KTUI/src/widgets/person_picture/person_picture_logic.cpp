@@ -17,28 +17,48 @@ InputMessageResult RenderPersonPicture::handle_input_message(const InputMessage&
 
 std::string RenderPersonPicture::extract_initials(const std::string& display_name) {
     if (display_name.empty()) return "?";
+    auto is_space = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    auto utf8_char_len = [](unsigned char c) -> size_t {
+        if (c < 0x80) return 1;
+        if ((c & 0xE0) == 0xC0) return 2;
+        if ((c & 0xF0) == 0xE0) return 3;
+        if ((c & 0xF8) == 0xF0) return 4;
+        return 1;
+    };
+
     size_t start = 0;
-    while (start < display_name.size() && display_name[start] == ' ') ++start;
+    while (start < display_name.size() && is_space(static_cast<unsigned char>(display_name[start]))) ++start;
     if (start >= display_name.size()) return "?";
 
-    unsigned char c0 = static_cast<unsigned char>(display_name[start]);
-    if (c0 >= 0x80) {
-        size_t len = 1;
-        if ((c0 & 0xE0) == 0xC0) len = 2;
-        else if ((c0 & 0xF0) == 0xE0) len = 3;
-        else if ((c0 & 0xF8) == 0xF0) len = 4;
-        return display_name.substr(start, std::min(len, display_name.size() - start));
+    size_t end = display_name.size();
+    while (end > start && is_space(static_cast<unsigned char>(display_name[end - 1]))) --end;
+
+    // 找最后一个空白分隔符后的词首（支持带重音符号的拉丁语/西里尔语/中文姓名）
+    size_t last_word_start = start;
+    for (size_t i = end; i > start; --i) {
+        if (is_space(static_cast<unsigned char>(display_name[i - 1]))) {
+            last_word_start = i;
+            break;
+        }
     }
 
-    size_t end = display_name.size();
-    while (end > start && display_name[end - 1] == ' ') --end;
+    unsigned char c0 = static_cast<unsigned char>(display_name[start]);
+    // 纯 CJK 姓名（3+ 字节且无空格）只取首字；有空格分隔时取首尾两词的首字符
     std::string out;
-    out.push_back(static_cast<char>(std::toupper(c0)));
-    size_t last_space = display_name.rfind(' ', end - 1);
-    if (last_space != std::string::npos && last_space + 1 < end && last_space > start) {
-        unsigned char c1 = static_cast<unsigned char>(display_name[last_space + 1]);
-        if (c1 < 0x80 && c1 != ' ') {
+    if (c0 < 0x80) {
+        out.push_back(static_cast<char>(std::toupper(c0)));
+    } else {
+        size_t len0 = std::min(utf8_char_len(c0), end - start);
+        out.append(display_name, start, len0);
+    }
+
+    if (last_word_start > start && last_word_start < end) {
+        unsigned char c1 = static_cast<unsigned char>(display_name[last_word_start]);
+        if (c1 < 0x80) {
             out.push_back(static_cast<char>(std::toupper(c1)));
+        } else {
+            size_t len1 = std::min(utf8_char_len(c1), end - last_word_start);
+            out.append(display_name, last_word_start, len1);
         }
     }
     return out;
@@ -51,10 +71,12 @@ void RenderPersonPicture::set_properties(std::string display_name,
                         Color custom_bg,
                         std::shared_ptr<ImageBuffer> image,
                         const std::string& image_path) {
+    const float clamped_d = std::clamp(diameter, 16.0f, 256.0f);
+    const bool size_changed = std::abs(m_data.diameter - clamped_d) > 0.001f;
     m_data.display_name = std::move(display_name);
     m_has_custom_initials = !initials.empty();
     m_data.initials = m_has_custom_initials ? std::move(initials) : extract_initials(m_data.display_name);
-    m_data.diameter = std::clamp(diameter, 24.0f, 128.0f);
+    m_data.diameter = clamped_d;
     m_data.presence = presence;
     m_data.custom_bg = custom_bg;
     if (image && image->valid()) {
@@ -67,7 +89,11 @@ void RenderPersonPicture::set_properties(std::string display_name,
         m_image_path = image_path;
         m_data.image = ImageBuffer::load_file(image_path, 256);
     }
-    mark_needs_layout();
+    if (size_changed) {
+        mark_needs_layout();
+    } else {
+        mark_needs_paint();
+    }
 }
 
 void RenderPersonPicture::paint(PaintContext& ctx) {

@@ -18,7 +18,8 @@ InputMessageResult RenderSlider::handle_input_message(const InputMessage& msg) {
 
 void RenderSlider::set_value(float val, bool notify) {
     const float clamped = quantize_val(val);
-    if (std::abs(m_data.value - clamped) > 0.0001f) {
+    const float eps = std::max(1e-7f, std::abs(m_data.max_value - m_data.min_value) * 1e-6f);
+    if (std::abs(m_data.value - clamped) > eps) {
         m_data.value = clamped;
         if (notify && m_on_change) {
             m_on_change(m_data.value);
@@ -32,7 +33,8 @@ void RenderSlider::set_range_values(float start_val, float end_val, bool notify)
     float s = quantize_val(start_val);
     float e = quantize_val(end_val);
     if (s > e) std::swap(s, e);
-    if (std::abs(m_data.range_start - s) > 0.0001f || std::abs(m_data.range_end - e) > 0.0001f) {
+    const float eps = std::max(1e-7f, std::abs(m_data.max_value - m_data.min_value) * 1e-6f);
+    if (std::abs(m_data.range_start - s) > eps || std::abs(m_data.range_end - e) > eps) {
         m_data.range_start = s;
         m_data.range_end = e;
         if (notify && m_on_range_changed) {

@@ -12,8 +12,14 @@ namespace ktui {
 class TabViewItem {
 public:
     TabViewItem() = default;
-    TabViewItem(std::string header) { m_props.header = std::move(header); }
-    TabViewItem(const char* header) { m_props.header = header ? header : ""; }
+    TabViewItem(std::string header) {
+        m_props.id = header;
+        m_props.header = std::move(header);
+    }
+    TabViewItem(const char* header) {
+        m_props.header = header ? header : "";
+        m_props.id = m_props.header;
+    }
 
     KTUI_FLUENT_PROP(TabViewItem, m_props.id, id, std::string) ///< 唯一字符串标识符
     KTUI_FLUENT_PROP(TabViewItem, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件

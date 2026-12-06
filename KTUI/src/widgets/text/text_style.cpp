@@ -150,8 +150,9 @@ void FluentTextStyle::paint(PaintContext& context,
         return;
     }
 
-    // 强制硬件视口裁剪，绝不允许文本溢出自身包围盒
-    context.push_clip(b, 0.0f);
+    // 强制硬件视口裁剪，底部预留 2px 字形下伸部（descender）容差，防止分数 DPI 取整裁切 g/j/p/q/y 底部
+    Rect clip_b = Rect::from_xywh(0.0f, 0.0f, size.x, size.y + 2.0f);
+    context.push_clip(clip_b, 0.0f);
     if (!m_wrapped_lines.empty()) {
         float line_h = (m_cached_line_height > 0.0f)
             ? m_cached_line_height

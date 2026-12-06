@@ -202,11 +202,20 @@ public:
         if (idx < m_filtered.size()) apply_chosen_suggestion(m_filtered[idx]);
     }
 
+    void set_auto_filter(bool enabled) {
+        if (m_auto_filter != enabled) {
+            m_auto_filter = enabled;
+            rebuild_filtered();
+            if (m_popup) open_or_update_popup();
+        }
+    }
+
     void perform_layout() override;
 
     void paint(PaintContext& ctx) override;
 
 private:
+    bool m_auto_filter{true};
     Rect box_rect() const noexcept {
         if (m_metrics.box_rect.width() > 0.0f) return m_metrics.box_rect;
         float top = m_header.empty() ? 0.0f : 22.0f;
@@ -257,6 +266,10 @@ private:
 
     void rebuild_filtered() {
         m_filtered.clear();
+        if (!m_auto_filter) {
+            m_filtered = m_items;
+            return;
+        }
         std::string q = to_lower_ascii(m_text);
         for (const auto& item : m_items) {
             if (q.empty() || to_lower_ascii(item).find(q) != std::string::npos) {
@@ -333,6 +346,7 @@ struct AutoSuggestBoxProps {
     std::vector<std::string> items{std::vector<std::string>{}};
     float width{280.0f};
     bool disabled{false};
+    bool auto_filter{true};
     bool smooth_caret{true};
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_suggestion_chosen{nullptr};
@@ -354,6 +368,7 @@ public:
     KTUI_FLUENT_PROP(AutoSuggestBox, m_props.items, items, std::vector<std::string>) ///< 下拉选项、菜单项或子卡片集合
     KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.auto_filter, auto_filter, bool) ///< 是否启用内置子串过滤（异步/拼音/模糊搜索可设为 false）
     KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.smooth_caret, smooth_caret, bool) ///< 是否启用二阶弹簧平滑移动输入光标
     KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
     KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_suggestion_chosen, on_suggestion_chosen, Fn<void(const std::string&)>) ///< 从下拉候选列表中选中某一项时触发的回调
@@ -475,6 +490,7 @@ private:
             m_desc.text, m_desc.placeholder, m_desc.header, m_desc.items,
             m_desc.width, m_desc.disabled,
             m_desc.on_change, m_desc.on_suggestion_chosen, m_desc.on_query_submitted);
+        node->set_auto_filter(m_desc.auto_filter);
         node->set_popup_mode(m_desc.popup_mode);
         if (node->input_box()) node->input_box()->set_smooth_caret(m_desc.smooth_caret);
     }

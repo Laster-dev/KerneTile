@@ -118,6 +118,7 @@ public:
     void set_role(TextRole role) {
         if (m_data.role != role) {
             m_data.role = role;
+            mark_needs_layout();
             mark_needs_paint();
         }
     }

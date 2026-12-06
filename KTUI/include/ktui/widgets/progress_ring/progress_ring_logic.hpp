@@ -93,6 +93,17 @@ public:
         }
     }
 
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::ProgressBar;
+        if (!m_data.indeterminate) {
+            out.has_range = true;
+            out.range_min = 0.0;
+            out.range_max = 100.0;
+            out.range_value = static_cast<double>(m_data.value * 100.0f);
+        }
+        if (m_state.is_disabled) out.state |= A11yState_Disabled;
+    }
+
     void perform_layout() override {
         const Theme& theme = ThemeContext::current();
         if (m_style) {
@@ -133,7 +144,18 @@ public:
         m_props.show_track = true;
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.value, value, float) ///< 当前数值或单选项对应的整数值
+    ProgressRing& value(float v) & noexcept { ///< 当前进度值（0.0~1.0，设置后自动切换为确定进度模式）
+        m_props.value = v;
+        m_props.indeterminate = false;
+        m_props.show_track = true;
+        return *this;
+    }
+    ProgressRing&& value(float v) && noexcept {
+        m_props.value = v;
+        m_props.indeterminate = false;
+        m_props.show_track = true;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.indeterminate, indeterminate, bool) ///< 是否开启不确定加载脉冲/旋转动画
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.size, size, float) ///< 预设尺寸规格或控件宽高
     KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.stroke_width, stroke_width, float) ///< SVG 路径或环形弧线描边宽度

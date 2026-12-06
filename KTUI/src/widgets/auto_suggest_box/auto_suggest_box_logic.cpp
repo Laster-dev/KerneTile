@@ -270,6 +270,10 @@ void RenderAutoSuggestBox::open_or_update_popup() {
     Window* win = Window::active_window();
     if (!win || m_disabled) return;
     rebuild_filtered();
+    if (m_filtered.empty()) {
+        close_popup();
+        return;
+    }
 
     if (m_popup_handle.is_open() && m_popup) {
         m_popup->set_suggestions(m_filtered);
@@ -471,6 +475,7 @@ void RenderAutoSuggestBox::setup_input_bridge() {
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::arrow_up) {
+                if (!m_popup) open_or_update_popup();
                 if (m_popup && !m_filtered.empty()) {
                     int n = static_cast<int>(m_filtered.size());
                     m_popup->set_highlighted((m_popup->highlighted() <= 0) ? (n - 1) : (m_popup->highlighted() - 1));

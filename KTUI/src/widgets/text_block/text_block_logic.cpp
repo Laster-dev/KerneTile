@@ -56,9 +56,8 @@ void RenderTextBlock::set_is_text_selection_enabled(bool enabled) {
 }
 
 void RenderTextBlock::set_selection(size_t anchor, size_t caret_pos) {
-    const size_t n = m_data.text.size();
-    const size_t na = std::min(anchor, n);
-    const size_t nc = std::min(caret_pos, n);
+    const size_t na = SingleLineTextEditCore::clamp_utf8(m_data.text, anchor);
+    const size_t nc = SingleLineTextEditCore::clamp_utf8(m_data.text, caret_pos);
     if (m_sel_anchor != na || m_caret != nc) {
         m_sel_anchor = na;
         m_caret = nc;

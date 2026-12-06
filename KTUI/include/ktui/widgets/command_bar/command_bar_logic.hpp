@@ -39,13 +39,15 @@ public:
         RenderBox::on_unmounted();
     }
 
-    void set_style(std::unique_ptr<ICommandBarStyle> style) {
+    void set_style(std::unique_ptr<ICommandBarStyle> style, uintptr_t tag = 0) {
         m_style = style ? std::move(style) : StyleRegistry::create<ICommandBarStyle, FluentCommandBarStyle>();
+        m_style_tag = tag;
         mark_needs_layout();
         mark_needs_paint();
     }
 
     [[nodiscard]] ICommandBarStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -106,7 +108,9 @@ private:
 
     int hit_test_slot(PointF p) const noexcept {
         for (const auto& s : m_layout.slots) {
-            if (!s.is_more && (s.primary_idx >= m_primary.size() || m_primary[s.primary_idx].is_separator())) continue;
+            if (!s.is_more && (s.primary_idx >= m_primary.size() ||
+                               m_primary[s.primary_idx].is_separator() ||
+                               m_primary[s.primary_idx].disabled())) continue;
             if (s.rect.contains(p)) return s.slot_idx;
         }
         return -1;
@@ -123,6 +127,7 @@ private:
     void setup_behavior();
 
     std::unique_ptr<ICommandBarStyle> m_style;
+    uintptr_t m_style_tag{0};
     CommandBarStyleConfig m_style_config{};
     CommandBarLayoutResult m_layout{};
     TapGestureRecognizer m_tap{nullptr};
@@ -256,8 +261,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderCommandBar>();
         if (m_desc.style_factory) {
-            node->set_style(m_desc.style_factory());
-            m_applied_style_tag = m_desc.style_tag;
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
         }
         node->set_properties(m_desc.content, m_desc.primary_commands, m_desc.secondary_commands,
                              m_desc.default_label_position, m_desc.width);
@@ -268,9 +272,8 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto cb = std::static_pointer_cast<RenderCommandBar>(node)) {
-            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
-                cb->set_style(m_desc.style_factory());
-                m_applied_style_tag = m_desc.style_tag;
+            if (m_desc.style_factory && cb->style_tag() != m_desc.style_tag) {
+                cb->set_style(m_desc.style_factory(), m_desc.style_tag);
             }
             cb->set_properties(m_desc.content, m_desc.primary_commands, m_desc.secondary_commands,
                                m_desc.default_label_position, m_desc.width);
@@ -281,7 +284,6 @@ public:
 
 private:
     CommandBarProps m_desc;
-    uintptr_t m_applied_style_tag{0};
 };
 
 inline CommandBar::operator WidgetPtr() const& {

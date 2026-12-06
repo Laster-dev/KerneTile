@@ -73,6 +73,9 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
     });
     if (m_platform_window) {
         m_platform_window->set_a11y_bridge(this);
+        if (void* native = m_platform_window->get_native_handle()) {
+            kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
+        }
     }
     m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
         if (next && m_focus_manager.is_focus_visible()) {
@@ -495,6 +498,14 @@ void Window::set_content(WidgetPtr content) {
     m_root_render_box = m_content_widget ? m_content_widget->create_render_node() : nullptr;
     m_event_dispatcher.clear();
     m_focus_manager.clear_focus();
+    // 先在主线程完成首帧排版（DirectWrite 测量与折行），与后台 D3D12 预热线程完全并行重叠
+    if (m_root_render_box && m_platform_window) {
+        const Vec2 sz = size();
+        const float tb_h = titlebar_height();
+        if (sz.x > 0.0f && sz.y > tb_h) {
+            m_root_render_box->layout(BoxConstraints::tight(Vec2{sz.x, sz.y - tb_h}));
+        }
+    }
     ensure_renderer();
     request_redraw();
     if (m_platform_window) {

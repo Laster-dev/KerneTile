@@ -33,13 +33,22 @@ public:
     void request_paint() override { mark_needs_paint(); }
     void request_layout() override { mark_needs_layout(); }
 
-    void set_style(std::unique_ptr<IPivotStyle> style) {
+    void set_style(std::unique_ptr<IPivotStyle> style, uintptr_t tag = 0) {
         m_style = style ? std::move(style) : StyleRegistry::create<IPivotStyle, FluentPivotStyle>();
+        m_style_tag = tag;
         mark_needs_layout();
         mark_needs_paint();
     }
 
     [[nodiscard]] IPivotStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] uintptr_t style_tag() const noexcept { return m_style_tag; }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::TabList;
+        if (m_selected >= 0 && static_cast<size_t>(m_selected) < m_items.size()) {
+            out.name = m_items[static_cast<size_t>(m_selected)].header();
+        }
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -117,6 +126,7 @@ private:
     WidgetPtr m_active_content_widget;
     std::shared_ptr<RenderBox> m_active_content_box;
     std::unique_ptr<IPivotStyle> m_style;
+    uintptr_t m_style_tag{0};
 
 public:
     void wrap_on_selected(Fn<void(int)> extra) {
@@ -272,16 +282,16 @@ public:
 
 private:
     void apply_style_to_node(const std::shared_ptr<RenderPivot>& node) {
-        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
-            node->set_style(m_desc.style_factory());
-            m_applied_style_tag = m_desc.style_tag;
+        if (m_desc.style_factory && m_desc.style_tag != node->style_tag()) {
+            node->set_style(m_desc.style_factory(), m_desc.style_tag);
         }
     }
 
     void apply(const std::shared_ptr<RenderPivot>& node) const {
+        const int target_idx = has_bindings() ? node->selected_index() : m_desc.selected_index;
         node->set_properties(
             m_desc.items,
-            m_desc.selected_index,
+            target_idx,
             m_desc.width,
             m_desc.height,
             m_desc.font_size,
@@ -294,7 +304,6 @@ private:
     }
 
     PivotProps m_desc;
-    uintptr_t m_applied_style_tag{0};
 };
 
 inline Pivot::operator WidgetPtr() const& {

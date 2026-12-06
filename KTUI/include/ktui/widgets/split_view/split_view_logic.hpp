@@ -305,4 +305,7 @@ inline SplitView::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<SplitViewWidget>(std::move(m_props)));
 }
 
+// 语义别名：对齐 Qt QSplitter / WPF GridSplitter，避免与 WinUI 3 侧边栏 SplitView 产生歧义
+using Splitter = SplitView;
+
 } // namespace ktui

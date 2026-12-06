@@ -70,7 +70,7 @@ public:
     }
 
     void set_diameter(float diameter) {
-        const float clamped = std::clamp(diameter, 24.0f, 128.0f);
+        const float clamped = std::clamp(diameter, 16.0f, 256.0f);
         if (std::abs(m_data.diameter - clamped) > 0.001f) {
             m_data.diameter = clamped;
             mark_needs_layout();
@@ -89,6 +89,11 @@ public:
             m_data.custom_bg = bg;
             mark_needs_paint();
         }
+    }
+
+    void describe_semantics(SemanticInfo& out) const override {
+        out.role = A11yRole::Image;
+        out.name = !m_data.display_name.empty() ? m_data.display_name : m_data.initials;
     }
 
     void set_image(std::shared_ptr<ImageBuffer> image) {

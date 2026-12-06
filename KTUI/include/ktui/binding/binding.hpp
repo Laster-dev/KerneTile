@@ -331,6 +331,17 @@ private:
         m_bind_hooks->push_back(std::move(hook));
     }
 
+    template <typename Setter, typename Val>
+    static void invoke_setter(RenderT& node, Setter setter, Val&& val) {
+        if constexpr (std::is_invocable_v<Setter, RenderT&, Val>) {
+            (node.*setter)(std::forward<Val>(val));
+        } else if constexpr (std::is_invocable_v<Setter, RenderT&, Val, bool>) {
+            (node.*setter)(std::forward<Val>(val), true);
+        } else if constexpr (std::is_invocable_v<Setter, RenderT&, Val, uint32_t>) {
+            (node.*setter)(std::forward<Val>(val), 2048u);
+        }
+    }
+
     template <typename Setter, typename T>
     static BindingHookFn make_setter_hook(Setter setter, const Property<T>& prop) {
         Property<T>* p = &const_cast<Property<T>&>(prop);
@@ -341,10 +352,10 @@ private:
                 return;
             }
             auto node = std::static_pointer_cast<RenderT>(raw);
-            ((*node).*setter)(p->get());
+            invoke_setter(*node, setter, p->get());
             std::weak_ptr<RenderT> weak = node;
             bg.subscribe(*p, [weak, setter](const T& v) {
-                if (auto n = weak.lock()) ((*n).*setter)(v);
+                if (auto n = weak.lock()) invoke_setter(*n, setter, v);
             });
         };
     }
@@ -353,10 +364,10 @@ private:
     static BindingHookFn make_setter_shared_hook(Setter setter, std::shared_ptr<Property<T>> prop) {
         return [setter, p = std::move(prop)](const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
             auto node = std::static_pointer_cast<RenderT>(raw);
-            ((*node).*setter)(p->get());
+            invoke_setter(*node, setter, p->get());
             std::weak_ptr<RenderT> weak = node;
             bg.subscribe(*p, [weak, setter](const T& v) {
-                if (auto n = weak.lock()) ((*n).*setter)(v);
+                if (auto n = weak.lock()) invoke_setter(*n, setter, v);
             });
         };
     }
@@ -372,10 +383,10 @@ private:
                 return;
             }
             auto node = std::static_pointer_cast<RenderT>(raw);
-            ((*node).*setter)(conv(p->get()));
+            invoke_setter(*node, setter, conv(p->get()));
             std::weak_ptr<RenderT> weak = node;
             bg.subscribe(*p, [weak, setter, conv](const T& v) {
-                if (auto n = weak.lock()) ((*n).*setter)(conv(v));
+                if (auto n = weak.lock()) invoke_setter(*n, setter, conv(v));
             });
         };
     }

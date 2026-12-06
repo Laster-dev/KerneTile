@@ -428,6 +428,7 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         "KTUI/src/pal/mica_wallpaper.cpp",
         "KTUI/src/app/application.cpp",
         "KTUI/src/app/window.cpp",
+        "KTUI/src/app/router.cpp",
     ]
     widget_src_dir = ROOT / "KTUI" / "src" / "widgets"
     if widget_src_dir.is_dir():

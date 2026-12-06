@@ -4,6 +4,7 @@
 #include "virtual_list_style.hpp"
 #include "../scroll/scrollable_controller.hpp"
 #include <ktui/binding/binding.hpp>
+#include <ktui/binding/observable_list.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
@@ -30,7 +31,24 @@ public:
         setup_behavior();
     }
 
-    ~RenderVirtualList() override { clear_pool(); }
+    ~RenderVirtualList() override {
+        detach_list_binding();
+        clear_pool();
+    }
+
+    void on_unmounted() override {
+        detach_list_binding();
+        RenderBox::on_unmounted();
+    }
+
+    // 响应 ObservableList<T> 增删改局部 Diff，按需增量刷新可视节点池
+    void apply_list_change(const ListChangeEvent& ev, size_t new_count);
+
+    // 挂载列表退订器（析构或卸载时自动清理）
+    void set_list_unsub(Fn<void()> unsub) {
+        detach_list_binding();
+        m_list_unsub = std::move(unsub);
+    }
 
     void set_style(std::unique_ptr<IVirtualListStyle> style, uintptr_t tag = 0) {
         if (!style) {
@@ -92,6 +110,11 @@ public:
 
     void scroll_to(float offset) { m_scroll.scroll_to(offset); }
     void scroll_by(float delta_px) { m_scroll.scroll_by(delta_px); }
+    void scroll_to_index(size_t index) {
+        if (m_data.item_count == 0) return;
+        const size_t clamped = std::min(index, m_data.item_count - 1);
+        m_scroll.scroll_to(static_cast<float>(clamped) * m_style_config.item_height);
+    }
 
     void perform_layout() override;
     bool hit_test(HitTestResult& result, PointF position) override;
@@ -112,6 +135,14 @@ private:
         return nullptr;
     }
 
+    void detach_list_binding() {
+        if (m_list_unsub) {
+            auto fn = std::move(m_list_unsub);
+            m_list_unsub = nullptr;
+            fn();
+        }
+    }
+
     void clear_pool();
     void sync_visible_window();
     void setup_behavior();
@@ -120,6 +151,7 @@ private:
     VirtualListStyleConfig m_style_config;
     std::unique_ptr<IVirtualListStyle> m_style;
     uintptr_t m_style_tag{0};
+    Fn<void()> m_list_unsub{nullptr};
 
     ScrollableController m_scroll;
     std::vector<PoolEntry> m_pool;
@@ -142,6 +174,7 @@ struct VirtualListProps {
 
     StyleFactory<IVirtualListStyle> style_factory{nullptr};
     uintptr_t style_tag{0};
+    Fn<void(const std::shared_ptr<RenderVirtualList>&)> list_binder{nullptr};
 };
 
 class VirtualList : public FluentMixin<VirtualList, RenderVirtualList> {
@@ -205,6 +238,71 @@ public:
         return std::move(*this);
     }
 
+    // 绑定 ObservableList<T> 实现增删改局部 Diff 自动刷新虚拟列表行
+    template <typename T>
+    VirtualList& bind_items(ObservableList<T>& list, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) & { ///< 绑定 ObservableList<T> 实现增删改局部 Diff 刷新
+        ObservableList<T>* raw = &list;
+        auto list_alive = list.alive_token();
+        m_props.item_count = list.size();
+        m_props.item_builder = [raw, list_alive, builder](size_t idx) -> WidgetPtr {
+            auto g = list_alive.lock();
+            if (!g || !*g || idx >= raw->size()) return nullptr;
+            return builder(idx, (*raw)[idx]);
+        };
+        m_props.list_binder = [raw, list_alive](const std::shared_ptr<RenderVirtualList>& node) {
+            auto g = list_alive.lock();
+            if (!g || !*g) return;
+            std::weak_ptr<RenderVirtualList> weak_node = node;
+            const uint64_t sid = raw->subscribe([weak_node, raw, list_alive](const ListChangeEvent& ev) {
+                auto lg = list_alive.lock();
+                auto n = weak_node.lock();
+                if (lg && *lg && n) {
+                    n->apply_list_change(ev, raw->size());
+                }
+            });
+            node->set_list_unsub([raw, list_alive, sid]() {
+                if (auto lg = list_alive.lock(); lg && *lg) {
+                    raw->unsubscribe(sid);
+                }
+            });
+        };
+        return *this;
+    }
+    template <typename T>
+    VirtualList&& bind_items(ObservableList<T>& list, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) && {
+        bind_items(list, std::move(builder));
+        return std::move(*this);
+    }
+
+    // 绑定引用计数托管的 ListState<T>（推荐用于页面局部列表状态）
+    template <typename T>
+    VirtualList& bind_items(ListState<T> state, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) & { ///< 绑定 ListState<T> 实现生命周期安全的局部 Diff 刷新
+        auto shared_list = state.shared();
+        m_props.item_count = shared_list->size();
+        m_props.item_builder = [shared_list, builder](size_t idx) -> WidgetPtr {
+            if (!shared_list || idx >= shared_list->size()) return nullptr;
+            return builder(idx, (*shared_list)[idx]);
+        };
+        m_props.list_binder = [shared_list](const std::shared_ptr<RenderVirtualList>& node) {
+            if (!shared_list) return;
+            std::weak_ptr<RenderVirtualList> weak_node = node;
+            const uint64_t sid = shared_list->subscribe([weak_node, shared_list](const ListChangeEvent& ev) {
+                if (auto n = weak_node.lock()) {
+                    n->apply_list_change(ev, shared_list->size());
+                }
+            });
+            node->set_list_unsub([shared_list, sid]() {
+                if (shared_list) shared_list->unsubscribe(sid);
+            });
+        };
+        return *this;
+    }
+    template <typename T>
+    VirtualList&& bind_items(ListState<T> state, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) && {
+        bind_items(std::move(state), std::move(builder));
+        return std::move(*this);
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
@@ -226,6 +324,9 @@ public:
         node->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+        if (m_desc.list_binder) {
+            m_desc.list_binder(node);
+        }
         apply_bindings(node);
         return node;
     }
@@ -238,6 +339,9 @@ public:
             n->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+            if (m_desc.list_binder) {
+                m_desc.list_binder(n);
+            }
         }
         apply_bindings(node);
     }

@@ -205,6 +205,7 @@ class CheckboxWidget;
 struct CheckboxProps {
     bool checked{false};
     CheckState state{CheckState::Unchecked};
+    bool state_explicit{false};
     bool is_three_state{false};
     std::string label{""};
     bool disabled{false};
@@ -231,8 +232,26 @@ public:
     explicit Checkbox(std::string label) { m_props.label = std::move(label); }
 
     KTUI_FLUENT_PROP(Checkbox, m_props.label, label, std::string) ///< 旁侧说明标签文本
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked, checked, bool) ///< 当前是否处于勾选/选中状态
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.state, state, CheckState) ///< 当前状态枚举（如三态复选框或进度条状态）
+    Checkbox& checked(bool c) & noexcept { ///< 当前是否处于勾选/选中状态
+        m_props.checked = c;
+        m_props.state = c ? CheckState::Checked : CheckState::Unchecked;
+        m_props.state_explicit = true;
+        return *this;
+    }
+    Checkbox&& checked(bool c) && noexcept {
+        checked(c);
+        return std::move(*this);
+    }
+    Checkbox& state(CheckState st) & noexcept { ///< 当前状态枚举（未选/选中/半选，显式设置优先于 checked）
+        m_props.state = st;
+        m_props.checked = (st == CheckState::Checked);
+        m_props.state_explicit = true;
+        return *this;
+    }
+    Checkbox&& state(CheckState st) && noexcept {
+        state(st);
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, three_state, bool) ///< 是否开启三态模式
     KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, is_three_state, bool) ///< 是否启用未选/选中/半选三态切换
     KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.size, size, float) ///< 预设尺寸规格或控件宽高
@@ -363,7 +382,9 @@ private:
         node->set_label(m_desc.label);
 
         if (!has_bindings()) {
-            CheckState init_state = m_desc.checked ? CheckState::Checked : m_desc.state;
+            CheckState init_state = m_desc.state_explicit
+                ? m_desc.state
+                : (m_desc.checked ? CheckState::Checked : m_desc.state);
             node->set_state(init_state);
         }
         node->set_disabled(m_desc.disabled);

@@ -51,10 +51,32 @@ uint64_t sub_id = tasks.subscribe([](const ktui::ListChangeEvent& ev) {
 
 tasks.push_back("编写文档");
 tasks.insert(0, "需求评审");
-tasks[1] = "编写 VitePress 手册";
-tasks.notify_item_changed(1);
+tasks.set(1, "编写 VitePress 手册");
 tasks.erase(0);
 tasks.unsubscribe(sub_id);
+```
+
+## 3. `ListState<T>` 与 `VirtualList` / `DataGrid` 局部 Diff 深度联动
+
+类似 `State<T>` 托管 `Property<T>`，**`ktui::ListState<T>`** 以引用计数托管 `ObservableList<T>`，可安全按值捕获进 Lambda 与页面构建函数，并直接通过 `.bind_items(...)` / `.bind_rows(...)` 接入虚拟列表与数据表格：
+
+- **增（`push_back` / `insert`）**：仅平移可视池中受影响索引并按需挂载新露出行；
+- **改（`set` / `notify_item_changed`）**：若目标行在视口内仅重建那 1 行，若在视口外**零重建、零重绘**；
+- **删（`erase`）**：仅卸载被删行并平移后续索引；`DataGrid` 在增删改时自动保持用户拖拽列宽、滚动位置与当前排序列。
+
+```cpp
+ktui::ListState<std::string> logs{"[INFO] Engine ready", "[INFO] Loaded theme"};
+
+ktui::VirtualList()
+    .item_height(32.0f)
+    .height(300.0f)
+    .bind_items(logs, [](size_t idx, const std::string& line) -> ktui::WidgetPtr {
+        return ktui::Text("#" + std::to_string(idx) + "  " + line).tabular_nums(true);
+    });
+
+// 后续随时增量更新，自动局部 Diff 刷新
+logs.push_back("[INFO] Connected");
+logs.set(0, "[OK] Engine ready");
 ```
 
 <RelatedLinks :items="[

@@ -38,7 +38,10 @@ private:
 class TreeViewNode {
 public:
     TreeViewNode() = default;
-    explicit TreeViewNode(std::string label) { m_props.label = std::move(label); }
+    explicit TreeViewNode(std::string label) {
+        m_props.id = label;
+        m_props.label = std::move(label);
+    }
     TreeViewNode(std::string id, std::string label) {
         m_props.id = std::move(id);
         m_props.label = std::move(label);

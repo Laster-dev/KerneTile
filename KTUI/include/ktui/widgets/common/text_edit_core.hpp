@@ -81,6 +81,14 @@ public:
         return (ms >= 530) ? 16 : static_cast<uint32_t>(530 - ms);
     }
 
+    static size_t count_utf8_codepoints(const std::string& s) noexcept {
+        size_t count = 0;
+        for (unsigned char c : s) {
+            if ((c & 0xC0) != 0x80) ++count;
+        }
+        return count;
+    }
+
     bool insert_text(std::string& text, const std::string& incoming, size_t max_length = 0) {
         if (incoming.empty()) return false;
         if (m_select_all) {
@@ -88,7 +96,7 @@ public:
             m_caret = 0;
             m_select_all = false;
         }
-        if (max_length > 0 && text.size() + incoming.size() > max_length) {
+        if (max_length > 0 && count_utf8_codepoints(text) + count_utf8_codepoints(incoming) > max_length) {
             return false;
         }
         m_caret = clamp_utf8(text, m_caret);

@@ -29,6 +29,36 @@ ktui::DataGrid(
 .on_row_selected([](int row) { /* 选中行 */ })
 ```
 
+## 进阶示例：Windows 11 任务管理器模式（`TreeDataGrid`）
+
+通过 `DataGridColumn::summary(...)` 开启双行汇总表头，配合 `DataGridRow`（`.is_group_header(true)`、`.children({...})`、`.cell_meta({...})` 热力底色与图标）即可实现任务管理器级多列可展开树表：
+
+```cpp
+ktui::TreeDataGrid()
+    .columns({
+        ktui::DataGridColumn("名称").width(240.0f).sortable(true),
+        ktui::DataGridColumn("CPU").width(85.0f).sortable(true).numeric(true).summary("5%"),
+        ktui::DataGridColumn("内存").width(110.0f).sortable(true).numeric(true).summary("66%")
+    })
+    .tree_rows({
+        ktui::DataGridRow({"应用 (2)"})
+            .is_group_header(true)
+            .is_expanded(true)
+            .children({
+                ktui::DataGridRow({"Antigravity (2)", "0%", "1,341.7 MB"})
+                    .id("proc_agy")
+                    .is_expanded(true)
+                    .cell_meta({{}, {.heat = 0.05f}, {.heat = 0.85f}})
+                    .children({
+                        ktui::DataGridRow({"Antigravity", "0%", "85.7 MB"}).cell_meta({{}, {}, {.heat = 0.22f}}),
+                        ktui::DataGridRow({"language_server.exe", "0%", "189.1 MB"}).cell_meta({{}, {}, {.heat = 0.42f}})
+                    })
+            })
+    })
+    .tabular_nums(true)
+    .height(320.0f)
+```
+
 <!-- @ktui-auto-api-start -->
 ## 事件回调参考
 
@@ -36,6 +66,7 @@ ktui::DataGrid(
 
 | 回调方法 | 签名类型 | 说明 |
 | :--- | :--- | :--- |
+| `.on_row_expanded(...)` | `Fn<void(const std::string&, bool)>` | 树形行展开或折叠时触发的回调 |
 | `.on_row_selected(...)` | `Fn<void(size_t)>` | 选中表格行时触发的回调 |
 
 ## 完整链式属性参考
@@ -46,6 +77,7 @@ ktui::DataGrid(
 | :--- | :--- | :--- | :--- |
 | `.columns(...)` | `std::vector<DataGridColumn>` | — | 固定列数或表格列定义集合 |
 | `.rows(...)` | `std::vector<std::vector<std::string>>` | — | 数据表格二维行数据集合 |
+| `.tree_rows(...)` | `std::vector<DataGridRow>` | — | 可展开树形多列行集合（支持分组头、子进程展开与热力图单元格） |
 | `.row_height(...)` | `float` | `34.0f` | 数据表格单行高度（逻辑像素） |
 | `.width(...)` | `float` | `0.0f` | 显式宽度（逻辑像素） |
 | `.height(...)` | `float` | `320.0f` | 显式高度（逻辑像素） |
@@ -59,6 +91,7 @@ ktui::DataGrid(
 | `.size(float w, float h)` | `float w, float h` | — | 同时设置控件宽高或预设尺寸规格 |
 | `.columns(std::initializer_list<DataGridColumn> cols)` | `std::initializer_list<DataGridColumn> cols` | — | 设置网格列数或表格列定义 |
 | `.rows(std::initializer_list<std::vector<std::string>> list)` | `std::initializer_list<std::vector<std::string>> list` | — | 设置数据表格行数据集合 |
+| `.tree_rows(std::initializer_list<DataGridRow> list)` | `std::initializer_list<DataGridRow> list` | — | 设置可展开树形多列行集合（TreeDataGrid 模式） |
 | `.rubber_band(bool enabled)` | `bool enabled` | — | 开启/关闭滚动越界橡皮筋回弹 |
 | `.feather(bool enabled, float size = 20.0f)` | `bool enabled, float size = 20.0f` | — | 开启/关闭滚动边缘羽化效果及尺寸 |
 
@@ -67,9 +100,24 @@ ktui::DataGrid(
 | 属性方法 | 参数类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `.title(...)` | `std::string` | — | 主标题文案 |
+| `.summary(...)` | `std::string` | — | 可选表头上行汇总 KPI 文案（如 "66%"，非空时自动启用双行汇总表头） |
 | `.width(...)` | `float` | `0.0f` | 显式宽度（逻辑像素） |
 | `.sortable(...)` | `bool` | — | 是否允许点击列头排序 |
 | `.numeric(...)` | `bool` | — | 是否为数值列（启用右对齐与数值排序） |
+
+### `DataGridRow`
+
+| 属性方法 | 参数类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `.id(...)` | `std::string` | — | 行唯一字符串标识符 |
+| `.cells(...)` | `std::vector<std::string>` | — | 各列文本内容 |
+| `.icon_svg(...)` | `std::string` | — | 第 0 列前置 SVG 图标路径 |
+| `.is_group_header(...)` | `bool` | — | 是否作为跨列分组标题行（如 "应用 (14)"） |
+| `.is_expanded(...)` | `bool` | — | 树形父行当前是否展开 |
+| `.cell_meta(...)` | `std::vector<DataGridCellMeta>` | — | 可选单元格热力图与图标元数据 |
+| `.children(...)` | `std::vector<DataGridRow>` | — | 可展开嵌套子行列表 |
+| `.children(std::initializer_list<DataGridRow> list)` | `std::initializer_list<DataGridRow> list` | — | 设置可展开嵌套子行列表 |
+| `.cell_meta(std::initializer_list<DataGridCellMeta> list)` | `std::initializer_list<DataGridCellMeta> list` | — | 设置各列热力图与图标元数据 |
 
 ## 关联枚举类型
 

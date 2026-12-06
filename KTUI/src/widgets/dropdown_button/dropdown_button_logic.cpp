@@ -28,6 +28,7 @@ void RenderDropDownButton::update_content_padding() {
 void RenderDropDownButton::set_props(std::string text, std::string svg_path, std::vector<MenuFlyoutItem> items, bool disabled) {
     m_items = std::move(items);
     m_disabled = disabled;
+    if (disabled) m_popup.close();
     if (m_btn) {
         m_btn->set_text(std::move(text));
         m_btn->set_svg_path(std::move(svg_path));
@@ -118,6 +119,7 @@ void RenderSplitButton::set_props(std::string text, std::string svg_path, bool a
     m_accent = accent;
     m_items = std::move(items);
     m_disabled = disabled;
+    if (disabled) m_popup.close();
     m_on_click = std::move(on_click);
 
     const ButtonVariant v = accent ? ButtonVariant::Accent : ButtonVariant::Standard;

@@ -86,9 +86,144 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
     auto metric_rubber  = std::make_shared<Property<bool>>(true);
     auto metric_status  = std::make_shared<Property<std::string>>("输出：点击任意行查看性能指标明细");
 
+    static constexpr const char* kLeafSvg =
+        "M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z";
+    const Color kLeafGreen{0.34f, 0.78f, 0.42f, 1.0f};
+
+    static const std::vector<DataGridColumn> kTaskCols = {
+        DataGridColumn("名称", 220.0f).sortable(true).numeric(false),
+        DataGridColumn("状态", 96.0f).sortable(true).numeric(false),
+        DataGridColumn("CPU", 74.0f).sortable(true).numeric(true).summary("5%"),
+        DataGridColumn("内存", 108.0f).sortable(true).numeric(true).summary("66%"),
+        DataGridColumn("磁盘", 92.0f).sortable(true).numeric(true).summary("1%"),
+        DataGridColumn("GPU", 74.0f).sortable(true).numeric(true).summary("13%")
+    };
+
+    const std::vector<DataGridRow> task_rows = {
+        DataGridRow({"应用 (4)"})
+            .is_group_header(true)
+            .is_expanded(true)
+            .children({
+                DataGridRow({"Antigravity (4)", "", "0.2%", "1,341.7 MB", "0.1 MB/秒", "0.7%"})
+                    .id("antigravity")
+                    .is_expanded(true)
+                    .cell_meta({
+                        {},
+                        {.icon_svg = kLeafSvg, .icon_tint = kLeafGreen},
+                        {.heat = 0.08f},
+                        {.heat = 0.88f},
+                        {.heat = 0.12f},
+                        {.heat = 0.14f}
+                    })
+                    .children({
+                        DataGridRow({"Antigravity", "", "0%", "531.0 MB", "0 MB/秒", "0.7%"})
+                            .cell_meta({{}, {}, {.heat = 0.05f}, {.heat = 0.58f}, {.heat = 0.05f}, {.heat = 0.14f}}),
+                        DataGridRow({"Antigravity", "", "0%", "312.6 MB", "0.1 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.05f}, {.heat = 0.42f}, {.heat = 0.10f}, {.heat = 0.05f}}),
+                        DataGridRow({"language_server.exe", "", "0.2%", "189.1 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.08f}, {.heat = 0.28f}, {.heat = 0.05f}, {.heat = 0.05f}}),
+                        DataGridRow({"Antigravity", "效率模式", "0%", "14.9 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {.icon_svg = kLeafSvg, .icon_tint = kLeafGreen}, {.heat = 0.05f}, {.heat = 0.08f}, {.heat = 0.05f}, {.heat = 0.05f}})
+                    }),
+                DataGridRow({"Microsoft Edge (3)", "", "0.1%", "1,320.9 MB", "0.3 MB/秒", "0%"})
+                    .id("msedge")
+                    .is_expanded(false)
+                    .cell_meta({
+                        {},
+                        {.icon_svg = kLeafSvg, .icon_tint = kLeafGreen},
+                        {.heat = 0.06f},
+                        {.heat = 0.85f},
+                        {.heat = 0.20f},
+                        {.heat = 0.05f}
+                    })
+                    .children({
+                        DataGridRow({"Edge GPU Process", "", "0.1%", "412.4 MB", "0.2 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.06f}, {.heat = 0.46f}, {.heat = 0.14f}, {.heat = 0.05f}}),
+                        DataGridRow({"Edge Renderer (Docs)", "", "0%", "168.0 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.05f}, {.heat = 0.24f}, {.heat = 0.05f}, {.heat = 0.05f}}),
+                        DataGridRow({"Edge Utility", "效率模式", "0%", "28.3 MB", "0.1 MB/秒", "0%"})
+                            .cell_meta({{}, {.icon_svg = kLeafSvg, .icon_tint = kLeafGreen}, {.heat = 0.05f}, {.heat = 0.08f}, {.heat = 0.08f}, {.heat = 0.05f}})
+                    }),
+                DataGridRow({"Visual Studio Code (2)", "", "0.3%", "870.5 MB", "0 MB/秒", "0%"})
+                    .id("vscode")
+                    .is_expanded(false)
+                    .cell_meta({{}, {}, {.heat = 0.12f}, {.heat = 0.62f}, {.heat = 0.05f}, {.heat = 0.05f}})
+                    .children({
+                        DataGridRow({"Code.exe", "", "0.2%", "520.0 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.10f}, {.heat = 0.48f}, {.heat = 0.05f}, {.heat = 0.05f}}),
+                        DataGridRow({"clangd.exe", "", "0.1%", "350.5 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.08f}, {.heat = 0.36f}, {.heat = 0.05f}, {.heat = 0.05f}})
+                    }),
+                DataGridRow({"KerneTile Gallery", "", "0%", "8.2 MB", "0 MB/秒", "0%"})
+                    .id("kernetile")
+                    .cell_meta({{}, {}, {.heat = 0.04f}, {.heat = 0.06f}, {.heat = 0.04f}, {.heat = 0.04f}})
+            })
+    };
+
+    State<std::string> task_status{"输出：点击行首 > / v 箭头可展开或折叠子进程（双行汇总表头 + 热力图着色 + 效率模式图标）"};
+
     return app.make_scroll_page(VStack {
-        page_header(app, "数据表格 (DataGrid)",
-                    "WinUI 3 高性能虚拟化数据表格，支持 5,000+ 行视口虚拟化渲染、表头点击排序、拖拽调列宽与换列、多选框选、省略号/裁剪切换与等宽数字对齐。"),
+        page_header(app, "数据表格 (DataGrid / TreeDataGrid)",
+                    "WinUI 3 高性能虚拟化数据表格，支持 5,000+ 行视口虚拟化渲染、Windows 11 任务管理器级双行汇总表头、热力图单元格着色、多列可展开进程树、表头排序、拖拽调列宽与换列。"),
+
+        ControlExample {
+            .title = "任务管理器多列树表 (TreeDataGrid：双行汇总表头 + 热力图 + 展开子进程)",
+            .content = TreeDataGrid()
+                .columns(kTaskCols)
+                .tree_rows(task_rows)
+                .row_height(32.0f)
+                .height(340.0f)
+                .tabular_nums(true)
+                .on_row_expanded([task_status](const std::string& id, bool expanded) mutable {
+                    task_status.set("输出：进程组 [" + id + "] 已" + (expanded ? "展开" : "折叠"));
+                })
+                .on_row_selected([task_status](size_t idx) mutable {
+                    task_status.set("输出：已选中当前可见树表行 #" + std::to_string(idx + 1));
+                }),
+            .output = TextBlock()
+                .font_size(12.5f)
+                .overflow(TextOverflow::Wrap)
+                .bind(&RenderTextBlock::set_text, task_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .stacked_layout = true,
+            .source_code = R"ktui(TreeDataGrid()
+    .columns({
+        DataGridColumn("名称", 220.0f).sortable(true),
+        DataGridColumn("状态", 96.0f).sortable(true),
+        DataGridColumn("CPU", 74.0f).sortable(true).numeric(true).summary("5%"),
+        DataGridColumn("内存", 108.0f).sortable(true).numeric(true).summary("66%"),
+        DataGridColumn("磁盘", 92.0f).sortable(true).numeric(true).summary("1%"),
+        DataGridColumn("GPU", 74.0f).sortable(true).numeric(true).summary("13%")
+    })
+    .tree_rows({
+        DataGridRow({"应用 (4)"})
+            .is_group_header(true)
+            .is_expanded(true)
+            .children({
+                DataGridRow({"Antigravity (4)", "", "0.2%", "1,341.7 MB", "0.1 MB/秒", "0.7%"})
+                    .id("antigravity")
+                    .is_expanded(true)
+                    .cell_meta({
+                        {},
+                        {.icon_svg = kLeafSvg, .icon_tint = Color{0.34f, 0.78f, 0.42f, 1.0f}},
+                        {.heat = 0.08f}, {.heat = 0.88f}, {.heat = 0.12f}, {.heat = 0.14f}
+                    })
+                    .children({
+                        DataGridRow({"Antigravity", "", "0%", "531.0 MB", "0 MB/秒", "0.7%"})
+                            .cell_meta({{}, {}, {.heat = 0.05f}, {.heat = 0.58f}, {.heat = 0.05f}, {.heat = 0.14f}}),
+                        DataGridRow({"language_server.exe", "", "0.2%", "189.1 MB", "0 MB/秒", "0%"})
+                            .cell_meta({{}, {}, {.heat = 0.08f}, {.heat = 0.28f}, {.heat = 0.05f}, {.heat = 0.05f}})
+                    })
+            })
+    })
+    .row_height(32.0f)
+    .height(340.0f)
+    .tabular_nums(true)
+    .on_row_expanded([task_status](const std::string& id, bool expanded) mutable {
+        task_status.set("输出：进程组 [" + id + "] 已" + (expanded ? "展开" : "折叠"));
+    }))ktui"
+        },
 
         ControlExample {
             .title = "5,000 行高性能排序与多选数据表格",

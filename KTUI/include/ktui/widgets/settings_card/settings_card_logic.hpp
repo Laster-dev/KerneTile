@@ -155,7 +155,16 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, nested, bool) ///< 是否为嵌套子卡片样式
     KTUI_FLUENT_PROP(SettingsCard, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
     KTUI_FLUENT_PROP(SettingsCard, m_props.child, content, WidgetPtr) ///< 主体文本内容或自定义内容
-    KTUI_FLUENT_PROP(SettingsCard, m_props.on_click, on_click, Fn<void()>) ///< 点击或键盘激活（Space/Enter）时触发的回调
+    SettingsCard& on_click(Fn<void()> cb) & { ///< 点击或键盘激活（Space/Enter）时触发的回调（传入非空回调时自动启用整卡点击）
+        if (cb) m_props.is_click_enabled = true;
+        m_props.on_click = std::move(cb);
+        return *this;
+    }
+    SettingsCard&& on_click(Fn<void()> cb) && {
+        if (cb) m_props.is_click_enabled = true;
+        m_props.on_click = std::move(cb);
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
 
     template <typename ConcreteStyle>

@@ -64,6 +64,8 @@ struct DataGridPaintState {
     Rect body_rect{};
     ScrollableController* scroll{nullptr};
     size_t* out_visible_count{nullptr};
+    const std::vector<DataGridRowVisual>* row_visuals{nullptr};
+    bool has_summary_header{false};
 };
 
 // 可插拔 DataGrid 样式接口 (Style Layer)
@@ -72,6 +74,9 @@ public:
     virtual ~IDataGridStyle() = default;
 
     [[nodiscard]] virtual float header_height() const noexcept { return 36.0f; }
+    [[nodiscard]] virtual float header_height_for(bool has_summary) const noexcept {
+        return has_summary ? 54.0f : header_height();
+    }
 
     [[nodiscard]] virtual Vec2 measure(const DataGridStyleConfig& config,
                                        const BoxConstraints& constraints) const noexcept = 0;

@@ -99,7 +99,9 @@ void RenderSegmentedControl::setup_behavior() {
 
     m_touch_drag.touch_only = true;
     m_touch_drag.slop_override = 8.0f;
+    m_touch_drag.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
     m_touch_drag.on_start = [this](const DragStartDetails&) {
+        if (m_state.is_disabled) return;
         m_touch_dragging = true;
     };
     m_touch_drag.on_update = [this](const DragUpdateDetails& d) {

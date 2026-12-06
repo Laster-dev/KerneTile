@@ -89,8 +89,9 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.direction, direction, FlexDirection) ///< 流式布局排布方向（水平或垂直）
     KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.spacing, spacing, float) ///< 相邻子控件间距（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.run_spacing, run_spacing, float) ///< 流式换行后行与行之间的间距（逻辑像素）
-    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, alignment, JustifyContent) ///< 内部子内容对齐方式
-    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, align, JustifyContent) ///< 交叉轴对齐方式（align_items 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, alignment, JustifyContent) ///< 主轴对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, align, JustifyContent) ///< 主轴对齐方式（alignment 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.alignment, justify, JustifyContent) ///< 主轴对齐方式（与 HStack/VStack 保持一致）
     KTUI_FLUENT_PROP_NOEXCEPT(Wrap, m_props.cross_alignment, cross_alignment, AlignItems) ///< 换行后交叉轴方向的对齐方式
     KTUI_FLUENT_PROP(Wrap, m_props.children, children, std::vector<WidgetPtr>) ///< 子控件或子节点集合
 
@@ -100,6 +101,8 @@ public:
     Wrap&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
     Wrap& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Wrap&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
+    Wrap& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; } ///< 设置四边内边距
+    Wrap&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
     Wrap& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));

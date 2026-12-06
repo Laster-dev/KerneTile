@@ -55,6 +55,72 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
     mark_needs_layout();
 }
 
+namespace {
+
+// 解析带千分位逗号的数值文本（如 "1,341.7 MB" -> 1341.7）
+bool parse_numeric_cell(const std::string& s, double& out_val) {
+    if (s.empty()) return false;
+    std::string cleaned;
+    cleaned.reserve(s.size());
+    bool started = false;
+    for (char ch : s) {
+        if (!started && (ch == ' ' || ch == '\t')) continue;
+        if (ch == ',') {
+            if (started) continue;
+            return false;
+        }
+        if ((ch >= '0' && ch <= '9') || ch == '.' || (!started && (ch == '-' || ch == '+'))) {
+            cleaned.push_back(ch);
+            started = true;
+        } else if (started) {
+            break;
+        } else {
+            return false;
+        }
+    }
+    if (cleaned.empty()) return false;
+    char* end = nullptr;
+    double v = std::strtod(cleaned.c_str(), &end);
+    if (end == cleaned.c_str() || !std::isfinite(v)) return false;
+    out_val = v;
+    return true;
+}
+
+bool compare_cell_values(const std::string& sa, const std::string& sb, bool numeric, bool asc) {
+    if (numeric) {
+        double da = 0.0, db = 0.0;
+        const bool va = parse_numeric_cell(sa, da);
+        const bool vb = parse_numeric_cell(sb, db);
+        if (va != vb) return va;
+        if (!va && !vb) return asc ? (sa < sb) : (sa > sb);
+        return asc ? (da < db) : (da > db);
+    }
+    return asc ? (sa < sb) : (sa > sb);
+}
+
+void sort_tree_level(std::vector<DataGridRow>& nodes, size_t col_idx, bool numeric, bool asc) {
+    static const std::string kEmptyStr;
+    // 分组头不参与重排，只对其内部子集合递归排序
+    bool has_groups = false;
+    for (const auto& n : nodes) {
+        if (n.is_group_header()) { has_groups = true; break; }
+    }
+    if (!has_groups) {
+        std::stable_sort(nodes.begin(), nodes.end(), [&](const DataGridRow& a, const DataGridRow& b) {
+            const std::string& sa = (col_idx < a.cells().size()) ? a.cells()[col_idx] : kEmptyStr;
+            const std::string& sb = (col_idx < b.cells().size()) ? b.cells()[col_idx] : kEmptyStr;
+            return compare_cell_values(sa, sb, numeric, asc);
+        });
+    }
+    for (auto& n : nodes) {
+        if (!n.children().empty()) {
+            sort_tree_level(n.children_mut(), col_idx, numeric, asc);
+        }
+    }
+}
+
+} // namespace
+
 void RenderDataGrid::sort_by_column(size_t col_idx) {
     if (col_idx >= m_columns.size() || !m_columns[col_idx].sortable()) return;
     if (m_sort_col == static_cast<int>(col_idx)) {
@@ -70,6 +136,19 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
         m_sort_dir = DataGridSortDirection::Ascending;
     }
 
+    if (!m_tree_rows.empty()) {
+        // 树形多列模式：按分组与父子层级保序排序，父子永不拆散
+        if (m_sort_dir != DataGridSortDirection::None && m_sort_col >= 0) {
+            const bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
+            const bool num = m_columns[col_idx].numeric();
+            sort_tree_level(m_tree_rows, col_idx, num, asc);
+            flatten_tree_rows();
+        }
+        m_scroll.physics().scroll_to(0.0f);
+        mark_needs_paint();
+        return;
+    }
+
     if (m_sort_dir == DataGridSortDirection::None || m_sort_col < 0) {
         std::iota(m_order.begin(), m_order.end(), size_t{0});
     } else {
@@ -79,13 +158,31 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
         std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
             const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmptyStr;
             const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmptyStr;
+            return compare_cell_values(sa, sb, num, asc);
+        });
+    }
+    m_scroll.physics().scroll_to(0.0f);
+    mark_needs_paint();
+}
+
+void RenderDataGrid::rebuild_row_order_preserve_sort() {
+    m_order.resize(m_rows.size());
+    std::iota(m_order.begin(), m_order.end(), size_t{0});
+    if (m_sort_dir != DataGridSortDirection::None &&
+        m_sort_col >= 0 &&
+        static_cast<size_t>(m_sort_col) < m_columns.size()) {
+        const size_t col_idx = static_cast<size_t>(m_sort_col);
+        const bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
+        const bool num = m_columns[col_idx].numeric();
+        static const std::string kEmptyStr;
+        std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
+            const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmptyStr;
+            const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmptyStr;
             if (num) {
-                char* ea = nullptr;
-                char* eb = nullptr;
-                double da = std::strtod(sa.c_str(), &ea);
-                double db = std::strtod(sb.c_str(), &eb);
-                bool va = (ea != sa.c_str()) && std::isfinite(da);
-                bool vb = (eb != sb.c_str()) && std::isfinite(db);
+                double da = 0.0;
+                double db = 0.0;
+                bool va = parse_numeric_cell(sa, da);
+                bool vb = parse_numeric_cell(sb, db);
                 if (va != vb) return va;
                 if (!va && !vb) return asc ? (sa < sb) : (sa > sb);
                 return asc ? (da < db) : (da > db);
@@ -93,8 +190,149 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
             return asc ? (sa < sb) : (sa > sb);
         });
     }
-    m_scroll.physics().scroll_to(0.0f);
+    const float body_h = std::max(0.0f, size().y - header_height());
+    const float total_h = static_cast<float>(m_rows.size()) * m_style_config.row_height;
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
     mark_needs_paint();
+}
+
+void RenderDataGrid::insert_row(size_t index, std::vector<std::string> row) {
+    if (index > m_rows.size()) index = m_rows.size();
+    m_rows.insert(m_rows.begin() + static_cast<std::ptrdiff_t>(index), std::move(row));
+    m_selected_mask.insert(m_selected_mask.begin() + static_cast<std::ptrdiff_t>(index), false);
+    if (m_selected_orig_row >= static_cast<int>(index)) {
+        ++m_selected_orig_row;
+    }
+    rebuild_row_order_preserve_sort();
+}
+
+void RenderDataGrid::erase_row(size_t index) {
+    if (index >= m_rows.size()) return;
+    if (index < m_selected_mask.size() && m_selected_mask[index]) {
+        if (m_selected_count > 0) --m_selected_count;
+    }
+    m_rows.erase(m_rows.begin() + static_cast<std::ptrdiff_t>(index));
+    if (index < m_selected_mask.size()) {
+        m_selected_mask.erase(m_selected_mask.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    if (m_selected_orig_row == static_cast<int>(index)) {
+        m_selected_orig_row = -1;
+    } else if (m_selected_orig_row > static_cast<int>(index)) {
+        --m_selected_orig_row;
+    }
+    rebuild_row_order_preserve_sort();
+}
+
+void RenderDataGrid::update_row(size_t index, std::vector<std::string> row) {
+    if (index >= m_rows.size()) return;
+    m_rows[index] = std::move(row);
+    if (m_sort_dir != DataGridSortDirection::None && m_sort_col >= 0) {
+        rebuild_row_order_preserve_sort();
+    } else {
+        mark_needs_paint();
+    }
+}
+
+void RenderDataGrid::reset_rows(std::vector<std::vector<std::string>> rows) {
+    m_rows = std::move(rows);
+    m_selected_orig_row = -1;
+    m_anchor_vis_row = -1;
+    m_selected_mask.assign(m_rows.size(), false);
+    m_selected_count = 0;
+    if (m_style) m_style->reset_selection_anim();
+    rebuild_row_order_preserve_sort();
+}
+
+void RenderDataGrid::set_tree_rows(std::vector<DataGridRow> tree_rows) {
+    m_tree_rows = std::move(tree_rows);
+    flatten_tree_rows();
+}
+
+void RenderDataGrid::flatten_tree_rows() {
+    m_rows.clear();
+    m_row_visuals.clear();
+    m_row_paths.clear();
+
+    auto dfs = [&](auto& self, const std::vector<DataGridRow>& nodes, uint16_t depth, std::vector<size_t>& path) -> void {
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            const auto& r = nodes[i];
+            path.push_back(i);
+            m_rows.push_back(r.cells());
+            DataGridRowVisual vis;
+            vis.depth = depth;
+            vis.has_children = !r.children().empty();
+            vis.is_expanded = r.is_expanded();
+            vis.is_group_header = r.is_group_header();
+            vis.icon_svg = r.icon_svg();
+            vis.cell_meta = r.cell_meta();
+            m_row_visuals.push_back(std::move(vis));
+            m_row_paths.push_back(path);
+
+            if (!r.children().empty() && (r.is_group_header() || r.is_expanded())) {
+                // 分组集合头本身不增加子项缩进深度（其一级子进程仍保持 depth 0）
+                const uint16_t child_depth = r.is_group_header() ? depth : static_cast<uint16_t>(depth + 1);
+                self(self, r.children(), child_depth, path);
+            }
+            path.pop_back();
+        }
+    };
+
+    std::vector<size_t> cur_path;
+    dfs(dfs, m_tree_rows, 0, cur_path);
+
+    m_selected_mask.assign(m_rows.size(), false);
+    m_selected_count = 0;
+    m_selected_orig_row = -1;
+    m_order.resize(m_rows.size());
+    std::iota(m_order.begin(), m_order.end(), size_t{0});
+    const float body_h = std::max(0.0f, size().y - header_height());
+    const float total_h = static_cast<float>(m_rows.size()) * m_style_config.row_height;
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
+    mark_needs_paint();
+}
+
+bool RenderDataGrid::toggle_row_expanded(size_t flat_row_idx) {
+    if (flat_row_idx >= m_row_paths.size()) return false;
+    const auto& path = m_row_paths[flat_row_idx];
+    if (path.empty()) return false;
+
+    DataGridRow* target = nullptr;
+    std::vector<DataGridRow>* list = &m_tree_rows;
+    for (size_t idx : path) {
+        if (idx >= list->size()) return false;
+        target = &(*list)[idx];
+        list = &target->children_mut();
+    }
+    if (!target || target->children().empty()) return false;
+
+    const bool next_state = !target->is_expanded();
+    target->set_expanded(next_state);
+    const std::string row_id = target->id();
+    flatten_tree_rows();
+    if (m_on_row_expanded) {
+        m_on_row_expanded(row_id, next_state);
+    }
+    return true;
+}
+
+void RenderDataGrid::update_column_summary(size_t col_idx, std::string summary) {
+    if (col_idx >= m_columns.size()) return;
+    const bool had_sum = has_summary_header();
+    m_columns[col_idx].set_summary(std::move(summary));
+    if (had_sum != has_summary_header()) {
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+}
+
+bool RenderDataGrid::hit_row_expand_chevron(size_t vis_row, Vec2 local_pos) const noexcept {
+    if (vis_row >= m_order.size() || m_row_visuals.empty()) return false;
+    const size_t orig = m_order[vis_row];
+    if (orig >= m_row_visuals.size()) return false;
+    const auto& rv = m_row_visuals[orig];
+    if (!rv.has_children) return false;
+    const float chevron_x0 = body_rect().min_x + static_cast<float>(rv.depth) * 18.0f + 4.0f;
+    return local_pos.x >= chevron_x0 && local_pos.x <= chevron_x0 + 24.0f;
 }
 
 void RenderDataGrid::perform_layout() {
@@ -184,7 +422,9 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         .interactive = inter,
         .body_rect = body_vp,
         .scroll = &m_scroll,
-        .out_visible_count = &m_last_visible_count
+        .out_visible_count = &m_last_visible_count,
+        .row_visuals = m_row_visuals.empty() ? nullptr : &m_row_visuals,
+        .has_summary_header = has_summary_header()
     };
 
     m_style->paint(ctx, size(), m_style_config, state, ThemeContext::current(), *this);
@@ -477,6 +717,17 @@ void RenderDataGrid::setup_behavior() {
         }
         int hr = hit_body_row(e.local_position);
         if (hr >= 0) {
+            const size_t vis_idx = static_cast<size_t>(hr);
+            if (hit_row_expand_chevron(vis_idx, e.local_position)) {
+                toggle_row_expanded(m_order[vis_idx]);
+                return;
+            }
+            if (!m_row_visuals.empty() && vis_idx < m_order.size()) {
+                const size_t orig = m_order[vis_idx];
+                if (orig < m_row_visuals.size() && m_row_visuals[orig].is_group_header) {
+                    return;
+                }
+            }
             select_body_row(hr, e.modifiers);
         }
     };

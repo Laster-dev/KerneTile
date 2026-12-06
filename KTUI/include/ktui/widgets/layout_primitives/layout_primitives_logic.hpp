@@ -160,8 +160,10 @@ public:
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_params(float flex, float min_len) noexcept {
+        const auto cur = flex_data();
+        const bool flex_changed = std::abs(cur.flex_grow - flex) > 0.001f;
         set_flex_data(FlexItemData{flex, 1.0f, FlexFit::Tight, std::nullopt});
-        if (m_min_length != min_len) {
+        if (m_min_length != min_len || flex_changed) {
             m_min_length = min_len;
             mark_needs_layout();
         }
@@ -424,6 +426,14 @@ public:
     Padding&& insets(float v, float h) && noexcept { m_props.insets = EdgeInsets(v, h); return std::move(*this); }
     Padding& insets(float t, float r, float b, float l) & noexcept { m_props.insets = EdgeInsets(t, r, b, l); return *this; } ///< 设置四边内边距（padding 的别名）
     Padding&& insets(float t, float r, float b, float l) && noexcept { m_props.insets = EdgeInsets(t, r, b, l); return std::move(*this); }
+    Padding& padding(EdgeInsets pad) & noexcept { m_props.insets = pad; return *this; } ///< 设置四边内边距
+    Padding&& padding(EdgeInsets pad) && noexcept { m_props.insets = pad; return std::move(*this); }
+    Padding& padding(float all) & noexcept { m_props.insets = EdgeInsets(all); return *this; } ///< 设置四边内边距
+    Padding&& padding(float all) && noexcept { m_props.insets = EdgeInsets(all); return std::move(*this); }
+    Padding& padding(float v, float h) & noexcept { m_props.insets = EdgeInsets(v, h); return *this; } ///< 设置四边内边距
+    Padding&& padding(float v, float h) && noexcept { m_props.insets = EdgeInsets(v, h); return std::move(*this); }
+    Padding& padding(float t, float r, float b, float l) & noexcept { m_props.insets = EdgeInsets(t, r, b, l); return *this; } ///< 设置四边内边距
+    Padding&& padding(float t, float r, float b, float l) && noexcept { m_props.insets = EdgeInsets(t, r, b, l); return std::move(*this); }
     KTUI_FLUENT_PROP(Padding, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;

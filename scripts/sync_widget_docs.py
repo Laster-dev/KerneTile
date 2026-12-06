@@ -74,7 +74,7 @@ DOC_MAP: Dict[str, Tuple[str, List[str]]] = {
     "menus/context-menu-area.md": ("menu_flyout", ["ContextMenuArea"]),
     # Collections (6)
     "collections/virtual-list.md": ("virtual_list", ["VirtualList"]),
-    "collections/data-grid.md": ("data_grid", ["DataGrid", "DataGridColumn"]),
+    "collections/data-grid.md": ("data_grid", ["DataGrid", "DataGridColumn", "DataGridRow"]),
     "collections/tree-view.md": ("tree_view", ["TreeView", "TreeViewNode"]),
     "collections/settings-card.md": ("settings_card", ["SettingsCard"]),
     "collections/settings-expander.md": ("settings_card", ["SettingsExpander"]),

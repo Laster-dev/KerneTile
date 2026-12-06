@@ -1634,6 +1634,339 @@ void test_pluggable_media_and_remaining_styles() {
     }
 }
 
+void test_router_and_navigation_stack() {
+    std::cout << "[Unit] Router 声明式路由、动态参数、历史栈与转场..." << std::endl;
+
+    auto router = Router::create("/home");
+    int built_pages = 0;
+    std::string last_user_id;
+    std::string last_tab_query;
+
+    router->route("/home", [&](const RouteMatch&) -> WidgetPtr {
+        ++built_pages;
+        return Text("Home");
+    }, "主页", "home", RouteTransition::Fade);
+
+    router->route("/users/:id", [&](const RouteMatch& m) -> WidgetPtr {
+        ++built_pages;
+        last_user_id = m.param("id");
+        last_tab_query = m.query_param("tab", "profile");
+        return Text("User " + last_user_id);
+    }, "用户详情", "users", RouteTransition::SlideHorizontal);
+
+    router->route("/files/*", [&](const RouteMatch& m) -> WidgetPtr {
+        ++built_pages;
+        return Text("File " + m.param("*"));
+    }, "文件浏览器", "files", RouteTransition::Fade);
+
+    check(router->current_path() == "/home", "Router initial path is /home");
+    check(router->current_nav_id_state.get() == "home", "Router initial nav_id synced");
+    check(!router->can_go_back(), "Router initially cannot go back");
+
+    // Push dynamic route with query params
+    check(router->push("/users/42?tab=logs&sort=desc"), "Router push /users/42?tab=logs");
+    check(router->current_match().matched, "Dynamic route matched");
+    check(router->current_match().param("id") == "42", "Dynamic :id param extracted");
+    check(router->current_match().query_param("tab") == "logs", "Query param tab extracted");
+    check(router->current_match().query_param("sort") == "desc", "Query param sort extracted");
+    check(router->can_go_back_state.get(), "can_go_back_state synced to true");
+    check(!router->can_go_forward_state.get(), "can_go_forward_state is false");
+
+    // Breadcrumbs & TabView items
+    auto crumbs = router->build_breadcrumbs();
+    check(crumbs.size() == 2 && crumbs[1].id() == "/users/42", "Router build_breadcrumbs builds path segments");
+    auto tabs = router->build_tab_items({"/home", "/users/42"});
+    check(tabs.size() == 2 && tabs[0].header() == "主页" && tabs[1].header() == "用户详情",
+          "Router build_tab_items resolves route titles");
+
+    // Wildcard route
+    check(router->push("/files/docs/api/router.md"), "Router push wildcard route");
+    check(router->current_match().param("*") == "docs/api/router.md", "Wildcard param captured");
+
+    // Back / Forward / Truncate forward stack
+    check(router->back(), "Router back() to /users/42");
+    check(router->current_path() == "/users/42", "Router back path matches");
+    check(router->can_go_forward(), "Router can_go_forward after back");
+    check(router->forward(), "Router forward() to /files/...");
+    check(router->current_path() == "/files/docs/api/router.md", "Router forward path matches");
+    check(router->back(), "Router back() again");
+    check(router->push("/home"), "Router push truncates forward stack");
+    check(!router->can_go_forward(), "Forward stack truncated after push");
+
+    // Replace does not grow history
+    const size_t hist_before = router->history_size();
+    check(router->replace("/users/99?tab=billing"), "Router replace()");
+    check(router->history_size() == hist_before, "Router replace preserves history length");
+    check(router->current_match().param("id") == "99", "Router replace updates param");
+
+    // External hash change (Web URL bridge entry)
+    router->handle_external_hash_change("/users/7?tab=security");
+    check(router->current_match().param("id") == "7", "handle_external_hash_change navigates cleanly");
+
+    // RouterView mount, layout, transition & paint
+    WidgetPtr rv_w = RouterView(router).transition(RouteTransition::SlideHorizontal).transition_duration(0.15f);
+    auto rv_node = std::static_pointer_cast<RenderRouterView>(rv_w->create_render_node());
+    rv_node->layout(BoxConstraints::tight(Vec2{640.0f, 400.0f}));
+    check(rv_node->current_page() != nullptr, "RouterView mounted initial page");
+    check(last_user_id == "7" && last_tab_query == "security", "RouterView built matched page with params");
+
+    router->push("/home");
+    check(rv_node->is_transitioning(), "RouterView enters transition animation on route push");
+    PaintContext ctx;
+    rv_node->layout(BoxConstraints::tight(Vec2{640.0f, 400.0f}));
+    rv_node->paint(ctx);
+}
+
+void test_observable_list_virtual_list_and_data_grid() {
+    std::cout << "[Unit] VirtualList & DataGrid 与 ObservableList<T> 局部 Diff 联动..." << std::endl;
+
+    // 1. VirtualList + ListState<std::string>
+    {
+        ListState<std::string> items;
+        for (int i = 0; i < 100; ++i) {
+            items.push_back("Row " + std::to_string(i));
+        }
+
+        int build_calls = 0;
+        WidgetPtr vl_w = VirtualList()
+            .item_height(30.0f)
+            .size(320.0f, 150.0f)
+            .overscan(1)
+            .bind_items(items, [&](size_t idx, const std::string& val) -> WidgetPtr {
+                ++build_calls;
+                return Text(std::to_string(idx) + ": " + val);
+            });
+
+        auto vl_node = std::static_pointer_cast<RenderVirtualList>(vl_w->create_render_node());
+        vl_node->layout(BoxConstraints::tight(Vec2{320.0f, 150.0f}));
+        check(vl_node->item_count() == 100, "VirtualList bound initial item_count == 100");
+        check(vl_node->rendered_item_count() > 0 && vl_node->rendered_item_count() < 20,
+              "VirtualList only materializes visible window + overscan");
+
+        // Off-screen update should do ZERO rebuilds
+        const int before_offscreen = build_calls;
+        items.set(95, "Offscreen Updated");
+        check(build_calls == before_offscreen, "VirtualList off-screen Updated triggers 0 row rebuilds");
+
+        // On-screen update should rebuild ONLY 1 row
+        const int before_onscreen = build_calls;
+        items.set(1, "Visible Updated");
+        check(build_calls == before_onscreen + 1, "VirtualList visible Updated triggers exactly 1 row rebuild");
+
+        // Insert at head shifts existing pool cleanly
+        items.insert(0, "Prepended");
+        check(vl_node->item_count() == 101, "VirtualList Added increments item_count to 101");
+
+        // Erase at head decrements count cleanly
+        items.erase(0);
+        check(vl_node->item_count() == 100, "VirtualList Removed decrements item_count back to 100");
+
+        // Reset via replace_all
+        items.replace_all({"Only A", "Only B"});
+        check(vl_node->item_count() == 2 && vl_node->rendered_item_count() == 2,
+              "VirtualList Reset updates count and pool to 2");
+
+        // Unmount detaches subscription safely (no crash on further list mutations)
+        vl_node->on_unmounted();
+        vl_node.reset();
+        items.push_back("After Unmount");
+        check(items.size() == 3, "ObservableList mutation after VirtualList unmount is UAF-safe");
+    }
+
+    // 2. DataGrid + ListState<MetricRow> (preserving active sort)
+    {
+        struct MetricRow {
+            std::string name;
+            int score{0};
+        };
+
+        ListState<MetricRow> rows{
+            {"Beta", 20},
+            {"Alpha", 10}
+        };
+
+        WidgetPtr dg_w = DataGrid()
+            .columns({
+                DataGridColumn("Name").width(120.0f).sortable(true),
+                DataGridColumn("Score").width(80.0f).sortable(true).numeric(true)
+            })
+            .size(260.0f, 200.0f)
+            .bind_rows(rows, [](const MetricRow& r) {
+                return std::vector<std::string>{r.name, std::to_string(r.score)};
+            });
+
+        auto dg_node = std::static_pointer_cast<RenderDataGrid>(dg_w->create_render_node());
+        dg_node->layout(BoxConstraints::tight(Vec2{260.0f, 200.0f}));
+        check(dg_node->row_count() == 2, "DataGrid bound initial row_count == 2");
+
+        // Activate numeric ascending sort on Score column (col 1)
+        dg_node->sort_by_column(1);
+        check(dg_node->sorted_column() == 1 && dg_node->sort_direction() == DataGridSortDirection::Ascending,
+              "DataGrid sort activated on column 1");
+
+        // Push, update, erase, reset
+        rows.push_back({"Gamma", 5});
+        check(dg_node->row_count() == 3 && dg_node->sorted_column() == 1,
+              "DataGrid insert_row increments count and preserves sort column");
+
+        rows.set(0, {"Beta", 99});
+        check(dg_node->row_count() == 3, "DataGrid update_row keeps row count");
+
+        rows.erase(1);
+        check(dg_node->row_count() == 2, "DataGrid erase_row decrements row count");
+
+        rows.clear();
+        check(dg_node->row_count() == 0, "DataGrid reset_rows clears all rows");
+
+        dg_node->on_unmounted();
+        dg_node.reset();
+        rows.push_back({"Safe", 1});
+        check(rows.size() == 1, "ObservableList mutation after DataGrid unmount is UAF-safe");
+    }
+}
+
+void test_tree_data_grid_summary_header_and_heatmap() {
+    std::cout << "[Unit] TreeDataGrid 双行汇总表头、热力图单元格与多列树形展开..." << std::endl;
+
+    std::string expanded_id;
+    bool expanded_flag = false;
+
+    WidgetPtr w = TreeDataGrid()
+        .columns({
+            DataGridColumn("名称").width(220.0f).sortable(true),
+            DataGridColumn("CPU").width(85.0f).sortable(true).numeric(true).summary("5%"),
+            DataGridColumn("内存").width(110.0f).sortable(true).numeric(true).summary("66%")
+        })
+        .tree_rows({
+            DataGridRow({"应用 (2)"})
+                .is_group_header(true)
+                .is_expanded(true)
+                .children({
+                    DataGridRow({"VS Code", "0.3%", "870.5 MB"})
+                        .id("proc_vscode")
+                        .cell_meta({{}, {.heat = 0.12f}, {.heat = 0.62f}}),
+                    DataGridRow({"Antigravity (2)", "0%", "1,341.7 MB"})
+                        .id("proc_agy")
+                        .is_expanded(false)
+                        .cell_meta({{}, {.heat = 0.05f}, {.heat = 0.85f}})
+                        .children({
+                            DataGridRow({"Antigravity", "0%", "85.7 MB"}).cell_meta({{}, {}, {.heat = 0.25f}}),
+                            DataGridRow({"language_server.exe", "0%", "189.1 MB"}).cell_meta({{}, {}, {.heat = 0.45f}})
+                        })
+                })
+        })
+        .tabular_nums(true)
+        .size(460.0f, 260.0f)
+        .on_row_expanded([&](const std::string& id, bool open) {
+            expanded_id = id;
+            expanded_flag = open;
+        });
+
+    auto node = std::static_pointer_cast<RenderDataGrid>(w->create_render_node());
+    node->layout(BoxConstraints::tight(Vec2{460.0f, 260.0f}));
+    check(node->has_summary_header(), "TreeDataGrid detects two-row summary header");
+    check(node->has_tree_rows(), "TreeDataGrid has tree rows");
+    check(node->row_count() == 3, "Collapsed tree row_count == 3 (group + 2 parents)");
+
+    // Expand parent row (index 2: Antigravity)
+    check(node->toggle_row_expanded(2), "toggle_row_expanded(2) expands parent process");
+    check(node->row_count() == 5, "Expanded tree row_count == 5 (group + 2 parents + 2 children)");
+    check(expanded_id == "proc_agy" && expanded_flag, "on_row_expanded fired with id and true");
+
+    // Sort by 内存 (column 2): first click asc, second click desc ("1,341.7 MB" > "870.5 MB")
+    node->sort_by_column(2);
+    node->sort_by_column(2);
+    check(node->row_count() == 5, "Tree-preserving sort keeps all 5 visible rows intact");
+    // Group header stays at row 0; Antigravity (1,341.7 MB) sorts above VS Code (870.5 MB)
+    check(node->toggle_row_expanded(1), "After desc memory sort, Antigravity (1,341.7 MB) is at row 1 and collapses");
+    check(node->row_count() == 3 && !expanded_flag, "Collapsed tree row_count returns to 3");
+
+    // Live KPI summary update
+    node->update_column_summary(2, "72%");
+    PaintContext ctx;
+    node->paint(ctx);
+}
+
+void test_widget_audit_regressions() {
+    std::cout << "[Unit] 全量控件审计回归测试 (Svg / ProgressRing / .bind / NumberBox / TextBlock / PersonPicture / Checkbox / NavigationView)..." << std::endl;
+
+    // 1. Svg("icons/logo.svg") routes to src; Svg("M0 0 L10 10") routes to path
+    {
+        WidgetPtr w_file = Svg("icons/logo.svg");
+        auto n_file = std::static_pointer_cast<RenderSvg>(w_file->create_render_node());
+        check(n_file->data().src == "icons/logo.svg" && n_file->data().path.empty(),
+              "Svg('icons/logo.svg') routes to src instead of path");
+
+        WidgetPtr w_path = Svg("M0 0 L10 10 Z");
+        auto n_path = std::static_pointer_cast<RenderSvg>(w_path->create_render_node());
+        check(n_path->data().path == "M0 0 L10 10 Z" && n_path->data().src.empty(),
+              "Svg('M0 0 L10 10 Z') routes to path");
+    }
+
+    // 2. ProgressRing().value(0.6f) exits indeterminate + .bind(&RenderProgressBar::set_value, state) compiles
+    {
+        State<float> prog{0.4f};
+        WidgetPtr w_ring = ProgressRing().value(0.6f);
+        auto n_ring = std::static_pointer_cast<RenderProgressRing>(w_ring->create_render_node());
+        check(!n_ring->indeterminate() && std::abs(n_ring->value() - 0.6f) < 0.01f,
+              "ProgressRing().value(0.6f) automatically disables indeterminate");
+
+        WidgetPtr w_bar = ProgressBar().bind(&RenderProgressBar::set_value, prog);
+        auto n_bar = std::static_pointer_cast<RenderProgressBar>(w_bar->create_render_node());
+        check(std::abs(n_bar->value() - 0.4f) < 0.01f, "ProgressBar .bind(&RenderProgressBar::set_value, state) works");
+        prog.set(0.85f);
+        check(std::abs(n_bar->value() - 0.85f) < 0.01f, "ProgressBar .bind updates on State change");
+    }
+
+    // 3. TextBlock line_height multiplier (1.5f) does not collapse lines to 1.5px
+    {
+        WidgetPtr w_tb = TextBlock("Line 1\nLine 2").font_size(14.0f).line_height(1.5f);
+        auto n_tb = std::static_pointer_cast<RenderTextBlock>(w_tb->create_render_node());
+        n_tb->layout(BoxConstraints::loose(Vec2{200.0f, 200.0f}));
+        check(n_tb->size().y >= 36.0f, "TextBlock line_height(1.5f) treats <=4.0 as multiplier, not 1.5px");
+    }
+
+    // 4. NumberBox fractional small_change auto-infers precision
+    {
+        WidgetPtr w_nb = NumberBox(1.0).small_change(0.25);
+        auto n_nb = std::static_pointer_cast<RenderNumberBox>(w_nb->create_render_node());
+        n_nb->set_numeric_value(1.25);
+        check(std::abs(n_nb->value() - 1.25) < 1e-6, "NumberBox small_change(0.25) auto-infers precision=2");
+    }
+
+    // 5. PersonPicture non-ASCII initials extraction
+    {
+        check(RenderPersonPicture::extract_initials("\xC3\x89mile Dupont") == "\xC3\x89""D",
+              "PersonPicture extracts initials for accented Latin first name");
+        check(RenderPersonPicture::extract_initials("John \xC5\x81\xC3\xB3""d\xC5\xBA") == "J\xC5\x81",
+              "PersonPicture extracts initials for non-ASCII surname");
+    }
+
+    // 6. Checkbox explicit .state() wins over .checked(true)
+    {
+        WidgetPtr w_cb = Checkbox("Tri").three_state(true).checked(true).state(CheckState::Indeterminate);
+        auto n_cb = std::static_pointer_cast<RenderCheckbox>(w_cb->create_render_node());
+        check(n_cb->state() == CheckState::Indeterminate, "Checkbox explicit .state(Indeterminate) wins over .checked(true)");
+    }
+
+    // 7. TreeViewNode & TabViewItem default id fallback to label/header
+    {
+        TreeViewNode tn("Documents");
+        TabViewItem ti("Home");
+        check(tn.id() == "Documents", "TreeViewNode(label) defaults id to label");
+        check(ti.id() == "Home", "TabViewItem(header) defaults id to header");
+    }
+
+    // 8. NavigationView LeftCompact does not auto-open pane on mount
+    {
+        WidgetPtr w_nav = NavigationView()
+            .pane_display_mode(NavigationPaneDisplayMode::LeftCompact)
+            .menu_items({NavigationViewItem("home", "Home")});
+        auto n_nav = std::static_pointer_cast<RenderNavigationView>(w_nav->create_render_node());
+        check(!n_nav->is_pane_open(), "NavigationView LeftCompact starts closed instead of popping open");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1663,6 +1996,10 @@ int main() {
     test_pluggable_status_and_feedback_styles();
     test_pluggable_text_and_input_styles();
     test_pluggable_media_and_remaining_styles();
+    test_router_and_navigation_stack();
+    test_observable_list_virtual_list_and_data_grid();
+    test_tree_data_grid_summary_header_and_heatmap();
+    test_widget_audit_regressions();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

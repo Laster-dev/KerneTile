@@ -249,7 +249,7 @@ public:
     }
 
     bool handle_pointer_wheel(PointerEvent& e) {
-        if (m_physics.max_scroll() > 0.0f || m_physics.is_rubber_band_enabled()) {
+        if (m_physics.max_scroll() > 0.0f) {
             m_physics.add_wheel_delta(e.delta.y);
             m_scrollbar.notify_activity();
             notify_scroll_changed();

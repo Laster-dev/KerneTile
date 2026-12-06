@@ -195,6 +195,30 @@ struct Toast {
         return show(desc, style_factory ? style_factory() : nullptr);
     }
 
+    static void dismiss(uint64_t id) {
+        if (id == 0) return;
+        std::shared_ptr<RenderToast> target;
+        for (const auto& s : live_slots()) {
+            if (s.overlay_id == id) {
+                target = s.node.lock();
+                break;
+            }
+        }
+        if (target) {
+            target->begin_dismiss();
+        }
+    }
+
+    static void dismiss_all() {
+        std::vector<std::shared_ptr<RenderToast>> targets;
+        for (const auto& s : live_slots()) {
+            if (auto n = s.node.lock()) targets.push_back(std::move(n));
+        }
+        for (auto& n : targets) {
+            n->begin_dismiss();
+        }
+    }
+
     static void reflow_placement(ToastPlacement placement, bool is_os_popup = false, Window* preferred_win = nullptr) {
         Window* win = (preferred_win && Window::is_live_window(preferred_win) && !preferred_win->is_closed())
             ? preferred_win
@@ -209,6 +233,7 @@ struct Toast {
         float accumulated_h = 0.0f;
         for (const auto& s : slots) {
             if (s.placement != placement || s.is_os_popup != is_os_popup || s.closing) continue;
+            if (!is_os_popup && s.host_win != nullptr && s.host_win != win) continue;
             if (auto node = s.node.lock()) {
                 float target_y = (placement == ToastPlacement::TopRight)
                     ? (bounds.min_y + margin + accumulated_h)
@@ -234,7 +259,8 @@ struct Toast {
         float accumulated_h = 0.0f;
         int same_place_cnt = 0;
         for (const auto& s : active_slots) {
-            if (s.placement == placement && s.is_os_popup == use_os && !s.closing) {
+            if (s.placement == placement && s.is_os_popup == use_os && !s.closing &&
+                (use_os || s.host_win == nullptr || s.host_win == win)) {
                 accumulated_h += s.height + 10.0f;
                 ++same_place_cnt;
             }
@@ -314,8 +340,8 @@ struct Toast {
 
         uint64_t id = win->show_overlay(std::move(entry));
         *overlay_id = id;
-        active_slots.push_back(Slot{id, placement, sz.y, toast, false, use_os});
-        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement, use_os]() {
+        active_slots.push_back(Slot{id, placement, sz.y, toast, false, use_os, win});
+        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement, use_os, win]() {
             uint64_t id_now = *overlay_id;
             for (auto& s : live_slots()) {
                 if (s.overlay_id == id_now) {
@@ -323,7 +349,7 @@ struct Toast {
                     break;
                 }
             }
-            reflow_placement(placement, use_os);
+            reflow_placement(placement, use_os, win);
         });
         return id;
     }
@@ -336,6 +362,7 @@ private:
         std::weak_ptr<RenderToast> node;
         bool closing{false};
         bool is_os_popup{false};
+        Window* host_win{nullptr};
     };
     static std::vector<Slot>& live_slots() {
         static std::vector<Slot> s;

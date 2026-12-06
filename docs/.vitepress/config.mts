@@ -68,7 +68,8 @@ export default defineConfig({
           items: [
             { text: '应用生命周期与多窗口', link: '/guides/app/lifecycle' },
             { text: '自定义标题栏与云母材质', link: '/guides/app/titlebar-and-backdrop' },
-            { text: '浮层与独立弹窗 (Overlay)', link: '/guides/app/overlays-and-popups' }
+            { text: '浮层与独立弹窗 (Overlay)', link: '/guides/app/overlays-and-popups' },
+            { text: '声明式页面路由与导航栈 (Router)', link: '/guides/app/router' }
           ]
         },
         {

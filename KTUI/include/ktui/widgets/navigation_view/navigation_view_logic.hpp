@@ -358,6 +358,7 @@ struct NavigationViewProps {
     bool is_pane_open{true};
 
     bool is_pane_toggle_button_visible{true};
+    bool is_pane_open_explicit{false};
     bool is_back_button_visible{true};
     bool is_back_enabled{false};
     bool is_settings_visible{true};
@@ -398,7 +399,16 @@ public:
     KTUI_FLUENT_PROP(NavigationView, m_props.pane_title, pane_title, std::string) ///< 导航侧栏顶部标题
     KTUI_FLUENT_PROP(NavigationView, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.pane_display_mode, pane_display_mode, NavigationPaneDisplayMode) ///< 导航侧栏自适应/固定显示模式
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_open, is_pane_open, bool) ///< 导航侧栏当前是否展开
+    NavigationView& is_pane_open(bool open) & noexcept { ///< 导航侧栏当前是否展开
+        m_props.is_pane_open = open;
+        m_props.is_pane_open_explicit = true;
+        return *this;
+    }
+    NavigationView&& is_pane_open(bool open) && noexcept {
+        m_props.is_pane_open = open;
+        m_props.is_pane_open_explicit = true;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_toggle_button_visible, is_pane_toggle_button_visible, bool) ///< 是否显示汉堡菜单展开/折叠按钮
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_button_visible, is_back_button_visible, bool) ///< 是否显示左上角导航返回按钮
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_enabled, is_back_enabled, bool) ///< 返回按钮当前是否可点击
@@ -581,7 +591,11 @@ private:
             m_desc.open_pane_length, m_desc.compact_pane_length,
             m_desc.compact_mode_threshold_width, m_desc.expanded_mode_threshold_width);
         node->set_pane_display_mode(m_desc.pane_display_mode);
-        node->set_pane_open(m_desc.is_pane_open, false);
+        if (m_desc.is_pane_open_explicit ||
+            (m_desc.pane_display_mode != NavigationPaneDisplayMode::LeftCompact &&
+             m_desc.pane_display_mode != NavigationPaneDisplayMode::LeftMinimal)) {
+            node->set_pane_open(m_desc.is_pane_open, false);
+        }
         node->set_menu_items(m_desc.menu_items);
         node->set_footer_items(m_desc.footer_items);
         node->set_search_options(m_desc.is_search_box_visible, m_desc.search_placeholder);

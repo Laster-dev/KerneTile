@@ -48,7 +48,7 @@ void RenderButton::set_properties(std::string text, float h, float radius, EdgeI
                                   Fn<void()> click_cb, bool is_disabled) {
     m_data.text = std::move(text);
     m_style_config.custom_height = (h > 0.0f) ? std::optional<float>(h) : std::nullopt;
-    m_style_config.custom_radius = (radius > 0.0f) ? std::optional<float>(radius) : std::nullopt;
+    m_style_config.custom_radius = (radius >= 0.0f) ? std::optional<float>(radius) : std::nullopt;
     m_style_config.custom_padding = (pad.left >= 0.0f) ? std::optional<EdgeInsets>(pad) : std::nullopt;
     m_style_config.custom_bg = (bg.r >= 0.0f) ? std::optional<Color>(bg) : std::nullopt;
     m_style_config.custom_hover = (hover.r >= 0.0f) ? std::optional<Color>(hover) : std::nullopt;
@@ -86,6 +86,10 @@ void RenderButton::set_loading(bool loading) {
         m_state.is_loading = loading;
         cursor_shape = (m_state.is_disabled || m_state.is_loading) ? CursorShape::Forbidden : CursorShape::PointingHand;
         if (m_state.is_loading) {
+            m_state.is_hovered = false;
+            m_state.is_pressed = false;
+            is_hovered = false;
+            is_active = false;
             dispatch_style_event(ButtonStyleEvent{ButtonStyleEvent::Kind::StateReset});
         }
         mark_needs_paint();

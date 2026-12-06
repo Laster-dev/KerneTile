@@ -58,9 +58,14 @@ TextBlockLayoutResult FluentTextBlockStyle::layout(
 
     const float metric_h = TextMeasure::measure(
         "Ag", data.font_size, eff_w, data.italic, data.font_family, data.tabular_nums).y;
-    res.resolved_line_height = (data.line_height > 0.0f)
-        ? data.line_height
-        : std::round(std::max(metric_h, data.font_size * 1.38f));
+    if (data.line_height > 0.0f) {
+        // <= 4.0 视为行高倍率（如 1.5f），> 4.0 视为显式逻辑像素高度（如 24.0f），双语义兼容
+        res.resolved_line_height = (data.line_height <= 4.0f)
+            ? std::round(std::max(metric_h, data.font_size * data.line_height))
+            : data.line_height;
+    } else {
+        res.resolved_line_height = std::round(std::max(metric_h, data.font_size * 1.38f));
+    }
 
     if (data.text.empty()) {
         res.lines.push_back(TextBlockVisualLine{0, 0, "", 0.0f, false});

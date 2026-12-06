@@ -142,9 +142,6 @@ void RenderSplitView::setup_behavior() {
                 : m_splitter_rect;
             return hit_r.contains(ev.local_position);
         };
-        drag.should_eager_accept_on_down = [](const PointerEvent&) {
-            return true;
-        };
         drag.on_start = [this](const DragStartDetails&) {
             m_dragging = true;
             mark_needs_paint();

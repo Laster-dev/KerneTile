@@ -433,7 +433,9 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderComboBox>& node) {
         node->set_items(m_desc.items);
-        node->set_selected_index(m_desc.selected_index, false);
+        if (!has_bindings()) {
+            node->set_selected_index(m_desc.selected_index, false);
+        }
         node->set_placeholder(m_desc.placeholder);
         node->set_dimensions(m_desc.width, m_desc.height,
                              m_desc.item_height, m_desc.font_size,

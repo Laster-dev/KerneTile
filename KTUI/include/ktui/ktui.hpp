@@ -49,6 +49,7 @@
 #include <ktui/app/application.hpp>
 #include <ktui/app/ui_inspector.hpp>
 #include <ktui/app/window.hpp>
+#include <ktui/app/router.hpp>
 
 // 布局与场景树核心
 #include <ktui/layout/box_constraints.hpp>

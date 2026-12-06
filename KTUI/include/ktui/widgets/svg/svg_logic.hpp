@@ -137,7 +137,21 @@ public:
         if (!path_or_src.empty() && path_or_src.front() == '<') {
             m_props.xml = std::move(path_or_src);
         } else {
-            m_props.path = std::move(path_or_src);
+            auto ends_with_svg = [](const std::string& s) {
+                if (s.size() < 4) return false;
+                auto tail = s.substr(s.size() - 4);
+                return (tail[0] == '.' &&
+                        (tail[1] == 's' || tail[1] == 'S') &&
+                        (tail[2] == 'v' || tail[2] == 'V') &&
+                        (tail[3] == 'g' || tail[3] == 'G'));
+            };
+            if (ends_with_svg(path_or_src) ||
+                path_or_src.find('/') != std::string::npos ||
+                path_or_src.find('\\') != std::string::npos) {
+                m_props.src = std::move(path_or_src);
+            } else {
+                m_props.path = std::move(path_or_src);
+            }
         }
     }
 

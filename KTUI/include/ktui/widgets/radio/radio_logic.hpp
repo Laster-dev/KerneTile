@@ -282,7 +282,16 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_selected_value, selected_value, int) ///< 当前选中的整数选项值
     KTUI_FLUENT_PROP(RadioGroup, m_options, options, std::vector<RadioOption>) ///< 单选选项列表
     KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_horizontal, horizontal, bool) ///< 是否采用水平方向排布
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_spacing, spacing, float) ///< 相邻子控件间距（逻辑像素）
+    RadioGroup& spacing(float sp) & noexcept { ///< 相邻子控件间距（逻辑像素）
+        m_spacing = sp;
+        m_spacing_set = true;
+        return *this;
+    }
+    RadioGroup&& spacing(float sp) && noexcept {
+        m_spacing = sp;
+        m_spacing_set = true;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_font_size, font_size, float) ///< 文本字号（逻辑像素）
     KTUI_FLUENT_PROP(RadioGroup, m_on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
@@ -327,7 +336,12 @@ public:
     operator WidgetPtr() const {
         std::vector<WidgetPtr> items;
         items.reserve(m_options.size());
-        const int cur_val = m_shared_prop ? m_shared_prop->get() : (m_raw_prop ? m_raw_prop->get() : m_selected_value);
+        // 未绑定外部 Property<int> 时自动创建组内共享 Property，保证单选互斥开箱即用
+        auto group_prop = m_shared_prop;
+        if (!group_prop && !m_raw_prop) {
+            group_prop = std::make_shared<Property<int>>(m_selected_value);
+        }
+        const int cur_val = group_prop ? group_prop->get() : m_raw_prop->get();
         for (const auto& opt : m_options) {
             auto rb = RadioButton(opt.label())
                 .selected_value(cur_val)
@@ -335,8 +349,8 @@ public:
                 .disabled(opt.disabled())
                 .font_size(m_font_size)
                 .on_change(m_on_change);
-            if (m_shared_prop) {
-                rb.bind_two_way(m_shared_prop);
+            if (group_prop) {
+                rb.bind_two_way(group_prop);
             } else if (m_raw_prop) {
                 rb.bind_two_way(*m_raw_prop);
             }
@@ -345,7 +359,7 @@ public:
         if (m_horizontal) {
             return HStack(std::move(items))
                 .align(AlignItems::Center)
-                .spacing(m_spacing > 0.0f ? m_spacing : 16.0f);
+                .spacing(m_spacing_set ? m_spacing : 16.0f);
         }
         return VStack(std::move(items))
             .align(AlignItems::FlexStart)
@@ -356,6 +370,7 @@ private:
     int m_selected_value{0};
     std::vector<RadioOption> m_options{};
     bool m_horizontal{false};
+    bool m_spacing_set{false};
     float m_spacing{6.0f};
     float m_font_size{13.0f};
     Fn<void(int)> m_on_change{nullptr};
@@ -446,7 +461,7 @@ public:
     }
 
     void set_corner_radius(float r) {
-        if (r > 0.0f && m_style_config.corner_radius != r) {
+        if (r >= 0.0f && m_style_config.corner_radius != r) {
             m_style_config.corner_radius = r;
             mark_needs_paint();
         }
@@ -465,7 +480,6 @@ public:
     void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
         if (m_style_config.enable_pointer_reveal != enabled) {
             m_style_config.enable_pointer_reveal = enabled;
-            dispatch_style_event(RadioStyleEvent{RadioStyleEvent::Kind::DisabledChanged, m_data.checked, false, false, {}});
             mark_needs_paint();
         }
     }

@@ -81,6 +81,7 @@ void RenderChart::set_data(const ChartData& data) {
         m_style->on_data_will_change(m_data, data, m_has_initialized);
     }
     m_data = data;
+    m_data.donut_ratio = std::clamp(m_data.donut_ratio, 0.25f, 0.80f);
     m_has_initialized = true;
     if (size_changed) {
         mark_needs_layout();
@@ -114,10 +115,11 @@ void RenderChart::push_stream_sample(size_t series_idx, float value, size_t max_
     if (m_style) {
         m_style->on_series_will_change(m_data, false);
     }
+    mark_needs_paint();
 }
 
 void RenderChart::paint(PaintContext& ctx) {
-    if (m_data.live && m_data.on_tick) {
+    if (m_data.live && m_data.on_tick && !ctx.is_invisible()) {
         const auto now = std::chrono::steady_clock::now();
         float dt = 1.0f / 60.0f;
         if (m_has_live_tick) {

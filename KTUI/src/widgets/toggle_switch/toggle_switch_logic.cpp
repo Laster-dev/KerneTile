@@ -87,7 +87,9 @@ void RenderToggleSwitch::setup_behavior() {
 
     m_touch_drag.touch_only = true;
     m_touch_drag.slop_override = 8.0f;
-    m_touch_drag.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
+    m_touch_drag.allow_pointer_predicate = [this](const PointerEvent& ev) {
+        return !m_state.is_disabled && ev.button == PointerButton::Primary;
+    };
     m_touch_drag.on_start = [this](const DragStartDetails& d) {
         m_state.is_dragging = true;
         m_state.drag_progress = m_data.checked ? 1.0f : 0.0f;
@@ -99,7 +101,8 @@ void RenderToggleSwitch::setup_behavior() {
         if (m_state.is_disabled || !m_state.is_dragging) return;
         const float dx = d.global_position.x - m_touch_start_x;
         const float base = m_data.checked ? 1.0f : 0.0f;
-        const float norm = std::clamp(base + dx / 22.0f, 0.0f, 1.0f);
+        const float travel = std::max(12.0f, m_style_config.track_width - m_style_config.track_height);
+        const float norm = std::clamp(base + dx / travel, 0.0f, 1.0f);
         m_state.drag_progress = norm;
         dispatch_style_event(ToggleSwitchStyleEvent{ToggleSwitchStyleEvent::Kind::DragUpdate, m_data.checked, false, norm});
         mark_needs_paint();
@@ -127,7 +130,9 @@ void RenderToggleSwitch::setup_behavior() {
     };
     add_recognizer(&m_touch_drag);
 
-    m_tap.allow_pointer_predicate = [this](const PointerEvent&) { return !m_state.is_disabled; };
+    m_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
+        return !m_state.is_disabled && ev.button == PointerButton::Primary;
+    };
     m_tap.on_tap_down = [this](const PointerEvent&) {
         if (m_state.is_disabled) return;
         m_state.is_pressed = true;
@@ -139,7 +144,7 @@ void RenderToggleSwitch::setup_behavior() {
             m_state.is_hovered = false;
             is_hovered = false;
         }
-        if (!m_state.is_disabled) {
+        if (!m_state.is_disabled && bounds().contains(ev.local_position)) {
             if (ev.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
             toggle();
         }

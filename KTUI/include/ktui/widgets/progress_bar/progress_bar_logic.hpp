@@ -110,10 +110,12 @@ public:
 
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::ProgressBar;
-        out.has_range = true;
-        out.range_min = 0.0;
-        out.range_max = 100.0;
-        out.range_value = static_cast<double>(m_data.value * 100.0f);
+        if (!m_data.indeterminate) {
+            out.has_range = true;
+            out.range_min = 0.0;
+            out.range_max = 100.0;
+            out.range_value = static_cast<double>(m_data.value * 100.0f);
+        }
         if (m_state.is_disabled) out.state |= A11yState_Disabled;
     }
 

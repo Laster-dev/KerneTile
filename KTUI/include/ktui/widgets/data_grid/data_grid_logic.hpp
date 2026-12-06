@@ -4,6 +4,7 @@
 #include "data_grid_style.hpp"
 #include "../menu_flyout/menu_flyout_logic.hpp"
 #include "../scroll/scrollable_controller.hpp"
+#include <ktui/binding/observable_list.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/style_registry.hpp>
@@ -35,13 +36,39 @@ public:
     }
 
     ~RenderDataGrid() override {
+        detach_list_binding();
         invalidate_alive_token();
         m_popup.close();
     }
 
     void on_unmounted() override {
+        detach_list_binding();
         m_popup.close();
         RenderBox::on_unmounted();
+    }
+
+    // 增量行更新接口（保留用户拖拽列宽、列顺序、显隐与滚动状态，排序态自动维持）
+    void insert_row(size_t index, std::vector<std::string> row);
+    void erase_row(size_t index);
+    void update_row(size_t index, std::vector<std::string> row);
+    void reset_rows(std::vector<std::vector<std::string>> rows);
+
+    // 任务管理器级树形多列行（TreeDataGrid）与双行汇总表头接口
+    void set_tree_rows(std::vector<DataGridRow> tree_rows);
+    bool toggle_row_expanded(size_t flat_row_idx);
+    void update_column_summary(size_t col_idx, std::string summary);
+    void set_on_row_expanded(Fn<void(const std::string&, bool)> cb) { m_on_row_expanded = std::move(cb); }
+    [[nodiscard]] bool has_tree_rows() const noexcept { return !m_tree_rows.empty(); }
+    [[nodiscard]] bool has_summary_header() const noexcept {
+        for (const auto& c : m_columns) {
+            if (!c.summary().empty()) return true;
+        }
+        return false;
+    }
+
+    void set_list_unsub(Fn<void()> unsub) {
+        detach_list_binding();
+        m_list_unsub = std::move(unsub);
     }
 
     void request_paint() override { mark_needs_paint(); }
@@ -79,6 +106,14 @@ public:
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
     [[nodiscard]] size_t selected_count() const noexcept { return m_selected_count; }
+    [[nodiscard]] std::vector<size_t> selected_rows() const {
+        std::vector<size_t> out;
+        out.reserve(m_selected_count);
+        for (size_t i = 0; i < m_selected_mask.size(); ++i) {
+            if (m_selected_mask[i]) out.push_back(i);
+        }
+        return out;
+    }
     [[nodiscard]] size_t visible_row_count() const noexcept { return m_last_visible_count; }
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
     [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
@@ -120,7 +155,8 @@ private:
     inline static const std::string kEmpty{};
 
     [[nodiscard]] float header_height() const noexcept {
-        return m_style ? m_style->header_height() : 36.0f;
+        const bool sum = has_summary_header();
+        return m_style ? m_style->header_height_for(sum) : (sum ? 54.0f : 36.0f);
     }
 
     int find_visible_index(int orig_row) const noexcept {
@@ -159,9 +195,25 @@ private:
         return Rect::from_xywh(1.0f, hh + 1.0f, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - hh - 2.0f));
     }
 
+    void detach_list_binding() {
+        if (m_list_unsub) {
+            auto fn = std::move(m_list_unsub);
+            m_list_unsub = nullptr;
+            fn();
+        }
+    }
+
+    void flatten_tree_rows();
+    bool hit_row_expand_chevron(size_t vis_row, Vec2 local_pos) const noexcept;
+    void rebuild_row_order_preserve_sort();
     void setup_behavior();
 
     std::unique_ptr<IDataGridStyle> m_style;
+    Fn<void()> m_list_unsub{nullptr};
+    Fn<void(const std::string&, bool)> m_on_row_expanded{nullptr};
+    std::vector<DataGridRow> m_tree_rows;
+    std::vector<DataGridRowVisual> m_row_visuals;
+    std::vector<std::vector<size_t>> m_row_paths;
     DataGridStyleConfig m_style_config{};
     std::vector<DataGridColumn> m_columns;
     std::vector<std::vector<std::string>> m_rows;
@@ -210,6 +262,8 @@ private:
 struct DataGridProps {
     std::vector<DataGridColumn> columns;
     std::vector<std::vector<std::string>> rows;
+    std::vector<DataGridRow> tree_rows;
+    Fn<void(const std::string&, bool)> on_row_expanded{nullptr};
     float row_height{34.0f};
     float width{0.0f};
     float height{320.0f};
@@ -221,6 +275,7 @@ struct DataGridProps {
     bool tabular_nums{false};
     StyleFactory<IDataGridStyle> style_factory{};
     uintptr_t style_tag{0};
+    Fn<void(const std::shared_ptr<RenderDataGrid>&)> list_binder{nullptr};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 DataGrid
@@ -234,6 +289,8 @@ public:
 
     KTUI_FLUENT_PROP(DataGrid, m_props.columns, columns, std::vector<DataGridColumn>) ///< 固定列数或表格列定义集合
     KTUI_FLUENT_PROP(DataGrid, m_props.rows, rows, std::vector<std::vector<std::string>>) ///< 数据表格二维行数据集合
+    KTUI_FLUENT_PROP(DataGrid, m_props.tree_rows, tree_rows, std::vector<DataGridRow>) ///< 可展开树形多列行集合（支持分组头、子进程展开与热力图单元格）
+    KTUI_FLUENT_PROP(DataGrid, m_props.on_row_expanded, on_row_expanded, Fn<void(const std::string&, bool)>) ///< 树形行展开或折叠时触发的回调
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.row_height, row_height, float) ///< 数据表格单行高度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.height, height, float) ///< 显式高度（逻辑像素）
@@ -301,6 +358,15 @@ public:
         return std::move(*this);
     }
 
+    DataGrid& tree_rows(std::initializer_list<DataGridRow> list) & { ///< 设置可展开树形多列行集合（TreeDataGrid 模式）
+        m_props.tree_rows.assign(list.begin(), list.end());
+        return *this;
+    }
+    DataGrid&& tree_rows(std::initializer_list<DataGridRow> list) && {
+        m_props.tree_rows.assign(list.begin(), list.end());
+        return std::move(*this);
+    }
+
     DataGrid& rubber_band(bool enabled) & noexcept { ///< 开启/关闭滚动越界橡皮筋回弹
         m_props.rubber_band_overscroll = enabled;
         return *this;
@@ -318,6 +384,91 @@ public:
     DataGrid&& feather(bool enabled, float size = 20.0f) && noexcept {
         m_props.edge_feather = enabled;
         m_props.feather_size = size;
+        return std::move(*this);
+    }
+
+    // 绑定 ObservableList<T> 实现表格行增删改局部 Diff 联动
+    template <typename T>
+    DataGrid& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) & { ///< 绑定 ObservableList<T> 实现表格行增删改增量联动
+        ObservableList<T>* raw = &list;
+        auto list_alive = list.alive_token();
+        m_props.rows.clear();
+        m_props.rows.reserve(list.size());
+        for (size_t i = 0; i < list.size(); ++i) {
+            m_props.rows.push_back(mapper(list[i]));
+        }
+        m_props.list_binder = [raw, list_alive, mapper](const std::shared_ptr<RenderDataGrid>& node) {
+            auto g = list_alive.lock();
+            if (!g || !*g) return;
+            std::weak_ptr<RenderDataGrid> weak_node = node;
+            const uint64_t sid = raw->subscribe([weak_node, raw, list_alive, mapper](const ListChangeEvent& ev) {
+                auto lg = list_alive.lock();
+                auto n = weak_node.lock();
+                if (!lg || !*lg || !n) return;
+                if (ev.type == ListChangeType::Added && ev.index < raw->size()) {
+                    n->insert_row(ev.index, mapper((*raw)[ev.index]));
+                } else if (ev.type == ListChangeType::Removed) {
+                    n->erase_row(ev.index);
+                } else if (ev.type == ListChangeType::Updated && ev.index < raw->size()) {
+                    n->update_row(ev.index, mapper((*raw)[ev.index]));
+                } else {
+                    std::vector<std::vector<std::string>> all;
+                    all.reserve(raw->size());
+                    for (size_t i = 0; i < raw->size(); ++i) all.push_back(mapper((*raw)[i]));
+                    n->reset_rows(std::move(all));
+                }
+            });
+            node->set_list_unsub([raw, list_alive, sid]() {
+                if (auto lg = list_alive.lock(); lg && *lg) {
+                    raw->unsubscribe(sid);
+                }
+            });
+        };
+        return *this;
+    }
+    template <typename T>
+    DataGrid&& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) && {
+        bind_rows(list, std::move(mapper));
+        return std::move(*this);
+    }
+
+    // 绑定引用计数托管的 ListState<T>（推荐用于页面局部表格数据）
+    template <typename T>
+    DataGrid& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) & { ///< 绑定 ListState<T> 实现生命周期安全的表格行增量联动
+        auto shared_list = state.shared();
+        m_props.rows.clear();
+        m_props.rows.reserve(shared_list->size());
+        for (size_t i = 0; i < shared_list->size(); ++i) {
+            m_props.rows.push_back(mapper((*shared_list)[i]));
+        }
+        m_props.list_binder = [shared_list, mapper](const std::shared_ptr<RenderDataGrid>& node) {
+            if (!shared_list) return;
+            std::weak_ptr<RenderDataGrid> weak_node = node;
+            const uint64_t sid = shared_list->subscribe([weak_node, shared_list, mapper](const ListChangeEvent& ev) {
+                auto n = weak_node.lock();
+                if (!n || !shared_list) return;
+                if (ev.type == ListChangeType::Added && ev.index < shared_list->size()) {
+                    n->insert_row(ev.index, mapper((*shared_list)[ev.index]));
+                } else if (ev.type == ListChangeType::Removed) {
+                    n->erase_row(ev.index);
+                } else if (ev.type == ListChangeType::Updated && ev.index < shared_list->size()) {
+                    n->update_row(ev.index, mapper((*shared_list)[ev.index]));
+                } else {
+                    std::vector<std::vector<std::string>> all;
+                    all.reserve(shared_list->size());
+                    for (size_t i = 0; i < shared_list->size(); ++i) all.push_back(mapper((*shared_list)[i]));
+                    n->reset_rows(std::move(all));
+                }
+            });
+            node->set_list_unsub([shared_list, sid]() {
+                if (shared_list) shared_list->unsubscribe(sid);
+            });
+        };
+        return *this;
+    }
+    template <typename T>
+    DataGrid&& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) && {
+        bind_rows(std::move(state), std::move(mapper));
         return std::move(*this);
     }
 
@@ -352,9 +503,16 @@ public:
             m_applied_style_tag = m_desc.style_tag;
         }
         node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+        node->set_on_row_expanded(m_desc.on_row_expanded);
+        if (!m_desc.tree_rows.empty()) {
+            node->set_tree_rows(m_desc.tree_rows);
+        }
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_tabular_nums(m_desc.tabular_nums);
+        if (m_desc.list_binder) {
+            m_desc.list_binder(node);
+        }
         apply_bindings(node);
         return node;
     }
@@ -366,9 +524,16 @@ public:
                 m_applied_style_tag = m_desc.style_tag;
             }
             n->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+            n->set_on_row_expanded(m_desc.on_row_expanded);
+            if (!m_desc.tree_rows.empty()) {
+                n->set_tree_rows(m_desc.tree_rows);
+            }
             n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
             n->set_tabular_nums(m_desc.tabular_nums);
+            if (m_desc.list_binder) {
+                m_desc.list_binder(n);
+            }
         }
         apply_bindings(node);
     }
@@ -384,5 +549,8 @@ inline DataGrid::operator WidgetPtr() const& {
 inline DataGrid::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<DataGridWidget>(std::move(m_props)));
 }
+
+// 语义别名：任务管理器级多列可展开树表
+using TreeDataGrid = DataGrid;
 
 } // namespace ktui

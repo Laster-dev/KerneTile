@@ -341,6 +341,7 @@ struct NumberBoxProps {
     double small_change{1.0};
     double large_change{10.0};
     int precision{0};
+    bool precision_explicit{false};
     bool accepts_expression{true};
     NumberBoxSpinButtonPlacementMode spin_button_placement{NumberBoxSpinButtonPlacementMode::Inline};
     std::string placeholder{FrameworkStrings::current().enter_number_placeholder};
@@ -362,9 +363,37 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.value, value, double) ///< 当前数值或单选项对应的整数值
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.minimum, minimum, double) ///< 允许输入的最小数值
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.maximum, maximum, double) ///< 允许输入或滑动的最大数值
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.small_change, small_change, double) ///< 点击微调按钮或方向键的步进增量
+    NumberBox& small_change(double step) & noexcept { ///< 点击微调按钮或方向键的步进增量（未显式设置 precision 时，小数步长自动推导精度）
+        m_props.small_change = step;
+        if (!m_props.precision_explicit && step > 0.0) {
+            double frac = std::abs(step - std::round(step));
+            if (frac > 1e-6) {
+                int inferred = 0;
+                double scaled = step;
+                while (inferred < 6 && std::abs(scaled - std::round(scaled)) > 1e-6) {
+                    scaled *= 10.0;
+                    ++inferred;
+                }
+                m_props.precision = std::max(m_props.precision, inferred);
+            }
+        }
+        return *this;
+    }
+    NumberBox&& small_change(double step) && noexcept {
+        small_change(step);
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.large_change, large_change, double) ///< 翻页键（PageUp/PageDown）触发的大步进增量
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.precision, precision, int) ///< 数值显示保留的小数位数
+    NumberBox& precision(int digits) & noexcept { ///< 数值显示保留的小数位数
+        m_props.precision = digits;
+        m_props.precision_explicit = true;
+        return *this;
+    }
+    NumberBox&& precision(int digits) && noexcept {
+        m_props.precision = digits;
+        m_props.precision_explicit = true;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.accepts_expression, accepts_expression, bool) ///< 是否允许输入四则运算表达式并在确认时自动求值
     KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.spin_button_placement, spin_button_placement, NumberBoxSpinButtonPlacementMode) ///< 数值输入框上下微调按钮布局模式
     KTUI_FLUENT_PROP(NumberBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本

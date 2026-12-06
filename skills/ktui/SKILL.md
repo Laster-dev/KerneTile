@@ -1,6 +1,6 @@
 ---
 name: ktui
-description: Complete self-contained guide for building lightweight, high-craft Microsoft WinUI 3 / Fluent 2 C++20 desktop, Web (WebGPU/Canvas), and Android GUIs with KerneTile & KTUI v2.0 (`import kernetile;` or `kernetile.hpp` + `kernetile.cpp`). Uses SwiftUI / Flutter-style Fluent Chaining DSL (essential constructor + `{ ... }` container children + unordered `.prop(val)` & zero-wrapper `.bind()` chains), G2 squircle corners, IGN dithering, fractional-DPI pixel snapping, stem darkening, floating popup backdrop blur, full touch ergonomics, F12 Debug DevTools, Hybrid CRT binary/RAM minimization flags, and full widget catalog.
+description: Complete self-contained guide for building lightweight, high-craft Microsoft WinUI 3 / Fluent 2 C++20 desktop, Web (WebGPU/Canvas), and Android GUIs with KerneTile & KTUI v2.3 (`import kernetile;` or `kernetile.hpp` + `kernetile.cpp`). Covers SwiftUI / Flutter-style Fluent Chaining DSL, v2.3 3-layer Data/Style/Logic separation & pluggable styles (`StyleRegistry` / `StyleScopeGuard` / `.style<T>()`), `State<T>` / `Derived<T>` reactive bindings, G2 squircle corners, IGN dithering, fractional-DPI pixel snapping, stem darkening, floating popup backdrop blur, full touch ergonomics, F12 Debug DevTools, Hybrid CRT binary/RAM minimization flags, and full widget catalog.
 ---
 
 # KerneTile & KTUI Development Skill
@@ -10,6 +10,8 @@ description: Complete self-contained guide for building lightweight, high-craft 
 > Only if you need an obscure sub-field not listed below, read **lines 1–160** of `kernetile.ixx` (the generated Table of Contents) to jump to its declaration, and **NEVER read past `module :private;`**.
 
 - **Repository**: https://github.com/Laster-dev/KerneTile
+- **Developer Manual (VitePress)**: https://laster-dev.github.io/KerneTile/docs/
+- **Online Web Gallery**: https://laster-dev.github.io/KerneTile/
 - **Releases**: https://github.com/Laster-dev/KerneTile/releases
 
 ---
@@ -64,7 +66,8 @@ Before writing code in a new project, fetch the latest SDK files directly into t
 5. **Reactive Binding Lifetime Safety (`State<T>` vs Raw `Property<T>` — CRITICAL)**:
    - `.bind(..., Property<T>&)` and `.bind_two_way(Property<T>&)` only hold a raw pointer + `weak_ptr<bool>` alive token (`Property<T>&&` rvalues are `= delete` at compile time).
    - **NEVER** bind to a stack-local `Property<T>` inside a page-builder function, and **NEVER** dereference `*ptr` on a `std::shared_ptr<Property<T>>` (e.g. `.bind(&RenderInfoBar::set_is_closable, *sp)`): the `Property` dies on scope exit and the binding silently becomes a dead no-op (printing a Debug `stderr` warning at mount time).
-   - **Rule**: Use **`ktui::State<T>`** for all function/component-local state (`State<bool> open{true}; ... .bind_two_way(open)` — copied safely by value, impossible to `*` dereference), or pass `std::shared_ptr<Property<T>>` directly without `*`. Reserve plain `Property<T>` strictly for `AppState` / `ViewModel` structs outliving the `Window`.
+   - **Rule**: Use **`ktui::State<T>`** for all function/component-local state (`State<bool> open{true}; ... .bind_two_way(open)` — copied safely by value, impossible to `*` dereference), or pass `std::shared_ptr<Property<T>>` directly without `*`. For multi-dependency computed state, use **`ktui::computed([&]{ ... }, dep1, dep2)`** returning `Derived<T>` (inherits `State<T>`, memoized, auto-unsubscribes). Reserve plain `Property<T>` strictly for `AppState` / `ViewModel` structs outliving the `Window`.
+   - **Namespace Discipline**: Prefer explicit `ktui::` prefixes (matches `amalgamate.py` examples and avoids collisions with `<windows.h>` macros/symbols).
    - **Default-Arg Setters**: Setters with a 2nd default parameter (`set_value(float, bool animate = true)`, `set_pane_open(bool, bool animate = true)`, `set_selected_index(int, bool notify = false)`) have 2-arg function pointer types and cannot bind via `&RenderT::set_xxx`; use the lambda applier `.bind(state, [](RenderT& n, T v) { n.set_xxx(v, false); })`.
    - **Input Controls**: Use `.bind_two_way(state)` (not one-way `.bind(...)`) on interactive inputs (`ToggleSwitch`, `Checkbox`, `Slider`, `TextBox`, `ComboBox`, etc.) so user edits flow back to `state`.
 6. **Safe Widget / Child Mutation During Events**:
@@ -201,11 +204,11 @@ int main() {
 
     win->titlebar().set_icon_text("❖");
 
-    ktui::Property<std::string> nav_selected{"home"};
-    ktui::Property<int> sub_tab{0};
-    ktui::Property<bool> is_dark{true};
-    ktui::Property<bool> always_on_top{false};
-    ktui::Property<int> backdrop_idx{0}; // 0=Mica, 1=MicaAlt, 2=None
+    ktui::State<std::string> nav_selected{"home"};
+    ktui::State<int> sub_tab{0};
+    ktui::State<bool> is_dark{true};
+    ktui::State<bool> always_on_top{false};
+    ktui::State<int> backdrop_idx{0}; // 0=Mica, 1=MicaAlt, 2=None
 
     auto build_settings_page = [&]() -> ktui::WidgetPtr {
         return ktui::ScrollView {
@@ -253,7 +256,7 @@ int main() {
                                 .bind_two_way(always_on_top)
                         ),
                     ktui::SettingsExpander("关于本应用")
-                        .description("v2.1.0 — 由 KerneTile & KTUI (C++20) 强力驱动")
+                        .description("v2.3.0 — 由 KerneTile & KTUI (C++20) 强力驱动")
                         .expanded(true)
                         .items({
                             ktui::SettingsCard("极致轻量引擎")
@@ -419,13 +422,13 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
   * `set_always_on_top(bool)`, `set_backdrop(WindowBackdrop)`, `set_title(str)`, `titlebar()`, `start_theme_crossfade(old, new, duration)`
   * `set_dithering_enabled(bool)`, `set_pixel_snapping_enabled(bool)`, `set_font_gamma_enabled(bool)`, `set_acrylic_grain_enabled(bool)`
   * `set_inspector_enabled(bool)` *(Debug-only F12 DevTools)*, `set_inspector_dirty_tiles(bool)`
-  * `on_resize(fn)`, `on_close(fn)`, `on_files_dropped(Fn<void(const std::vector<std::string>&, PointF)>)`
+  * `on_resize(fn)`, `on_close(fn)`, `on_dpi_changed(fn)`, `on_focus_changed(fn)`, `on_files_dropped(Fn<void(const std::vector<std::string>&, PointF)>)`, `set_on_system_back(fn)`, `set_custom_hit_test(fn)`
 * `OverlayEntry`: `id`, `content`, `global_pos`, `size`, `dismiss_on_outside_click`, `is_modal`, `center_in_viewport`, `allow_hit_passthrough`, `barrier_color`, `on_dismiss`, `on_request_dismiss`
 * `WindowTitlebar` (`win->titlebar()`):
   * `set_icon_text(str)`, `add_action(glyph, tooltip, on_click)`
   * `set_pin_button_visible(bool)` *(default false)*, `set_theme_button_visible(bool)` *(default false)*
   * `set_minimize_button_visible(bool)`, `set_maximize_button_visible(bool)`, `set_close_button_visible(bool)`
-* `State<T>` / `Property<T>`: `.get()`, `.set(v)`, `.subscribe(fn)`; prefer **`State<T>`** for local UI state (value handle owning `shared_ptr<Property<T>>`, safe across page builders & lambdas); use plain `Property<T>` only on `AppState` structs outliving `Window`. Bind via `.bind(&RenderCls::setter, state)` (1-arg setters), `.bind(state, [](RenderCls& n, T v){ ... })` (default-arg setters), or `.bind_two_way(state)` in any position in a widget chain (never `*shared_ptr`; `Property<T>&&` rvalues are `= delete`; allocates `WidgetBindingStorage` lazily, zero heap overhead when unbound)
+* `State<T>` / `Property<T>` / `Derived<T>`: `.get()`, `.set(v)`, `.subscribe(fn)`; prefer **`State<T>`** for local UI state and **`ktui::computed(fn, deps...)`** (`Derived<T>`) for multi-dependency reactive values; use plain `Property<T>` only on `AppState` structs outliving `Window`. Bind via `.bind(&RenderCls::setter, state)` (1-arg setters), `.bind(state, [](RenderCls& n, T v){ ... })` (default-arg setters), or `.bind_two_way(state)` in any position in a widget chain (never `*shared_ptr`; `Property<T>&&` rvalues are `= delete`; allocates `WidgetBindingStorage` lazily, zero heap overhead when unbound)
 * `Clipboard`: `Clipboard::set_text(str)`, `Clipboard::get_text()`
 * `Logging` (`<kernetile/core/log.hpp>`): `KT_LOG_INFO(fmt, ...)`, `KT_LOG_WARN(fmt, ...)`, `KT_LOG_ERR(fmt, ...)` *(no-op in Release unless `KERNETILE_ENABLE_LOGS` is defined)*
 
@@ -453,7 +456,7 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 
 ### 7.3 Basic Input Controls & Toggles
 
-* `Button("text")`: `.variant(Standard/Accent/Subtle/Danger)`, `.size(Compact/Normal/Large)`, `.height(v)`, `.max_width(v)`, `.corner_radius(r)`, `.padding(...)`, `.background_color(c)`, `.hover_color(c)`, `.active_color(c)`, `.text_color(c)`, `.border_color(c)`, `.border_width(w)`, `.font_size(v)`, `.svg_path(p)`, `.image(img)`, `.image_size(sz)`, `.child(w)`, `.on_click(fn)`, `.disabled(bool)`, `.loading(bool)`, `.focusable(bool)`, `.pointer_reveal(bool)`, `.tactile_press(bool)`
+* `Button("text")`: `.variant(Standard/Accent/Subtle/Danger)`, `.size(Compact/Normal/Large)`, `.height(v)`, `.max_width(v)`, `.corner_radius(r)`, `.padding(...)`, `.background_color(c)`, `.hover_color(c)`, `.active_color(c)`, `.text_color(c)`, `.border_color(c)`, `.border_width(w)`, `.font_size(v)`, `.icon(s)`, `.svg_path(p)`, `.svg_xml(s)`, `.svg_file(p)`, `.svg_preserve_color(b)`, `.image(img)`, `.image_src(p)`, `.image_size(sz)`, `.image_corner_radius(r)`, `.icon_placement(Leading/Trailing/Top/Bottom)`, `.icon_gap(v)`, `.text_wrap(b)`, `.child(w)`, `.toggleable(b)`, `.checked(b)`, `.disabled(b)`, `.loading(b)`, `.focusable(b)`, `.enable_ripple(b)`, `.pointer_reveal(b)`, `.tactile_press(b)`, `.tactile_press_scale(v)`, `.tactile_tilt_shift(v)`, `.style<T>()` / `.style(proto)` / `.style_factory(fn)`, `.on_click(fn)`, `.on_double_click(fn)`, `.on_press(fn)`, `.on_release(fn)`, `.on_checked_change(fn)`
 * `ToggleButton("text")`: `.checked(bool)`, `.svg_path(p)`, `.disabled(bool)`, `.pointer_reveal(bool)`, `.tactile_press(bool)`, `.on_change(fn)`
 * `SegmentedItem("label")` / `SegmentedItem("label").svg_path(p).disabled(bool)`
 * `SegmentedControl { items... }` (or `SegmentedControl(vec)`): `.selected_index(i)`, `.width(w)`, `.disabled(bool)`, `.inset_shadow(bool)`, `.pointer_reveal(bool)`, `.on_change(fn)` / `.on_selected_index_changed(fn)`
@@ -495,9 +498,11 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 * `Expander("header")`: `.subtitle(str)`, `.svg_path(p)`, `.is_expanded(bool)`, `.disabled(bool)`, `.content_padding(...)`, `.child(w)`, `.corner_radii(...)`, `.on_expanded_changed(fn)`
 * `BreadcrumbItem("label")`: `.id(str)`, `.svg_path(p)`, `.siblings({...})`
 * `BreadcrumbBar { items... }`: `.font_size(v)`, `.on_item_clicked(fn)`, `.on_sibling_selected(fn)`
-* `VirtualList(item_count)`: `.item_height(h)`, `.width(w)`, `.height(h)`, `.overscan(n)`, `.item_builder(fn)`, `.rubber_band(bool)`, `.edge_feather(bool)`, `.feather_size(v)`
-* `DataGridColumn("title")`: `.width(w)`, `.sortable(bool)`, `.numeric(bool)`
-* `DataGrid(columns, rows)`: `.columns({...})`, `.rows({...})`, `.row_height(h)`, `.width(w)`, `.height(h)`, `.on_row_selected(fn)`, `.cell_overflow(...)`, `.tabular_nums(bool)`, `.rubber_band(bool)`
+* `VirtualList(item_count)`: `.item_height(h)`, `.width(w)`, `.height(h)`, `.overscan(n)`, `.item_builder(fn)`, `.bind_items(ObservableList<T>& / ListState<T>, [](size_t, const T&){ ... })` (localized pool diff), `.rubber_band(bool)`, `.edge_feather(bool)`, `.feather_size(v)`
+* `DataGridColumn("title")`: `.summary(str)` (enables Windows 11 Task Manager two-row KPI summary header), `.width(w)`, `.sortable(bool)`, `.numeric(bool)`
+* `DataGridRow({"col0", "col1"})`: `.id(str)`, `.icon_svg(p)`, `.is_group_header(bool)`, `.is_expanded(bool)`, `.cell_meta({ DataGridCellMeta{.heat = 0.8f, .icon_svg = ..., .icon_tint = ...} })`, `.children({ DataGridRow(...) })`
+* `DataGrid` / `TreeDataGrid`: `.columns({...})`, `.rows({...})`, `.tree_rows({...})`, `.on_row_expanded(fn)`, `.bind_rows(ObservableList<T>& / ListState<T>, [](const T&){ ... })`, `.row_height(h)`, `.width(w)`, `.height(h)`, `.on_row_selected(fn)`, `.cell_overflow(...)`, `.tabular_nums(bool)`, `.rubber_band(bool)` (`RenderDataGrid::update_column_summary(col, str)` / `toggle_row_expanded(idx)`)
+* `Router` & `RouterView` (`<ktui/app/router.hpp>`): `auto r = Router::create("/home"); r->route("/users/:id", builder, title, nav_id, RouteTransition::SlideHorizontal); r->attach_window(*win);` (auto-bridges Android system back + Web URL `#hash`), `push/replace/back/forward/go`, `build_breadcrumbs()`, `build_tab_items(...)`, `RouterView(r).transition(Fade/SlideHorizontal/None)`
 * `TreeViewNode("label")`: `.id(str)`, `.svg_path(p)`, `.is_expanded(bool)`, `.is_checked(bool)`, `.sub_columns({...})`, `.children({...})`
 * `TreeView(nodes)`: `.columns({...})`, `.selection_mode(Single/Multiple/None)`, `.selected_id(str)`, `.width(w)`, `.height(h)`, `.on_selection_changed(fn)`, `.on_checked_changed(fn)`
 
@@ -523,7 +528,28 @@ Always pick the idiomatic WinUI 3 / Fluent 2 widget for the interaction instead 
 * `Svg(path)`: `.xml(str)`, `.path(d)`, `.viewbox_size(v)`, `.stroke_width(w)`, `.fill(bool)`, `.width(w)`, `.height(h)`, `.tint(c)`, `.rotation(rad)`
 * `PersonPicture("name")`: `.initials(str)`, `.diameter(v)`, `.presence(...)`, `.background_color(c)`
 * `Canvas(painter)`: `.width(w)`, `.height(h)`, `.corner_radius(r)`, `.background_color(c)`, `.border(c, w)`, `.on_pointer_down/move/up(fn)`
-* `Chart()`: `.type(Line/Bar/Pie/Donut/Waveform)`, `.title(str)`, `.series({...})`, `.slices({...})`, `.x_labels({...})`, `.width(w)`, `.height(h)`, `.live(bool)`, `.on_tick(fn)`
+* `Chart()`: `.type(Line/Bar/Pie/Donut/Waveform)`, `.title(str)`, `.series({...})`, `.slices({...})`, `.x_labels({...})`, `.donut_ratio(v)`, `.y_min(v)`, `.y_max(v)`, `.y_range(min, max)`, `.show_grid(b)`, `.show_legend(b)`, `.show_points(b)`, `.show_tooltip(b)`, `.width(w)`, `.height(h)`, `.live(bool)`, `.on_tick(fn)`
 * `Hero("tag") { child }`
 * `OS File Drop`: `win->on_files_dropped([&](const std::vector<std::string>& files, ktui::PointF pos) { ... });`
 * `In-Window Drag`: On `RenderBox`: `is_draggable = true`, `on_drag_start` (`ev.accepted = true; ev.payload.mime_type = ...;`), `on_drag_end`; on drop target: `is_drop_target = true`, `on_drag_enter`, `on_drag_over` (`ev.accepted = true`), `on_drag_leave`, `on_drop`.
+
+---
+
+## 8. v2.3 Pluggable Styles (Zero-RTTI 3-Layer Architecture)
+
+Every visual widget is split into **Data (`*_data.hpp`) / Style (`*_style.hpp`) / Logic (`*_logic.hpp`)**. Style resolution priority (highest to lowest):
+1. **Per-widget**: `.style<MyStyle>()`, `.style(MyStyle{...})`, or `.style_factory(fn)`
+2. **RAII Scoped**: `ktui::StyleScopeGuard scope; scope.use<ktui::IButtonStyle, MyButtonStyle>();`
+3. **Global**: `ktui::use_style<ktui::IButtonStyle, MyButtonStyle>();` (reset via `ktui::reset_style<ktui::IButtonStyle>()`)
+4. **Built-in Default**: `Fluent*Style`
+
+### Custom `IButtonStyle` Pattern
+Implement `measure(...)`, `paint(..., StyleHost& host)` (call `host.request_paint()` / `host.request_layout()` for animations; never depend on `RenderBox`), and optional `on_event(const ButtonStyleEvent&, ..., StyleHost&)`.
+
+### All 45 Pluggable `I*Style` Interfaces
+- **Inputs**: `IButtonStyle`, `ICheckboxStyle`, `IToggleSwitchStyle`, `IRadioButtonStyle`, `IRadioCardStyle`, `ISliderStyle`, `ISegmentedControlStyle`, `IComboBoxStyle`, `IDropDownButtonStyle`, `ISplitButtonStyle`
+- **Text**: `ITextStyle`, `ITextBlockStyle`, `ILabelStyle`, `ITextBoxStyle`, `IPasswordBoxStyle`, `ITextAreaStyle`, `INumberBoxStyle`, `IAutoSuggestBoxStyle`
+- **Layout**: `IBoxStyle`, `IScrollViewStyle`, `ISplitViewStyle`, `IExpanderStyle`, `ISettingsCardStyle`, `ISettingsExpanderStyle`
+- **Navigation & Menus**: `INavigationViewStyle`, `IPivotStyle`, `ITabViewStyle`, `IBreadcrumbBarStyle`, `IMenuBarStyle`, `ICommandBarStyle`, `IMenuFlyoutStyle`
+- **Collections & Media**: `IVirtualListStyle`, `ITreeViewStyle`, `IDataGridStyle`, `IImageStyle`, `ISvgStyle`, `IPersonPictureStyle`, `IChartStyle`
+- **Dialogs & Feedback**: `IContentDialogStyle`, `IInfoBadgeStyle`, `IInfoBarStyle`, `IProgressBarStyle`, `IProgressRingStyle`, `IToastStyle`, `ITooltipStyle`

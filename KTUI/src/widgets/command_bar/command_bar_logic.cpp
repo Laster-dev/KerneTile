@@ -81,12 +81,17 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
                     if (alive.expired() || si >= m_secondary.size()) return;
                     auto& sec = m_secondary[si];
                     if (sec.disabled() || sec.is_separator()) return;
+                    Fn<void(bool)> toggle_cb;
+                    Fn<void()> click_cb = sec.on_click();
+                    bool next_checked = sec.checked();
                     if (sec.is_toggle()) {
-                        sec.checked(!sec.checked());
+                        next_checked = !sec.checked();
+                        sec.checked(next_checked);
+                        toggle_cb = sec.on_toggle();
                         mark_needs_paint();
-                        if (sec.on_toggle()) sec.on_toggle()(sec.checked());
                     }
-                    if (sec.on_click()) sec.on_click()();
+                    if (toggle_cb) toggle_cb(next_checked);
+                    if (click_cb) click_cb();
                 }));
         }
     }
@@ -115,12 +120,17 @@ void RenderCommandBar::trigger_primary_item(size_t idx) {
     if (idx >= m_primary.size()) return;
     auto& item = m_primary[idx];
     if (item.disabled() || item.is_separator()) return;
+    Fn<void(bool)> toggle_cb;
+    Fn<void()> click_cb = item.on_click();
+    bool next_checked = item.checked();
     if (item.is_toggle()) {
-        item.checked(!item.checked());
+        next_checked = !item.checked();
+        item.checked(next_checked);
+        toggle_cb = item.on_toggle();
         mark_needs_paint();
-        if (item.on_toggle()) item.on_toggle()(item.checked());
     }
-    if (item.on_click()) item.on_click()();
+    if (toggle_cb) toggle_cb(next_checked);
+    if (click_cb) click_cb();
 }
 
 void RenderCommandBar::setup_behavior() {

@@ -180,7 +180,6 @@ public:
 
     [[nodiscard]] uint32_t time_until_next_blink_ms() const noexcept override {
         if (!m_focused || m_disabled) return 1000;
-        if (m_smooth_caret) return 16u;
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - m_blink_time).count();
         return (ms >= 530) ? 16 : static_cast<uint32_t>(530 - ms);

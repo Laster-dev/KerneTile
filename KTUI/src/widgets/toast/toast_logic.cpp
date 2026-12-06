@@ -64,13 +64,11 @@ void RenderToast::paint(PaintContext& ctx) {
         }
         if (t < 1.0f) mark_needs_paint();
 
-        // 自动倒计时 (悬停时暂停，鼠标离开继续)
-        if (m_desc.duration_sec > 0.0f) {
-            if (!m_hovered) {
-                m_elapsed_life += dt;
-                if (m_elapsed_life >= m_desc.duration_sec) {
-                    begin_dismiss();
-                }
+        // 自动倒计时 (悬停时暂停，鼠标离开继续，悬停态不空转重绘)
+        if (m_desc.duration_sec > 0.0f && !m_hovered) {
+            m_elapsed_life += dt;
+            if (m_elapsed_life >= m_desc.duration_sec) {
+                begin_dismiss();
             }
             mark_needs_paint();
         }

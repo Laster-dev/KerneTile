@@ -70,6 +70,11 @@ public:
         }
     }
 
+    void on_unmounted() override {
+        close_submenu();
+        RenderBox::on_unmounted();
+    }
+
     void request_paint() override { mark_needs_paint(); }
     void request_layout() override { mark_needs_layout(); }
 

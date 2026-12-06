@@ -35,7 +35,9 @@ void RenderNumberBox::set_properties(double value,
     m_maximum = std::max(minimum, maximum);
     m_small_change = std::max(1e-6, small_change);
     m_large_change = std::max(m_small_change, large_change);
-    m_precision = std::clamp(precision, 0, 6);
+    const int new_precision = std::clamp(precision, 0, 6);
+    const bool precision_changed = (m_precision != new_precision);
+    m_precision = new_precision;
     m_accepts_expression = accepts_expression;
     if (m_spin_mode != spin_mode) m_spin_mode = spin_mode;
     if (m_placeholder != placeholder) m_placeholder = placeholder;
@@ -45,7 +47,7 @@ void RenderNumberBox::set_properties(double value,
     m_on_value_changed = std::move(on_value_changed);
 
     double clamped = clamp_and_round(value);
-    if (!m_initialized || std::abs(m_value - clamped) > 1e-9) {
+    if (!m_initialized || std::abs(m_value - clamped) > 1e-9 || precision_changed) {
         m_initialized = true;
         m_value = clamped;
         if (!m_editing) {
