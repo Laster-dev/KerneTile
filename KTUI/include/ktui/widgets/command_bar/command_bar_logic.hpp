@@ -2,24 +2,29 @@
 
 #include "command_bar_data.hpp"
 #include "command_bar_style.hpp"
-#include "../common/fluent_icons.hpp"
+#include "../menu_flyout/menu_flyout_logic.hpp"
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 CommandBar 渲染盒 (支持主命令栏、Toggle 高亮、宽度自适应溢出与 "..." 二级 MenuFlyout)
+// WinUI 3 CommandBar 渲染盒 (Logic Layer)
+// 专注主/次命令触发、Toggle 状态切换与 "..." 溢出弹窗交互；布局与绘制完全委托给 ICommandBarStyle
 class RenderCommandBar : public RenderBox {
 public:
-    RenderCommandBar() noexcept {
+    RenderCommandBar() noexcept
+        : m_style(StyleRegistry::create<ICommandBarStyle, FluentCommandBarStyle>()) {
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }
@@ -34,6 +39,14 @@ public:
         RenderBox::on_unmounted();
     }
 
+    void set_style(std::unique_ptr<ICommandBarStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ICommandBarStyle, FluentCommandBarStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ICommandBarStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_properties(std::string content_text,
@@ -44,62 +57,55 @@ public:
         m_content_text = std::move(content_text);
         m_primary = std::move(primary_commands);
         m_secondary = std::move(secondary_commands);
-        m_label_position = label_position;
-        m_width = width;
-        m_slots.clear();
+        m_style_config.label_position = label_position;
+        m_style_config.width = width;
+        m_layout.slots.clear();
         m_hovered_slot = -1;
         m_pressed_slot = -1;
         mark_needs_layout();
     }
 
     void set_default_label_position(CommandBarDefaultLabelPosition pos) {
-        if (m_label_position != pos) {
-            m_label_position = pos;
+        if (m_style_config.label_position != pos) {
+            m_style_config.label_position = pos;
             mark_needs_layout();
         }
     }
 
     void set_width(float width) {
-        if (std::abs(m_width - width) > 0.001f) {
-            m_width = width;
+        if (std::abs(m_style_config.width - width) > 0.001f) {
+            m_style_config.width = width;
             mark_needs_layout();
         }
     }
 
-    [[nodiscard]] size_t visible_primary_count() const noexcept { return m_visible_primary_count; }
+    [[nodiscard]] size_t visible_primary_count() const noexcept { return m_layout.visible_primary_count; }
     [[nodiscard]] size_t overflowed_primary_count() const noexcept {
-        return (m_primary.size() > m_visible_primary_count) ? (m_primary.size() - m_visible_primary_count) : 0;
+        return (m_primary.size() > m_layout.visible_primary_count)
+            ? (m_primary.size() - m_layout.visible_primary_count) : 0;
     }
 
-    void perform_layout() override {
-        float bar_h = (m_label_position == CommandBarDefaultLabelPosition::Bottom) ? 56.0f : 40.0f;
-        float desired_w = (m_width > 0.0f)
-            ? m_width
-            : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 480.0f);
-        set_size(m_constraints.constrain(Vec2{desired_w, bar_h}));
-        rebuild_layout();
-    }
+    void perform_layout() override;
 
     void paint(PaintContext& ctx) override;
 
+    void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
+        if (m_style_config.enable_pointer_reveal != enabled) {
+            m_style_config.enable_pointer_reveal = enabled;
+            if (!ThemeContext::current().resolve_pointer_reveal(m_style_config.enable_pointer_reveal)) {
+                m_pointer_active = false;
+            }
+            mark_needs_paint();
+        }
+    }
+
 private:
-    struct LayoutSlot {
-        int slot_idx{0};
-        size_t primary_idx{0};
-        bool is_more{false};
-        Rect rect;
-    };
-
-    [[nodiscard]] float measure_primary_item(const CommandBarItem& item) const;
-
-    void rebuild_layout();
-
     void open_overflow_menu(const Rect& more_rect);
 
     void trigger_primary_item(size_t idx);
 
     int hit_test_slot(PointF p) const noexcept {
-        for (const auto& s : m_slots) {
+        for (const auto& s : m_layout.slots) {
             if (!s.is_more && (s.primary_idx >= m_primary.size() || m_primary[s.primary_idx].is_separator())) continue;
             if (s.rect.contains(p)) return s.slot_idx;
         }
@@ -116,34 +122,22 @@ private:
 
     void setup_behavior();
 
+    std::unique_ptr<ICommandBarStyle> m_style;
+    CommandBarStyleConfig m_style_config{};
+    CommandBarLayoutResult m_layout{};
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
 
     std::string m_content_text;
     std::vector<CommandBarItem> m_primary;
     std::vector<CommandBarItem> m_secondary;
-    CommandBarDefaultLabelPosition m_label_position{CommandBarDefaultLabelPosition::Right};
-    float m_width{0.0f};
 
-    std::vector<LayoutSlot> m_slots;
-    size_t m_visible_primary_count{0};
-    float m_content_max_x{0.0f};
     int m_hovered_slot{-1};
     int m_pressed_slot{-1};
     bool m_overflow_open{false};
     PopupHandle m_popup;
-    std::optional<bool> m_enable_pointer_reveal{std::nullopt};
-    bool m_reveal_active{false};
-    PointF m_reveal_pos{0.0f, 0.0f};
-
-public:
-    void set_pointer_reveal_enabled(std::optional<bool> enabled) noexcept {
-        if (m_enable_pointer_reveal != enabled) {
-            m_enable_pointer_reveal = enabled;
-            if (!ThemeContext::current().resolve_pointer_reveal(m_enable_pointer_reveal)) m_reveal_active = false;
-            mark_needs_paint();
-        }
-    }
+    bool m_pointer_active{false};
+    PointF m_pointer_pos{0.0f, 0.0f};
 };
 
 struct CommandBarProps {
@@ -153,6 +147,8 @@ struct CommandBarProps {
     CommandBarDefaultLabelPosition default_label_position{CommandBarDefaultLabelPosition::Right};
     float width{0.0f};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
+    StyleFactory<ICommandBarStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 CommandBar
@@ -171,6 +167,40 @@ public:
     KTUI_FLUENT_PROP(CommandBar, m_props.secondary_commands, secondary_commands, std::vector<CommandBarItem>)
     KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.default_label_position, default_label_position, CommandBarDefaultLabelPosition)
     KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.width, width, float)
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ICommandBarStyle, ConcreteStyle>
+    CommandBar& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ICommandBarStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ICommandBarStyle, ConcreteStyle>
+    CommandBar&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ICommandBarStyle, std::decay_t<ConcreteStyle>>
+    CommandBar& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<ICommandBarStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<ICommandBarStyle, std::decay_t<ConcreteStyle>>
+    CommandBar&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
 
     CommandBar& primary_commands(std::initializer_list<CommandBarItem> list) & {
         m_props.primary_commands.assign(list.begin(), list.end());
@@ -203,6 +233,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     CommandBarProps m_props;
 };
 
@@ -214,6 +255,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderCommandBar>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_properties(m_desc.content, m_desc.primary_commands, m_desc.secondary_commands,
                              m_desc.default_label_position, m_desc.width);
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
@@ -223,6 +268,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto cb = std::static_pointer_cast<RenderCommandBar>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                cb->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             cb->set_properties(m_desc.content, m_desc.primary_commands, m_desc.secondary_commands,
                                m_desc.default_label_position, m_desc.width);
             cb->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
@@ -232,6 +281,7 @@ public:
 
 private:
     CommandBarProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline CommandBar::operator WidgetPtr() const& {
@@ -240,5 +290,5 @@ inline CommandBar::operator WidgetPtr() const& {
 inline CommandBar::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<CommandBarWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

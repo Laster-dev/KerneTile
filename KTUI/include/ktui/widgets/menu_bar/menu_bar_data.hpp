@@ -51,4 +51,10 @@ private:
     } m_props;
 };
 
+// MenuBar 交互状态模型 (Data Layer)
+struct MenuBarInteractiveState {
+    int hovered_index{-1};
+    int open_index{-1};
+};
+
 } // namespace ktui

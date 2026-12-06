@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../menu_flyout/menu_flyout_logic.hpp"
 #include "../widget.hpp"
 #include <ktui/binding/binding.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,6 +59,23 @@ private:
         Fn<void()> on_click{nullptr};
         Fn<void(bool)> on_toggle{nullptr};
     } m_props;
+};
+
+// CommandBar 可视化槽位
+struct CommandBarSlot {
+    int slot_idx{0};
+    size_t primary_idx{0};
+    bool is_more{false};
+    Rect rect{};
+};
+
+// CommandBar 交互状态模型 (Data Layer)
+struct CommandBarInteractiveState {
+    int hovered_slot{-1};
+    int pressed_slot{-1};
+    bool overflow_open{false};
+    bool pointer_active{false};
+    PointF pointer_local_pos{0.0f, 0.0f};
 };
 
 } // namespace ktui

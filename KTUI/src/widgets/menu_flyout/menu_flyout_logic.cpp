@@ -22,82 +22,23 @@ InputMessageResult RenderMenuFlyout::handle_input_message(const InputMessage& ms
 }
 
 Vec2 RenderMenuFlyout::compute_ideal_size() {
-    float max_w = 172.0f;
-    float total_h = 8.0f; // 上下各 4px 内边距
-    const float leading = m_has_leading_col ? 26.0f : 0.0f;
-
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        const auto& it = m_items[i];
-        if (it.is_separator()) {
-            total_h += kSepH;
-            continue;
-        }
-        if (m_custom_boxes[i]) {
-            m_custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, 260.0f}), true);
-            float cw = m_custom_boxes[i]->size().x + 20.0f;
-            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (m_custom_boxes[i]->size().y + 8.0f);
-            max_w = std::max(max_w, cw);
-            total_h += std::max(28.0f, ch);
-            continue;
-        }
-        float row_h = kItemH;
-        float lw = TextMeasure::measure_width(it.label(), 13.0f);
-        float trail_w = 0.0f;
-        if (m_trailing_boxes[i]) {
-            m_trailing_boxes[i]->layout(BoxConstraints::loose(Vec2{200.0f, 60.0f}), true);
-            trail_w = m_trailing_boxes[i]->size().x + 20.0f;
-            row_h = std::max(kItemH, m_trailing_boxes[i]->size().y + 8.0f);
-        } else if (!it.sub_items().empty()) {
-            trail_w = 24.0f;
-        } else if (!it.shortcut().empty()) {
-            trail_w = TextMeasure::measure_width(it.shortcut(), 11.5f) + 28.0f;
-        }
-        max_w = std::max(max_w, 24.0f + leading + lw + trail_w + 16.0f);
-        total_h += row_h;
+    if (!m_style) {
+        m_style = StyleRegistry::create<IMenuFlyoutStyle, FluentMenuFlyoutStyle>();
     }
-    return Vec2{std::ceil(std::min(max_w, 360.0f)), std::ceil(total_h)};
+    return m_style->measure_ideal_size(m_items, m_has_leading_col, m_custom_boxes, m_trailing_boxes);
 }
 
 void RenderMenuFlyout::perform_layout() {
-    Vec2 sz = compute_ideal_size();
-    set_size(sz);
-
-    m_row_rects.resize(m_items.size());
-    float y = 4.0f;
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        const auto& it = m_items[i];
-        if (it.is_separator()) {
-            m_row_rects[i] = Rect::from_xywh(4.0f, y, std::max(0.0f, sz.x - 8.0f), kSepH);
-            y += kSepH;
-            continue;
-        }
-        if (m_custom_boxes[i]) {
-            float avail_w = std::max(40.0f, sz.x - 20.0f);
-            m_custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, 260.0f}, true);
-            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (m_custom_boxes[i]->size().y + 8.0f);
-            ch = std::max(28.0f, ch);
-            float wy = y + std::max(0.0f, (ch - m_custom_boxes[i]->size().y) * 0.5f);
-            m_custom_boxes[i]->set_offset(Vec2{10.0f, std::round(wy)});
-            m_row_rects[i] = Rect::from_xywh(4.0f, y, std::max(0.0f, sz.x - 8.0f), ch);
-            y += ch;
-            continue;
-        }
-        float row_h = kItemH;
-        if (m_trailing_boxes[i]) {
-            m_trailing_boxes[i]->layout(BoxConstraints::loose(Vec2{200.0f, 60.0f}), true);
-            row_h = std::max(kItemH, m_trailing_boxes[i]->size().y + 8.0f);
-            float tx = sz.x - 12.0f - m_trailing_boxes[i]->size().x;
-            float ty = y + (row_h - m_trailing_boxes[i]->size().y) * 0.5f;
-            m_trailing_boxes[i]->set_offset(Vec2{std::round(tx), std::round(ty)});
-        }
-        m_row_rects[i] = Rect::from_xywh(4.0f, y, std::max(0.0f, sz.x - 8.0f), row_h);
-        y += row_h;
+    if (!m_style) {
+        m_style = StyleRegistry::create<IMenuFlyoutStyle, FluentMenuFlyoutStyle>();
     }
+    auto res = m_style->layout(m_items, m_has_leading_col, m_custom_boxes, m_trailing_boxes);
+    m_row_rects = std::move(res.row_rects);
+    set_size(res.size);
 }
 
 bool RenderMenuFlyout::hit_test(HitTestResult& result, PointF local_position) {
     if (!bounds().contains(local_position)) return false;
-    // 优先命中内嵌整行控件与右侧伴随控件，确保所有真实 KTUI 控件交互与动效 100% 原生工作
     for (size_t i = 0; i < m_custom_boxes.size(); ++i) {
         if (m_custom_boxes[i]) {
             PointF cp = local_position - m_custom_boxes[i]->offset();
@@ -141,9 +82,6 @@ bool RenderMenuFlyout::hit_test_touch(HitTestResult& result, PointF local_positi
 }
 
 void RenderMenuFlyout::paint(PaintContext& ctx) {
-    auto st = m_surface.tick();
-    if (st.animating) mark_needs_paint();
-
     // 预测锥停留超时检测：鼠标停在三角形内满 300ms 后自动切换至待切换菜单项
     if (m_aim_active && m_pending_hover_idx >= 0 && m_open_sub_index >= 0) {
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -157,102 +95,16 @@ void RenderMenuFlyout::paint(PaintContext& ctx) {
         }
     }
 
-    const Theme& theme = ThemeContext::current();
-    const auto resolved_style = MenuFlyoutStyleResolver::resolve(theme);
-    float anim_h = std::max(16.0f, size().y * (0.76f + 0.24f * st.ease));
-    float alpha = st.alpha;
-
-    Color sep_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.08f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.08f * alpha};
-    Color hov_bg = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.065f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.042f * alpha};
-    Color prs_bg = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.04f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.025f * alpha};
-    Color text_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.95f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.90f * alpha};
-    Color muted_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.54f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.52f * alpha};
-    Color dis_col = theme.is_dark
-        ? Color{1.0f, 1.0f, 1.0f, 0.36f * alpha}
-        : Color{0.0f, 0.0f, 0.0f, 0.36f * alpha};
-    Color accent = resolved_style.accent;
-    accent.a *= alpha;
-
-    // 1. 复用 FluentPopupSurface 绘制 32dp 真高斯阴影 + 8px 圆角浮层底板
-    FluentPopupSurface::paint_panel(ctx, theme, Rect::from_xywh(0.0f, 0.0f, size().x, anim_h), alpha);
-
-    // 2. 菜单项与内嵌控件绘制
-    ctx.push_clip(Rect::from_xywh(4.0f, 4.0f, std::max(0.0f, size().x - 8.0f), std::max(0.0f, anim_h - 8.0f)), 4.0f);
-    const float leading = m_has_leading_col ? 26.0f : 0.0f;
-
-    for (int i = 0; i < static_cast<int>(m_items.size()); ++i) {
-        const size_t ui = static_cast<size_t>(i);
-        const auto& it = m_items[ui];
-        const Rect row_r = (ui < m_row_rects.size()) ? m_row_rects[ui] : Rect{};
-
-        if (it.is_separator()) {
-            ctx.draw_rect(Rect::from_xywh(4.0f, std::round(row_r.min_y + kSepH * 0.5f),
-                                          std::max(0.0f, size().x - 8.0f), 1.0f),
-                          sep_col, 0.0f, 0.0f);
-            continue;
-        }
-
-        if (m_custom_boxes[ui]) {
-            PaintContext::OffsetScope scope(ctx, m_custom_boxes[ui]->offset());
-            m_custom_boxes[ui]->paint(ctx);
-            continue;
-        }
-
-        const float y = row_r.min_y;
-        const float rh = (row_r.height() > 0.0f) ? row_r.height() : kItemH;
-        Rect r = Rect::from_xywh(4.0f, y + 1.0f, std::max(0.0f, size().x - 8.0f), std::max(0.0f, rh - 2.0f));
-        if (!it.disabled()) {
-            if (m_pressed_index == i) ctx.draw_rect(r, prs_bg, 4.0f, 0.0f);
-            else if (m_hovered_index == i || m_open_sub_index == i) ctx.draw_rect(r, hov_bg, 4.0f, 0.0f);
-        }
-
-        Color tc = it.disabled() ? dis_col : text_col;
-        if (m_has_leading_col) {
-            Rect icon_r = Rect::from_xywh(14.0f, std::round(y + (rh - 15.0f) * 0.5f), 15.0f, 15.0f);
-            if (it.is_radio()) {
-                if (it.checked()) {
-                    ctx.draw_rect(Rect::from_xywh(18.5f, std::round(y + (rh - 6.0f) * 0.5f), 6.0f, 6.0f),
-                                  accent, 3.0f, 0.0f);
-                }
-            } else if (it.is_checkable() && it.checked()) {
-                static constexpr const char* kCheckSvg =
-                    "M4.53 12.97a.75.75 0 0 0-1.06 1.06l4.5 4.5a.75.75 0 0 0 1.06 0l11-11a.75.75 0 0 0-1.06-1.06L8.5 16.94l-3.97-3.97Z";
-                SvgEngine::draw_svg_path(ctx, kCheckSvg, 24.0f, 24.0f, icon_r, accent);
-            } else if (!it.svg_path().empty()) {
-                SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icon_r, tc);
-            }
-        }
-
-        Vec2 lsz = TextMeasure::measure(it.label(), 13.0f);
-        ctx.draw_text(it.label(),
-                      PointF{std::round(12.0f + leading), std::round(y + (rh - lsz.y) * 0.5f)},
-                      13.0f, tc);
-
-        // 右侧尾部：级联子菜单箭头 / 任意内嵌真实 Widget (trailing_widget) / 快捷键提示
-        if (!it.sub_items().empty()) {
-            Rect cr = Rect::from_xywh(size().x - 24.0f, y, 16.0f, rh);
-            fluent_icons::draw_centered(ctx, fluent_icons::kChevronRight, cr, 10.0f, it.disabled() ? dis_col : muted_col);
-        } else if (ui < m_trailing_boxes.size() && m_trailing_boxes[ui]) {
-            PaintContext::OffsetScope scope(ctx, m_trailing_boxes[ui]->offset());
-            m_trailing_boxes[ui]->paint(ctx);
-        } else if (!it.shortcut().empty()) {
-            Vec2 ssz = TextMeasure::measure(it.shortcut(), 11.5f);
-            ctx.draw_text(it.shortcut(),
-                          PointF{std::round(size().x - 14.0f - ssz.x), std::round(y + (rh - ssz.y) * 0.5f)},
-                          11.5f, it.disabled() ? dis_col : muted_col);
-        }
+    if (!m_style) {
+        m_style = StyleRegistry::create<IMenuFlyoutStyle, FluentMenuFlyoutStyle>();
     }
-    ctx.pop_clip();
+    MenuFlyoutInteractiveState state{
+        .hovered_index = m_hovered_index,
+        .pressed_index = m_pressed_index,
+        .open_sub_index = m_open_sub_index
+    };
+    m_style->paint(ctx, size(), m_items, m_has_leading_col, m_row_rects,
+                   m_custom_boxes, m_trailing_boxes, state, ThemeContext::current(), *this);
 }
 
 bool RenderMenuFlyout::point_in_triangle(PointF p, PointF a, PointF b, PointF c) noexcept {
@@ -272,7 +124,6 @@ bool RenderMenuFlyout::is_in_submenu_aim_cone(PointF cur_pos) const noexcept {
     if (m_open_sub_index < 0 || m_sub_client_rect.width() <= 0.0f || m_sub_client_rect.height() <= 0.0f) {
         return false;
     }
-    // 取子菜单近侧边缘（位于右侧时取左边缘，位于左侧时取右边缘）的上下两个角
     float my_center_x = global_offset().x + size().x * 0.5f;
     float sub_center_x = m_sub_client_rect.min_x + m_sub_client_rect.width() * 0.5f;
     float near_x = (sub_center_x >= my_center_x) ? m_sub_client_rect.min_x : m_sub_client_rect.max_x;
@@ -418,7 +269,7 @@ void RenderMenuFlyout::setup_behavior() {
         auto tcb = item.on_toggle();
         bool next_chk = item.is_checkable() ? !item.checked() : item.checked();
         auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
-        if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
+        if (close_cb) close_cb();
         if (tcb) tcb(next_chk);
         if (cb) cb();
     };
@@ -464,7 +315,6 @@ void RenderMenuFlyout::setup_behavior() {
         const PointF cur_pos = e.position;
         const bool is_mouse = (e.device_kind != PointerDeviceKind::Touch);
 
-        // 仅对鼠标/笔悬停启用子菜单预测锥，保持触控与键盘行为完全不变
         if (is_mouse && m_open_sub_index >= 0 && m_sub_overlay_id != 0 && idx >= 0 && idx != m_open_sub_index) {
             if (!m_aim_active && m_has_prev_mouse) {
                 m_aim_apex = m_prev_mouse_pos;
@@ -480,7 +330,6 @@ void RenderMenuFlyout::setup_behavior() {
                 }
             } else if (m_aim_active) {
                 if (is_in_submenu_aim_cone(cur_pos)) {
-                    // 鼠标仍在预测三角形内：保持子菜单打开，刷新停留计时（停满 300ms 再切换）
                     m_pending_hover_idx = idx;
                     m_aim_last_move = std::chrono::steady_clock::now();
                     m_prev_mouse_pos = cur_pos;
@@ -489,7 +338,6 @@ void RenderMenuFlyout::setup_behavior() {
                     e.stop_propagation();
                     return;
                 }
-                // 鼠标移出预测三角形：立即切换
                 clear_aim_cone();
             }
         } else {
@@ -557,7 +405,7 @@ void RenderMenuFlyout::setup_behavior() {
             auto tcb = item.on_toggle();
             bool next_chk = item.is_checkable() ? !item.checked() : item.checked();
             auto close_cb = m_on_close_all ? m_on_close_all : m_on_close;
-            if (close_cb) close_cb(); // 关闭整条菜单链后严禁再访问 this
+            if (close_cb) close_cb();
             if (tcb) tcb(next_chk);
             if (cb) cb();
             return;

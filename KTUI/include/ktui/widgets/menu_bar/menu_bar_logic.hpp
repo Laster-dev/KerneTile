@@ -6,24 +6,26 @@
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 MenuBar 顶部菜单栏渲染盒
-// 严格对齐 Windows 11 Fluent 2 规范：
-// - 32px 无边框透明横条，无下拉箭头，无外框描边
-// - 柔和 4px 圆角 SubtleFill 悬停/激活滑块，带平滑水平滑动过渡动画
-// - 展开任意菜单后，鼠标悬停切换相邻顶层项自动无缝切换下拉菜单 (WinUI 3 / Win32 Hot-Track)
-class RenderMenuBar : public RenderBox {
+// WinUI 3 MenuBar 顶部菜单栏渲染盒 (Logic Layer)
+// 专注 Hot-Track 切换、预测锥防误触与弹出菜单生命周期；测量排布与滑动胶囊绘制完全委托给 IMenuBarStyle
+class RenderMenuBar : public RenderBox, public StyleHost {
 public:
-    RenderMenuBar() noexcept {
+    RenderMenuBar() noexcept
+        : m_style(StyleRegistry::create<IMenuBarStyle, FluentMenuBarStyle>()) {
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }
@@ -37,6 +39,17 @@ public:
         close_active_menu();
         RenderBox::on_unmounted();
     }
+
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IMenuBarStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IMenuBarStyle, FluentMenuBarStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IMenuBarStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -55,8 +68,11 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    static constexpr float kBarH = 32.0f;
     static constexpr int64_t kAimDwellMs = 300;
+
+    [[nodiscard]] float bar_height() const noexcept {
+        return m_style ? m_style->bar_height() : 32.0f;
+    }
 
     void clear_aim_cone() noexcept {
         m_aim_active = false;
@@ -87,6 +103,7 @@ private:
 
     void setup_behavior();
 
+    std::unique_ptr<IMenuBarStyle> m_style;
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
 
@@ -105,20 +122,13 @@ private:
     bool m_switching{false};
     int m_last_dismiss_idx{-1};
     std::chrono::steady_clock::time_point m_last_dismiss{};
-
-    float m_pill_x{0.0f};
-    float m_pill_y{2.0f};
-    float m_pill_w{0.0f};
-    float m_pill_h{28.0f};
-    float m_pill_alpha{0.0f};
-    bool m_pill_init{false};
-    bool m_has_anim_time{false};
-    std::chrono::steady_clock::time_point m_last_anim_time{};
     std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
 };
 
 struct MenuBarProps {
     std::vector<MenuBarItem> items{};
+    StyleFactory<IMenuBarStyle> style_factory{};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 MenuBar
@@ -134,6 +144,40 @@ public:
 
     KTUI_FLUENT_PROP(MenuBar, m_props.items, items, std::vector<MenuBarItem>)
 
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IMenuBarStyle, ConcreteStyle>
+    MenuBar& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IMenuBarStyle> {
+            return std::make_unique<ConcreteStyle>();
+        };
+        m_props.style_tag = style_type_tag<ConcreteStyle>();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IMenuBarStyle, ConcreteStyle>
+    MenuBar&& style() && {
+        style<ConcreteStyle>();
+        return std::move(*this);
+    }
+
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IMenuBarStyle, std::decay_t<ConcreteStyle>>
+    MenuBar& style(ConcreteStyle&& prototype) & {
+        using T = std::decay_t<ConcreteStyle>;
+        auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
+        m_props.style_factory = [proto]() -> std::unique_ptr<IMenuBarStyle> {
+            return std::make_unique<T>(*proto);
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template <typename ConcreteStyle>
+        requires std::is_base_of_v<IMenuBarStyle, std::decay_t<ConcreteStyle>>
+    MenuBar&& style(ConcreteStyle&& prototype) && {
+        style(std::forward<ConcreteStyle>(prototype));
+        return std::move(*this);
+    }
+
     MenuBar& items(std::initializer_list<MenuBarItem> list) & {
         m_props.items.assign(list.begin(), list.end());
         return *this;
@@ -147,6 +191,17 @@ public:
     operator WidgetPtr() &&;
 
 private:
+    template <typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return (seq.fetch_add(1, std::memory_order_relaxed) << 1) | uintptr_t{1};
+    }
+
     MenuBarProps m_props;
 };
 
@@ -158,6 +213,10 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderMenuBar>();
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         node->set_items(m_desc.items);
         apply_bindings(node);
         return node;
@@ -165,6 +224,10 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderMenuBar>(node)) {
+            if (m_desc.style_factory && m_applied_style_tag != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory());
+                m_applied_style_tag = m_desc.style_tag;
+            }
             n->set_items(m_desc.items);
         }
         apply_bindings(node);
@@ -172,6 +235,7 @@ public:
 
 private:
     MenuBarProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline MenuBar::operator WidgetPtr() const& {
@@ -180,5 +244,5 @@ inline MenuBar::operator WidgetPtr() const& {
 inline MenuBar::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<MenuBarWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

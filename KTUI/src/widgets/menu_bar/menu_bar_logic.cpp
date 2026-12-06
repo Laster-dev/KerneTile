@@ -22,34 +22,15 @@ InputMessageResult RenderMenuBar::handle_input_message(const InputMessage& msg) 
 }
 
 void RenderMenuBar::perform_layout() {
-    float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 480.0f;
-    m_item_rects.clear();
-    const float max_inner_w = std::max(44.0f, w - 4.0f);
-    const float row_h = kBarH - 4.0f;
-    float x = 2.0f;
-    float y = 2.0f;
-    float max_right = 4.0f;
-
-    for (const auto& it : m_items) {
-        float tw = std::ceil(TextMeasure::measure_width(it.title(), 13.5f)) + 24.0f;
-        float iw = std::min(std::max(44.0f, tw), max_inner_w);
-        if (x > 2.0f && x + iw > w - 2.0f + 0.5f) {
-            x = 2.0f;
-            y += kBarH;
-        }
-        m_item_rects.push_back(Rect::from_xywh(x, y, iw, row_h));
-        x += iw + 2.0f;
-        max_right = std::max(max_right, x);
+    if (!m_style) {
+        m_style = StyleRegistry::create<IMenuBarStyle, FluentMenuBarStyle>();
     }
-
-    float desired_w = (y > 2.0f) ? w : std::max(max_right + 2.0f, w);
-    float desired_h = y + row_h + 2.0f;
-    set_size(m_constraints.constrain(Vec2{desired_w, desired_h}));
+    auto res = m_style->layout(m_items, m_constraints);
+    m_item_rects = std::move(res.item_rects);
+    set_size(res.size);
 }
 
 void RenderMenuBar::paint(PaintContext& ctx) {
-    const Theme& theme = ThemeContext::current();
-
     // 预测锥停留超时检测：鼠标停在三角形内满 300ms 后自动切换至待切换顶层项
     if (m_aim_active && m_pending_open_idx >= 0 && m_open_index >= 0) {
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -64,96 +45,25 @@ void RenderMenuBar::paint(PaintContext& ctx) {
         }
     }
 
-    // 平滑滑动的悬停/激活底板胶囊
-    int active_idx = (m_open_index >= 0) ? m_open_index : m_hovered_index;
-    bool animating = false;
-    if (active_idx >= 0 && active_idx < static_cast<int>(m_item_rects.size())) {
-        const Rect& tr = m_item_rects[static_cast<size_t>(active_idx)];
-        auto now = std::chrono::steady_clock::now();
-        float dt = m_has_anim_time
-            ? std::clamp(std::chrono::duration<float>(now - m_last_anim_time).count(), 0.001f, 0.05f)
-            : (1.0f / 60.0f);
-        m_last_anim_time = now;
-        m_has_anim_time = true;
-
-        if (!m_pill_init) {
-            m_pill_x = tr.min_x;
-            m_pill_y = tr.min_y;
-            m_pill_w = tr.width();
-            m_pill_h = tr.height();
-            m_pill_alpha = 1.0f;
-            m_pill_init = true;
-        } else {
-            float k = 1.0f - std::exp(-dt * 26.0f);
-            if (std::abs(m_pill_x - tr.min_x) > 0.15f || std::abs(m_pill_y - tr.min_y) > 0.15f ||
-                std::abs(m_pill_w - tr.width()) > 0.15f || std::abs(m_pill_h - tr.height()) > 0.15f) {
-                m_pill_x += (tr.min_x - m_pill_x) * k;
-                m_pill_y += (tr.min_y - m_pill_y) * k;
-                m_pill_w += (tr.width() - m_pill_w) * k;
-                m_pill_h += (tr.height() - m_pill_h) * k;
-                animating = true;
-            } else {
-                m_pill_x = tr.min_x;
-                m_pill_y = tr.min_y;
-                m_pill_w = tr.width();
-                m_pill_h = tr.height();
-            }
-            if (m_pill_alpha < 0.99f) {
-                m_pill_alpha += (1.0f - m_pill_alpha) * k;
-                animating = true;
-            } else {
-                m_pill_alpha = 1.0f;
-            }
-        }
-    } else if (m_pill_alpha > 0.01f) {
-        auto now = std::chrono::steady_clock::now();
-        float dt = m_has_anim_time
-            ? std::clamp(std::chrono::duration<float>(now - m_last_anim_time).count(), 0.001f, 0.05f)
-            : (1.0f / 60.0f);
-        m_last_anim_time = now;
-        m_has_anim_time = true;
-        m_pill_alpha *= std::exp(-dt * 22.0f);
-        if (m_pill_alpha < 0.01f) {
-            m_pill_alpha = 0.0f;
-            m_pill_init = false;
-        } else {
-            animating = true;
-        }
-    } else {
-        m_has_anim_time = false;
+    if (!m_style) {
+        m_style = StyleRegistry::create<IMenuBarStyle, FluentMenuBarStyle>();
     }
-
-    if (animating) mark_needs_paint();
-
-    if (m_pill_alpha > 0.01f && m_pill_w > 1.0f) {
-        Color pill_bg = (m_open_index >= 0) ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
-        pill_bg.a *= m_pill_alpha;
-        ctx.draw_rect(Rect::from_xywh(m_pill_x, m_pill_y, m_pill_w, std::max(8.0f, m_pill_h)), pill_bg, 4.0f, 0.0f);
-    }
-
-    Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.94f} : Color{0.0f, 0.0f, 0.0f, 0.90f};
-    Color dis_c  = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.36f} : Color{0.0f, 0.0f, 0.0f, 0.36f};
-
-    for (size_t i = 0; i < m_items.size() && i < m_item_rects.size(); ++i) {
-        const Rect& r = m_item_rects[i];
-        Vec2 ts = TextMeasure::measure(m_items[i].title(), 13.5f);
-        ctx.draw_text(m_items[i].title(),
-                      PointF{std::round(r.min_x + (r.width() - ts.x) * 0.5f),
-                             std::round(r.min_y + (r.height() - ts.y) * 0.5f)},
-                      13.5f, m_items[i].disabled() ? dis_c : text_c);
-    }
+    MenuBarInteractiveState state{
+        .hovered_index = m_hovered_index,
+        .open_index = m_open_index
+    };
+    m_style->paint(ctx, size(), m_items, m_item_rects, state, ThemeContext::current(), *this);
 }
 
 bool RenderMenuBar::is_in_dropdown_aim_cone(PointF cur_pos) const noexcept {
     if (m_open_index < 0 || m_popup_client_rect.width() <= 0.0f || m_popup_client_rect.height() <= 0.0f) {
         return false;
     }
-    // 取下拉菜单近侧边缘（位于菜单栏下方取顶边，向上翻转时取底边）的左右两角
     float bar_cy = global_offset().y +
         ((m_open_index >= 0 && m_open_index < static_cast<int>(m_item_rects.size()))
              ? (m_item_rects[static_cast<size_t>(m_open_index)].min_y +
                 m_item_rects[static_cast<size_t>(m_open_index)].height() * 0.5f)
-             : (kBarH * 0.5f));
+             : (bar_height() * 0.5f));
     float pop_cy = m_popup_client_rect.min_y + m_popup_client_rect.height() * 0.5f;
     float near_y = (pop_cy >= bar_cy) ? m_popup_client_rect.min_y : m_popup_client_rect.max_y;
     PointF b{m_popup_client_rect.min_x, near_y};
@@ -188,7 +98,6 @@ void RenderMenuBar::open_menu_at(int idx) {
 
     clear_aim_cone();
 
-    // 切换菜单前先静默关闭旧菜单，避免触发旧菜单的 on_dismiss 清除新索引
     if (m_overlay_id != 0) {
         uint64_t old_id = m_overlay_id;
         m_overlay_id = 0;
@@ -205,8 +114,7 @@ void RenderMenuBar::open_menu_at(int idx) {
     Vec2 anchor{bar_pos.x + r.min_x, bar_pos.y + win->titlebar_height() + r.max_y + 4.0f};
 
     m_open_index = idx;
-    m_last_anim_time = std::chrono::steady_clock::now();
-    m_has_anim_time = true;
+    if (m_style) m_style->on_active_changed(*this);
 
     auto alive = m_alive;
     m_overlay_id = MenuFlyout::show_at(
@@ -275,7 +183,6 @@ void RenderMenuBar::setup_behavior() {
         const PointF cur_pos = e.position;
         const bool is_mouse = (e.device_kind != PointerDeviceKind::Touch);
 
-        // 展开态下对鼠标斜向移入弹出菜单启用预测锥，避免掠过左右相邻项时误切换
         if (is_mouse && m_open_index >= 0 && m_overlay_id != 0 && idx >= 0 && idx != m_open_index &&
             !m_items[static_cast<size_t>(idx)].disabled()) {
             if (!m_aim_active && m_has_prev_mouse) {
@@ -311,7 +218,6 @@ void RenderMenuBar::setup_behavior() {
             m_hovered_index = idx;
             cursor_shape = (idx >= 0 && !m_items[static_cast<size_t>(idx)].disabled())
                 ? CursorShape::PointingHand : CursorShape::Defer;
-            // WinUI 3 Hot-Track: 移出预测锥后，悬停其他顶层菜单项立即无缝切换
             if (m_open_index >= 0 && idx >= 0 && idx != m_open_index && !m_items[static_cast<size_t>(idx)].disabled()) {
                 open_menu_at(idx);
             } else {

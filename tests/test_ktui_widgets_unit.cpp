@@ -1132,6 +1132,77 @@ void test_pluggable_navigation_widget_styles() {
     }
 }
 
+void test_pluggable_menu_and_toolbar_styles() {
+    std::cout << "[Unit] 菜单与工具栏类控件 (CommandBar / MenuBar / MenuFlyout) 可插拔样式..." << std::endl;
+
+    // 1. CommandBar
+    {
+        struct CustomCommandBarStyle final : public ICommandBarStyle {
+            CommandBarLayoutResult layout(const std::string&, const std::vector<CommandBarItem>&,
+                                          const std::vector<CommandBarItem>&, const CommandBarStyleConfig&,
+                                          const BoxConstraints& c) const override {
+                CommandBarLayoutResult r;
+                r.size = c.constrain(Vec2{300.0f, 48.0f});
+                return r;
+            }
+            void paint(PaintContext&, Vec2, const std::string&, const std::vector<CommandBarItem>&,
+                       const CommandBarLayoutResult&, const CommandBarInteractiveState&,
+                       const CommandBarStyleConfig&, const Theme&) override {}
+        };
+        auto cb_w = WidgetPtr(CommandBar({CommandBarItem("New")}).style<CustomCommandBarStyle>());
+        auto cb_n = std::static_pointer_cast<RenderCommandBar>(cb_w->create_render_node());
+        cb_n->layout(BoxConstraints::loose(Vec2{500.0f, 100.0f}));
+        check(std::abs(cb_n->size().x - 300.0f) < 0.01f && std::abs(cb_n->size().y - 48.0f) < 0.01f,
+              "CommandBar pluggable ICommandBarStyle layout");
+    }
+
+    // 2. MenuBar
+    {
+        struct CustomMenuBarStyle final : public IMenuBarStyle {
+            float bar_height() const noexcept override { return 38.0f; }
+            MenuBarLayoutResult layout(const std::vector<MenuBarItem>&, const BoxConstraints& c) const override {
+                MenuBarLayoutResult r;
+                r.size = c.constrain(Vec2{320.0f, 38.0f});
+                return r;
+            }
+            void paint(PaintContext&, Vec2, const std::vector<MenuBarItem>&, const std::vector<Rect>&,
+                       const MenuBarInteractiveState&, const Theme&, StyleHost&) override {}
+        };
+        auto mb_w = WidgetPtr(MenuBar({MenuBarItem("File")}).style<CustomMenuBarStyle>());
+        auto mb_n = std::static_pointer_cast<RenderMenuBar>(mb_w->create_render_node());
+        mb_n->layout(BoxConstraints::loose(Vec2{500.0f, 100.0f}));
+        check(std::abs(mb_n->size().x - 320.0f) < 0.01f && std::abs(mb_n->size().y - 38.0f) < 0.01f,
+              "MenuBar pluggable IMenuBarStyle layout");
+    }
+
+    // 3. MenuFlyout (via StyleScopeGuard)
+    {
+        struct CustomMenuFlyoutStyle final : public IMenuFlyoutStyle {
+            Vec2 measure_ideal_size(const std::vector<MenuFlyoutItem>&, bool,
+                                    const std::vector<std::shared_ptr<RenderBox>>&,
+                                    const std::vector<std::shared_ptr<RenderBox>>&) const override {
+                return Vec2{210.0f, 96.0f};
+            }
+            MenuFlyoutLayoutResult layout(const std::vector<MenuFlyoutItem>&, bool,
+                                          const std::vector<std::shared_ptr<RenderBox>>&,
+                                          const std::vector<std::shared_ptr<RenderBox>>&) const override {
+                MenuFlyoutLayoutResult r;
+                r.size = Vec2{210.0f, 96.0f};
+                return r;
+            }
+            void paint(PaintContext&, Vec2, const std::vector<MenuFlyoutItem>&, bool, const std::vector<Rect>&,
+                       const std::vector<std::shared_ptr<RenderBox>>&, const std::vector<std::shared_ptr<RenderBox>>&,
+                       const MenuFlyoutInteractiveState&, const Theme&, StyleHost&) override {}
+        };
+        StyleScopeGuard scope;
+        scope.use<IMenuFlyoutStyle, CustomMenuFlyoutStyle>();
+        RenderMenuFlyout mf({MenuFlyoutItem("Cut"), MenuFlyoutItem("Copy")}, nullptr);
+        Vec2 sz = mf.compute_ideal_size();
+        check(std::abs(sz.x - 210.0f) < 0.01f && std::abs(sz.y - 96.0f) < 0.01f,
+              "MenuFlyout pluggable IMenuFlyoutStyle via StyleScopeGuard");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1157,6 +1228,7 @@ int main() {
     test_pluggable_collection_and_dialog_styles();
     test_pluggable_layout_widget_styles();
     test_pluggable_navigation_widget_styles();
+    test_pluggable_menu_and_toolbar_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

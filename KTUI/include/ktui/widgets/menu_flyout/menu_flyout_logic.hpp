@@ -6,28 +6,30 @@
 #include <ktui/binding/binding.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
-#include <ktui/widgets/common/fluent_chrome.hpp>
-#include <ktui/widgets/common/fluent_icons.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 
 namespace ktui {
 
-// WinUI 3 MenuFlyout 弹出菜单渲染盒 (支持多级级联子菜单、预测锥与任意真实控件嵌套)
-class RenderMenuFlyout : public RenderBox {
+// WinUI 3 MenuFlyout 弹出菜单渲染盒 (Logic Layer)
+// 专注多级级联子菜单、预测锥与点击/勾选逻辑；尺寸排布、弹出动效与菜单项绘制完全委托给 IMenuFlyoutStyle
+class RenderMenuFlyout : public RenderBox, public StyleHost {
 public:
     RenderMenuFlyout(std::vector<MenuFlyoutItem> items,
                      Fn<void()> on_close,
                      Fn<void()> on_close_all = nullptr,
-                     Fn<void()> on_pointer_activity = nullptr)
-        : m_items(std::move(items)),
+                     Fn<void()> on_pointer_activity = nullptr,
+                     std::unique_ptr<IMenuFlyoutStyle> custom_style = nullptr)
+        : m_style(custom_style ? std::move(custom_style)
+                               : StyleRegistry::create<IMenuFlyoutStyle, FluentMenuFlyoutStyle>()),
+          m_items(std::move(items)),
           m_on_close(std::move(on_close)),
           m_on_close_all(std::move(on_close_all)),
           m_on_pointer_activity(std::move(on_pointer_activity)) {
@@ -68,6 +70,17 @@ public:
         }
     }
 
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IMenuFlyoutStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IMenuFlyoutStyle, FluentMenuFlyoutStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IMenuFlyoutStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     [[nodiscard]] Vec2 compute_ideal_size();
@@ -82,9 +95,10 @@ public:
 
     [[nodiscard]] static bool point_in_triangle(PointF p, PointF a, PointF b, PointF c) noexcept;
 
+    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
+    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
+
 private:
-    static constexpr float kItemH = 32.0f;
-    static constexpr float kSepH = 9.0f;
     static constexpr int64_t kAimDwellMs = 300;
 
     [[nodiscard]] bool is_in_submenu_aim_cone(PointF cur_pos) const noexcept;
@@ -112,6 +126,7 @@ private:
 
     void setup_behavior();
 
+    std::unique_ptr<IMenuFlyoutStyle> m_style;
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
 
@@ -136,12 +151,6 @@ private:
     bool m_aim_active{false};
     int m_pending_hover_idx{-1};
     std::chrono::steady_clock::time_point m_aim_last_move{};
-public:
-    void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
-    [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
-
-private:
-    FluentPopupSurface m_surface;
     PopupPresentationMode m_popup_mode{PopupPresentationMode::Auto};
 };
 
@@ -177,7 +186,6 @@ struct MenuFlyout {
         float gx = window_pos.x;
         float gy = window_pos.y;
         if (use_os) {
-            // 系统级弹出菜单按显示器工作区边界翻转，允许自由突破宿主窗口边界
             const Rect sb = win->monitor_work_area_in_window_coords();
             gx = (window_pos.x + sz.x > sb.max_x - 4.0f) ? (window_pos.x - sz.x) : window_pos.x;
             gy = (window_pos.y + sz.y > sb.max_y - 4.0f) ? (window_pos.y - sz.y) : window_pos.y;
@@ -208,7 +216,7 @@ struct MenuFlyout {
     }
 };
 
-// 右键上下文菜单容器 (ContextMenuArea): 为任意子控件绑定右键弹出 MenuFlyout (支持静态 items 或动态 items_builder)
+// 右键上下文菜单容器 (ContextMenuArea)
 class RenderContextMenuArea : public RenderBox {
 public:
     RenderContextMenuArea() noexcept {
@@ -371,5 +379,5 @@ inline ContextMenuArea::operator WidgetPtr() const& {
 inline ContextMenuArea::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<ContextMenuAreaWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

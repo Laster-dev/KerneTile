@@ -85,4 +85,11 @@ private:
     } m_props;
 };
 
+// MenuFlyout 交互状态模型 (Data Layer)
+struct MenuFlyoutInteractiveState {
+    int hovered_index{-1};
+    int pressed_index{-1};
+    int open_sub_index{-1};
+};
+
 } // namespace ktui
