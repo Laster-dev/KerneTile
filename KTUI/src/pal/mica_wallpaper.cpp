@@ -7,7 +7,9 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
 #include <thread>
+#endif
 #include <vector>
 
 #if defined(_WIN32)
@@ -245,6 +247,7 @@ void load_wallpaper_into_cache(BlurredWallpaperCache& c) {
     c.loading_async = false;
 }
 
+#if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
 void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& holder) {
     if (holder->loaded || holder->loading_async) return;
     holder->loading_async = true;
@@ -264,6 +267,7 @@ void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& ho
         }
     }).detach();
 }
+#endif
 
 // W3C / Direct2D D2D1_BLEND_MODE_LUMINOSITY 精确亮度计算与色度保留 SetLum 实现
 // 与 Windows 11 DWM MicaController 内部 Luminosity Blend 管线完全一致
