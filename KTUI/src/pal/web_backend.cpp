@@ -96,6 +96,16 @@ EM_JS(void, ktui_js_init_stage, (), {
             }
         });
 
+        if (typeof ResizeObserver !== 'undefined') {
+            var ro = new ResizeObserver(function() {
+                var cbs = window._ktuiViewportCbs || [];
+                for (var i = 0; i < cbs.length; ++i) {
+                    try { cbs[i](); } catch (_) {}
+                }
+            });
+            ro.observe(stage);
+        }
+
         var watchDpr = function() {
             if (!window.matchMedia) return;
             var dpr = window.devicePixelRatio || 1;
@@ -285,6 +295,13 @@ EM_JS(void, ktui_js_set_canvas_visible, (int win_id, int visible), {
     entry.visible = vis;
     entry.canvas.style.display = vis ? 'block' : 'none';
     entry.canvas.style.pointerEvents = vis ? 'auto' : 'none';
+});
+
+EM_JS(void, ktui_js_reset_canvas_css_size, (int win_id), {
+    var entry = Module['ktuiWindows'] && Module['ktuiWindows'].get(win_id);
+    if (!entry || !entry.canvas) return;
+    if (entry.canvas.style.width !== '100%') entry.canvas.style.width = '100%';
+    if (entry.canvas.style.height !== '100%') entry.canvas.style.height = '100%';
 });
 
 EM_JS(void, ktui_js_set_window_title, (int win_id, const char* title), {
@@ -912,6 +929,7 @@ public:
     }
 
     void handle_viewport_resized() {
+        ktui_js_reset_canvas_css_size(m_win_id);
         const float cur_dpi = ktui_js_get_dpi_scale();
         if (cur_dpi != m_last_dpi_scale) {
             m_last_dpi_scale = cur_dpi;

@@ -35,15 +35,33 @@ env:
   CCACHE_ENABLE: '1'
   CCACHE_SLOPPINESS: 'pch_defines,time_macros,include_file_mtime,include_file_ctime'
   CCACHE_COMPRESS: 'true'
+  CCACHE_NOHASHDIR: 'true'
+  CCACHE_COMPILERCHECK: 'content'
 
 jobs:
   # ============================================================================
-  # Windows Gallery: x64 / x86 / arm64 (D3D12 + Pure GDI, Clang-CL -Oz + Hybrid CRT)
+  # Windows Gallery: x64 / x86 / arm64 并行矩阵 (D3D12 + Pure GDI, Clang-CL -Oz + Hybrid CRT)
   # ============================================================================
   build-windows:
-    name: Gallery Windows (x64 / x86 / arm64)
+    name: Gallery Windows (${{ matrix.arch }})
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            vcvars: amd64
+            target: x86_64-pc-windows-msvc
+            proc: AMD64
+          - arch: x86
+            vcvars: amd64_x86
+            target: i686-pc-windows-msvc
+            proc: x86
+          - arch: arm64
+            vcvars: amd64_arm64
+            target: aarch64-pc-windows-msvc
+            proc: ARM64
 
     steps:
       - name: Checkout
@@ -52,12 +70,23 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: win-gallery
-          max-size: 600M
+          key: win-gallery-${{ matrix.arch }}
+          max-size: 300M
 
-      - name: Build Windows Galleries (x64, x86, arm64)
+      - name: Build Windows Gallery (${{ matrix.arch }} D3D12 + Pure GDI)
         shell: pwsh
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
+          $coreRepo = (Select-String -Path CMakeLists.txt -Pattern 'set\(KERNETILE_CORE_GIT_REPOSITORY\s+"([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1)
+          $coreTag  = (Select-String -Path CMakeLists.txt -Pattern 'set\(KERNETILE_CORE_GIT_TAG\s+"([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1)
+          if (-not $coreRepo -or -not $coreTag) {
+            throw "Failed to parse KERNETILE_CORE_GIT_REPOSITORY / KERNETILE_CORE_GIT_TAG from CMakeLists.txt"
+          }
+          git clone --depth 1 --branch $coreTag $coreRepo _kernetile_core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $coreDir = (Resolve-Path _kernetile_core).Path -replace '\\','/'
+
           $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vcvarsall = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
           $llvmBin = ($vsPath + "\VC\Tools\Llvm\x64\bin") -replace '\\','/'
@@ -67,35 +96,31 @@ jobs:
           }
           $env:PATH = "$($llvmBin -replace '/','\');$ninjaBin;$env:PATH"
 
-          $targets = @(
-            @{ arch = 'x64';   vcvars = 'amd64';       target = 'x86_64-pc-windows-msvc';  proc = 'AMD64' },
-            @{ arch = 'x86';   vcvars = 'amd64_x86';   target = 'i686-pc-windows-msvc';    proc = 'x86'   },
-            @{ arch = 'arm64'; vcvars = 'amd64_arm64'; target = 'aarch64-pc-windows-msvc'; proc = 'ARM64' }
-          )
+          $arch   = '${{ matrix.arch }}'
+          $vcvars = '${{ matrix.vcvars }}'
+          $target = '${{ matrix.target }}'
+          $proc   = '${{ matrix.proc }}'
 
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          foreach ($t in $targets) {
-            $arch = $t.arch
-            Write-Host "=== Building Windows $arch (D3D12 + Pure GDI) ==="
-            $cmd = @(
-              "call `"$vcvarsall`" $($t.vcvars)",
-              "cmake -B build-win-$arch -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_SYSTEM_PROCESSOR=$($t.proc) -DCMAKE_CXX_COMPILER=`"$llvmBin/clang-cl.exe`" -DCMAKE_CXX_COMPILER_TARGET=$($t.target) -DCMAKE_LINKER=`"$llvmBin/lld-link.exe`" -DCMAKE_AR=`"$llvmBin/llvm-lib.exe`" -DCMAKE_CXX_FLAGS=`"--target=$($t.target)`"",
-              "cmake --build build-win-$arch --target ktui_gallery",
-              "cmake -B build-win-$arch-gdi -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DKERNETILE_WINDOWS_PURE_GDI=ON -DCMAKE_SYSTEM_PROCESSOR=$($t.proc) -DCMAKE_CXX_COMPILER=`"$llvmBin/clang-cl.exe`" -DCMAKE_CXX_COMPILER_TARGET=$($t.target) -DCMAKE_LINKER=`"$llvmBin/lld-link.exe`" -DCMAKE_AR=`"$llvmBin/llvm-lib.exe`" -DCMAKE_CXX_FLAGS=`"--target=$($t.target)`"",
-              "cmake --build build-win-$arch-gdi --target ktui_gallery"
-            ) -join " && "
-            cmd /c $cmd
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "=== Building Windows $arch (D3D12 + Pure GDI) ==="
+          $cmd = @(
+            "call `"$vcvarsall`" $vcvars",
+            "cmake -B build-win-$arch -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DKERNETILE_CORE_LOCAL_DIR=`"$coreDir`" -DCMAKE_SYSTEM_PROCESSOR=$proc -DCMAKE_CXX_COMPILER=`"$llvmBin/clang-cl.exe`" -DCMAKE_CXX_COMPILER_TARGET=$target -DCMAKE_LINKER=`"$llvmBin/lld-link.exe`" -DCMAKE_AR=`"$llvmBin/llvm-lib.exe`" -DCMAKE_CXX_FLAGS=`"--target=$target`"",
+            "cmake --build build-win-$arch --target ktui_gallery --parallel",
+            "cmake -B build-win-$arch-gdi -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DKERNETILE_WINDOWS_PURE_GDI=ON -DKERNETILE_CORE_LOCAL_DIR=`"$coreDir`" -DCMAKE_SYSTEM_PROCESSOR=$proc -DCMAKE_CXX_COMPILER=`"$llvmBin/clang-cl.exe`" -DCMAKE_CXX_COMPILER_TARGET=$target -DCMAKE_LINKER=`"$llvmBin/lld-link.exe`" -DCMAKE_AR=`"$llvmBin/llvm-lib.exe`" -DCMAKE_CXX_FLAGS=`"--target=$target`"",
+            "cmake --build build-win-$arch-gdi --target ktui_gallery --parallel"
+          ) -join " && "
+          cmd /c $cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            Copy-Item "build-win-$arch/ktui_gallery.exe" "dist/windows/ktui_gallery-windows-$arch.exe"
-            Copy-Item "build-win-$arch-gdi/ktui_gallery.exe" "dist/windows/ktui_gallery-windows-$arch-gdi.exe"
-          }
+          Copy-Item "build-win-$arch/ktui_gallery.exe" "dist/windows/ktui_gallery-windows-$arch.exe"
+          Copy-Item "build-win-$arch-gdi/ktui_gallery.exe" "dist/windows/ktui_gallery-windows-$arch-gdi.exe"
           Get-Item dist/windows/* | Select-Object Name, Length
 
-      - name: Upload Windows Artifacts
+      - name: Upload Windows Artifacts (${{ matrix.arch }})
         uses: actions/upload-artifact@v4
         with:
-          name: ktui_gallery-windows
+          name: ktui_gallery-windows-${{ matrix.arch }}
           path: dist/windows/*
 
   # ============================================================================

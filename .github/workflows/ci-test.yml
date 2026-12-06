@@ -27,6 +27,8 @@ env:
   CCACHE_ENABLE: '1'
   CCACHE_SLOPPINESS: 'pch_defines,time_macros,include_file_mtime,include_file_ctime'
   CCACHE_COMPRESS: 'true'
+  CCACHE_NOHASHDIR: 'true'
+  CCACHE_COMPILERCHECK: 'content'
 
 jobs:
   # ============================================================================
@@ -63,10 +65,14 @@ jobs:
 
       - name: Configure & Build Tests (Windows Pure-GDI Release)
         shell: pwsh
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
           cmake -B build-ci-win -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DBUILD_TESTING=ON `
+            -DKERNETILE_BUILD_EXAMPLES=OFF `
+            -DKERNETILE_ENABLE_LTO=OFF `
             -DKERNETILE_WINDOWS_PURE_GDI=ON `
             -DCMAKE_CXX_COMPILER="${env:LLVM_BIN}/clang-cl.exe" `
             -DCMAKE_LINKER="${env:LLVM_BIN}/lld-link.exe" `
@@ -105,10 +111,14 @@ jobs:
             libvulkan-dev glslang-tools fonts-liberation
 
       - name: Configure & Build Tests (Linux Release)
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
           cmake -B build-ci-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
+            -DKERNETILE_BUILD_EXAMPLES=OFF \
+            -DKERNETILE_ENABLE_LTO=OFF \
             -DCMAKE_CXX_COMPILER=clang++
           cmake --build build-ci-linux --parallel
 
@@ -189,10 +199,14 @@ jobs:
           which ccache >/dev/null 2>&1 || brew install ccache
 
       - name: Configure & Build Tests (macOS arm64 Release)
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
           cmake -B build-ci-macos -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
+            -DKERNETILE_BUILD_EXAMPLES=OFF \
+            -DKERNETILE_ENABLE_LTO=OFF \
             -DCMAKE_OSX_ARCHITECTURES=arm64
           cmake --build build-ci-macos --parallel
 
@@ -245,10 +259,14 @@ jobs:
           which ccache >/dev/null 2>&1 || brew install ccache
 
       - name: Configure & Build Tests (macOS x64 Release)
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
           cmake -B build-ci-macos -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
+            -DKERNETILE_BUILD_EXAMPLES=OFF \
+            -DKERNETILE_ENABLE_LTO=OFF \
             -DCMAKE_OSX_ARCHITECTURES=x86_64
           cmake --build build-ci-macos --parallel
 

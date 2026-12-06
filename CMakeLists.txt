@@ -3,6 +3,7 @@ project(KerneTile VERSION 2.2.3 LANGUAGES CXX)
 
 # 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+option(KERNETILE_ENABLE_LTO "Enable Link-Time Optimization (LTO/LTCG) in Release builds" ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -49,15 +50,19 @@ if (MSVC)
             $<$<CONFIG:Release>:/clang:-fno-ident>
             $<$<CONFIG:Release>:/clang:-fno-asynchronous-unwind-tables>
             $<$<CONFIG:Release>:/clang:-fno-unwind-tables>
-            $<$<CONFIG:Release>:/clang:-flto>
         )
+        set(_KT_CLANG_CL_LTO_FLAGS "")
+        if (KERNETILE_ENABLE_LTO)
+            add_compile_options($<$<CONFIG:Release>:/clang:-flto>)
+            set(_KT_CLANG_CL_LTO_FLAGS " /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions")
+        endif()
         # Hybrid CRT + Full LTO + LLD Outliner/MergeFunc/ICF/GC: 零 VC++ Redist 依赖 + Clang -Oz/FullLTO 极致代码压缩
         if (KERNETILE_STATIC_UCRT)
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions")
-            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions")
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF${_KT_CLANG_CL_LTO_FLAGS}")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF${_KT_CLANG_CL_LTO_FLAGS}")
         else()
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
-            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF /OPT:LLDLTO=3 /mllvm:-enable-machine-outliner=always /mllvm:-enable-merge-functions /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF${_KT_CLANG_CL_LTO_FLAGS} /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /OPT:REF /OPT:ICF${_KT_CLANG_CL_LTO_FLAGS} /NODEFAULTLIB:libucrt.lib ucrt.lib")
         endif()
     else()
         string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
@@ -66,18 +71,22 @@ if (MSVC)
             /W4 /permissive- /utf-8 /EHs-c- /GR-
             $<$<CONFIG:Release>:/Gy>
             $<$<CONFIG:Release>:/Gw>
-            $<$<CONFIG:Release>:/GL>
             $<$<CONFIG:Release>:/Zc:inline>
             $<$<CONFIG:Release>:/GS->
         )
-        set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "${CMAKE_STATIC_LINKER_FLAGS_RELEASE} /LTCG")
+        set(_KT_MSVC_LTCG_FLAG "")
+        if (KERNETILE_ENABLE_LTO)
+            add_compile_options($<$<CONFIG:Release>:/GL>)
+            set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "${CMAKE_STATIC_LINKER_FLAGS_RELEASE} /LTCG")
+            set(_KT_MSVC_LTCG_FLAG " /LTCG")
+        endif()
         # Hybrid CRT: 静态链接 libvcruntime/libcpmt (零 VC++ Redist 依赖)，默认动态链接 ucrtbase.dll (Win7 无 KB2999226 可开启 KERNETILE_STATIC_UCRT=ON)
         if (KERNETILE_STATIC_UCRT)
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5")
-            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5")
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE}${_KT_MSVC_LTCG_FLAG} /OPT:REF /OPT:ICF=5")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE}${_KT_MSVC_LTCG_FLAG} /OPT:REF /OPT:ICF=5")
         else()
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
-            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE}${_KT_MSVC_LTCG_FLAG} /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
+            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE}${_KT_MSVC_LTCG_FLAG} /OPT:REF /OPT:ICF=5 /NODEFAULTLIB:libucrt.lib ucrt.lib")
         endif()
     endif()
 else()
@@ -106,10 +115,15 @@ else()
             string(REPLACE "-O2" "-Oz" CMAKE_OBJCXX_FLAGS_RELEASE "${CMAKE_OBJCXX_FLAGS_RELEASE}")
             add_compile_options(
                 $<$<CONFIG:Release>:-Oz>
-                $<$<CONFIG:Release>:-flto=thin>
             )
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
-            set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
+            if (KERNETILE_ENABLE_LTO)
+                add_compile_options($<$<CONFIG:Release>:-flto=thin>)
+                set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
+                set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -flto=thin -Wl,-dead_strip")
+            else()
+                set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -Wl,-dead_strip")
+                set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -Wl,-dead_strip")
+            endif()
         elseif (KERNETILE_ZIG_CXX)
             # zig c++ 内置 Clang 19 + LLD + 静态 libc++，可锁定 glibc 2.28 跨发行版运行
             string(REPLACE "-O3" "-Oz" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
@@ -131,9 +145,13 @@ else()
                 $<$<CONFIG:Release>:-fdata-sections>
                 $<$<CONFIG:Release>:-fno-asynchronous-unwind-tables>
                 $<$<CONFIG:Release>:-fno-unwind-tables>
-                $<$<CONFIG:Release>:-flto=thin>
             )
-            set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -flto=thin -fuse-ld=lld -Wl,--gc-sections -Wl,--icf=all -Wl,--strip-all")
+            if (KERNETILE_ENABLE_LTO)
+                add_compile_options($<$<CONFIG:Release>:-flto=thin>)
+                set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -flto=thin -fuse-ld=lld -Wl,--gc-sections -Wl,--icf=all -Wl,--strip-all")
+            else()
+                set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -fuse-ld=lld -Wl,--gc-sections -Wl,--icf=all -Wl,--strip-all")
+            endif()
         else()
             string(REPLACE "-O3" "-Os" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
             add_compile_options(
