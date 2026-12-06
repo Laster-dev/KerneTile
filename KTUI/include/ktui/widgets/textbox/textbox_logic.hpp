@@ -5,16 +5,13 @@
 
 #include "textbox_data.hpp"
 #include "textbox_style.hpp"
-#include <ktui/animation/animation.hpp>
-#include <ktui/animation/cubic_bezier.hpp>
-#include <ktui/animation/spring_caret.hpp>
-#include <ktui/material/material_painter.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/event/text_input_client.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/pal/clipboard.hpp>
@@ -24,22 +21,26 @@
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cwctype>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace ktui {
 
-// 桌面级紧凑单行文本框渲染盒 (RenderTextBox - Logic Layer)
-// 职责：文本编辑、IME 输入法集成、撤销/重做、选区管理、剪贴板交互、光标闪烁与 Fluent 底部活动聚焦线驱动
-class RenderTextBox : public RenderBox, public ITextInputClient {
+// 桌面级紧凑单行文本框渲染盒 (RenderTextBox - Pure Logic Layer)
+class RenderTextBox : public RenderBox, public ITextInputClient, public StyleHost {
 public:
-    RenderTextBox() noexcept {
+    RenderTextBox() noexcept
+        : m_style(StyleRegistry::create<ITextBoxStyle, FluentTextBoxStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::IBeam;
         setup_behavior();
@@ -50,6 +51,18 @@ public:
         m_context_popup.close();
         m_touch_handles.hide();
     }
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ITextBoxStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ITextBoxStyle, FluentTextBoxStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ITextBoxStyle* style() const noexcept { return m_style.get(); }
 
     void on_unmounted() override {
         m_context_popup.close();
@@ -213,10 +226,13 @@ public:
     // ==================== 布局度量 (Layout & Measure) ====================
 
     void perform_layout() override {
-        auto style = resolve_current_style();
-        float desired_w = m_preferred_width; // 默认紧凑最小宽度 120px，派生控件可按需指定
-        float desired_h = style.height;
-        m_size = m_constraints.constrain(Vec2{desired_w, desired_h});
+        const Theme& theme = ThemeContext::current();
+        auto resolved = resolve_current_style();
+        if (m_style) {
+            m_size = m_style->measure(m_data, m_state, resolved, m_preferred_width, m_constraints, theme);
+        } else {
+            m_size = m_constraints.constrain(Vec2{m_preferred_width, resolved.height});
+        }
         ensure_cursor_visible();
     }
 
@@ -395,51 +411,7 @@ private:
     std::vector<TextBoxUndoState> m_redo_stack;
     bool m_is_undoing{false};
 
-    static Color lerp_color(const Color& a, const Color& b, float t) noexcept {
-        float c = std::clamp(t, 0.0f, 1.0f);
-        return Color{
-            a.r + (b.r - a.r) * c,
-            a.g + (b.g - a.g) * c,
-            a.b + (b.b - a.b) * c,
-            a.a + (b.a - a.a) * c
-        };
-    }
-
     void trigger_focus_animations(bool focused);
-
-    // Uiverse (WhiteNervosa/bad-mole-33) 动画曲线与时长常量
-    static constexpr float kBeforeDurationSec = 0.20f;      // 200ms
-    static constexpr float kAfterDurationSec = 0.25f;       // 250ms
-    static constexpr float kPlaceholderDurationSec = 0.25f; // 250ms
-    static constexpr float kBgDurationSec = 0.20f;          // 200ms
-    static constexpr CubicBezier kCurveBefore{0.4f, 0.0f, 0.2f, 1.0f};
-    static constexpr CubicBezier kCurveAfter{0.0f, 0.0f, 0.2f, 1.0f};
-    static constexpr CubicBezier kCurveBg{0.25f, 0.8f, 0.25f, 1.0f};
-
-    // 动效管理器托管的底部活动高亮线驱动器 + Uiverse 四路平滑过渡状态
-    MotionTween<float> m_focus_line_tween;
-    std::chrono::steady_clock::time_point m_last_tick_time{};
-
-    float m_before_from{0.0f};
-    float m_before_to{0.0f};
-    float m_before_progress{0.0f};
-    float m_before_elapsed{kBeforeDurationSec};
-
-    float m_after_from{0.0f};
-    float m_after_to{0.0f};
-    float m_after_scale{0.0f};
-    float m_after_elapsed{kAfterDurationSec};
-
-    float m_placeholder_from{1.0f};
-    float m_placeholder_to{1.0f};
-    float m_placeholder_opacity{1.0f};
-    float m_placeholder_elapsed{kPlaceholderDurationSec};
-
-    bool m_bg_initialized{false};
-    Color m_bg_from{};
-    Color m_bg_to{};
-    Color m_bg_current{};
-    float m_bg_elapsed{kBgDurationSec};
 
     // 自定义覆盖属性
     std::optional<Color> m_custom_bg;
@@ -525,7 +497,7 @@ public:
     void set_smooth_caret(bool enabled) noexcept {
         if (m_smooth_caret != enabled) {
             m_smooth_caret = enabled;
-            if (!enabled) m_spring_caret.reset();
+            if (!enabled && m_style) m_style->on_reset_caret();
             mark_needs_paint();
         }
     }
@@ -540,7 +512,7 @@ public:
         m_selection_anchor = m_cursor_index;
         m_state.is_focused = true;
         m_blink_visible = true;
-        m_spring_caret.notify_activity();
+        if (m_style) m_style->on_caret_activity();
         ensure_cursor_visible();
         mark_needs_paint();
     }
@@ -549,7 +521,6 @@ private:
     bool m_borderless_inline{false};
     bool m_smooth_caret{true};
     bool m_inset_shadow{false};
-    SpringCaretSolver m_spring_caret;
     float m_preferred_width{120.0f};
     std::string m_ghost_suffix;
     std::string m_ghost_badge;
@@ -574,6 +545,7 @@ private:
     TextInputConfiguration m_input_config{};
     Fn<bool(const PointerEvent&)> m_touch_tap_exclude_predicate;
     Fn<KeyEventResult(const KeyEvent&)> m_key_intercept;
+    std::unique_ptr<ITextBoxStyle> m_style;
 };
 
 } // namespace ktui
@@ -609,6 +581,8 @@ struct TextBoxProps {
     std::vector<std::string> ghost_suggestions{};
     Fn<std::string(const std::string&)> ghost_predictor{nullptr};
     Fn<void(const std::string&)> on_ghost_accepted{nullptr};
+    std::function<std::unique_ptr<ITextBoxStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式单行文本框 (TextBox)
@@ -647,10 +621,56 @@ public:
     TextBox& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
     TextBox&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 TextBox().style<MaterialTextBoxStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextBoxStyle>
+    TextBox& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ITextBoxStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextBoxStyle>
+    TextBox&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextBoxStyle>
+    TextBox& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextBoxStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextBoxStyle>
+    TextBox&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     TextBoxProps m_props;
 };
 
@@ -683,6 +703,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTextBox>();
+        apply_style_to_node(node);
         apply_desc_to_node(node);
         apply_bindings(node);
         return node;
@@ -690,6 +711,7 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto box = std::static_pointer_cast<RenderTextBox>(node)) {
+            apply_style_to_node(box);
             apply_desc_to_node(box);
         }
         apply_bindings(node);
@@ -698,6 +720,13 @@ public:
     [[nodiscard]] const TextBoxProps& desc() const noexcept { return m_desc; }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderTextBox>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply_desc_to_node(const std::shared_ptr<RenderTextBox>& node) {
         node->set_is_password(m_desc.is_password);
         node->set_read_only(m_desc.is_read_only);
@@ -732,6 +761,7 @@ private:
     }
 
     TextBoxProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline TextBox::operator WidgetPtr() const& {

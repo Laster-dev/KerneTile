@@ -29,50 +29,17 @@ void RenderAutoSuggestPopup::set_suggestions(std::vector<std::string> suggestion
 
 void RenderAutoSuggestPopup::paint(PaintContext& ctx) {
     if (m_scroll.update_frame()) mark_needs_paint();
-    auto st = m_surface.tick();
-    if (st.animating) mark_needs_paint();
-
     const Theme& theme = ThemeContext::current();
-    const auto resolved_style = AutoSuggestBoxStyleResolver::resolve(theme);
-    float anim_h = std::max(24.0f, size().y * (0.78f + 0.22f * st.ease));
-    float alpha = st.alpha;
-
-    FluentPopupSurface::paint_panel(ctx, theme, Rect::from_xywh(0.0f, 0.0f, size().x, anim_h), alpha);
-
-    Color hov_bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.068f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.045f * alpha};
-    Color hi_bg  = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.095f * alpha} : Color{0.0f, 0.0f, 0.0f, 0.065f * alpha};
-    Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.95f * alpha}  : Color{0.0f, 0.0f, 0.0f, 0.90f * alpha};
-    Color mute_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.48f * alpha}  : Color{0.0f, 0.0f, 0.0f, 0.48f * alpha};
-
-    if (m_suggestions.empty()) {
-        const char* empty_lbl = FrameworkStrings::current().no_matching_results;
-        Vec2 ts = TextMeasure::measure(empty_lbl, 13.0f);
-        ctx.draw_text(empty_lbl, PointF{14.0f, std::round((anim_h - ts.y) * 0.5f)}, 13.0f, mute_c);
-        return;
+    if (m_style) {
+        AutoSuggestPopupState st{};
+        st.hovered_index = m_hovered;
+        st.highlighted_index = m_highlighted;
+        st.scroll_offset = m_scroll.offset();
+        m_style->paint_popup(ctx, size(), m_suggestions, st, theme, *this);
     }
-
-    ctx.push_clip(Rect::from_xywh(1.0f, 4.0f, size().x - 2.0f, std::max(0.0f, anim_h - 8.0f)));
-    float y = 4.0f - m_scroll.offset();
-    for (size_t i = 0; i < m_suggestions.size(); ++i) {
-        Rect row = Rect::from_xywh(4.0f, y, size().x - 8.0f, kItemH);
-        if (row.max_y >= 0.0f && row.min_y <= anim_h) {
-            if (static_cast<int>(i) == m_highlighted) {
-                ctx.draw_rect(row, hi_bg, 4.0f, 0.0f);
-                Color pill = resolved_style.accent;
-                pill.a *= alpha;
-                ctx.draw_rect(Rect::from_xywh(row.min_x + 2.0f, row.min_y + 8.0f, 3.0f, kItemH - 16.0f), pill, 1.5f, 0.0f);
-            } else if (static_cast<int>(i) == m_hovered) {
-                ctx.draw_rect(row, hov_bg, 4.0f, 0.0f);
-            }
-            Vec2 ts = TextMeasure::measure(m_suggestions[i], 13.0f);
-            ctx.draw_text(m_suggestions[i],
-                          PointF{row.min_x + 12.0f, std::round(row.min_y + (kItemH - ts.y) * 0.5f)},
-                          13.0f, text_c);
-        }
-        y += kItemH;
+    if (!m_suggestions.empty()) {
+        m_scroll.paint_scrollbar(ctx, theme);
     }
-    ctx.pop_clip();
-    m_scroll.paint_scrollbar(ctx, theme);
 }
 
 void RenderAutoSuggestPopup::setup_behavior() {
@@ -80,7 +47,7 @@ void RenderAutoSuggestPopup::setup_behavior() {
         .get_viewport = [this]() {
             return Rect::from_xywh(1.0f, 4.0f, std::max(0.0f, size().x - 2.0f), std::max(0.0f, size().y - 8.0f));
         },
-        .get_content_height = [this]() { return static_cast<float>(m_suggestions.size()) * kItemH; },
+        .get_content_height = [this]() { return static_cast<float>(m_suggestions.size()) * item_height(); },
         .on_scroll_changed = nullptr,
         .can_start_touch_drag = [this](const PointerEvent& e) {
             return e.local_position.y >= 4.0f && e.local_position.y <= size().y - 4.0f;
@@ -219,24 +186,41 @@ void RenderAutoSuggestBox::set_text_value(const std::string& v) {
 }
 
 void RenderAutoSuggestBox::perform_layout() {
-    float header_h = m_header.empty() ? 0.0f : 22.0f;
-    float w = (m_width > 0.0f) ? m_width : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 280.0f);
-    set_size(m_constraints.constrain(Vec2{w, header_h + 32.0f}));
+    const Theme& theme = ThemeContext::current();
+    AutoSuggestBoxData d{m_text, m_placeholder, m_header, m_width, m_disabled};
+    if (m_style) {
+        m_metrics = m_style->layout(d, m_constraints, theme);
+        set_size(m_metrics.size);
+    } else {
+        float header_h = m_header.empty() ? 0.0f : 22.0f;
+        float w = (m_width > 0.0f) ? m_width : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 280.0f);
+        Vec2 sz = m_constraints.constrain(Vec2{w, header_h + 32.0f});
+        m_metrics.size = sz;
+        m_metrics.header_height = header_h;
+        m_metrics.input_height = std::max(32.0f, sz.y - header_h);
+        m_metrics.box_rect = Rect::from_xywh(0.0f, header_h, sz.x, m_metrics.input_height);
+        m_metrics.search_btn_rect = Rect::from_xywh(m_metrics.box_rect.max_x - 30.0f, m_metrics.box_rect.min_y + 3.0f, 26.0f, std::max(0.0f, m_metrics.box_rect.height() - 6.0f));
+        m_metrics.clear_btn_rect = Rect::from_xywh(m_metrics.search_btn_rect.min_x - 26.0f, m_metrics.search_btn_rect.min_y, 24.0f, m_metrics.search_btn_rect.height());
+        set_size(sz);
+    }
 
     if (m_input) {
-        float box_h = std::max(32.0f, size().y - header_h);
-        m_input->layout(BoxConstraints::tight(Vec2{size().x, box_h}), false);
-        m_input->set_offset(Vec2{0.0f, header_h});
+        m_input->layout(BoxConstraints::tight(Vec2{size().x, m_metrics.input_height}), false);
+        m_input->set_offset(Vec2{0.0f, m_metrics.header_height});
     }
 }
 
 void RenderAutoSuggestBox::paint(PaintContext& ctx) {
     const Theme& theme = ThemeContext::current();
+    AutoSuggestBoxData d{m_text, m_placeholder, m_header, m_width, m_disabled};
+    AutoSuggestBoxInteractiveState st{};
+    st.is_disabled = m_disabled;
+    st.show_clear = (!m_text.empty() && !m_disabled);
+    st.hover_clear = m_hover_clear;
+    st.hover_search = m_hover_search;
 
-    if (!m_header.empty()) {
-        Color text_col = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.36f : 0.96f}
-                                       : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.36f : 0.92f};
-        ctx.draw_text(m_header, PointF{0.0f, 2.0f}, 13.0f, text_col);
+    if (m_style) {
+        m_style->paint_header(ctx, size(), d, st, theme);
     }
 
     if (m_input) {
@@ -244,21 +228,9 @@ void RenderAutoSuggestBox::paint(PaintContext& ctx) {
         m_input->paint(ctx);
     }
 
-    // 在复用 TextBox 的右侧预留内边距区叠加 WinUI 3 清除 (×) 与搜索 (🔍) 图标按钮
-    Rect search_r = search_btn_rect();
-    Rect clear_r = clear_btn_rect();
-    bool show_clear = (!m_text.empty() && !m_disabled);
-
-    Color btn_hov = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{0.0f, 0.0f, 0.0f, 0.055f};
-    Color icon_col = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.30f : 0.78f}
-                                   : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.30f : 0.72f};
-
-    if (show_clear) {
-        if (m_hover_clear) ctx.draw_rect(clear_r, btn_hov, 4.0f, 0.0f);
-        fluent_icons::draw_centered(ctx, fluent_icons::kClose, clear_r, 12.0f, icon_col);
+    if (m_style) {
+        m_style->paint_action_buttons(ctx, m_metrics, d, st, theme);
     }
-    if (m_hover_search && !m_disabled) ctx.draw_rect(search_r, btn_hov, 4.0f, 0.0f);
-    fluent_icons::draw_centered(ctx, fluent_icons::kSearch, search_r, 14.0f, icon_col);
 }
 
 void RenderAutoSuggestBox::sync_input_properties() {
@@ -315,7 +287,8 @@ void RenderAutoSuggestBox::open_or_update_popup() {
         [this, alive](const std::string& chosen) {
             if (alive.expired()) return;
             apply_chosen_suggestion(chosen);
-        });
+        },
+        m_style ? m_style->clone() : nullptr);
 
     Vec2 sz = popup->compute_ideal_size();
     OverlayEntry entry;

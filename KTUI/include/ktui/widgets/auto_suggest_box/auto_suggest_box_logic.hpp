@@ -2,37 +2,53 @@
 
 #include "auto_suggest_box_data.hpp"
 #include "auto_suggest_box_style.hpp"
-#include "../common/fluent_chrome.hpp"
-#include "../common/fluent_icons.hpp"
 #include "../scroll/scrollable_controller.hpp"
 #include <ktui/app/window.hpp>
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-
-// WinUI 3 AutoSuggestBox 悬浮候选下拉列表
-class RenderAutoSuggestPopup : public RenderBox {
+// WinUI 3 AutoSuggestBox 悬浮候选下拉列表 (Pure Logic Layer)
+class RenderAutoSuggestPopup : public RenderBox, public StyleHost {
 public:
     RenderAutoSuggestPopup(std::vector<std::string> suggestions,
                            float width,
-                           Fn<void(const std::string&)> on_pick)
+                           Fn<void(const std::string&)> on_pick,
+                           std::unique_ptr<IAutoSuggestBoxStyle> style = nullptr)
         : m_suggestions(std::move(suggestions)),
           m_width(width),
-          m_on_pick(std::move(on_pick)) {
+          m_on_pick(std::move(on_pick)),
+          m_style(style ? std::move(style) : StyleRegistry::create<IAutoSuggestBoxStyle, FluentAutoSuggestBoxStyle>()) {
         cursor_shape = CursorShape::Arrow;
         setup_behavior();
     }
 
     ~RenderAutoSuggestPopup() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IAutoSuggestBoxStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IAutoSuggestBoxStyle, FluentAutoSuggestBoxStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IAutoSuggestBoxStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -49,9 +65,12 @@ public:
     [[nodiscard]] int highlighted() const noexcept { return m_highlighted; }
 
     [[nodiscard]] Vec2 compute_ideal_size() const {
+        if (m_style) {
+            return m_style->measure_popup(m_suggestions, m_width, ThemeContext::current());
+        }
         const size_t count = std::max<size_t>(1, m_suggestions.size());
-        float content_h = static_cast<float>(count) * kItemH + 8.0f;
-        return Vec2{std::max(160.0f, m_width), std::min(content_h, kMaxPopupH)};
+        float content_h = static_cast<float>(count) * item_height() + 8.0f;
+        return Vec2{std::max(160.0f, m_width), std::min(content_h, 212.0f)};
     }
 
     void perform_layout() override {
@@ -61,14 +80,16 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    static constexpr float kItemH = 34.0f;
-    static constexpr float kMaxPopupH = 212.0f;
+    [[nodiscard]] float item_height() const noexcept {
+        return m_style ? m_style->popup_item_height() : 34.0f;
+    }
 
     void ensure_highlighted_visible() {
         if (m_highlighted < 0) return;
-        float item_top = static_cast<float>(m_highlighted) * kItemH;
-        float item_bot = item_top + kItemH;
-        float view_h = std::max(kItemH, size().y - 8.0f);
+        float ih = item_height();
+        float item_top = static_cast<float>(m_highlighted) * ih;
+        float item_bot = item_top + ih;
+        float view_h = std::max(ih, size().y - 8.0f);
         float cur = m_scroll.offset();
         if (item_top < cur) m_scroll.jump_to(item_top);
         else if (item_bot > cur + view_h) m_scroll.jump_to(item_bot - view_h);
@@ -76,7 +97,7 @@ private:
 
     int hit_row(Vec2 local) const noexcept {
         if (local.x < 0.0f || local.x > size().x || local.y < 4.0f || local.y > size().y - 4.0f) return -1;
-        int idx = static_cast<int>(std::floor((local.y - 4.0f + m_scroll.offset()) / kItemH));
+        int idx = static_cast<int>(std::floor((local.y - 4.0f + m_scroll.offset()) / item_height()));
         return (idx >= 0 && idx < static_cast<int>(m_suggestions.size())) ? idx : -1;
     }
 
@@ -91,19 +112,34 @@ private:
     TapGestureRecognizer m_row_tap{nullptr};
     bool m_arena_tap_active{false};
     int m_touch_down_row{-1};
-    FluentPopupSurface m_surface;
+    std::unique_ptr<IAutoSuggestBoxStyle> m_style;
 };
 
-// WinUI 3 AutoSuggestBox 自动补全搜索框渲染盒
-// 直接组合复用真实 RenderTextBox 子节点，完整继承选区、撤销/重做、IME、水平滚动与 WinUI 3 右键菜单
-class RenderAutoSuggestBox : public RenderBox {
+// WinUI 3 AutoSuggestBox 自动补全搜索框渲染盒 (Pure Logic Layer)
+class RenderAutoSuggestBox : public RenderBox, public StyleHost {
 public:
-    RenderAutoSuggestBox() noexcept {
+    RenderAutoSuggestBox() noexcept
+        : m_style(StyleRegistry::create<IAutoSuggestBoxStyle, FluentAutoSuggestBoxStyle>()) {
         m_input = make_render_node<RenderTextBox>();
         append_child(m_input.get());
         setup_input_bridge();
         sync_input_properties();
     }
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IAutoSuggestBoxStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IAutoSuggestBoxStyle, FluentAutoSuggestBoxStyle>();
+        if (m_popup && m_style) {
+            m_popup->set_style(m_style->clone());
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IAutoSuggestBoxStyle* style() const noexcept { return m_style.get(); }
 
     ~RenderAutoSuggestBox() override {
         invalidate_alive_token();
@@ -172,28 +208,33 @@ public:
 
 private:
     Rect box_rect() const noexcept {
+        if (m_metrics.box_rect.width() > 0.0f) return m_metrics.box_rect;
         float top = m_header.empty() ? 0.0f : 22.0f;
         return Rect::from_xywh(0.0f, top, size().x, std::max(32.0f, size().y - top));
     }
 
     Rect search_btn_rect() const noexcept {
+        if (m_metrics.search_btn_rect.width() > 0.0f) return m_metrics.search_btn_rect;
         Rect b = box_rect();
         return Rect::from_xywh(b.max_x - 30.0f, b.min_y + 3.0f, 26.0f, b.height() - 6.0f);
     }
 
     Rect clear_btn_rect() const noexcept {
+        if (m_metrics.clear_btn_rect.width() > 0.0f) return m_metrics.clear_btn_rect;
         Rect s = search_btn_rect();
         return Rect::from_xywh(s.min_x - 26.0f, s.min_y, 24.0f, s.height());
     }
 
     Rect input_local_search_rect() const noexcept {
-        Vec2 s = m_input ? m_input->size() : Vec2{size().x, 32.0f};
-        return Rect::from_xywh(s.x - 30.0f, 3.0f, 26.0f, std::max(0.0f, s.y - 6.0f));
+        Rect r = search_btn_rect();
+        float oy = m_input ? m_input->offset().y : (m_header.empty() ? 0.0f : 22.0f);
+        return Rect::from_xywh(r.min_x, r.min_y - oy, r.width(), r.height());
     }
 
     Rect input_local_clear_rect() const noexcept {
-        Rect sr = input_local_search_rect();
-        return Rect::from_xywh(sr.min_x - 26.0f, sr.min_y, 24.0f, sr.height());
+        Rect r = clear_btn_rect();
+        float oy = m_input ? m_input->offset().y : (m_header.empty() ? 0.0f : 22.0f);
+        return Rect::from_xywh(r.min_x, r.min_y - oy, r.width(), r.height());
     }
 
     void update_input_padding() {
@@ -257,6 +298,8 @@ private:
     Fn<void(const std::string&)> m_on_text_changed;
     Fn<void(const std::string&)> m_on_suggestion_chosen;
     Fn<void(const std::string&)> m_on_query_submitted;
+    AutoSuggestBoxLayoutMetrics m_metrics{};
+    std::unique_ptr<IAutoSuggestBoxStyle> m_style;
 
 public:
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
@@ -295,6 +338,8 @@ struct AutoSuggestBoxProps {
     Fn<void(const std::string&)> on_suggestion_chosen{nullptr};
     Fn<void(const std::string&)> on_query_submitted{nullptr};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
+    std::function<std::unique_ptr<IAutoSuggestBoxStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 AutoSuggestBox
@@ -324,10 +369,56 @@ public:
         return std::move(*this);
     }
 
+    // 方式 1: 按样式类型直接替换 (例如 AutoSuggestBox().style<CustomAutoSuggestBoxStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IAutoSuggestBoxStyle>
+    AutoSuggestBox& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IAutoSuggestBoxStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IAutoSuggestBoxStyle>
+    AutoSuggestBox&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IAutoSuggestBoxStyle>
+    AutoSuggestBox& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IAutoSuggestBoxStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IAutoSuggestBoxStyle>
+    AutoSuggestBox&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     AutoSuggestBoxProps m_props;
 };
 
@@ -357,6 +448,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderAutoSuggestBox>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -364,12 +456,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderAutoSuggestBox>(node)) {
+            apply_style_to_node(n);
             apply(n);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderAutoSuggestBox>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderAutoSuggestBox>& node) {
         node->set_properties(
             m_desc.text, m_desc.placeholder, m_desc.header, m_desc.items,
@@ -380,6 +480,7 @@ private:
     }
 
     AutoSuggestBoxProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline AutoSuggestBox::operator WidgetPtr() const& {

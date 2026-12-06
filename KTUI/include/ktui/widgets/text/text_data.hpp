@@ -1,13 +1,13 @@
 #pragma once
 
 #include "../widget.hpp"
-#include <ktui/pal/platform_types.hpp>
 #include <ktui/binding/binding.hpp>
+#include <ktui/pal/platform_types.hpp>
+#include <cstdint>
 #include <optional>
 #include <string>
 
 namespace ktui {
-
 
 // 文本溢出处理策略
 enum class TextOverflow : uint8_t {
@@ -25,6 +25,19 @@ enum class TextRole : uint8_t {
     Title,
     Subtitle,
     Caption
+};
+
+// 文本数据层契约 (Text Data Layer)
+struct TextData {
+    std::string text;
+    float font_size{13.0f};
+    Color color{0.0f, 0.0f, 0.0f, -1.0f};
+    FontWeight font_weight{FontWeight::Regular};
+    TextOverflow overflow{TextOverflow::Ellipsis};
+    bool tabular_nums{false};
+    std::string font_family;
+    TextRole role{TextRole::Primary};
+    uint32_t max_lines{0};
 };
 
 } // namespace ktui

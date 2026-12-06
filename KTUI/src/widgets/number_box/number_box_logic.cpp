@@ -71,23 +71,47 @@ void RenderNumberBox::set_numeric_value(double v) {
 }
 
 void RenderNumberBox::perform_layout() {
-    float w = (m_width > 0.0f) ? m_width : 180.0f;
-    float header_h = m_header.empty() ? 0.0f : 22.0f;
-    set_size(m_constraints.constrain(Vec2{w, header_h + 32.0f}));
+    const Theme& theme = ThemeContext::current();
+    NumberBoxData d{m_value, m_minimum, m_maximum, m_small_change, m_large_change,
+                    m_precision, m_accepts_expression, m_spin_mode, m_placeholder,
+                    m_header, m_width, m_disabled};
+    if (m_style) {
+        m_metrics = m_style->layout(d, m_constraints, theme);
+        set_size(m_metrics.size);
+    } else {
+        float w = (m_width > 0.0f) ? m_width : 180.0f;
+        float header_h = m_header.empty() ? 0.0f : 22.0f;
+        Vec2 sz = m_constraints.constrain(Vec2{w, header_h + 32.0f});
+        m_metrics.size = sz;
+        m_metrics.header_height = header_h;
+        m_metrics.input_height = std::max(28.0f, sz.y - header_h);
+        m_metrics.box_rect = Rect::from_xywh(0.0f, header_h, sz.x, m_metrics.input_height);
+        float half_h = std::floor((m_metrics.box_rect.height() - 4.0f) * 0.5f);
+        m_metrics.up_button_rect = Rect::from_xywh(m_metrics.box_rect.max_x - 28.0f, m_metrics.box_rect.min_y + 2.0f, 25.0f, half_h);
+        m_metrics.down_button_rect = Rect::from_xywh(m_metrics.box_rect.max_x - 28.0f, m_metrics.box_rect.min_y + 2.0f + half_h, 25.0f, half_h);
+        set_size(sz);
+    }
     if (m_input) {
-        float box_h = std::max(28.0f, size().y - header_h);
-        m_input->layout(BoxConstraints::tight(Vec2{size().x, box_h}), false);
-        m_input->set_offset(Vec2{0.0f, header_h});
+        m_input->layout(BoxConstraints::tight(Vec2{size().x, m_metrics.input_height}), false);
+        m_input->set_offset(Vec2{0.0f, m_metrics.header_height});
     }
 }
 
 void RenderNumberBox::paint(PaintContext& ctx) {
     const Theme& theme = ThemeContext::current();
+    NumberBoxData d{m_value, m_minimum, m_maximum, m_small_change, m_large_change,
+                    m_precision, m_accepts_expression, m_spin_mode, m_placeholder,
+                    m_header, m_width, m_disabled};
+    NumberBoxInteractiveState st{};
+    st.is_disabled = m_disabled;
+    st.spin_visible = spin_buttons_visible();
+    st.hover_spin = m_hover_spin;
+    st.press_spin = m_press_spin;
+    st.at_max = (m_value >= m_maximum - 1e-9);
+    st.at_min = (m_value <= m_minimum + 1e-9);
 
-    if (!m_header.empty()) {
-        Color text_col = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.36f : 0.96f}
-                                       : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.36f : 0.90f};
-        ctx.draw_text(m_header, PointF{0.0f, 2.0f}, 13.0f, text_col);
+    if (m_style) {
+        m_style->paint_header(ctx, size(), d, st, theme);
     }
 
     if (m_input) {
@@ -95,34 +119,8 @@ void RenderNumberBox::paint(PaintContext& ctx) {
         m_input->paint(ctx);
     }
 
-    // 右侧上下步进按钮 (Fluent Chevron Up / Down SVG)
-    if (spin_buttons_visible()) {
-        Rect box = box_rect();
-        Rect up_r = up_button_rect();
-        Rect dn_r = down_button_rect();
-        Color div = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{0.0f, 0.0f, 0.0f, 0.08f};
-        ctx.draw_rect(Rect::from_xywh(up_r.min_x - 1.0f, box.min_y + 4.0f, 1.0f, box.height() - 8.0f), div, 0.0f, 0.0f);
-
-        auto paint_spin = [&](Rect r, SpinPart part, bool at_limit, const char* svg) {
-            bool hov = (m_hover_spin == part && !at_limit);
-            bool prs = (m_press_spin == part && !at_limit);
-            float r_top = (part == SpinPart::Up) ? 4.0f : 0.0f;
-            float r_bot = (part == SpinPart::Down) ? 4.0f : 0.0f;
-            if (prs) {
-                Color bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.09f} : Color{0.0f, 0.0f, 0.0f, 0.06f};
-                ctx.draw_rounded_rect(r, bg, r_top, r_top, r_bot, r_bot);
-            } else if (hov) {
-                Color bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.04f};
-                ctx.draw_rounded_rect(r, bg, r_top, r_top, r_bot, r_bot);
-            }
-            Color ic = theme.is_dark
-                ? Color{1.0f, 1.0f, 1.0f, at_limit ? 0.25f : 0.80f}
-                : Color{0.0f, 0.0f, 0.0f, at_limit ? 0.25f : 0.72f};
-            fluent_icons::draw_centered(ctx, svg, r, 11.0f, ic);
-        };
-
-        paint_spin(up_r, SpinPart::Up, m_value >= m_maximum - 1e-9, fluent_icons::kChevronUp);
-        paint_spin(dn_r, SpinPart::Down, m_value <= m_minimum + 1e-9, fluent_icons::kChevronDown);
+    if (m_style && st.spin_visible) {
+        m_style->paint_spin_buttons(ctx, m_metrics, d, st, theme);
     }
 }
 

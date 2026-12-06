@@ -4,138 +4,39 @@ namespace ktui {
 
 void RenderTextArea::paint(PaintContext& ctx) {
     const Theme& theme = ThemeContext::current();
-    bool anim_f = FluentInputChrome::step_focus_anim(m_focus_anim, m_focused && !m_disabled);
     bool anim_sb = m_scroll.update_frame(m_hovered);
-    if (anim_f || anim_sb) mark_needs_paint();
+    if (anim_sb) mark_needs_paint();
 
     Rect box = box_rect();
-    // WinUI 3 TextBox / RichEditBox 原生风格底板
-    Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.36f : 0.96f}
-                                 : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.36f : 0.90f};
-    Color ph_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.54f} : Color{0.0f, 0.0f, 0.0f, 0.54f};
-    Color winui_accent = theme.is_dark
-        ? Color{96.0f / 255.0f, 205.0f / 255.0f, 255.0f / 255.0f, 1.0f}  // WinUI 3 Dark #60CDFF
-        : Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};            // WinUI 3 Light #005FB8
+    if (m_style) {
+        TextAreaData data{m_text, m_placeholder, m_header, m_width, m_height, m_disabled};
+        TextAreaInteractiveState st{};
+        st.is_hovered = m_hovered;
+        st.is_focused = m_focused;
+        st.is_disabled = m_disabled;
 
-    if (!m_header.empty()) {
-        ctx.draw_text(m_header, PointF{0.0f, 2.0f}, 13.0f, text_c);
-    }
+        TextAreaPaintState ps{};
+        ps.box_rect = box;
+        ps.scroll_y = m_scroll.offset();
+        ps.has_selection = has_selection();
+        ps.sel_start = sel_start();
+        ps.sel_end = sel_end();
+        ps.caret = m_caret;
+        ps.caret_pos = caret_local_pos();
+        ps.ime_preedit = m_ime_preedit;
+        ps.caret_visible = m_caret_visible;
+        ps.smooth_caret = m_smooth_caret;
+        ps.font_size = kFontSize;
+        ps.line_height = kLineH;
+        ps.lines = &m_lines;
 
-    Color bg, border, bottom_line;
-    if (theme.is_dark) {
-        bg = m_disabled ? Color{1.0f, 1.0f, 1.0f, 0.03f}
-           : (m_focused ? Color{30.0f / 255.0f, 30.0f / 255.0f, 30.0f / 255.0f, 0.96f}
-                        : (m_hovered ? Color{1.0f, 1.0f, 1.0f, 0.08f} : Color{1.0f, 1.0f, 1.0f, 0.055f}));
-        border      = Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.05f : 0.08f};
-        bottom_line = Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.06f : 0.54f};
-    } else {
-        bg = m_disabled ? Color{0.96f, 0.96f, 0.96f, 0.55f}
-           : (m_focused ? Color{1.0f, 1.0f, 1.0f, 1.0f}
-                        : (m_hovered ? Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.65f}
-                                     : Color{1.0f, 1.0f, 1.0f, 0.72f}));
-        border      = Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.05f : 0.08f};
-        bottom_line = Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.06f : 0.45f};
+        m_style->paint(ctx, size(), data, st, ps, theme, *this);
     }
-
-    ctx.draw_rect(box, bg, 4.0f, 0.0f);
-    ctx.draw_rect(box, border, 4.0f, 1.0f);
-    ctx.push_clip(box, 4.0f);
-    ctx.draw_rect(Rect::from_xywh(box.min_x, box.max_y - 1.0f, box.width(), 1.0f), bottom_line, 0.0f, 0.0f);
-    if (m_focus_anim > 0.01f && !m_disabled) {
-        float half_w = box.width() * 0.5f * m_focus_anim;
-        float cx = (box.min_x + box.max_x) * 0.5f;
-        ctx.draw_rect(Rect::from_xywh(cx - half_w, box.max_y - 2.0f, half_w * 2.0f, 2.0f), winui_accent, 0.0f, 0.0f);
-    }
-    ctx.pop_clip();
 
     Rect clip = Rect::from_xywh(box.min_x + 2.0f, box.min_y + 2.0f,
                                 std::max(0.0f, box.width() - 4.0f),
                                 std::max(0.0f, box.height() - 4.0f));
     ctx.push_clip(clip, 3.0f);
-
-    float scroll_y = m_scroll.offset();
-    const bool show_sel = has_selection() && m_ime_preedit.empty();
-    const size_t s_start = sel_start();
-    const size_t s_end = sel_end();
-    Color sel_col = FluentInputChrome::selection_bg(theme, m_focused);
-    Color sel_txt_col = FluentInputChrome::selection_text(theme);
-
-    if (m_text.empty() && m_ime_preedit.empty()) {
-        if (!m_placeholder.empty()) {
-            ctx.draw_text(m_placeholder, PointF{box.min_x + 11.0f, box.min_y + 8.0f}, kFontSize, ph_c);
-        }
-    } else {
-        const size_t pre_start = m_caret;
-        const size_t pre_end = m_caret + m_ime_preedit.size();
-        for (size_t i = 0; i < m_lines.size(); ++i) {
-            float ly = box.min_y + 8.0f + static_cast<float>(i) * kLineH - scroll_y;
-            if (ly + kLineH < box.min_y || ly > box.max_y) continue;
-            const auto& line = m_lines[i];
-
-            // 先绘制常规行文本
-            if (!line.text.empty()) {
-                ctx.draw_text(line.text, PointF{box.min_x + 11.0f, ly}, kFontSize, text_c);
-            }
-
-            // WinUI 3 原生逐行选区：聚焦时实心强调色底块 + 裁剪反白前景文字 (#FFFFFF)
-            if (show_sel) {
-                size_t ov_s = std::max(s_start, line.start);
-                size_t ov_e = std::min(s_end, line.end);
-                bool spans_newline = (s_start <= line.end && s_end > line.end);
-                if (ov_s < ov_e || spans_newline) {
-                    size_t rel_s = (ov_s > line.start) ? std::min(ov_s - line.start, line.text.size()) : 0;
-                    size_t rel_e = (ov_e > line.start) ? std::min(ov_e - line.start, line.text.size()) : 0;
-                    float x0 = box.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel_s), kFontSize);
-                    float x1 = box.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel_e), kFontSize);
-                    if (spans_newline) x1 += 6.0f;
-                    if (x1 > x0) {
-                        Rect sel_r = Rect::from_xywh(x0, ly - 1.0f, x1 - x0, kLineH);
-                        ctx.draw_rect(sel_r, sel_col, 0.0f, 0.0f);
-                        if (m_focused && !line.text.empty()) {
-                            ctx.push_clip(sel_r, 0.0f);
-                            ctx.draw_text(line.text, PointF{box.min_x + 11.0f, ly}, kFontSize, sel_txt_col);
-                            ctx.pop_clip();
-                        }
-                    }
-                }
-            }
-
-            // IME 预编辑下划线
-            if (!m_ime_preedit.empty()) {
-                size_t ps = std::max(pre_start, line.start);
-                size_t pe = std::min(pre_end, line.end);
-                if (ps < pe) {
-                    size_t rel_s = std::min(ps - line.start, line.text.size());
-                    size_t rel_e = std::min(pe - line.start, line.text.size());
-                    float ux0 = box.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel_s), kFontSize);
-                    float ux1 = box.min_x + 11.0f + TextMeasure::measure_width(line.text.substr(0, rel_e), kFontSize);
-                    ctx.draw_rect(Rect::from_xywh(ux0, ly + kLineH - 3.0f, std::max(2.0f, ux1 - ux0), 1.5f),
-                                  winui_accent, 0.0f, 0.0f);
-                }
-            }
-        }
-    }
-
-    if (m_focused && !m_disabled) {
-        PointF cp = caret_local_pos();
-        if (m_smooth_caret) {
-            auto frame = m_spring_caret.evaluate(std::round(cp.x), std::round(cp.y), 1.5f, kLineH - 3.0f, true, false);
-            if (frame.visible) {
-                Color c = text_c;
-                c.a *= frame.opacity;
-                if (c.a > 0.01f) {
-                    ctx.draw_rect(frame.rect, c, 0.75f, 0.0f);
-                }
-            }
-            if (frame.animating) mark_needs_paint();
-        } else if (m_caret_visible) {
-            ctx.draw_rect(Rect::from_xywh(std::round(cp.x), std::round(cp.y), 1.5f, kLineH - 3.0f),
-                          text_c, 0.5f, 0.0f);
-        }
-    } else if (m_smooth_caret) {
-        m_spring_caret.reset();
-    }
-
     m_scroll.paint_scrollbar(ctx, theme);
     ctx.pop_clip();
 }
@@ -790,7 +691,7 @@ void RenderTextArea::update_editing_value(const TextEditingValue& value) {
         ? std::min(static_cast<size_t>(value.selection.extent_offset), n) : n;
     m_caret_visible = true;
     m_blink_time = std::chrono::steady_clock::now();
-    m_spring_caret.notify_activity();
+    if (m_style) m_style->on_caret_activity();
     if (text_changed) notify_edited();
     else { rebuild_lines(); mark_needs_paint(); }
     if (m_show_touch_handles) sync_touch_handles();

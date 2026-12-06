@@ -8,24 +8,29 @@
 #include <ktui/pal/clipboard.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace ktui {
 
-// WinUI 3 标准不可编辑显示与可选中复制文本块渲染盒 (RenderTextBlock)
-// 职责：支持字体/字号/字重/斜体/下划线/删除线/颜色/语义角色/对齐/折行与省略号，
-//       并在开启 IsTextSelectionEnabled 时支持鼠标/触控选中高亮、双击选词、三击选行、Ctrl+C/Ctrl+A 与右键复制菜单。
-class RenderTextBlock : public RenderBox {
+// WinUI 3 标准不可编辑显示与可选中复制文本块渲染盒 (RenderTextBlock - Pure Logic Layer)
+class RenderTextBlock : public RenderBox, public StyleHost {
 public:
-    RenderTextBlock() noexcept {
+    RenderTextBlock() noexcept
+        : m_style(StyleRegistry::create<ITextBlockStyle, FluentTextBlockStyle>()) {
         setup_behavior();
     }
 
@@ -33,6 +38,20 @@ public:
         invalidate_alive_token();
         m_context_popup.close();
     }
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ITextBlockStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ITextBlockStyle, FluentTextBlockStyle>();
+        m_lines_dirty = true;
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ITextBlockStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const TextBlockData& data() const noexcept { return m_data; }
 
     void on_unmounted() override {
         m_context_popup.close();
@@ -43,149 +62,149 @@ public:
 
     // ==================== 排版与样式属性 ====================
     void set_text(std::string text);
-    [[nodiscard]] const std::string& text() const noexcept { return m_text; }
+    [[nodiscard]] const std::string& text() const noexcept { return m_data.text; }
 
     void set_font_size(float size) {
-        if (std::abs(m_font_size - size) > 0.001f) {
-            m_font_size = std::max(1.0f, size);
+        if (std::abs(m_data.font_size - size) > 0.001f) {
+            m_data.font_size = std::max(1.0f, size);
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] float font_size() const noexcept { return m_font_size; }
+    [[nodiscard]] float font_size() const noexcept { return m_data.font_size; }
 
     void set_color(Color c) {
-        if (m_color != c) {
-            m_color = c;
+        if (m_data.color != c) {
+            m_data.color = c;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] Color color() const noexcept { return m_color; }
+    [[nodiscard]] Color color() const noexcept { return m_data.color; }
 
     void set_selection_highlight_color(Color c) {
-        if (m_selection_highlight_color != c) {
-            m_selection_highlight_color = c;
+        if (m_data.selection_highlight_color != c) {
+            m_data.selection_highlight_color = c;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] Color selection_highlight_color() const noexcept { return m_selection_highlight_color; }
+    [[nodiscard]] Color selection_highlight_color() const noexcept { return m_data.selection_highlight_color; }
 
     void set_role(TextRole role) {
-        if (m_role != role) {
-            m_role = role;
+        if (m_data.role != role) {
+            m_data.role = role;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] TextRole role() const noexcept { return m_role; }
+    [[nodiscard]] TextRole role() const noexcept { return m_data.role; }
 
     void set_font_weight(FontWeight weight) {
-        if (m_font_weight != weight) {
-            m_font_weight = weight;
+        if (m_data.font_weight != weight) {
+            m_data.font_weight = weight;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] FontWeight font_weight() const noexcept { return m_font_weight; }
+    [[nodiscard]] FontWeight font_weight() const noexcept { return m_data.font_weight; }
 
     void set_bold(bool bold) {
-        if (m_bold != bold) {
-            m_bold = bold;
+        if (m_data.bold != bold) {
+            m_data.bold = bold;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] bool bold() const noexcept { return m_bold; }
+    [[nodiscard]] bool bold() const noexcept { return m_data.bold; }
 
     void set_italic(bool italic) {
-        if (m_italic != italic) {
-            m_italic = italic;
+        if (m_data.italic != italic) {
+            m_data.italic = italic;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] bool italic() const noexcept { return m_italic; }
+    [[nodiscard]] bool italic() const noexcept { return m_data.italic; }
 
     void set_underline(bool underline) {
-        if (m_underline != underline) {
-            m_underline = underline;
+        if (m_data.underline != underline) {
+            m_data.underline = underline;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] bool underline() const noexcept { return m_underline; }
+    [[nodiscard]] bool underline() const noexcept { return m_data.underline; }
 
     void set_strikethrough(bool strikethrough) {
-        if (m_strikethrough != strikethrough) {
-            m_strikethrough = strikethrough;
+        if (m_data.strikethrough != strikethrough) {
+            m_data.strikethrough = strikethrough;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] bool strikethrough() const noexcept { return m_strikethrough; }
+    [[nodiscard]] bool strikethrough() const noexcept { return m_data.strikethrough; }
 
     void set_font_family(std::string family) {
-        if (m_font_family != family) {
-            m_font_family = std::move(family);
+        if (m_data.font_family != family) {
+            m_data.font_family = std::move(family);
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] const std::string& font_family() const noexcept { return m_font_family; }
+    [[nodiscard]] const std::string& font_family() const noexcept { return m_data.font_family; }
 
     void set_tabular_nums(bool enabled) {
-        if (m_tabular_nums != enabled) {
-            m_tabular_nums = enabled;
+        if (m_data.tabular_nums != enabled) {
+            m_data.tabular_nums = enabled;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] bool tabular_nums() const noexcept { return m_tabular_nums; }
+    [[nodiscard]] bool tabular_nums() const noexcept { return m_data.tabular_nums; }
 
     void set_overflow(TextOverflow ov) {
-        if (m_overflow != ov) {
-            m_overflow = ov;
+        if (m_data.overflow != ov) {
+            m_data.overflow = ov;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] TextOverflow overflow() const noexcept { return m_overflow; }
+    [[nodiscard]] TextOverflow overflow() const noexcept { return m_data.overflow; }
 
     void set_max_lines(uint32_t max_lines) {
-        if (m_max_lines != max_lines) {
-            m_max_lines = max_lines;
+        if (m_data.max_lines != max_lines) {
+            m_data.max_lines = max_lines;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] uint32_t max_lines() const noexcept { return m_max_lines; }
+    [[nodiscard]] uint32_t max_lines() const noexcept { return m_data.max_lines; }
 
     void set_line_height(float lh) {
-        if (std::abs(m_line_height - lh) > 0.001f) {
-            m_line_height = std::max(0.0f, lh);
+        if (std::abs(m_data.line_height - lh) > 0.001f) {
+            m_data.line_height = std::max(0.0f, lh);
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] float line_height() const noexcept { return m_line_height; }
+    [[nodiscard]] float line_height() const noexcept { return m_data.line_height; }
 
     void set_text_alignment(TextAlignment align) {
-        if (m_text_alignment != align) {
-            m_text_alignment = align;
+        if (m_data.text_alignment != align) {
+            m_data.text_alignment = align;
             mark_needs_paint();
         }
     }
-    [[nodiscard]] TextAlignment text_alignment() const noexcept { return m_text_alignment; }
+    [[nodiscard]] TextAlignment text_alignment() const noexcept { return m_data.text_alignment; }
 
     void set_padding(EdgeInsets pad) {
-        if (!(m_padding == pad)) {
-            m_padding = pad;
+        if (!(m_data.padding == pad)) {
+            m_data.padding = pad;
             m_lines_dirty = true;
             mark_needs_layout();
         }
     }
-    [[nodiscard]] EdgeInsets padding() const noexcept { return m_padding; }
+    [[nodiscard]] EdgeInsets padding() const noexcept { return m_data.padding; }
 
     void set_is_text_selection_enabled(bool enabled);
     void set_selectable(bool enabled) { set_is_text_selection_enabled(enabled); }
-    [[nodiscard]] bool is_text_selection_enabled() const noexcept { return m_selection_enabled; }
+    [[nodiscard]] bool is_text_selection_enabled() const noexcept { return m_data.selection_enabled; }
 
     void set_on_selection_changed(Fn<void(const std::string&)> cb) {
         m_on_selection_changed = std::move(cb);
@@ -198,8 +217,8 @@ public:
     [[nodiscard]] std::string selected_text() const {
         if (!has_selection()) return {};
         const size_t s = sel_start();
-        const size_t e = std::min(sel_end(), m_text.size());
-        return (s < e) ? m_text.substr(s, e - s) : std::string{};
+        const size_t e = std::min(sel_end(), m_data.text.size());
+        return (s < e) ? m_data.text.substr(s, e - s) : std::string{};
     }
 
     void set_selection(size_t anchor, size_t caret_pos);
@@ -208,10 +227,10 @@ public:
     bool copy_selection() const;
 
     void describe_semantics(SemanticInfo& out) const override {
-        if (!m_text.empty()) {
+        if (!m_data.text.empty()) {
             out.role = A11yRole::StaticText;
-            out.name = m_text;
-            if (m_selection_enabled && has_selection()) {
+            out.name = m_data.text;
+            if (m_data.selection_enabled && has_selection()) {
                 out.selection_start = sel_start();
                 out.selection_end = sel_end();
             }
@@ -222,19 +241,7 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    struct VisualLine {
-        size_t start{0};
-        size_t end{0};
-        std::string text;
-        float width{0.0f};
-        bool elided{false};
-    };
-
     void setup_behavior();
-    float rebuild_lines(float avail_w);
-    [[nodiscard]] FontWeight effective_weight() const noexcept {
-        return m_bold ? FontWeight::Bold : m_font_weight;
-    }
     [[nodiscard]] float line_start_x(float line_width) const noexcept;
     [[nodiscard]] size_t byte_index_at_point(PointF local) const;
     [[nodiscard]] size_t line_index_for_byte(size_t byte_idx, bool prefer_prev = false) const noexcept;
@@ -244,29 +251,12 @@ private:
     void open_context_menu(Vec2 client_pos);
     void notify_selection_changed();
 
-    std::string m_text;
+    TextBlockData m_data;
     PopupHandle m_context_popup;
-    float m_font_size{13.5f};
-    Color m_color{0.0f, 0.0f, 0.0f, -1.0f};
-    Color m_selection_highlight_color{0.0f, 0.0f, 0.0f, -1.0f};
-    TextRole m_role{TextRole::Primary};
-    FontWeight m_font_weight{FontWeight::Regular};
-    bool m_bold{false};
-    bool m_italic{false};
-    bool m_underline{false};
-    bool m_strikethrough{false};
-    std::string m_font_family;
-    bool m_tabular_nums{false};
-    TextOverflow m_overflow{TextOverflow::Wrap};
-    uint32_t m_max_lines{0};
-    float m_line_height{0.0f};
-    TextAlignment m_text_alignment{TextAlignment::Left};
-    EdgeInsets m_padding{EdgeInsets::zero()};
-    bool m_selection_enabled{false};
     Fn<void(const std::string&)> m_on_selection_changed{nullptr};
 
     float m_resolved_line_height{20.0f};
-    std::vector<VisualLine> m_lines;
+    std::vector<TextBlockVisualLine> m_lines;
     bool m_lines_dirty{true};
 
     size_t m_caret{0};
@@ -278,6 +268,7 @@ private:
     std::string m_last_notified_selection;
 
     LongPressGestureRecognizer m_touch_long_press;
+    std::unique_ptr<ITextBlockStyle> m_style;
 };
 
 struct TextBlockProps {
@@ -300,10 +291,11 @@ struct TextBlockProps {
     EdgeInsets padding{EdgeInsets::zero()};
     bool is_text_selection_enabled{false};
     Fn<void(const std::string&)> on_selection_changed{nullptr};
+    std::function<std::unique_ptr<ITextBlockStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 TextBlock
-// 支持基础文本显示与可选中复制 (IsTextSelectionEnabled)
 class TextBlock : public FluentMixin<TextBlock, RenderTextBlock> {
 public:
     TextBlock() = default;
@@ -338,10 +330,56 @@ public:
     TextBlock& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
     TextBlock&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 TextBlock("Hi").style<CustomTextBlockStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextBlockStyle>
+    TextBlock& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ITextBlockStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextBlockStyle>
+    TextBlock&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextBlockStyle>
+    TextBlock& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextBlockStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextBlockStyle>
+    TextBlock&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     TextBlockProps m_props;
 };
 
@@ -353,6 +391,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTextBlock>();
+        apply_style_to_node(node);
         apply_props(node);
         apply_bindings(node);
         return node;
@@ -360,6 +399,7 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto tb = std::static_pointer_cast<RenderTextBlock>(node)) {
+            apply_style_to_node(tb);
             apply_props(tb);
         }
         apply_bindings(node);
@@ -368,6 +408,13 @@ public:
     [[nodiscard]] const TextBlockProps& desc() const noexcept { return m_desc; }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderTextBlock>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply_props(const std::shared_ptr<RenderTextBlock>& tb) const {
         tb->set_text(m_desc.text);
         tb->set_font_size(m_desc.font_size);
@@ -391,6 +438,7 @@ private:
     }
 
     TextBlockProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 KTUI_NOINLINE inline TextBlock::operator WidgetPtr() const& {

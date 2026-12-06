@@ -12,15 +12,15 @@ void RenderPasswordBox::set_properties(const std::string& password,
                         bool disabled,
                         Fn<void(const std::string&)> on_change,
                         Fn<void(const std::string&)> on_submit) {
-    m_max_length = max_length;
+    m_data.max_length = max_length;
     std::string clamped = clamp_length(password);
-    if (m_password != clamped) m_password = std::move(clamped);
-    if (m_placeholder != placeholder) m_placeholder = placeholder;
-    if (m_header != header) { m_header = header; mark_needs_layout(); }
-    if (m_reveal_mode != reveal_mode) m_reveal_mode = reveal_mode;
-    if (std::abs(m_width - width) > 0.001f) { m_width = width; mark_needs_layout(); }
-    if (m_disabled != disabled) {
-        m_disabled = disabled;
+    if (m_data.password != clamped) m_data.password = std::move(clamped);
+    if (m_data.placeholder != placeholder) m_data.placeholder = placeholder;
+    if (m_data.header != header) { m_data.header = header; mark_needs_layout(); }
+    if (m_data.reveal_mode != reveal_mode) m_data.reveal_mode = reveal_mode;
+    if (std::abs(m_data.width - width) > 0.001f) { m_data.width = width; mark_needs_layout(); }
+    if (m_data.disabled != disabled) {
+        m_data.disabled = disabled;
         if (disabled) m_peeking = false;
     }
     m_on_change = std::move(on_change);
@@ -53,24 +53,36 @@ InputMessageResult RenderPasswordBox::handle_input_message(const InputMessage& m
 }
 
 void RenderPasswordBox::perform_layout() {
-    float w = (m_width > 0.0f) ? m_width : 240.0f;
-    float header_h = m_header.empty() ? 0.0f : 22.0f;
-    set_size(m_constraints.constrain(Vec2{w, header_h + 32.0f}));
+    const Theme& theme = ThemeContext::current();
+    if (m_style) {
+        m_metrics = m_style->layout(m_data, m_constraints, theme);
+        set_size(m_metrics.size);
+    } else {
+        float w = (m_data.width > 0.0f) ? m_data.width : 240.0f;
+        float header_h = m_data.header.empty() ? 0.0f : 22.0f;
+        Vec2 sz = m_constraints.constrain(Vec2{w, header_h + 32.0f});
+        m_metrics.size = sz;
+        m_metrics.header_height = header_h;
+        m_metrics.input_height = std::max(28.0f, sz.y - header_h);
+        m_metrics.eye_button_rect = Rect::from_xywh(sz.x - 30.0f, header_h + 3.0f, 26.0f, std::max(0.0f, m_metrics.input_height - 6.0f));
+        set_size(sz);
+    }
     if (m_input) {
-        float box_h = std::max(28.0f, size().y - header_h);
-        m_input->layout(BoxConstraints::tight(Vec2{size().x, box_h}), false);
-        m_input->set_offset(Vec2{0.0f, header_h});
+        m_input->layout(BoxConstraints::tight(Vec2{size().x, m_metrics.input_height}), false);
+        m_input->set_offset(Vec2{0.0f, m_metrics.header_height});
     }
 }
 
 void RenderPasswordBox::paint(PaintContext& ctx) {
     const Theme& theme = ThemeContext::current();
-    const auto resolved_style = PasswordBoxStyleResolver::resolve(theme);
+    PasswordBoxInteractiveState st{};
+    st.is_disabled = m_data.disabled;
+    st.is_eye_hovered = m_eye_hovered;
+    st.is_peeking = m_peeking;
+    st.has_reveal_button = has_reveal_button();
 
-    if (!m_header.empty()) {
-        Color text_col = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, m_disabled ? 0.36f : 0.96f}
-                                       : Color{0.0f, 0.0f, 0.0f, m_disabled ? 0.36f : 0.90f};
-        ctx.draw_text(m_header, PointF{0.0f, 2.0f}, 13.0f, text_col);
+    if (m_style) {
+        m_style->paint_header(ctx, size(), m_data, st, theme);
     }
 
     if (m_input) {
@@ -78,30 +90,18 @@ void RenderPasswordBox::paint(PaintContext& ctx) {
         m_input->paint(ctx);
     }
 
-    // 右侧眼睛按住窥视按钮 (复用 fluent_icons::kEye)
-    if (has_reveal_button()) {
-        Rect er = eye_button_rect();
-        if (m_peeking) {
-            Color bg_p = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.09f} : Color{0.0f, 0.0f, 0.0f, 0.06f};
-            ctx.draw_rect(er, bg_p, 4.0f, 0.0f);
-        } else if (m_eye_hovered) {
-            Color bg_h = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.04f};
-            ctx.draw_rect(er, bg_h, 4.0f, 0.0f);
-        }
-        Color ic = m_peeking
-            ? resolved_style.accent
-            : (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.78f} : Color{0.0f, 0.0f, 0.0f, 0.68f});
-        fluent_icons::draw_centered(ctx, fluent_icons::kEye, er, 15.0f, ic);
+    if (m_style && st.has_reveal_button) {
+        m_style->paint_reveal_button(ctx, eye_button_rect(), m_data, st, theme);
     }
 }
 
 std::string RenderPasswordBox::clamp_length(const std::string& raw) const {
-    if (m_max_length == 0) return raw;
+    if (m_data.max_length == 0) return raw;
     size_t count = 0;
     size_t i = 0;
     while (i < raw.size()) {
         if ((static_cast<unsigned char>(raw[i]) & 0xC0) != 0x80) {
-            if (count >= m_max_length) return raw.substr(0, i);
+            if (count >= m_data.max_length) return raw.substr(0, i);
             ++count;
         }
         ++i;
@@ -112,7 +112,7 @@ std::string RenderPasswordBox::clamp_length(const std::string& raw) const {
 void RenderPasswordBox::sync_input_properties() {
     if (!m_input) return;
     m_input->set_properties(
-        m_password, m_placeholder,
+        m_data.password, m_data.placeholder,
         32.0f, 4.0f,
         EdgeInsets{6.0f, has_reveal_button() ? 36.0f : 10.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
@@ -122,10 +122,10 @@ void RenderPasswordBox::sync_input_properties() {
             if (clamped != updated) {
                 m_input->set_text(clamped);
             }
-            m_password = std::move(clamped);
+            m_data.password = std::move(clamped);
             update_input_padding();
             mark_needs_paint();
-            if (m_on_change) m_on_change(m_password);
+            if (m_on_change) m_on_change(m_data.password);
         },
         [this](const std::string& submitted) {
             if (m_on_submit) m_on_submit(submitted);
@@ -133,7 +133,7 @@ void RenderPasswordBox::sync_input_properties() {
     m_input->set_is_password(true);
     m_input->set_password_revealed(is_revealing());
     m_input->set_show_reveal_button(false);
-    m_input->set_disabled(m_disabled);
+    m_input->set_disabled(m_data.disabled);
 }
 
 void RenderPasswordBox::setup_input_bridge() {
@@ -146,7 +146,7 @@ void RenderPasswordBox::setup_input_bridge() {
     auto orig_focus = m_input->on_focus;
 
     auto hit_eye = [this, alive](const PointerEvent& e) -> bool {
-        if (alive.expired() || m_disabled || e.button != PointerButton::Primary || !has_reveal_button()) return false;
+        if (alive.expired() || m_data.disabled || e.button != PointerButton::Primary || !has_reveal_button()) return false;
         Rect eye_hit = e.is_touch()
             ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)
             : input_local_eye_rect();
@@ -185,7 +185,7 @@ void RenderPasswordBox::setup_input_bridge() {
 
     m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
         if (alive.expired()) return;
-        if (!m_disabled && !e.is_touch()) {
+        if (!m_data.disabled && !e.is_touch()) {
             bool eh = has_reveal_button() && input_local_eye_rect().contains(e.local_position);
             if (eh != m_eye_hovered) {
                 m_eye_hovered = eh;
@@ -208,7 +208,7 @@ void RenderPasswordBox::setup_input_bridge() {
     };
 
     m_input->on_pointer_down = [this, alive, orig_down](PointerEvent& e) {
-        if (alive.expired() || m_disabled) return;
+        if (alive.expired() || m_data.disabled) return;
         if (m_arena_eye_active) return;
         Rect eye_hit = e.is_touch()
             ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)

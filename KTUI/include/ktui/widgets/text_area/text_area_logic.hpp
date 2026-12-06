@@ -2,9 +2,7 @@
 
 #include "text_area_data.hpp"
 #include "text_area_style.hpp"
-#include <ktui/animation/spring_caret.hpp>
 #include <ktui/core/strings.hpp>
-#include "../common/fluent_chrome.hpp"
 #include "../common/text_context_menu.hpp"
 #include "../common/text_edit_core.hpp"
 #include "../common/touch_selection_handles.hpp"
@@ -16,25 +14,46 @@
 #include <ktui/pal/clipboard.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/popup_handle.hpp>
 #include <ktui/tree/render_box.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace ktui {
 
-class RenderTextArea : public RenderBox, public ITextInputClient {
+class RenderTextArea : public RenderBox, public ITextInputClient, public StyleHost {
 public:
     [[nodiscard]] ITextInputClient* as_text_input_client() noexcept override { return this; }
 
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ITextAreaStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ITextAreaStyle, FluentTextAreaStyle>();
+        if (m_style) {
+            m_style->on_set_smooth_caret(m_smooth_caret);
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ITextAreaStyle* style() const noexcept { return m_style.get(); }
+
     InputMessageResult handle_input_message(const InputMessage& msg) override;
-    RenderTextArea() noexcept {
+    RenderTextArea() noexcept
+        : m_style(StyleRegistry::create<ITextAreaStyle, FluentTextAreaStyle>()) {
         is_focusable = true;
         cursor_shape = CursorShape::IBeam;
         setup_behavior();
@@ -168,10 +187,16 @@ public:
     }
 
     void perform_layout() override {
-        float header_h = m_header.empty() ? 0.0f : 22.0f;
-        float w = (m_width > 0.0f) ? m_width : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 360.0f);
-        float h = (m_height > 0.0f) ? m_height : 120.0f;
-        set_size(m_constraints.constrain(Vec2{w, header_h + h}));
+        const Theme& theme = ThemeContext::current();
+        if (m_style) {
+            TextAreaData d{m_text, m_placeholder, m_header, m_width, m_height, m_disabled};
+            set_size(m_style->measure(d, m_constraints, theme));
+        } else {
+            float header_h = m_header.empty() ? 0.0f : 22.0f;
+            float w = (m_width > 0.0f) ? m_width : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 360.0f);
+            float h = (m_height > 0.0f) ? m_height : 120.0f;
+            set_size(m_constraints.constrain(Vec2{w, header_h + h}));
+        }
         rebuild_lines();
     }
 
@@ -181,11 +206,7 @@ private:
     static constexpr float kFontSize = 13.5f;
     static constexpr float kLineH = 20.0f;
 
-    struct VisualLine {
-        size_t start{0};
-        size_t end{0};
-        std::string text;
-    };
+    using VisualLine = TextAreaVisualLine;
 
     struct UndoSnapshot {
         std::string text;
@@ -311,7 +332,6 @@ private:
     size_t m_sel_anchor{0};
     int m_click_count{0};
     PointF m_last_click_pos{0.0f, 0.0f};
-    float m_focus_anim{0.0f};
     std::chrono::steady_clock::time_point m_blink_time{std::chrono::steady_clock::now()};
     std::chrono::steady_clock::time_point m_last_click_time{};
     std::vector<VisualLine> m_lines;
@@ -319,7 +339,6 @@ private:
     std::vector<UndoSnapshot> m_redo_stack;
     ScrollableController m_scroll;
     bool m_smooth_caret{true};
-    SpringCaretSolver m_spring_caret;
     LongPressGestureRecognizer m_touch_long_press;
     TapGestureRecognizer m_touch_tap{nullptr};
     bool m_arena_tap_active{false};
@@ -328,12 +347,13 @@ private:
     bool m_lp_dragging{false};
     bool m_lp_moved{false};
     Fn<void(const std::string&)> m_on_change;
+    std::unique_ptr<ITextAreaStyle> m_style;
 
 public:
     void set_smooth_caret(bool enabled) noexcept {
         if (m_smooth_caret != enabled) {
             m_smooth_caret = enabled;
-            m_spring_caret.set_enabled(enabled);
+            if (m_style) m_style->on_set_smooth_caret(enabled);
             mark_needs_paint();
         }
     }
@@ -369,6 +389,8 @@ struct TextAreaProps {
     bool disabled{false};
     bool smooth_caret{true};
     Fn<void(const std::string&)> on_change{nullptr};
+    std::function<std::unique_ptr<ITextAreaStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 TextArea
@@ -389,10 +411,56 @@ public:
     TextArea& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     TextArea&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 TextArea().style<CustomTextAreaStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextAreaStyle>
+    TextArea& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ITextAreaStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ITextAreaStyle>
+    TextArea&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextAreaStyle>
+    TextArea& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextAreaStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ITextAreaStyle>
+    TextArea&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     TextAreaProps m_props;
 };
 
@@ -422,6 +490,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderTextArea>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -429,12 +498,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderTextArea>(node)) {
+            apply_style_to_node(n);
             apply(n);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderTextArea>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderTextArea>& node) {
         node->set_properties(
             m_desc.text, m_desc.placeholder, m_desc.header,
@@ -443,6 +520,7 @@ private:
     }
 
     TextAreaProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline TextArea::operator WidgetPtr() const& {

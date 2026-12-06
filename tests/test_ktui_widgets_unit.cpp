@@ -1328,6 +1328,177 @@ void test_pluggable_status_and_feedback_styles() {
     }
 }
 
+void test_pluggable_text_and_input_styles() {
+    std::cout << "[Unit] 文本与输入类控件 (Text / Label / TextBlock / TextBox / PasswordBox / TextArea / NumberBox / AutoSuggestBox) 可插拔样式..." << std::endl;
+
+    // 1. Text
+    {
+        struct CustomTextStyle final : public ITextStyle {
+            std::unique_ptr<ITextStyle> clone() const override { return std::make_unique<CustomTextStyle>(); }
+            Vec2 layout(const TextData&, const BoxConstraints& c, const Theme&) override {
+                return c.constrain(Vec2{111.0f, 20.0f});
+            }
+            void paint(PaintContext&, Vec2, const TextData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(Text("Hello").style<CustomTextStyle>());
+        auto n = std::static_pointer_cast<RenderText>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(n->size().x - 111.0f) < 0.01f && std::abs(n->size().y - 20.0f) < 0.01f,
+              "Text pluggable ITextStyle layout");
+    }
+
+    // 2. Label
+    {
+        struct CustomLabelStyle final : public ILabelStyle {
+            std::unique_ptr<ILabelStyle> clone() const override { return std::make_unique<CustomLabelStyle>(); }
+            Vec2 measure(const LabelData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{95.0f, 26.0f});
+            }
+            void paint(PaintContext&, Vec2, const LabelData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(Label("Tag").style<CustomLabelStyle>());
+        auto n = std::static_pointer_cast<RenderLabel>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(n->size().x - 95.0f) < 0.01f && std::abs(n->size().y - 26.0f) < 0.01f,
+              "Label pluggable ILabelStyle layout");
+    }
+
+    // 3. TextBlock
+    {
+        struct CustomTextBlockStyle final : public ITextBlockStyle {
+            std::unique_ptr<ITextBlockStyle> clone() const override { return std::make_unique<CustomTextBlockStyle>(); }
+            TextBlockLayoutResult layout(const TextBlockData&, const BoxConstraints& c, const Theme&) const override {
+                TextBlockLayoutResult r;
+                r.size = c.constrain(Vec2{180.0f, 40.0f});
+                r.resolved_line_height = 20.0f;
+                return r;
+            }
+            float line_start_x(Vec2, const TextBlockData&, float) const noexcept override { return 0.0f; }
+            void paint(PaintContext&, Vec2, const TextBlockData&, const TextBlockSelectionState&,
+                       const std::vector<TextBlockVisualLine>&, float, const Theme&) override {}
+        };
+        auto w = WidgetPtr(TextBlock("Paragraph").style<CustomTextBlockStyle>());
+        auto n = std::static_pointer_cast<RenderTextBlock>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+        check(std::abs(n->size().x - 180.0f) < 0.01f && std::abs(n->size().y - 40.0f) < 0.01f,
+              "TextBlock pluggable ITextBlockStyle layout");
+    }
+
+    // 4. TextBox
+    {
+        struct CustomTextBoxStyle final : public ITextBoxStyle {
+            std::unique_ptr<ITextBoxStyle> clone() const override { return std::make_unique<CustomTextBoxStyle>(); }
+            Vec2 measure(const TextBoxData&, const TextBoxInteractiveState&, const ResolvedTextBoxStyle&,
+                         float, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{220.0f, 36.0f});
+            }
+            void paint(PaintContext&, const Rect&, const TextBoxData&, const TextBoxInteractiveState&,
+                       const ResolvedTextBoxStyle&, const TextBoxPaintState&, const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(TextBox("Edit").style<CustomTextBoxStyle>());
+        auto n = std::static_pointer_cast<RenderTextBox>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}));
+        check(std::abs(n->size().x - 220.0f) < 0.01f && std::abs(n->size().y - 36.0f) < 0.01f,
+              "TextBox pluggable ITextBoxStyle layout");
+    }
+
+    // 5. PasswordBox
+    {
+        struct CustomPasswordBoxStyle final : public IPasswordBoxStyle {
+            std::unique_ptr<IPasswordBoxStyle> clone() const override { return std::make_unique<CustomPasswordBoxStyle>(); }
+            PasswordBoxLayoutMetrics layout(const PasswordBoxData&, const BoxConstraints& c, const Theme&) const override {
+                PasswordBoxLayoutMetrics m;
+                m.size = c.constrain(Vec2{250.0f, 38.0f});
+                m.header_height = 0.0f;
+                m.input_height = 38.0f;
+                return m;
+            }
+            void paint_header(PaintContext&, Vec2, const PasswordBoxData&, const PasswordBoxInteractiveState&, const Theme&) override {}
+            void paint_reveal_button(PaintContext&, const Rect&, const PasswordBoxData&, const PasswordBoxInteractiveState&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(PasswordBox("secret").style<CustomPasswordBoxStyle>());
+        auto n = std::static_pointer_cast<RenderPasswordBox>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}));
+        check(std::abs(n->size().x - 250.0f) < 0.01f && std::abs(n->size().y - 38.0f) < 0.01f,
+              "PasswordBox pluggable IPasswordBoxStyle layout");
+    }
+
+    // 6. TextArea
+    {
+        struct CustomTextAreaStyle final : public ITextAreaStyle {
+            std::unique_ptr<ITextAreaStyle> clone() const override { return std::make_unique<CustomTextAreaStyle>(); }
+            Vec2 measure(const TextAreaData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{300.0f, 140.0f});
+            }
+            void paint(PaintContext&, Vec2, const TextAreaData&, const TextAreaInteractiveState&,
+                       const TextAreaPaintState&, const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(TextArea("Multi\nLine").style<CustomTextAreaStyle>());
+        auto n = std::static_pointer_cast<RenderTextArea>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{500.0f, 300.0f}));
+        check(std::abs(n->size().x - 300.0f) < 0.01f && std::abs(n->size().y - 140.0f) < 0.01f,
+              "TextArea pluggable ITextAreaStyle layout");
+    }
+
+    // 7. NumberBox
+    {
+        struct CustomNumberBoxStyle final : public INumberBoxStyle {
+            std::unique_ptr<INumberBoxStyle> clone() const override { return std::make_unique<CustomNumberBoxStyle>(); }
+            NumberBoxLayoutMetrics layout(const NumberBoxData&, const BoxConstraints& c, const Theme&) const override {
+                NumberBoxLayoutMetrics m;
+                m.size = c.constrain(Vec2{200.0f, 36.0f});
+                m.header_height = 0.0f;
+                m.input_height = 36.0f;
+                m.box_rect = Rect::from_xywh(0.0f, 0.0f, 200.0f, 36.0f);
+                return m;
+            }
+            void paint_header(PaintContext&, Vec2, const NumberBoxData&, const NumberBoxInteractiveState&, const Theme&) override {}
+            void paint_spin_buttons(PaintContext&, const NumberBoxLayoutMetrics&, const NumberBoxData&,
+                                    const NumberBoxInteractiveState&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(NumberBox(42.0).style<CustomNumberBoxStyle>());
+        auto n = std::static_pointer_cast<RenderNumberBox>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}));
+        check(std::abs(n->size().x - 200.0f) < 0.01f && std::abs(n->size().y - 36.0f) < 0.01f,
+              "NumberBox pluggable INumberBoxStyle layout");
+    }
+
+    // 8. AutoSuggestBox & Popup
+    {
+        struct CustomAutoSuggestBoxStyle final : public IAutoSuggestBoxStyle {
+            std::unique_ptr<IAutoSuggestBoxStyle> clone() const override { return std::make_unique<CustomAutoSuggestBoxStyle>(); }
+            AutoSuggestBoxLayoutMetrics layout(const AutoSuggestBoxData&, const BoxConstraints& c, const Theme&) const override {
+                AutoSuggestBoxLayoutMetrics m;
+                m.size = c.constrain(Vec2{290.0f, 36.0f});
+                m.header_height = 0.0f;
+                m.input_height = 36.0f;
+                m.box_rect = Rect::from_xywh(0.0f, 0.0f, 290.0f, 36.0f);
+                return m;
+            }
+            void paint_header(PaintContext&, Vec2, const AutoSuggestBoxData&, const AutoSuggestBoxInteractiveState&, const Theme&) override {}
+            void paint_action_buttons(PaintContext&, const AutoSuggestBoxLayoutMetrics&, const AutoSuggestBoxData&,
+                                      const AutoSuggestBoxInteractiveState&, const Theme&) override {}
+            Vec2 measure_popup(const std::vector<std::string>&, float, const Theme&) const override {
+                return Vec2{290.0f, 88.0f};
+            }
+            void paint_popup(PaintContext&, Vec2, const std::vector<std::string>&,
+                             const AutoSuggestPopupState&, const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(AutoSuggestBox("A").items({"Alpha", "Beta"}).style<CustomAutoSuggestBoxStyle>());
+        auto n = std::static_pointer_cast<RenderAutoSuggestBox>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}));
+        check(std::abs(n->size().x - 290.0f) < 0.01f && std::abs(n->size().y - 36.0f) < 0.01f,
+              "AutoSuggestBox pluggable IAutoSuggestBoxStyle layout");
+
+        StyleScopeGuard scope;
+        scope.use<IAutoSuggestBoxStyle, CustomAutoSuggestBoxStyle>();
+        RenderAutoSuggestPopup popup({"Alpha", "Beta"}, 260.0f, nullptr);
+        Vec2 psz = popup.compute_ideal_size();
+        check(std::abs(psz.x - 290.0f) < 0.01f && std::abs(psz.y - 88.0f) < 0.01f,
+              "AutoSuggestPopup pluggable IAutoSuggestBoxStyle via StyleScopeGuard");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1355,6 +1526,7 @@ int main() {
     test_pluggable_navigation_widget_styles();
     test_pluggable_menu_and_toolbar_styles();
     test_pluggable_status_and_feedback_styles();
+    test_pluggable_text_and_input_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

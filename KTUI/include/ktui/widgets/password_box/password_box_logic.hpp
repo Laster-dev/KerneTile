@@ -3,22 +3,27 @@
 #include "password_box_data.hpp"
 #include "password_box_style.hpp"
 #include "../textbox/textbox_logic.hpp"
-#include "../common/fluent_icons.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 PasswordBox 渲染盒
-// 直接组合复用真实 RenderTextBox 子节点，完整继承选区、撤销/重做、WinUI 3 文本选中样式与右键菜单，
-// 并保持按住窥视眼睛按钮、安全禁复制与最大长度限制
-class RenderPasswordBox : public RenderBox {
+// WinUI 3 PasswordBox 渲染盒 (RenderPasswordBox - Pure Logic Layer)
+class RenderPasswordBox : public RenderBox, public StyleHost {
 public:
-    RenderPasswordBox() noexcept {
+    RenderPasswordBox() noexcept
+        : m_style(StyleRegistry::create<IPasswordBoxStyle, FluentPasswordBoxStyle>()) {
         m_input = make_render_node<RenderTextBox>();
         m_input->set_is_password(true);
         m_input->set_show_reveal_button(false); // 由 PasswordBox 叠加绘制 Fluent 按住窥视按钮
@@ -45,6 +50,19 @@ public:
         }
     }
 
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IPasswordBoxStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IPasswordBoxStyle, FluentPasswordBoxStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IPasswordBoxStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const PasswordBoxData& data() const noexcept { return m_data; }
+
     void set_properties(const std::string& password,
                         const std::string& placeholder,
                         const std::string& header,
@@ -58,17 +76,17 @@ public:
     void set_password(const std::string& v) { set_password_value(v); }
     void set_password_value(const std::string& v) {
         std::string clamped = clamp_length(v);
-        if (m_password != clamped) {
-            m_password = std::move(clamped);
-            if (m_input) m_input->set_text(m_password);
+        if (m_data.password != clamped) {
+            m_data.password = std::move(clamped);
+            if (m_input) m_input->set_text(m_data.password);
             update_input_padding();
             mark_needs_paint();
         }
     }
 
     void set_reveal_mode(PasswordRevealMode mode) {
-        if (m_reveal_mode != mode) {
-            m_reveal_mode = mode;
+        if (m_data.reveal_mode != mode) {
+            m_data.reveal_mode = mode;
             if (mode != PasswordRevealMode::Peek) m_peeking = false;
             sync_input_properties();
             update_input_padding();
@@ -77,8 +95,8 @@ public:
     }
 
     void set_disabled(bool disabled) {
-        if (m_disabled != disabled) {
-            m_disabled = disabled;
+        if (m_data.disabled != disabled) {
+            m_data.disabled = disabled;
             if (disabled) m_peeking = false;
             sync_input_properties();
             update_input_padding();
@@ -86,41 +104,48 @@ public:
         }
     }
 
-    [[nodiscard]] const std::string& password() const noexcept { return m_password; }
+    [[nodiscard]] const std::string& password() const noexcept { return m_data.password; }
     [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void on_ime_commit(const std::string& utf8_text) {
-        if (!m_disabled && m_input) m_input->on_ime_commit(utf8_text);
+        if (!m_data.disabled && m_input) m_input->on_ime_commit(utf8_text);
     }
     [[nodiscard]] bool is_revealing() const noexcept {
-        return m_reveal_mode == PasswordRevealMode::Visible ||
-               (m_reveal_mode == PasswordRevealMode::Peek && m_peeking);
+        return m_data.reveal_mode == PasswordRevealMode::Visible ||
+               (m_data.reveal_mode == PasswordRevealMode::Peek && m_peeking);
     }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
 
-private:
-    [[nodiscard]] Rect box_rect() const noexcept {
-        float y = m_header.empty() ? 0.0f : 22.0f;
-        return Rect::from_xywh(0.0f, y, size().x, std::max(28.0f, size().y - y));
+    void wrap_on_change(Fn<void(const std::string&)> extra) {
+        auto prev = std::move(m_on_change);
+        m_on_change = [prev = std::move(prev), extra = std::move(extra)](const std::string& v) {
+            if (extra) extra(v);
+            if (prev) prev(v);
+        };
     }
 
+private:
     [[nodiscard]] Rect eye_button_rect() const noexcept {
-        Rect b = box_rect();
-        return Rect::from_xywh(b.max_x - 30.0f, b.min_y + 3.0f, 26.0f, b.height() - 6.0f);
+        if (m_metrics.eye_button_rect.width() > 0.0f) {
+            return m_metrics.eye_button_rect;
+        }
+        float y = m_data.header.empty() ? 0.0f : 22.0f;
+        float h = std::max(28.0f, size().y - y);
+        return Rect::from_xywh(size().x - 30.0f, y + 3.0f, 26.0f, std::max(0.0f, h - 6.0f));
     }
 
     [[nodiscard]] Rect input_local_eye_rect() const noexcept {
-        Vec2 s = m_input ? m_input->size() : Vec2{size().x, 32.0f};
-        return Rect::from_xywh(s.x - 30.0f, 3.0f, 26.0f, std::max(0.0f, s.y - 6.0f));
+        Rect er = eye_button_rect();
+        float oy = m_input ? m_input->offset().y : (m_data.header.empty() ? 0.0f : 22.0f);
+        return Rect::from_xywh(er.min_x, er.min_y - oy, er.width(), er.height());
     }
 
     [[nodiscard]] bool has_reveal_button() const noexcept {
-        return !m_disabled && m_reveal_mode == PasswordRevealMode::Peek && !m_password.empty();
+        return !m_data.disabled && m_data.reveal_mode == PasswordRevealMode::Peek && !m_data.password.empty();
     }
 
     [[nodiscard]] std::string clamp_length(const std::string& raw) const;
@@ -134,32 +159,18 @@ private:
     }
 
     void sync_input_properties();
-
     void setup_input_bridge();
 
     std::shared_ptr<RenderTextBox> m_input;
     TapGestureRecognizer m_eye_tap{nullptr};
     bool m_arena_eye_active{false};
-    std::string m_password;
-    std::string m_placeholder;
-    std::string m_header;
-    PasswordRevealMode m_reveal_mode{PasswordRevealMode::Peek};
-    size_t m_max_length{0};
-    float m_width{240.0f};
-    bool m_disabled{false};
+    PasswordBoxData m_data;
+    PasswordBoxLayoutMetrics m_metrics{};
     bool m_eye_hovered{false};
     bool m_peeking{false};
     Fn<void(const std::string&)> m_on_change;
     Fn<void(const std::string&)> m_on_submit;
-
-public:
-    void wrap_on_change(Fn<void(const std::string&)> extra) {
-        auto prev = std::move(m_on_change);
-        m_on_change = [prev = std::move(prev), extra = std::move(extra)](const std::string& v) {
-            if (extra) extra(v);
-            if (prev) prev(v);
-        };
-    }
+    std::unique_ptr<IPasswordBoxStyle> m_style;
 };
 
 struct PasswordBoxProps {
@@ -173,6 +184,8 @@ struct PasswordBoxProps {
     bool smooth_caret{true};
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void(const std::string&)> on_submit{nullptr};
+    std::function<std::unique_ptr<IPasswordBoxStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 PasswordBox
@@ -192,10 +205,56 @@ public:
     KTUI_FLUENT_PROP(PasswordBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
     KTUI_FLUENT_PROP(PasswordBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>)
 
+    // 方式 1: 按样式类型直接替换 (例如 PasswordBox().style<CustomPasswordBoxStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IPasswordBoxStyle>
+    PasswordBox& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IPasswordBoxStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IPasswordBoxStyle>
+    PasswordBox&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IPasswordBoxStyle>
+    PasswordBox& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IPasswordBoxStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IPasswordBoxStyle>
+    PasswordBox&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     PasswordBoxProps m_props;
 };
 
@@ -225,6 +284,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPasswordBox>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -232,12 +292,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto pb = std::static_pointer_cast<RenderPasswordBox>(node)) {
+            apply_style_to_node(pb);
             apply(pb);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderPasswordBox>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderPasswordBox>& pb) const {
         pb->set_properties(
             m_desc.password, m_desc.placeholder, m_desc.header,
@@ -247,6 +315,7 @@ private:
     }
 
     PasswordBoxProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline PasswordBox::operator WidgetPtr() const& {
@@ -255,5 +324,5 @@ inline PasswordBox::operator WidgetPtr() const& {
 inline PasswordBox::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<PasswordBoxWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

@@ -2,15 +2,20 @@
 
 #include "number_box_data.hpp"
 #include "number_box_style.hpp"
-#include "../common/fluent_icons.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
@@ -118,14 +123,27 @@ private:
 // WinUI 3 NumberBox 渲染盒
 // 直接组合复用真实 RenderTextBox 子节点，完整继承选区、撤销/重做、WinUI 3 文本选中样式与右键菜单，
 // 并叠加右侧上下步进微调按钮、滚轮/键盘步进与算术表达式求值
-class RenderNumberBox : public RenderBox {
+class RenderNumberBox : public RenderBox, public StyleHost {
 public:
-    RenderNumberBox() noexcept {
+    RenderNumberBox() noexcept
+        : m_style(StyleRegistry::create<INumberBoxStyle, FluentNumberBoxStyle>()) {
         m_input = make_render_node<RenderTextBox>();
         append_child(m_input.get());
         setup_input_bridge();
         sync_input_properties();
     }
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<INumberBoxStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<INumberBoxStyle, FluentNumberBoxStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] INumberBoxStyle* style() const noexcept { return m_style.get(); }
 
     ~RenderNumberBox() override {
         invalidate_alive_token();
@@ -206,9 +224,10 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    enum class SpinPart : uint8_t { None, Up, Down };
+    using SpinPart = NumberBoxSpinPart;
 
     [[nodiscard]] Rect box_rect() const noexcept {
+        if (m_metrics.box_rect.width() > 0.0f) return m_metrics.box_rect;
         float y = m_header.empty() ? 0.0f : 22.0f;
         return Rect::from_xywh(0.0f, y, size().x, std::max(28.0f, size().y - y));
     }
@@ -223,27 +242,29 @@ private:
     }
 
     [[nodiscard]] Rect up_button_rect() const noexcept {
+        if (m_metrics.up_button_rect.width() > 0.0f) return m_metrics.up_button_rect;
         Rect b = box_rect();
         float half_h = std::floor((b.height() - 4.0f) * 0.5f);
         return Rect::from_xywh(b.max_x - 28.0f, b.min_y + 2.0f, 25.0f, half_h);
     }
 
     [[nodiscard]] Rect down_button_rect() const noexcept {
+        if (m_metrics.down_button_rect.width() > 0.0f) return m_metrics.down_button_rect;
         Rect b = box_rect();
         float half_h = std::floor((b.height() - 4.0f) * 0.5f);
         return Rect::from_xywh(b.max_x - 28.0f, b.min_y + 2.0f + half_h, 25.0f, half_h);
     }
 
     [[nodiscard]] Rect input_local_up_rect() const noexcept {
-        Vec2 s = m_input ? m_input->size() : Vec2{size().x, 32.0f};
-        float half_h = std::floor((s.y - 4.0f) * 0.5f);
-        return Rect::from_xywh(s.x - 28.0f, 2.0f, 25.0f, half_h);
+        Rect r = up_button_rect();
+        float oy = m_input ? m_input->offset().y : (m_header.empty() ? 0.0f : 22.0f);
+        return Rect::from_xywh(r.min_x, r.min_y - oy, r.width(), r.height());
     }
 
     [[nodiscard]] Rect input_local_down_rect() const noexcept {
-        Vec2 s = m_input ? m_input->size() : Vec2{size().x, 32.0f};
-        float half_h = std::floor((s.y - 4.0f) * 0.5f);
-        return Rect::from_xywh(s.x - 28.0f, 2.0f + half_h, 25.0f, half_h);
+        Rect r = down_button_rect();
+        float oy = m_input ? m_input->offset().y : (m_header.empty() ? 0.0f : 22.0f);
+        return Rect::from_xywh(r.min_x, r.min_y - oy, r.width(), r.height());
     }
 
     [[nodiscard]] double clamp_and_round(double v) const noexcept {
@@ -300,6 +321,8 @@ private:
     bool m_editing{false};
     SpinPart m_hover_spin{SpinPart::None};
     SpinPart m_press_spin{SpinPart::None};
+    NumberBoxLayoutMetrics m_metrics{};
+    std::unique_ptr<INumberBoxStyle> m_style;
 
 public:
     void wrap_on_value_changed(Fn<void(double)> extra) {
@@ -326,6 +349,8 @@ struct NumberBoxProps {
     bool disabled{false};
     bool smooth_caret{true};
     Fn<void(double)> on_change{nullptr};
+    std::function<std::unique_ptr<INumberBoxStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 NumberBox
@@ -360,10 +385,56 @@ public:
         return std::move(*this);
     }
 
+    // 方式 1: 按样式类型直接替换 (例如 NumberBox().style<CustomNumberBoxStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, INumberBoxStyle>
+    NumberBox& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<INumberBoxStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, INumberBoxStyle>
+    NumberBox&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, INumberBoxStyle>
+    NumberBox& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<INumberBoxStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, INumberBoxStyle>
+    NumberBox&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     NumberBoxProps m_props;
 };
 
@@ -393,6 +464,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderNumberBox>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -400,12 +472,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto nb = std::static_pointer_cast<RenderNumberBox>(node)) {
+            apply_style_to_node(nb);
             apply(nb);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderNumberBox>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderNumberBox>& nb) const {
         nb->set_properties(
             m_desc.value, m_desc.minimum, m_desc.maximum,
@@ -417,6 +497,7 @@ private:
     }
 
     NumberBoxProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline NumberBox::operator WidgetPtr() const& {
