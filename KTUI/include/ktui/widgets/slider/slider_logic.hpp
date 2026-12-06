@@ -250,29 +250,29 @@ public:
     Slider() = default;
     explicit Slider(float value) noexcept { m_props.value = value; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.value, value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.min_value, min_value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.max_value, max_value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.step, step, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.track_height, track_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.thumb_radius, thumb_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP(Slider, m_props.on_change, on_change, Fn<void(float)>)
-    KTUI_FLUENT_PROP(Slider, m_props.on_change_end, on_change_end, Fn<void(float)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.orientation, orientation, SliderOrientation)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.tick_frequency, tick_frequency, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.show_ticks, show_ticks, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_mode, range_mode, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_start, range_start, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_end, range_end, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.inset_shadow, inset_shadow, bool)
-    KTUI_FLUENT_PROP(Slider, m_props.on_range_changed, on_range_changed, Fn<void(float, float)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.value, value, float) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.min_value, min_value, float) ///< 允许滑动的最小数值
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.max_value, max_value, float) ///< 数值上限或角标溢出显示阈值（如 99+）
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.step, step, float) ///< 数值量化步长（0 表示连续无极调节）
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.track_height, track_height, float) ///< 滑动条或进度条轨道高度
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.thumb_radius, thumb_radius, float) ///< 滑动条拖拽圆钮半径
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP(Slider, m_props.on_change, on_change, Fn<void(float)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(Slider, m_props.on_change_end, on_change_end, Fn<void(float)>) ///< 拖拽或交互结束释放时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.orientation, orientation, SliderOrientation) ///< 控件排列或滑动条方向（水平 / 垂直）
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.tick_frequency, tick_frequency, float) ///< 刻度线绘制间隔步长
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.show_ticks, show_ticks, bool) ///< 滑动条是否显示刻度线
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_mode, range_mode, bool) ///< 是否启用双滑块区间选择模式
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_start, range_start, float) ///< 双滑块区间模式的起始值
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.range_end, range_end, float) ///< 双滑块区间模式的结束值
+    KTUI_FLUENT_PROP_NOEXCEPT(Slider, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
+    KTUI_FLUENT_PROP(Slider, m_props.on_range_changed, on_range_changed, Fn<void(float, float)>) ///< 双滑块区间起止值变化时触发的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ISliderStyle> && std::default_initializable<ConcreteStyle>
-    Slider& style() & {
+    Slider& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISliderStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -286,7 +286,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, ISliderStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    Slider& style(ConcreteStyle&& prototype) & {
+    Slider& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ISliderStyle> {
             return std::make_unique<T>(proto);
@@ -299,7 +299,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     Slider&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    Slider& range(float min_val, float max_val) & noexcept {
+    Slider& range(float min_val, float max_val) & noexcept { ///< 同时设置最小值、最大值与步长
         m_props.min_value = min_val;
         m_props.max_value = max_val;
         return *this;
@@ -310,7 +310,7 @@ public:
         return std::move(*this);
     }
 
-    Slider& range_values(float start_val, float end_val) & noexcept {
+    Slider& range_values(float start_val, float end_val) & noexcept { ///< 同时设置双滑块区间的起止值
         m_props.range_mode = true;
         m_props.range_start = start_val;
         m_props.range_end = end_val;

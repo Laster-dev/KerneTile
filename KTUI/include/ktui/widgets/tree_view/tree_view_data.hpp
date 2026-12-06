@@ -9,9 +9,9 @@
 namespace ktui {
 
 enum class TreeViewSelectionMode : uint8_t {
-    Single = 0,
-    Multiple = 1,
-    None = 2
+    Single = 0, ///< 单选节点
+    Multiple = 1, ///< 多选复选框
+    None = 2 ///< 禁止选中
 };
 
 class TreeListColumn {
@@ -22,8 +22,8 @@ public:
         m_props.width = width;
     }
 
-    KTUI_FLUENT_PROP(TreeListColumn, m_props.title, title, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeListColumn, m_props.width, width, float)
+    KTUI_FLUENT_PROP(TreeListColumn, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeListColumn, m_props.width, width, float) ///< 显式宽度（逻辑像素）
 
     [[nodiscard]] const std::string& title() const noexcept { return m_props.title; }
     [[nodiscard]] float width() const noexcept { return m_props.width; }
@@ -44,18 +44,18 @@ public:
         m_props.label = std::move(label);
     }
 
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.id, id, std::string)
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, is_expanded, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, expanded, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, is_checked, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, checked, bool)
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.children, children, std::vector<TreeViewNode>)
-    KTUI_FLUENT_PROP(TreeViewNode, m_props.sub_columns, sub_columns, std::vector<std::string>)
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.id, id, std::string) ///< 唯一字符串标识符
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.svg_path, svg, std::string) ///< SVG 矢量图标路径或数据（svg_path 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, is_expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_expanded, expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, is_checked, bool) ///< 节点或项当前是否处于勾选状态
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeViewNode, m_props.is_checked, checked, bool) ///< 当前是否处于勾选/选中状态
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.children, children, std::vector<TreeViewNode>) ///< 子控件或子节点集合
+    KTUI_FLUENT_PROP(TreeViewNode, m_props.sub_columns, sub_columns, std::vector<std::string>) ///< 树节点附加子列文本列表
 
-    TreeViewNode& children(std::initializer_list<TreeViewNode> list) & {
+    TreeViewNode& children(std::initializer_list<TreeViewNode> list) & { ///< 子控件或子节点集合
         m_props.children.assign(list.begin(), list.end());
         return *this;
     }
@@ -64,7 +64,7 @@ public:
         return std::move(*this);
     }
 
-    TreeViewNode& sub_columns(std::initializer_list<std::string> list) & {
+    TreeViewNode& sub_columns(std::initializer_list<std::string> list) & { ///< 树节点附加子列文本列表
         m_props.sub_columns.assign(list.begin(), list.end());
         return *this;
     }

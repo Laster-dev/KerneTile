@@ -230,26 +230,26 @@ public:
     Checkbox() = default;
     explicit Checkbox(std::string label) { m_props.label = std::move(label); }
 
-    KTUI_FLUENT_PROP(Checkbox, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked, checked, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.state, state, CheckState)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, three_state, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, is_three_state, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.size, size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked_background_color, checked_background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.check_mark_color, check_mark_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.text_color, text_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP(Checkbox, m_props.on_change, on_change, Fn<void(bool)>)
-    KTUI_FLUENT_PROP(Checkbox, m_props.on_state_change, on_state_change, Fn<void(CheckState)>)
+    KTUI_FLUENT_PROP(Checkbox, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked, checked, bool) ///< 当前是否处于勾选/选中状态
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.state, state, CheckState) ///< 当前状态枚举（如三态复选框或进度条状态）
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, three_state, bool) ///< 是否开启三态模式
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.is_three_state, is_three_state, bool) ///< 是否启用未选/选中/半选三态切换
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.size, size, float) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.checked_background_color, checked_background_color, Color) ///< 选中状态下的填充背景色
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.check_mark_color, check_mark_color, Color) ///< 勾选对勾图标颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.text_color, text_color, Color) ///< 文字前景色
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Checkbox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP(Checkbox, m_props.on_change, on_change, Fn<void(bool)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(Checkbox, m_props.on_state_change, on_state_change, Fn<void(CheckState)>) ///< 三态复选框状态（未选/选中/半选）变更回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ICheckboxStyle> && std::default_initializable<ConcreteStyle>
-    Checkbox& style() & {
+    Checkbox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ICheckboxStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -266,7 +266,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, ICheckboxStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    Checkbox& style(ConcreteStyle&& prototype) & {
+    Checkbox& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ICheckboxStyle> {
             return std::make_unique<T>(proto);

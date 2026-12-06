@@ -135,29 +135,29 @@ public:
     explicit Image(std::string src) { m_props.src = std::move(src); }
     explicit Image(std::shared_ptr<ImageBuffer> source) { m_props.source = std::move(source); }
 
-    KTUI_FLUENT_PROP(Image, m_props.source, source, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(Image, m_props.src, src, std::string)
-    KTUI_FLUENT_PROP(Image, m_props.bmp_path, bmp_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.max_dim, max_dim, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.auto_play, auto_play, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.stretch, stretch, ImageStretch)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.tint, tint, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.opacity, opacity, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_width, border_width, float)
+    KTUI_FLUENT_PROP(Image, m_props.source, source, std::shared_ptr<ImageBuffer>) ///< 图片路径或数据源
+    KTUI_FLUENT_PROP(Image, m_props.src, src, std::string) ///< 图片文件本地路径
+    KTUI_FLUENT_PROP(Image, m_props.bmp_path, bmp_path, std::string) ///< BMP 位图文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.max_dim, max_dim, uint32_t) ///< 加载大图时的最大边长限制（超出自动降采样）
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.auto_play, auto_play, bool) ///< GIF 动图加载后是否自动播放
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.stretch, stretch, ImageStretch) ///< 图片在容器内的缩放与裁剪模式
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.tint, tint, Color) ///< 图像或矢量图标整体着色颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.opacity, opacity, float) ///< 控件整体不透明度（0.0 ~ 1.0）
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Image, m_props.border_width, border_width, float) ///< 边框描边宽度（逻辑像素）
 
-    Image& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Image& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Image&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
-    Image& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; }
+    Image& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; } ///< 同时设置边框颜色与描边宽度
     Image&& border(Color c, float w = 1.0f) && noexcept { m_props.border_color = c; m_props.border_width = w; return std::move(*this); }
 
     // 方式 1: 按样式类型直接替换 (例如 Image("a.png").style<CustomImageStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IImageStyle>
-    Image& style() & {
+    Image& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IImageStyle> {
             return std::make_unique<StyleT>();
         };
@@ -174,7 +174,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IImageStyle>
-    Image& style(StyleT&& proto) & {
+    Image& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IImageStyle> {
             return shared_proto->clone();

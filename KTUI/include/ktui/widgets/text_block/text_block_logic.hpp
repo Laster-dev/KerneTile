@@ -301,39 +301,39 @@ public:
     TextBlock() = default;
     explicit TextBlock(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(TextBlock, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.color, color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.selection_highlight_color, selection_highlight_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.role, role, TextRole)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.font_weight, font_weight, FontWeight)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.bold, bold, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.italic, italic, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.underline, underline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.strikethrough, strikethrough, bool)
-    KTUI_FLUENT_PROP(TextBlock, m_props.font_family, font_family, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.tabular_nums, tabular_nums, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.overflow, overflow, TextOverflow)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.max_lines, max_lines, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.line_height, line_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.text_alignment, text_alignment, TextAlignment)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.is_text_selection_enabled, is_text_selection_enabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.is_text_selection_enabled, selectable, bool)
-    KTUI_FLUENT_PROP(TextBlock, m_props.on_selection_changed, on_selection_changed, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(TextBlock, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.color, color, Color) ///< 前景色 / 文本或分割线颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.selection_highlight_color, selection_highlight_color, Color) ///< 选中文本的高亮背景色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.role, role, TextRole) ///< 文本语义排版角色（Title / Body / Caption 等）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.font_weight, font_weight, FontWeight) ///< 字体粗细字重
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.bold, bold, bool) ///< 是否以粗体显示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.italic, italic, bool) ///< 是否以斜体显示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.underline, underline, bool) ///< 是否添加下划线
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.strikethrough, strikethrough, bool) ///< 是否添加删除线
+    KTUI_FLUENT_PROP(TextBlock, m_props.font_family, font_family, std::string) ///< 自定义字体族名称
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.tabular_nums, tabular_nums, bool) ///< 是否启用等宽数字（防止实时刷新数字左右抖动）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.overflow, overflow, TextOverflow) ///< 文本超出边界时的处理方式（Clip / Ellipsis / Wrap）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.max_lines, max_lines, uint32_t) ///< 文本最大显示行数（超出按 overflow 裁切）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.line_height, line_height, float) ///< 文本行高倍率
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.text_alignment, text_alignment, TextAlignment) ///< 多行文本水平对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.is_text_selection_enabled, is_text_selection_enabled, bool) ///< 是否允许鼠标拖拽选中并复制文本
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBlock, m_props.is_text_selection_enabled, selectable, bool) ///< 是否启用文本拖拽选中与复制功能
+    KTUI_FLUENT_PROP(TextBlock, m_props.on_selection_changed, on_selection_changed, Fn<void(const std::string&)>) ///< 选中项/选区发生变化时触发的回调
 
-    TextBlock& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    TextBlock& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBlock&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    TextBlock& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    TextBlock& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBlock&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    TextBlock& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    TextBlock& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBlock&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
-    TextBlock& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
+    TextBlock& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBlock&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
     // 方式 1: 按样式类型直接替换 (例如 TextBlock("Hi").style<CustomTextBlockStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ITextBlockStyle>
-    TextBlock& style() & {
+    TextBlock& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITextBlockStyle> {
             return std::make_unique<StyleT>();
         };
@@ -350,7 +350,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ITextBlockStyle>
-    TextBlock& style(StyleT&& proto) & {
+    TextBlock& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextBlockStyle> {
             return shared_proto->clone();

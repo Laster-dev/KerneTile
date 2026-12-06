@@ -4,11 +4,13 @@
 
 > **核心优势**
 > - **v2.0 流式链式 DSL**：最核心 1 个参数进构造函数，容器直接 `{ ... }` 装子控件，其余属性与 `.bind()` / `.bind_two_way()` 全部无序 `.prop(val)` 链式编写，零包装堆分配且保持控件级链接期自动裁剪（DCE）。
+> - **v2.3 三层解耦与可插拔样式**：全部 45 个视觉控件彻底分离 **Data / Style / Logic** 三层，支持全局 `ktui::use_style<IStyle, MyStyle>()`、RAII 局部 `StyleScopeGuard` 与单控件 `.style<T>()` 零 RTTI 热替换。
 > - **极致轻量**：单文件 Hybrid CRT 应用 ~627–710 KB，完整 52 页 `ktui_gallery` 应用 Clang-CL Release 仅 ~1.50 MiB（零第三方运行时 / VC++ Redist 依赖）。
 > - **超低内存**：Windows Pure-GDI 模式下无需 `d3d12.dll`/`dxgi.dll`，极低私有工作集运行，静止时零 CPU 占用。
 > - **双后端同源渲染**：依托 [KerneTile-Core](https://github.com/Laster-dev/KerneTile-Core)，同时支持 **GPU Compute**（D3D12 / Vulkan / Metal / WebGPU）与 **多线程 SIMD CPU 瓦片光栅器**（Windows Pure-GDI / Linux / 嵌入式），内置 16×16 脏瓦片局部更新与高斯/背景模糊。
 > - **开箱即用**：二阶物理弹簧微动效、2D `Canvas` 与 `Chart` 矢量图表、`TransformScope`/`OpacityScope` 变换与透明度、线性空间亚像素字体与彩色 Emoji、UAX #14 英文按词折行与中文避头尾标点、内存 `.ttf/.otf` 字体注册、OS 级独立非激活浮窗（Popup）、内置 PNG/JPG/BMP/GIF/SVG 解码、原生文件对话框、触控长按/惯性打断、IME 与跨平台无障碍支持。
-> - 🌐 **在线体验（WebAssembly）**：https://laster-dev.github.io/KerneTile/
+> - 📚 **官方开发手册（VitePress）**：https://laster-dev.github.io/KerneTile/docs/
+> - 🌐 **在线体验（WebAssembly 展厅）**：https://laster-dev.github.io/KerneTile/
 
 ---
 

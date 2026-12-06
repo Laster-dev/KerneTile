@@ -61,12 +61,12 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex_grow, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_shrink, flex_shrink, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.fit, fit, FlexFit)
-    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.align_self, align_self, std::optional<AlignItems>)
-    KTUI_FLUENT_PROP(Flexible, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex_grow, float) ///< 主轴存在剩余空间时的放大权重
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_grow, flex, float) ///< 在主轴上分配剩余空间的弹性权重
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.flex_shrink, flex_shrink, float) ///< 主轴空间不足时的收缩权重
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.fit, fit, FlexFit) ///< 弹性或叠层容器的尺寸适配策略（Loose / Tight / Expand）
+    KTUI_FLUENT_PROP_NOEXCEPT(Flexible, m_props.align_self, align_self, std::optional<AlignItems>) ///< 覆盖父容器对齐设置，单独指定自身在交叉轴的对齐方式
+    KTUI_FLUENT_PROP(Flexible, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -120,9 +120,9 @@ public:
         if (items.size() > 0) m_child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_flex, flex, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_align_self, align_self, std::optional<AlignItems>)
-    KTUI_FLUENT_PROP(Expanded, m_child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_flex, flex, float) ///< 在主轴上分配剩余空间的弹性权重
+    KTUI_FLUENT_PROP_NOEXCEPT(Expanded, m_align_self, align_self, std::optional<AlignItems>) ///< 覆盖父容器对齐设置，单独指定自身在交叉轴的对齐方式
+    KTUI_FLUENT_PROP(Expanded, m_child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const& {
         FlexibleProps p;
@@ -188,8 +188,8 @@ public:
     Spacer() = default;
     explicit Spacer(float flex) noexcept { m_props.flex = flex; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.flex, flex, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.min_length, min_length, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.flex, flex, float) ///< 在主轴上分配剩余空间的弹性权重
+    KTUI_FLUENT_PROP_NOEXCEPT(Spacer, m_props.min_length, min_length, float) ///< 空白占位器或分割线的最小长度
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -284,11 +284,11 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, alignment, Alignment)
-    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, align, Alignment)
-    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.width_factor, width_factor, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.height_factor, height_factor, float)
-    KTUI_FLUENT_PROP(Align, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, alignment, Alignment) ///< 内部子内容对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.alignment, align, Alignment) ///< 交叉轴对齐方式（align_items 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.width_factor, width_factor, float) ///< 相对子控件宽度的缩放系数
+    KTUI_FLUENT_PROP_NOEXCEPT(Align, m_props.height_factor, height_factor, float) ///< 相对子控件高度的缩放系数
+    KTUI_FLUENT_PROP(Align, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -342,9 +342,9 @@ public:
         if (items.size() > 0) m_child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_width_factor, width_factor, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_height_factor, height_factor, float)
-    KTUI_FLUENT_PROP(Center, m_child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_width_factor, width_factor, float) ///< 相对子控件宽度的缩放系数
+    KTUI_FLUENT_PROP_NOEXCEPT(Center, m_height_factor, height_factor, float) ///< 相对子控件高度的缩放系数
+    KTUI_FLUENT_PROP(Center, m_child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const& {
         AlignProps p;
@@ -416,15 +416,15 @@ public:
         m_props.child = std::move(child);
     }
 
-    Padding& insets(EdgeInsets pad) & noexcept { m_props.insets = pad; return *this; }
+    Padding& insets(EdgeInsets pad) & noexcept { m_props.insets = pad; return *this; } ///< 设置四边内边距（padding 的别名）
     Padding&& insets(EdgeInsets pad) && noexcept { m_props.insets = pad; return std::move(*this); }
-    Padding& insets(float all) & noexcept { m_props.insets = EdgeInsets(all); return *this; }
+    Padding& insets(float all) & noexcept { m_props.insets = EdgeInsets(all); return *this; } ///< 设置四边内边距（padding 的别名）
     Padding&& insets(float all) && noexcept { m_props.insets = EdgeInsets(all); return std::move(*this); }
-    Padding& insets(float v, float h) & noexcept { m_props.insets = EdgeInsets(v, h); return *this; }
+    Padding& insets(float v, float h) & noexcept { m_props.insets = EdgeInsets(v, h); return *this; } ///< 设置四边内边距（padding 的别名）
     Padding&& insets(float v, float h) && noexcept { m_props.insets = EdgeInsets(v, h); return std::move(*this); }
-    Padding& insets(float t, float r, float b, float l) & noexcept { m_props.insets = EdgeInsets(t, r, b, l); return *this; }
+    Padding& insets(float t, float r, float b, float l) & noexcept { m_props.insets = EdgeInsets(t, r, b, l); return *this; } ///< 设置四边内边距（padding 的别名）
     Padding&& insets(float t, float r, float b, float l) && noexcept { m_props.insets = EdgeInsets(t, r, b, l); return std::move(*this); }
-    KTUI_FLUENT_PROP(Padding, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(Padding, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -518,8 +518,8 @@ public:
         m_props.child = std::move(child);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(AspectRatio, m_props.ratio, ratio, float)
-    KTUI_FLUENT_PROP(AspectRatio, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(AspectRatio, m_props.ratio, ratio, float) ///< 分屏比例或固定宽高比（width / height）
+    KTUI_FLUENT_PROP(AspectRatio, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -616,12 +616,12 @@ public:
     Divider() = default;
     explicit Divider(bool vertical) noexcept { m_props.vertical = vertical; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.vertical, vertical, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.thickness, thickness, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.length, length, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.indent, indent, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.end_indent, end_indent, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.color, color, std::optional<Color>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.vertical, vertical, bool) ///< 是否切换为垂直方向布局
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.thickness, thickness, float) ///< 分割线线条粗细（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.length, length, float) ///< 分割线长度或最小占位长度
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.indent, indent, float) ///< 分割线起始端缩进距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.end_indent, end_indent, float) ///< 分割线末端缩进距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Divider, m_props.color, color, std::optional<Color>) ///< 前景色 / 文本或分割线颜色
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -740,9 +740,9 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.visible, visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.maintain_size, maintain_size, bool)
-    KTUI_FLUENT_PROP(Visibility, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.visible, visible, bool) ///< 当前是否可见
+    KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.maintain_size, maintain_size, bool) ///< 隐藏控件时是否保留原有布局占位空间
+    KTUI_FLUENT_PROP(Visibility, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;

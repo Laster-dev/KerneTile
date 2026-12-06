@@ -48,12 +48,12 @@ public:
         m_props.value = val;
     }
 
-    KTUI_FLUENT_PROP(RadioOption, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.value, value, int)
-    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon_text, std::string)
-    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon, std::string)
-    KTUI_FLUENT_PROP(RadioOption, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(RadioOption, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.value, value, int) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon_text, std::string) ///< 显示在控件或图卡内的文字图标
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_text, icon, std::string) ///< 图标字符或图标标识
+    KTUI_FLUENT_PROP(RadioOption, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>) ///< 自定义矢量图标绘制回调
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioOption, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
     [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
     [[nodiscard]] int value() const noexcept { return m_props.value; }

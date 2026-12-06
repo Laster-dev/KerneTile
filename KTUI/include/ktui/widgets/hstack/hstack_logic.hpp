@@ -29,20 +29,20 @@ public:
         m_props.children = std::move(items);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.justify, justify, JustifyContent)
-    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align, AlignItems)
-    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align_items, AlignItems)
-    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.spacing, spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.reverse, reverse, bool)
-    KTUI_FLUENT_PROP(HStack, m_props.children, children, std::vector<WidgetPtr>)
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.justify, justify, JustifyContent) ///< 主轴方向子控件的分布对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align, AlignItems) ///< 交叉轴对齐方式（align_items 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.align_items, align_items, AlignItems) ///< 子控件在交叉轴上的对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.spacing, spacing, float) ///< 相邻子控件间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(HStack, m_props.reverse, reverse, bool) ///< 是否反转线性容器内子控件的排列顺序
+    KTUI_FLUENT_PROP(HStack, m_props.children, children, std::vector<WidgetPtr>) ///< 子控件或子节点集合
 
-    HStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    HStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     HStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    HStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    HStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     HStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    HStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    HStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; } ///< 设置内边距（支持单值、双值及四边）
     HStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
-    HStack& padding(float top, float right, float bottom, float left) & noexcept {
+    HStack& padding(float top, float right, float bottom, float left) & noexcept { ///< 设置内边距（支持单值、双值及四边）
         m_props.padding = EdgeInsets(top, right, bottom, left);
         return *this;
     }
@@ -51,7 +51,7 @@ public:
         return std::move(*this);
     }
 
-    HStack& add(WidgetPtr child) & {
+    HStack& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));
         return *this;
     }

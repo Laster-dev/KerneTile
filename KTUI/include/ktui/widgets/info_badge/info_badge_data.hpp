@@ -9,11 +9,11 @@
 namespace ktui {
 
 enum class InfoBadgeSeverity : uint8_t {
-    Attention = 0,
-    Informational = 1,
-    Success = 2,
-    Caution = 3,
-    Critical = 4
+    Attention = 0, ///< 强调关注（主题强调色）
+    Informational = 1, ///< 普通信息提示
+    Success = 2, ///< 成功/完成状态
+    Caution = 3, ///< 警告/需要注意
+    Critical = 4 ///< 严重/错误警示
 };
 
 // InfoBadge 数据模型 (Data Layer)

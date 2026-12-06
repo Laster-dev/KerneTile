@@ -174,28 +174,28 @@ public:
     DropDownButton() = default;
     explicit DropDownButton(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(DropDownButton, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.items, items, std::vector<MenuFlyoutItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.tactile_press, tactile_press, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.variant, variant, ButtonVariant)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.size, size, ButtonSize)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_xml, svg_xml, std::string)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_file, svg_file, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.svg_preserve_color, svg_preserve_color, bool)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.image_src, image_src, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_size, image_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_corner_radius, image_corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
-    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_gap, icon_gap, float)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(DropDownButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+    KTUI_FLUENT_PROP(DropDownButton, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP(DropDownButton, m_props.items, items, std::vector<MenuFlyoutItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.tactile_press, tactile_press, bool) ///< 是否启用触感按压弹簧缩放与倾斜微动效
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.variant, variant, ButtonVariant) ///< 控件视觉外观变体枚举
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.size, size, ButtonSize) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_xml, svg_xml, std::string) ///< 完整 SVG XML 字符串
+    KTUI_FLUENT_PROP(DropDownButton, m_props.svg_file, svg_file, std::string) ///< SVG 矢量图标文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.svg_preserve_color, svg_preserve_color, bool) ///< 是否保留 SVG 原始多色不被主题覆盖
+    KTUI_FLUENT_PROP(DropDownButton, m_props.image, image, std::shared_ptr<ImageBuffer>) ///< 已解码的内存图像缓冲区（ImageBuffer）
+    KTUI_FLUENT_PROP(DropDownButton, m_props.image_src, image_src, std::string) ///< 图片文件路径或资源标识
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_size, image_size, float) ///< 按钮内配图显示尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.image_corner_radius, image_corner_radius, float) ///< 内部配图圆角半径
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_placement, icon_placement, ButtonIconPlacement) ///< 图标相对按钮文字的排布方位（左/右/上/下）
+    KTUI_FLUENT_PROP_NOEXCEPT(DropDownButton, m_props.icon_gap, icon_gap, float) ///< 图标与文本之间的像素间距
+    KTUI_FLUENT_PROP(DropDownButton, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(DropDownButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>) ///< 弹出时动态生成菜单项列表的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IDropDownButtonStyle> && std::default_initializable<ConcreteStyle>
-    DropDownButton& style() & {
+    DropDownButton& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IDropDownButtonStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -209,7 +209,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IDropDownButtonStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    DropDownButton& style(ConcreteStyle&& prototype) & {
+    DropDownButton& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IDropDownButtonStyle> {
             return std::make_unique<T>(proto);
@@ -222,7 +222,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     DropDownButton&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    DropDownButton& items(std::initializer_list<MenuFlyoutItem> list) & {
+    DropDownButton& items(std::initializer_list<MenuFlyoutItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -230,7 +230,7 @@ public:
         m_props.items.assign(list.begin(), list.end());
         return std::move(*this);
     }
-    DropDownButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    DropDownButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; } ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
     DropDownButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;
@@ -517,29 +517,29 @@ public:
     SplitButton() = default;
     explicit SplitButton(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(SplitButton, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(SplitButton, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.accent, accent, bool)
-    KTUI_FLUENT_PROP(SplitButton, m_props.items, items, std::vector<MenuFlyoutItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.tactile_press, tactile_press, bool)
-    KTUI_FLUENT_PROP(SplitButton, m_props.on_click, on_click, Fn<void()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.size, size, ButtonSize)
-    KTUI_FLUENT_PROP(SplitButton, m_props.svg_xml, svg_xml, std::string)
-    KTUI_FLUENT_PROP(SplitButton, m_props.svg_file, svg_file, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.svg_preserve_color, svg_preserve_color, bool)
-    KTUI_FLUENT_PROP(SplitButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(SplitButton, m_props.image_src, image_src, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_size, image_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_corner_radius, image_corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_gap, icon_gap, float)
-    KTUI_FLUENT_PROP(SplitButton, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(SplitButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
+    KTUI_FLUENT_PROP(SplitButton, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.accent, accent, bool) ///< 是否以主题强调色（Accent）样式渲染
+    KTUI_FLUENT_PROP(SplitButton, m_props.items, items, std::vector<MenuFlyoutItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.tactile_press, tactile_press, bool) ///< 是否启用触感按压弹簧缩放与倾斜微动效
+    KTUI_FLUENT_PROP(SplitButton, m_props.on_click, on_click, Fn<void()>) ///< 点击或键盘激活（Space/Enter）时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.size, size, ButtonSize) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_xml, svg_xml, std::string) ///< 完整 SVG XML 字符串
+    KTUI_FLUENT_PROP(SplitButton, m_props.svg_file, svg_file, std::string) ///< SVG 矢量图标文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.svg_preserve_color, svg_preserve_color, bool) ///< 是否保留 SVG 原始多色不被主题覆盖
+    KTUI_FLUENT_PROP(SplitButton, m_props.image, image, std::shared_ptr<ImageBuffer>) ///< 已解码的内存图像缓冲区（ImageBuffer）
+    KTUI_FLUENT_PROP(SplitButton, m_props.image_src, image_src, std::string) ///< 图片文件路径或资源标识
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_size, image_size, float) ///< 按钮内配图显示尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.image_corner_radius, image_corner_radius, float) ///< 内部配图圆角半径
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_placement, icon_placement, ButtonIconPlacement) ///< 图标相对按钮文字的排布方位（左/右/上/下）
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitButton, m_props.icon_gap, icon_gap, float) ///< 图标与文本之间的像素间距
+    KTUI_FLUENT_PROP(SplitButton, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(SplitButton, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>) ///< 弹出时动态生成菜单项列表的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ISplitButtonStyle> && std::default_initializable<ConcreteStyle>
-    SplitButton& style() & {
+    SplitButton& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISplitButtonStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -553,7 +553,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, ISplitButtonStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    SplitButton& style(ConcreteStyle&& prototype) & {
+    SplitButton& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ISplitButtonStyle> {
             return std::make_unique<T>(proto);
@@ -566,7 +566,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     SplitButton&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    SplitButton& items(std::initializer_list<MenuFlyoutItem> list) & {
+    SplitButton& items(std::initializer_list<MenuFlyoutItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -574,7 +574,7 @@ public:
         m_props.items.assign(list.begin(), list.end());
         return std::move(*this);
     }
-    SplitButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    SplitButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; } ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
     SplitButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;

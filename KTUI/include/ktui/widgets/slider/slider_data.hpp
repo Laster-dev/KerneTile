@@ -5,8 +5,8 @@
 namespace ktui {
 
 enum class SliderOrientation : uint8_t {
-    Horizontal = 0,
-    Vertical   = 1,
+    Horizontal = 0, ///< 水平滑动条
+    Vertical   = 1, ///< 垂直滑动条
 };
 
 // ==============================================================================

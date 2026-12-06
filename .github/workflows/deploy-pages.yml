@@ -1,4 +1,4 @@
-name: Deploy Web to Pages
+name: Deploy Web & Docs to Pages
 
 on:
   push:
@@ -20,19 +20,13 @@ env:
   CCACHE_COMPRESS: 'true'
 
 jobs:
-  deploy:
-    name: Deploy Web to GitHub Pages
+  build-web:
+    name: Build WebAssembly Gallery
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
 
       - name: Setup Ninja
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
@@ -56,21 +50,89 @@ jobs:
             -DBUILD_TESTING=OFF
           cmake --build build-web --target ktui_gallery
 
-      - name: Prepare GitHub Pages Distribution
+      - name: Prepare Web Artifact
         run: |
-          mkdir -p dist
-          cp build-web/ktui_gallery.html dist/index.html
-          cp build-web/ktui_gallery.js dist/ktui_gallery.js
-          cp build-web/ktui_gallery.wasm dist/ktui_gallery.wasm
-          sed -i "s|__KTUI_ASSET_VER__|${{ github.sha }}|g" dist/index.html
-          touch dist/.nojekyll
-          ls -lh dist
+          mkdir -p dist-web
+          cp build-web/ktui_gallery.html dist-web/index.html
+          cp build-web/ktui_gallery.js dist-web/ktui_gallery.js
+          cp build-web/ktui_gallery.wasm dist-web/ktui_gallery.wasm
+          sed -i "s|__KTUI_ASSET_VER__|${{ github.sha }}|g" dist-web/index.html
+          ls -lh dist-web
+
+      - name: Upload Web Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist-web
+          retention-days: 1
+
+  build-docs:
+    name: Build VitePress Docs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: docs
+        run: npm ci
+
+      - name: Build VitePress Site
+        working-directory: docs
+        run: npm run docs:build
+
+      - name: Upload Docs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-dist
+          path: docs/.vitepress/dist
+          retention-days: 1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [build-web, build-docs]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Download Web Gallery Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: site
+
+      - name: Download VitePress Docs Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-dist
+          path: site/docs
+
+      - name: Finalize GitHub Pages Bundle
+        run: |
+          touch site/.nojekyll
+          ls -lh site
+          ls -lh site/docs
 
       - name: Upload GitHub Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages
-          path: dist
+          path: site
 
       - name: Deploy to GitHub Pages
         id: deployment

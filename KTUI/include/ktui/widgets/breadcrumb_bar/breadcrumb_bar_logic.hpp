@@ -135,14 +135,14 @@ public:
         m_props.items = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.items, items, std::vector<BreadcrumbItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(BreadcrumbBar, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_item_clicked, on_item_clicked, Fn<void(size_t, const BreadcrumbItem&)>)
-    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_sibling_selected, on_sibling_selected, Fn<void(size_t, const std::string&)>)
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.items, items, std::vector<BreadcrumbItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(BreadcrumbBar, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_item_clicked, on_item_clicked, Fn<void(size_t, const BreadcrumbItem&)>) ///< 点击路径节点或列表项时触发的回调
+    KTUI_FLUENT_PROP(BreadcrumbBar, m_props.on_sibling_selected, on_sibling_selected, Fn<void(size_t, const std::string&)>) ///< 从面包屑下拉选择同级目录时触发的回调
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IBreadcrumbBarStyle, ConcreteStyle>
-    BreadcrumbBar& style() & {
+    BreadcrumbBar& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IBreadcrumbBarStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -158,7 +158,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IBreadcrumbBarStyle, std::decay_t<ConcreteStyle>>
-    BreadcrumbBar& style(ConcreteStyle&& prototype) & {
+    BreadcrumbBar& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IBreadcrumbBarStyle> {
@@ -174,7 +174,7 @@ public:
         return std::move(*this);
     }
 
-    BreadcrumbBar& items(std::initializer_list<BreadcrumbItem> list) & {
+    BreadcrumbBar& items(std::initializer_list<BreadcrumbItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }

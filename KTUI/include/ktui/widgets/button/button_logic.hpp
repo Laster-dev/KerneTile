@@ -483,51 +483,51 @@ public:
     Button() = default;
     explicit Button(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(Button, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(Button, m_props.icon, icon, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.variant, variant, ButtonVariant)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.size, size, ButtonSize)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.hover_color, hover_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.active_color, active_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_color, text_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_width, border_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP(Button, m_props.on_click, on_click, Fn<void()>)
-    KTUI_FLUENT_PROP(Button, m_props.on_double_click, on_double_click, Fn<void()>)
-    KTUI_FLUENT_PROP(Button, m_props.on_press, on_press, Fn<void()>)
-    KTUI_FLUENT_PROP(Button, m_props.on_release, on_release, Fn<void()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.loading, loading, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.focusable, focusable, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.enable_ripple, enable_ripple, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press, tactile_press, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press_scale, tactile_press_scale, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_tilt_shift, tactile_tilt_shift, float)
-    KTUI_FLUENT_PROP(Button, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.toggleable, toggleable, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.checked, checked, bool)
-    KTUI_FLUENT_PROP(Button, m_props.on_checked_change, on_checked_change, Fn<void(bool)>)
-    KTUI_FLUENT_PROP(Button, m_props.svg_xml, svg_xml, std::string)
-    KTUI_FLUENT_PROP(Button, m_props.svg_file, svg_file, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.svg_preserve_color, svg_preserve_color, bool)
-    KTUI_FLUENT_PROP(Button, m_props.image, image, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(Button, m_props.image_src, image_src, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_size, image_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_corner_radius, image_corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_placement, icon_placement, ButtonIconPlacement)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_gap, icon_gap, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_wrap, text_wrap, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.max_width, max_width, float)
-    KTUI_FLUENT_PROP(Button, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(Button, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(Button, m_props.icon, icon, std::string) ///< 图标字符或图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.variant, variant, ButtonVariant) ///< 控件视觉外观变体枚举
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.size, size, ButtonSize) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.hover_color, hover_color, Color) ///< 鼠标悬停态背景色
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.active_color, active_color, Color) ///< 鼠标按压激活态背景色
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_color, text_color, Color) ///< 文字前景色
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.border_width, border_width, float) ///< 边框描边宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(Button, m_props.on_click, on_click, Fn<void()>) ///< 点击或键盘激活（Space/Enter）时触发的回调
+    KTUI_FLUENT_PROP(Button, m_props.on_double_click, on_double_click, Fn<void()>) ///< 鼠标双击时触发的回调
+    KTUI_FLUENT_PROP(Button, m_props.on_press, on_press, Fn<void()>) ///< 指针按下瞬间触发的回调
+    KTUI_FLUENT_PROP(Button, m_props.on_release, on_release, Fn<void()>) ///< 指针按压释放时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.loading, loading, bool) ///< 是否处于加载中状态（禁用点击并显示加载指示）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.focusable, focusable, bool) ///< 是否允许通过 Tab 键或点击获得键盘焦点
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.enable_ripple, enable_ripple, bool) ///< 是否启用点击水波纹动效
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press, tactile_press, bool) ///< 是否启用触感按压弹簧缩放与倾斜微动效
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_press_scale, tactile_press_scale, float) ///< 按压瞬间缩放比例
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.tactile_tilt_shift, tactile_tilt_shift, float) ///< 按压点偏移倾斜幅度
+    KTUI_FLUENT_PROP(Button, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.toggleable, toggleable, bool) ///< 是否允许作为开关锁存按钮切换选中态
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.checked, checked, bool) ///< 当前是否处于勾选/选中状态
+    KTUI_FLUENT_PROP(Button, m_props.on_checked_change, on_checked_change, Fn<void(bool)>) ///< 勾选/选中状态变化时触发的回调
+    KTUI_FLUENT_PROP(Button, m_props.svg_xml, svg_xml, std::string) ///< 完整 SVG XML 字符串
+    KTUI_FLUENT_PROP(Button, m_props.svg_file, svg_file, std::string) ///< SVG 矢量图标文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.svg_preserve_color, svg_preserve_color, bool) ///< 是否保留 SVG 原始多色不被主题覆盖
+    KTUI_FLUENT_PROP(Button, m_props.image, image, std::shared_ptr<ImageBuffer>) ///< 已解码的内存图像缓冲区（ImageBuffer）
+    KTUI_FLUENT_PROP(Button, m_props.image_src, image_src, std::string) ///< 图片文件路径或资源标识
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_size, image_size, float) ///< 按钮内配图显示尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.image_corner_radius, image_corner_radius, float) ///< 内部配图圆角半径
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_placement, icon_placement, ButtonIconPlacement) ///< 图标相对按钮文字的排布方位（左/右/上/下）
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.icon_gap, icon_gap, float) ///< 图标与文本之间的像素间距
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.text_wrap, text_wrap, bool) ///< 按钮文字过长时是否允许自动换行
+    KTUI_FLUENT_PROP_NOEXCEPT(Button, m_props.max_width, max_width, float) ///< 最大宽度约束（逻辑像素）
+    KTUI_FLUENT_PROP(Button, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     // 单控件样式注入：Button("OK").style<MaterialButtonStyle>()
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IButtonStyle> && std::default_initializable<ConcreteStyle>
-    Button& style() & {
+    Button& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IButtonStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -545,7 +545,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IButtonStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    Button& style(ConcreteStyle&& prototype) & {
+    Button& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IButtonStyle> {
             return std::make_unique<T>(proto);
@@ -561,7 +561,7 @@ public:
         return std::move(*this);
     }
 
-    Button& style_factory(StyleFactory<IButtonStyle> factory) & {
+    Button& style_factory(StyleFactory<IButtonStyle> factory) & { ///< 为当前单控件注入自定义样式工厂函数
         m_props.style_factory = std::move(factory);
         m_props.style_tag = RenderButton::next_instance_style_tag();
         return *this;
@@ -571,16 +571,16 @@ public:
         return std::move(*this);
     }
 
-    Button& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Button& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     Button&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    Button& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Button& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Button&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    Button& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Button& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Button&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
-    Button& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
+    Button& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Button&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
-    Button& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    Button& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; } ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
     Button&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const&;
@@ -719,32 +719,32 @@ public:
     ToggleButton() = default;
     explicit ToggleButton(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(ToggleButton, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.checked, checked, bool)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.tactile_press, tactile_press, bool)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.on_checked_change, on_change, Fn<void(bool)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.size, size, ButtonSize)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_xml, svg_xml, std::string)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_file, svg_file, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.svg_preserve_color, svg_preserve_color, bool)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.image, image, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.image_src, image_src, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_size, image_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_corner_radius, image_corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_placement, icon_placement, ButtonIconPlacement)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_gap, icon_gap, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.text_wrap, text_wrap, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.max_width, max_width, float)
-    KTUI_FLUENT_PROP(ToggleButton, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP(ToggleButton, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.checked, checked, bool) ///< 当前是否处于勾选/选中状态
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.tactile_press, tactile_press, bool) ///< 是否启用触感按压弹簧缩放与倾斜微动效
+    KTUI_FLUENT_PROP(ToggleButton, m_props.on_checked_change, on_change, Fn<void(bool)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.size, size, ButtonSize) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_xml, svg_xml, std::string) ///< 完整 SVG XML 字符串
+    KTUI_FLUENT_PROP(ToggleButton, m_props.svg_file, svg_file, std::string) ///< SVG 矢量图标文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.svg_preserve_color, svg_preserve_color, bool) ///< 是否保留 SVG 原始多色不被主题覆盖
+    KTUI_FLUENT_PROP(ToggleButton, m_props.image, image, std::shared_ptr<ImageBuffer>) ///< 已解码的内存图像缓冲区（ImageBuffer）
+    KTUI_FLUENT_PROP(ToggleButton, m_props.image_src, image_src, std::string) ///< 图片文件路径或资源标识
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_size, image_size, float) ///< 按钮内配图显示尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.image_corner_radius, image_corner_radius, float) ///< 内部配图圆角半径
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_placement, icon_placement, ButtonIconPlacement) ///< 图标相对按钮文字的排布方位（左/右/上/下）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.icon_gap, icon_gap, float) ///< 图标与文本之间的像素间距
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.text_wrap, text_wrap, bool) ///< 按钮文字过长时是否允许自动换行
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleButton, m_props.max_width, max_width, float) ///< 最大宽度约束（逻辑像素）
+    KTUI_FLUENT_PROP(ToggleButton, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IButtonStyle> && std::default_initializable<ConcreteStyle>
-    ToggleButton& style() & {
+    ToggleButton& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IButtonStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -761,7 +761,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IButtonStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    ToggleButton& style(ConcreteStyle&& prototype) & {
+    ToggleButton& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IButtonStyle> {
             return std::make_unique<T>(proto);
@@ -777,14 +777,14 @@ public:
         return std::move(*this);
     }
 
-    ToggleButton& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ToggleButton& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     ToggleButton&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    ToggleButton& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ToggleButton& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ToggleButton&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    ToggleButton& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    ToggleButton& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ToggleButton&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
-    ToggleButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; }
+    ToggleButton& pointer_reveal(bool enabled) & noexcept { m_props.enable_pointer_reveal = enabled; return *this; } ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
     ToggleButton&& pointer_reveal(bool enabled) && noexcept { m_props.enable_pointer_reveal = enabled; return std::move(*this); }
 
     operator WidgetPtr() const& {

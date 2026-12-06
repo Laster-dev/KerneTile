@@ -7,9 +7,9 @@ namespace ktui {
 
 // WinUI 3 进度条运行状态 (Normal / Paused / Error)
 enum class ProgressBarState : uint8_t {
-    Normal = 0,
-    Paused = 1,
-    Error  = 2
+    Normal = 0, ///< 正常进行中
+    Paused = 1, ///< 已暂停（黄色）
+    Error  = 2 ///< 出错中断（红色）
 };
 
 // 进度条数据层契约 (ProgressBar Data Layer - WinUI 3 / Fluent 2 规范)

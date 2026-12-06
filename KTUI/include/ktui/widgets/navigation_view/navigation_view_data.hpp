@@ -25,28 +25,28 @@ enum class NavigationPaneDisplayMode : uint8_t {
 
 // 导航项类型
 enum class NavigationItemKind : uint8_t {
-    Item = 0,
-    Header = 1,
-    Separator = 2
+    Item = 0, ///< 普通可点击导航项
+    Header = 1, ///< 分组标题行（不可点击）
+    Separator = 2 ///< 水平分割线
 };
 
 // 内置 WinUI 3 矢量线性图标 (无需外部字体/位图即可像素级锐利绘制)
 enum class NavigationIcon : uint8_t {
-    None = 0,
-    Home,
-    Controls,
-    Inputs,
-    Progress,
-    ComboBox,
-    Layout,
-    Palette,
-    Settings,
-    Info,
-    Star,
-    Search,
-    Folder,
-    Code,
-    Sparkles,
+    None = 0, ///< 无图标
+    Home, ///< 主页图标
+    Controls, ///< 控件图标
+    Inputs, ///< 输入图标
+    Progress, ///< 进度图标
+    ComboBox, ///< 下拉框图标
+    Layout, ///< 布局图标
+    Palette, ///< 调色板图标
+    Settings, ///< 设置齿轮图标
+    Info, ///< 信息图标
+    Star, ///< 星标图标
+    Search, ///< 搜索放大镜图标
+    Folder, ///< 文件夹图标
+    Code, ///< 代码图标
+    Sparkles, ///< 闪光/特效图标
     // WinUI 3 Gallery 官方分类线性图标
     BasicInput,     // 方框内勾选 (Checkbox)
     Collections,    // 3x3 表格网格 (Grid)
@@ -75,17 +75,17 @@ public:
         m_props.icon = icon;
     }
 
-    KTUI_FLUENT_PROP(NavigationViewItem, m_props.id, id, std::string)
-    KTUI_FLUENT_PROP(NavigationViewItem, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.kind, kind, NavigationItemKind)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.icon, icon, NavigationIcon)
-    KTUI_FLUENT_PROP(NavigationViewItem, m_props.badge, badge, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.expanded, expanded, bool)
-    KTUI_FLUENT_PROP(NavigationViewItem, m_props.children, children, std::vector<NavigationViewItem>)
-    KTUI_FLUENT_PROP(NavigationViewItem, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.id, id, std::string) ///< 唯一字符串标识符
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.kind, kind, NavigationItemKind) ///< 导航项类型（普通项 / 分组标题 / 分割线）
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.icon, icon, NavigationIcon) ///< 图标字符或图标标识
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.badge, badge, std::string) ///< 导航项右侧显示的数字或状态徽章
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.expanded, expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.children, children, std::vector<NavigationViewItem>) ///< 子控件或子节点集合
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>) ///< 自定义矢量图标绘制回调
 
-    NavigationViewItem& children(std::initializer_list<NavigationViewItem> list) & {
+    NavigationViewItem& children(std::initializer_list<NavigationViewItem> list) & { ///< 子控件或子节点集合
         m_props.children.assign(list.begin(), list.end());
         return *this;
     }

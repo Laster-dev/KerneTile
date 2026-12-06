@@ -184,19 +184,19 @@ public:
         m_props.tabs = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(TabView, m_props.tabs, tabs, std::vector<TabViewItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.selected_index, selected_index, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, is_add_tab_button_visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, add_tab_button_visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.height, height, float)
-    KTUI_FLUENT_PROP(TabView, m_props.content_builder, content_builder, Fn<WidgetPtr(const std::string&)>)
-    KTUI_FLUENT_PROP(TabView, m_props.on_change, on_change, Fn<void(int)>)
-    KTUI_FLUENT_PROP(TabView, m_props.on_tab_close, on_tab_close, Fn<void(int)>)
-    KTUI_FLUENT_PROP(TabView, m_props.on_add_tab, on_add_tab, Fn<void()>)
+    KTUI_FLUENT_PROP(TabView, m_props.tabs, tabs, std::vector<TabViewItem>) ///< 标签页子项集合
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.selected_index, selected_index, int) ///< 当前选中项的索引（从 0 开始）
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, is_add_tab_button_visible, bool) ///< 是否显示新建标签页（+）按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.is_add_tab_button_visible, add_tab_button_visible, bool) ///< 是否显示新建标签页（+）按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(TabView, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP(TabView, m_props.content_builder, content_builder, Fn<WidgetPtr(const std::string&)>) ///< 按选中索引动态构建页签/内容视图的回调
+    KTUI_FLUENT_PROP(TabView, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(TabView, m_props.on_tab_close, on_tab_close, Fn<void(int)>) ///< 点击标签页关闭按钮（×）时触发的回调
+    KTUI_FLUENT_PROP(TabView, m_props.on_add_tab, on_add_tab, Fn<void()>) ///< 点击新建标签页（+）按钮时触发的回调
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ITabViewStyle, ConcreteStyle>
-    TabView& style() & {
+    TabView& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITabViewStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -212,7 +212,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ITabViewStyle, std::decay_t<ConcreteStyle>>
-    TabView& style(ConcreteStyle&& prototype) & {
+    TabView& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<ITabViewStyle> {
@@ -228,7 +228,7 @@ public:
         return std::move(*this);
     }
 
-    TabView& tabs(std::initializer_list<TabViewItem> list) & {
+    TabView& tabs(std::initializer_list<TabViewItem> list) & { ///< 设置标签页集合
         m_props.tabs.assign(list.begin(), list.end());
         return *this;
     }
@@ -237,7 +237,7 @@ public:
         return std::move(*this);
     }
 
-    TabView& pointer_reveal(bool enabled) & noexcept {
+    TabView& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

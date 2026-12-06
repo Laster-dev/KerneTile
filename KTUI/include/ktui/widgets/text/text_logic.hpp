@@ -160,20 +160,20 @@ public:
     Text() = default;
     explicit Text(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(Text, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.color, color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_weight, font_weight, FontWeight)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.overflow, overflow, TextOverflow)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.tabular_nums, tabular_nums, bool)
-    KTUI_FLUENT_PROP(Text, m_props.font_family, font_family, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.role, role, TextRole)
-    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.max_lines, max_lines, uint32_t)
+    KTUI_FLUENT_PROP(Text, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.color, color, Color) ///< 前景色 / 文本或分割线颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.font_weight, font_weight, FontWeight) ///< 字体粗细字重
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.overflow, overflow, TextOverflow) ///< 文本超出边界时的处理方式（Clip / Ellipsis / Wrap）
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.tabular_nums, tabular_nums, bool) ///< 是否启用等宽数字（防止实时刷新数字左右抖动）
+    KTUI_FLUENT_PROP(Text, m_props.font_family, font_family, std::string) ///< 自定义字体族名称
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.role, role, TextRole) ///< 文本语义排版角色（Title / Body / Caption 等）
+    KTUI_FLUENT_PROP_NOEXCEPT(Text, m_props.max_lines, max_lines, uint32_t) ///< 文本最大显示行数（超出按 overflow 裁切）
 
     // 方式 1: 按样式类型直接替换 (例如 Text("Hello").style<CustomTextStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ITextStyle>
-    Text& style() & {
+    Text& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITextStyle> {
             return std::make_unique<StyleT>();
         };
@@ -190,7 +190,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ITextStyle>
-    Text& style(StyleT&& proto) & {
+    Text& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextStyle> {
             return shared_proto->clone();

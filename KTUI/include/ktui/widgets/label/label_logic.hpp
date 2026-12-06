@@ -144,23 +144,23 @@ public:
     Label() = default;
     explicit Label(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(Label, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.variant, variant, LabelVariant)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.pill, pill, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.required, required, bool)
-    KTUI_FLUENT_PROP(Label, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_weight, font_weight, FontWeight)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.bold, bold, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.italic, italic, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.underline, underline, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.strikethrough, strikethrough, bool)
+    KTUI_FLUENT_PROP(Label, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.variant, variant, LabelVariant) ///< 控件视觉外观变体枚举
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.pill, pill, bool) ///< 是否以药丸全圆角胶囊外观渲染
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.required, required, bool) ///< 是否在标签旁显示必填标记（*）
+    KTUI_FLUENT_PROP(Label, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.font_weight, font_weight, FontWeight) ///< 字体粗细字重
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.bold, bold, bool) ///< 是否以粗体显示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.italic, italic, bool) ///< 是否以斜体显示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.underline, underline, bool) ///< 是否添加下划线
+    KTUI_FLUENT_PROP_NOEXCEPT(Label, m_props.strikethrough, strikethrough, bool) ///< 是否添加删除线
 
     // 方式 1: 按样式类型直接替换 (例如 Label("Title").style<CustomLabelStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ILabelStyle>
-    Label& style() & {
+    Label& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ILabelStyle> {
             return std::make_unique<StyleT>();
         };
@@ -177,7 +177,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ILabelStyle>
-    Label& style(StyleT&& proto) & {
+    Label& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ILabelStyle> {
             return shared_proto->clone();

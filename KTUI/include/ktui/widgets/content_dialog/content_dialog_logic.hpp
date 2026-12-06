@@ -109,22 +109,22 @@ struct ContentDialog {
     ContentDialog() = default;
     explicit ContentDialog(std::string title) { desc.title = std::move(title); }
 
-    KTUI_FLUENT_PROP(ContentDialog, desc.title, title, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.content, content, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button_text, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button_text, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button_text, std::string)
-    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.directional_rim, directional_rim, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.acrylic_grain, acrylic_grain, bool)
-    KTUI_FLUENT_PROP(ContentDialog, desc.on_result, on_result, Fn<void(ContentDialogResult)>)
+    KTUI_FLUENT_PROP(ContentDialog, desc.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.content, content, std::string) ///< 主体文本内容或自定义内容
+    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button_text, std::string) ///< 主确认按钮文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button, std::string) ///< 主确认按钮文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button_text, std::string) ///< 次要操作按钮文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button, std::string) ///< 次要操作按钮文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button_text, std::string) ///< 关闭/取消按钮文案
+    KTUI_FLUENT_PROP(ContentDialog, desc.close_button_text, close_button, std::string) ///< 关闭/取消按钮文案
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.acrylic_grain, acrylic_grain, bool) ///< 是否启用亚克力微颗粒噪点质感
+    KTUI_FLUENT_PROP(ContentDialog, desc.on_result, on_result, Fn<void(ContentDialogResult)>) ///< 模态对话框点击主/次/取消按钮返回结果的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IContentDialogStyle> && std::default_initializable<ConcreteStyle>
-    ContentDialog& style() & {
+    ContentDialog& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         style_factory = []() -> std::unique_ptr<IContentDialogStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -137,7 +137,7 @@ struct ContentDialog {
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IContentDialogStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    ContentDialog& style(ConcreteStyle&& prototype) & {
+    ContentDialog& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IContentDialogStyle> {
             return std::make_unique<T>(proto);

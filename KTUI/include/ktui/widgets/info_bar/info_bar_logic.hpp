@@ -123,20 +123,20 @@ public:
     InfoBar() = default;
     explicit InfoBar(std::string message) { m_props.message = std::move(message); }
 
-    KTUI_FLUENT_PROP(InfoBar, m_props.title, title, std::string)
-    KTUI_FLUENT_PROP(InfoBar, m_props.message, message, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.severity, severity, InfoBarSeverity)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, is_open, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, open, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, is_closable, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, closable, bool)
-    KTUI_FLUENT_PROP(InfoBar, m_props.action_text, action_text, std::string)
-    KTUI_FLUENT_PROP(InfoBar, m_props.on_action, on_action, Fn<void()>)
-    KTUI_FLUENT_PROP(InfoBar, m_props.on_close, on_close, Fn<void()>)
+    KTUI_FLUENT_PROP(InfoBar, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(InfoBar, m_props.message, message, std::string) ///< 提示横幅或通知的主体消息内容
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.severity, severity, InfoBarSeverity) ///< 语义严重程度级别（信息 / 成功 / 警告 / 错误）
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, is_open, bool) ///< 当前是否处于打开/显示状态
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_open, open, bool) ///< 是否处于展开/打开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, is_closable, bool) ///< 是否显示右侧关闭（×）按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBar, m_props.is_closable, closable, bool) ///< 是否允许关闭
+    KTUI_FLUENT_PROP(InfoBar, m_props.action_text, action_text, std::string) ///< 内嵌操作按钮文本
+    KTUI_FLUENT_PROP(InfoBar, m_props.on_action, on_action, Fn<void()>) ///< 点击操作按钮时触发的回调
+    KTUI_FLUENT_PROP(InfoBar, m_props.on_close, on_close, Fn<void()>) ///< 点击关闭按钮时触发的回调
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IInfoBarStyle, ConcreteStyle>
-    InfoBar& style() & {
+    InfoBar& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IInfoBarStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -152,7 +152,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IInfoBarStyle, std::decay_t<ConcreteStyle>>
-    InfoBar& style(ConcreteStyle&& prototype) & {
+    InfoBar& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IInfoBarStyle> {

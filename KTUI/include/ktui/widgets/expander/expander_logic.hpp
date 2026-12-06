@@ -184,21 +184,21 @@ public:
         m_props.child = std::move(child);
     }
 
-    KTUI_FLUENT_PROP(Expander, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(Expander, m_props.subtitle, subtitle, std::string)
-    KTUI_FLUENT_PROP(Expander, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, is_expanded, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, expanded, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.compact, compact, bool)
-    KTUI_FLUENT_PROP(Expander, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(Expander, m_props.child, content, WidgetPtr)
-    KTUI_FLUENT_PROP(Expander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>)
+    KTUI_FLUENT_PROP(Expander, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(Expander, m_props.subtitle, subtitle, std::string) ///< 主标题下方的副标题文本
+    KTUI_FLUENT_PROP(Expander, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, is_expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.is_expanded, expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.compact, compact, bool) ///< 是否启用紧凑尺寸模式
+    KTUI_FLUENT_PROP(Expander, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(Expander, m_props.child, content, WidgetPtr) ///< 主体文本内容或自定义内容
+    KTUI_FLUENT_PROP(Expander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>) ///< 展开/折叠状态变化时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(Expander, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>) ///< 四角独立圆角半径（左上、右上、右下、左下）
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IExpanderStyle, ConcreteStyle>
-    Expander& style() & {
+    Expander& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IExpanderStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -214,7 +214,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IExpanderStyle, std::decay_t<ConcreteStyle>>
-    Expander& style(ConcreteStyle&& prototype) & {
+    Expander& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IExpanderStyle> {
@@ -230,14 +230,14 @@ public:
         return std::move(*this);
     }
 
-    Expander& content_padding(EdgeInsets pad) & noexcept { m_props.content_padding = pad; return *this; }
+    Expander& content_padding(EdgeInsets pad) & noexcept { m_props.content_padding = pad; return *this; } ///< 设置展开后内容区域的内边距
     Expander&& content_padding(EdgeInsets pad) && noexcept { m_props.content_padding = pad; return std::move(*this); }
-    Expander& content_padding(float all) & noexcept { m_props.content_padding = EdgeInsets(all); return *this; }
+    Expander& content_padding(float all) & noexcept { m_props.content_padding = EdgeInsets(all); return *this; } ///< 设置展开后内容区域的内边距
     Expander&& content_padding(float all) && noexcept { m_props.content_padding = EdgeInsets(all); return std::move(*this); }
-    Expander& content_padding(float v, float h) & noexcept { m_props.content_padding = EdgeInsets(v, h); return *this; }
+    Expander& content_padding(float v, float h) & noexcept { m_props.content_padding = EdgeInsets(v, h); return *this; } ///< 设置展开后内容区域的内边距
     Expander&& content_padding(float v, float h) && noexcept { m_props.content_padding = EdgeInsets(v, h); return std::move(*this); }
 
-    Expander& pointer_reveal(bool enabled) & noexcept {
+    Expander& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

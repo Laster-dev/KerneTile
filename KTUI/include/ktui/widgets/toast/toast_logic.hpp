@@ -145,23 +145,23 @@ struct Toast {
     Toast() = default;
     explicit Toast(std::string message) { desc.message = std::move(message); }
 
-    KTUI_FLUENT_PROP(Toast, desc.title, title, std::string)
-    KTUI_FLUENT_PROP(Toast, desc.message, message, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.severity, severity, ToastSeverity)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.placement, placement, ToastPlacement)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.duration_sec, duration_sec, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.directional_rim, directional_rim, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.acrylic_grain, acrylic_grain, bool)
-    KTUI_FLUENT_PROP(Toast, desc.action_text, action_text, std::string)
-    KTUI_FLUENT_PROP(Toast, desc.on_action, on_action, Fn<void()>)
-    KTUI_FLUENT_PROP(Toast, desc.on_close, on_close, Fn<void()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(Toast, desc.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(Toast, desc.message, message, std::string) ///< 提示横幅或通知的主体消息内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.severity, severity, ToastSeverity) ///< 语义严重程度级别（信息 / 成功 / 警告 / 错误）
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.placement, placement, ToastPlacement) ///< 弹出浮层或图标的放置方位
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.duration_sec, duration_sec, float) ///< 通知或动画持续时间（秒）
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.acrylic_grain, acrylic_grain, bool) ///< 是否启用亚克力微颗粒噪点质感
+    KTUI_FLUENT_PROP(Toast, desc.action_text, action_text, std::string) ///< 内嵌操作按钮文本
+    KTUI_FLUENT_PROP(Toast, desc.on_action, on_action, Fn<void()>) ///< 点击操作按钮时触发的回调
+    KTUI_FLUENT_PROP(Toast, desc.on_close, on_close, Fn<void()>) ///< 点击关闭按钮时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(Toast, desc.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
     // 方式 1: 按样式类型直接替换 (例如 Toast("已保存").style<MaterialToastStyle>().show())
     template<typename StyleT>
         requires std::derived_from<StyleT, IToastStyle>
-    Toast& style() & {
+    Toast& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         style_factory = []() -> std::unique_ptr<IToastStyle> {
             return std::make_unique<StyleT>();
         };
@@ -177,7 +177,7 @@ struct Toast {
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IToastStyle>
-    Toast& style(StyleT&& proto) & {
+    Toast& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         style_factory = [shared_proto]() -> std::unique_ptr<IToastStyle> {
             return shared_proto->clone();

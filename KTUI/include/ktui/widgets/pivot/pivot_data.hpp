@@ -17,11 +17,11 @@ public:
     PivotItem(std::string header) { m_props.header = std::move(header); }
     PivotItem(const char* header) { m_props.header = header ? header : ""; }
 
-    KTUI_FLUENT_PROP(PivotItem, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(PivotItem, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP(PivotItem, m_props.svg_path, svg, std::string)
-    KTUI_FLUENT_PROP(PivotItem, m_props.id, id, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(PivotItem, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(PivotItem, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(PivotItem, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP(PivotItem, m_props.svg_path, svg, std::string) ///< SVG 矢量图标路径或数据（svg_path 的简写）
+    KTUI_FLUENT_PROP(PivotItem, m_props.id, id, std::string) ///< 唯一字符串标识符
+    KTUI_FLUENT_PROP_NOEXCEPT(PivotItem, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
     [[nodiscard]] const std::string& header() const noexcept { return m_props.header; }
     [[nodiscard]] const std::string& svg_path() const noexcept { return m_props.svg_path; }

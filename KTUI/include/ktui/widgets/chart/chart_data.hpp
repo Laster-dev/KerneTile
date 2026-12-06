@@ -13,11 +13,11 @@ namespace ktui {
 class RenderChart;
 
 enum class ChartType : uint8_t {
-    Line = 0,
-    Waveform = 1,
-    Bar = 2,
-    Pie = 3,
-    Donut = 4
+    Line = 0, ///< 折线图
+    Waveform = 1, ///< 实时波形图
+    Bar = 2, ///< 柱状图
+    Pie = 3, ///< 饼图
+    Donut = 4 ///< 环形图
 };
 
 class ChartSeries {
@@ -31,8 +31,8 @@ public:
 
     KTUI_FLUENT_PROP(ChartSeries, m_props.name, name, std::string)
     KTUI_FLUENT_PROP(ChartSeries, m_props.values, values, std::vector<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.color, color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.stroke_width, stroke_width, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.color, color, Color) ///< 前景色 / 文本或分割线颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.stroke_width, stroke_width, float) ///< SVG 路径或环形弧线描边宽度
     KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.fill_area, fill_area, bool)
 
     ChartSeries& values(std::initializer_list<float> list) & {
@@ -73,9 +73,9 @@ public:
         m_props.value = value;
     }
 
-    KTUI_FLUENT_PROP(ChartSlice, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.value, value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.color, color, Color)
+    KTUI_FLUENT_PROP(ChartSlice, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.value, value, float) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSlice, m_props.color, color, Color) ///< 前景色 / 文本或分割线颜色
 
     [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
     [[nodiscard]] float value() const noexcept { return m_props.value; }

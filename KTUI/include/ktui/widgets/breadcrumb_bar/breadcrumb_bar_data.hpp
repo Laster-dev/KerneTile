@@ -16,13 +16,13 @@ public:
     BreadcrumbItem(std::string label) { m_props.label = std::move(label); }
     BreadcrumbItem(const char* label) { m_props.label = label ? label : ""; }
 
-    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.id, id, std::string)
-    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.svg_path, svg, std::string)
-    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.siblings, siblings, std::vector<std::string>)
+    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.id, id, std::string) ///< 唯一字符串标识符
+    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.svg_path, svg, std::string) ///< SVG 矢量图标路径或数据（svg_path 的简写）
+    KTUI_FLUENT_PROP(BreadcrumbItem, m_props.siblings, siblings, std::vector<std::string>) ///< 同级兄弟路径节点列表（用于面包屑下拉切换）
 
-    BreadcrumbItem& siblings(std::initializer_list<std::string> list) & {
+    BreadcrumbItem& siblings(std::initializer_list<std::string> list) & { ///< 同级兄弟路径节点列表（用于面包屑下拉切换）
         m_props.siblings.assign(list.begin(), list.end());
         return *this;
     }

@@ -71,25 +71,25 @@ public:
         m_props.on_paint = std::move(on_paint);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_width, border_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.clip_content, clip_content, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.auto_repaint_on_input, auto_repaint_on_input, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.cursor, cursor, CursorShape)
-    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.revision, revision, uint64_t)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_paint, on_paint, std::function<void(PaintContext&, Vec2)>)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_down, on_pointer_down, std::function<void(const PointerEvent&, Vec2)>)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_move, on_pointer_move, std::function<void(const PointerEvent&, Vec2)>)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_up, on_pointer_up, std::function<void(const PointerEvent&, Vec2)>)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_hover, on_pointer_hover, std::function<void(const PointerEvent&, Vec2)>)
-    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_exit, on_pointer_exit, std::function<void()>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.background_color, background, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.border_width, border_width, float) ///< 边框描边宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.clip_content, clip_content, bool) ///< 是否按圆角边界裁剪超出容器的子内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.auto_repaint_on_input, auto_repaint_on_input, bool) ///< 指针输入变化时是否自动触发重绘
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.cursor, cursor, CursorShape) ///< 鼠标悬停时显示的光标形状
+    KTUI_FLUENT_PROP_NOEXCEPT(Canvas, m_props.revision, revision, uint64_t) ///< 图像帧版本号（用于原地复用纹理图集槽位防频闪）
+    KTUI_FLUENT_PROP(Canvas, m_props.on_paint, on_paint, std::function<void(PaintContext&, Vec2)>) ///< 画布重绘时执行的 2D 矢量绘制回调
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_down, on_pointer_down, std::function<void(const PointerEvent&, Vec2)>) ///< 指针（鼠标/触控）按下时触发的回调
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_move, on_pointer_move, std::function<void(const PointerEvent&, Vec2)>) ///< 指针在控件内移动时触发的回调
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_up, on_pointer_up, std::function<void(const PointerEvent&, Vec2)>) ///< 指针释放时触发的回调
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_hover, on_pointer_hover, std::function<void(const PointerEvent&, Vec2)>) ///< 指针在控件内悬停移动时触发的回调
+    KTUI_FLUENT_PROP(Canvas, m_props.on_pointer_exit, on_pointer_exit, std::function<void()>) ///< 指针移出控件区域时触发的回调
 
-    Canvas& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Canvas& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Canvas&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;

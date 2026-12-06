@@ -67,9 +67,9 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, column_span, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, span, uint32_t)
-    KTUI_FLUENT_PROP(GridItem, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, column_span, uint32_t) ///< 当前网格项横向跨越的列数
+    KTUI_FLUENT_PROP_NOEXCEPT(GridItem, m_props.column_span, span, uint32_t) ///< 网格项跨列数
+    KTUI_FLUENT_PROP(GridItem, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
@@ -225,18 +225,18 @@ public:
         m_props.children = std::move(items);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.columns, columns, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_item_width, min_item_width, float)
-    KTUI_FLUENT_PROP(Grid, m_props.column_weights, column_weights, std::vector<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.column_spacing, column_spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.row_spacing, row_spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.cell_height, cell_height, float)
-    KTUI_FLUENT_PROP(Grid, m_props.children, children, std::vector<WidgetPtr>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_item_width, max_item_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_columns, min_columns, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_columns, max_columns, uint32_t)
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.columns, columns, uint32_t) ///< 固定列数或表格列定义集合
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_item_width, min_item_width, float) ///< 自适应网格单列最小宽度（用于自动计算列数）
+    KTUI_FLUENT_PROP(Grid, m_props.column_weights, column_weights, std::vector<float>) ///< 各列宽度分配比例权重列表
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.column_spacing, column_spacing, float) ///< 网格列间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.row_spacing, row_spacing, float) ///< 网格行间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.cell_height, cell_height, float) ///< 网格单元格固定高度（0 表示自适应）
+    KTUI_FLUENT_PROP(Grid, m_props.children, children, std::vector<WidgetPtr>) ///< 子控件或子节点集合
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_item_width, max_item_width, float) ///< 自适应网格单列最大宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.min_columns, min_columns, uint32_t) ///< 响应式网格允许的最小列数
+    KTUI_FLUENT_PROP_NOEXCEPT(Grid, m_props.max_columns, max_columns, uint32_t) ///< 响应式网格允许的最大列数
 
-    Grid& spacing(float col_and_row) & noexcept {
+    Grid& spacing(float col_and_row) & noexcept { ///< 同时设置水平与垂直间距
         m_props.column_spacing = col_and_row;
         m_props.row_spacing = col_and_row;
         return *this;
@@ -246,7 +246,7 @@ public:
         m_props.row_spacing = col_and_row;
         return std::move(*this);
     }
-    Grid& spacing(float col, float row) & noexcept {
+    Grid& spacing(float col, float row) & noexcept { ///< 同时设置水平与垂直间距
         m_props.column_spacing = col;
         m_props.row_spacing = row;
         return *this;
@@ -257,14 +257,14 @@ public:
         return std::move(*this);
     }
 
-    Grid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Grid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     Grid&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    Grid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Grid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Grid&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    Grid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Grid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Grid&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
-    Grid& add(WidgetPtr child) & {
+    Grid& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));
         return *this;
     }
@@ -362,15 +362,15 @@ public:
         m_props.children = std::move(items);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_item_width, max_item_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.min_columns, min_columns, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_columns, max_columns, uint32_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.column_spacing, column_spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.row_spacing, row_spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.cell_height, cell_height, float)
-    KTUI_FLUENT_PROP(ResponsiveGrid, m_props.children, children, std::vector<WidgetPtr>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_item_width, max_item_width, float) ///< 自适应网格单列最大宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.min_columns, min_columns, uint32_t) ///< 响应式网格允许的最小列数
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.max_columns, max_columns, uint32_t) ///< 响应式网格允许的最大列数
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.column_spacing, column_spacing, float) ///< 网格列间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.row_spacing, row_spacing, float) ///< 网格行间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ResponsiveGrid, m_props.cell_height, cell_height, float) ///< 网格单元格固定高度（0 表示自适应）
+    KTUI_FLUENT_PROP(ResponsiveGrid, m_props.children, children, std::vector<WidgetPtr>) ///< 子控件或子节点集合
 
-    ResponsiveGrid& spacing(float all) & noexcept {
+    ResponsiveGrid& spacing(float all) & noexcept { ///< 同时设置水平与垂直间距
         m_props.column_spacing = all;
         m_props.row_spacing = all;
         return *this;
@@ -380,7 +380,7 @@ public:
         m_props.row_spacing = all;
         return std::move(*this);
     }
-    ResponsiveGrid& spacing(float col, float row) & noexcept {
+    ResponsiveGrid& spacing(float col, float row) & noexcept { ///< 同时设置水平与垂直间距
         m_props.column_spacing = col;
         m_props.row_spacing = row;
         return *this;
@@ -391,14 +391,14 @@ public:
         return std::move(*this);
     }
 
-    ResponsiveGrid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ResponsiveGrid& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     ResponsiveGrid&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    ResponsiveGrid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ResponsiveGrid& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ResponsiveGrid&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    ResponsiveGrid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    ResponsiveGrid& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ResponsiveGrid&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
-    ResponsiveGrid& add(WidgetPtr child) & {
+    ResponsiveGrid& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));
         return *this;
     }

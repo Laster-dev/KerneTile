@@ -165,18 +165,18 @@ public:
         if (it != items.end()) m_props.second = *it;
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.vertical, vertical, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.ratio, ratio, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_first, min_first, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_second, min_second, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.splitter_size, splitter_size, float)
-    KTUI_FLUENT_PROP(SplitView, m_props.first, first, WidgetPtr)
-    KTUI_FLUENT_PROP(SplitView, m_props.second, second, WidgetPtr)
-    KTUI_FLUENT_PROP(SplitView, m_props.on_ratio_changed, on_ratio_changed, Fn<void(float)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.vertical, vertical, bool) ///< 是否切换为垂直方向布局
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.ratio, ratio, float) ///< 分屏比例或固定宽高比（width / height）
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_first, min_first, float) ///< 分屏第一栏允许缩小的最小尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.min_second, min_second, float) ///< 分屏第二栏允许缩小的最小尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(SplitView, m_props.splitter_size, splitter_size, float) ///< 分屏分割线拖拽热区宽度（逻辑像素）
+    KTUI_FLUENT_PROP(SplitView, m_props.first, first, WidgetPtr) ///< 分屏容器第一栏（左侧或上方）子控件
+    KTUI_FLUENT_PROP(SplitView, m_props.second, second, WidgetPtr) ///< 分屏容器第二栏（右侧或下方）子控件
+    KTUI_FLUENT_PROP(SplitView, m_props.on_ratio_changed, on_ratio_changed, Fn<void(float)>) ///< 拖拽分屏线导致比例变化时触发的回调
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISplitViewStyle, ConcreteStyle>
-    SplitView& style() & {
+    SplitView& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISplitViewStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -192,7 +192,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISplitViewStyle, std::decay_t<ConcreteStyle>>
-    SplitView& style(ConcreteStyle&& prototype) & {
+    SplitView& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<ISplitViewStyle> {

@@ -154,18 +154,18 @@ public:
         m_props.items = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(Pivot, m_props.items, items, std::vector<PivotItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.selected_index, selected_index, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.item_spacing, item_spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.equal_width, equal_width, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.show_divider, show_divider, bool)
-    KTUI_FLUENT_PROP(Pivot, m_props.content_builder, content_builder, Fn<WidgetPtr(int)>)
-    KTUI_FLUENT_PROP(Pivot, m_props.on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP(Pivot, m_props.items, items, std::vector<PivotItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.selected_index, selected_index, int) ///< 当前选中项的索引（从 0 开始）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.item_spacing, item_spacing, float) ///< 子项之间的间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.equal_width, equal_width, bool) ///< 各页签是否采用等宽分布
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.show_divider, show_divider, bool) ///< 是否在页签栏底部显示细分割线
+    KTUI_FLUENT_PROP(Pivot, m_props.content_builder, content_builder, Fn<WidgetPtr(int)>) ///< 按选中索引动态构建页签/内容视图的回调
+    KTUI_FLUENT_PROP(Pivot, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
-    Pivot& items(std::initializer_list<PivotItem> list) & {
+    Pivot& items(std::initializer_list<PivotItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -174,13 +174,13 @@ public:
         return std::move(*this);
     }
 
-    Pivot& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Pivot& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Pivot&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     // 方式 1: 按样式类型直接替换 (例如 Pivot({"A", "B"}).style<CustomPivotStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IPivotStyle>
-    Pivot& style() & {
+    Pivot& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IPivotStyle> {
             return std::make_unique<StyleT>();
         };
@@ -197,7 +197,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IPivotStyle>
-    Pivot& style(StyleT&& proto) & {
+    Pivot& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IPivotStyle> {
             return shared_proto->clone();

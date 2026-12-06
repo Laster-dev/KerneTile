@@ -162,15 +162,15 @@ public:
         m_props.primary_commands = std::move(primary);
     }
 
-    KTUI_FLUENT_PROP(CommandBar, m_props.content, content, std::string)
-    KTUI_FLUENT_PROP(CommandBar, m_props.primary_commands, primary_commands, std::vector<CommandBarItem>)
-    KTUI_FLUENT_PROP(CommandBar, m_props.secondary_commands, secondary_commands, std::vector<CommandBarItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.default_label_position, default_label_position, CommandBarDefaultLabelPosition)
-    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.width, width, float)
+    KTUI_FLUENT_PROP(CommandBar, m_props.content, content, std::string) ///< 主体文本内容或自定义内容
+    KTUI_FLUENT_PROP(CommandBar, m_props.primary_commands, primary_commands, std::vector<CommandBarItem>) ///< 工具栏主操作命令列表
+    KTUI_FLUENT_PROP(CommandBar, m_props.secondary_commands, secondary_commands, std::vector<CommandBarItem>) ///< 收纳在溢出菜单（...）中的次要命令列表
+    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.default_label_position, default_label_position, CommandBarDefaultLabelPosition) ///< 命令栏按钮默认标签显示位置
+    KTUI_FLUENT_PROP_NOEXCEPT(CommandBar, m_props.width, width, float) ///< 显式宽度（逻辑像素）
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ICommandBarStyle, ConcreteStyle>
-    CommandBar& style() & {
+    CommandBar& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ICommandBarStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -186,7 +186,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ICommandBarStyle, std::decay_t<ConcreteStyle>>
-    CommandBar& style(ConcreteStyle&& prototype) & {
+    CommandBar& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<ICommandBarStyle> {
@@ -202,7 +202,7 @@ public:
         return std::move(*this);
     }
 
-    CommandBar& primary_commands(std::initializer_list<CommandBarItem> list) & {
+    CommandBar& primary_commands(std::initializer_list<CommandBarItem> list) & { ///< 设置命令栏主操作按钮列表
         m_props.primary_commands.assign(list.begin(), list.end());
         return *this;
     }
@@ -211,7 +211,7 @@ public:
         return std::move(*this);
     }
 
-    CommandBar& secondary_commands(std::initializer_list<CommandBarItem> list) & {
+    CommandBar& secondary_commands(std::initializer_list<CommandBarItem> list) & { ///< 设置收纳在溢出菜单中的次要命令
         m_props.secondary_commands.assign(list.begin(), list.end());
         return *this;
     }
@@ -220,7 +220,7 @@ public:
         return std::move(*this);
     }
 
-    CommandBar& pointer_reveal(bool enabled) & noexcept {
+    CommandBar& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

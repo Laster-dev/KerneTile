@@ -11,10 +11,10 @@ namespace ktui {
 
 // WinUI 3 InfoBar 严重级别
 enum class InfoBarSeverity : uint8_t {
-    Informational = 0,
-    Success       = 1,
-    Warning       = 2,
-    Error         = 3
+    Informational = 0, ///< 普通信息
+    Success       = 1, ///< 成功提示
+    Warning       = 2, ///< 警告提示
+    Error         = 3 ///< 错误警示
 };
 
 struct InfoBarData {

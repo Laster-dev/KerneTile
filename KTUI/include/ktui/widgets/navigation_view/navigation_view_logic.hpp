@@ -392,32 +392,32 @@ public:
         m_props.menu_items = std::move(items);
     }
 
-    KTUI_FLUENT_PROP(NavigationView, m_props.menu_items, menu_items, std::vector<NavigationViewItem>)
-    KTUI_FLUENT_PROP(NavigationView, m_props.footer_items, footer_items, std::vector<NavigationViewItem>)
-    KTUI_FLUENT_PROP(NavigationView, m_props.selected_id, selected_id, std::string)
-    KTUI_FLUENT_PROP(NavigationView, m_props.pane_title, pane_title, std::string)
-    KTUI_FLUENT_PROP(NavigationView, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.pane_display_mode, pane_display_mode, NavigationPaneDisplayMode)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_open, is_pane_open, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_toggle_button_visible, is_pane_toggle_button_visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_button_visible, is_back_button_visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_enabled, is_back_enabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_settings_visible, is_settings_visible, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_search_box_visible, is_search_box_visible, bool)
-    KTUI_FLUENT_PROP(NavigationView, m_props.search_placeholder, search_placeholder, std::string)
-    KTUI_FLUENT_PROP(NavigationView, m_props.settings_label, settings_label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.open_pane_length, open_pane_length, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_pane_length, compact_pane_length, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_mode_threshold_width, compact_mode_threshold_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.expanded_mode_threshold_width, expanded_mode_threshold_width, float)
-    KTUI_FLUENT_PROP(NavigationView, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(NavigationView, m_props.page_builder, page_builder, Fn<WidgetPtr(const std::string&)>)
-    KTUI_FLUENT_PROP(NavigationView, m_props.on_change, on_change, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(NavigationView, m_props.on_back_requested, on_back_requested, Fn<void()>)
-    KTUI_FLUENT_PROP(NavigationView, m_props.on_pane_toggled, on_pane_toggled, Fn<void(bool)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(NavigationView, m_props.menu_items, menu_items, std::vector<NavigationViewItem>) ///< 主导航菜单项列表
+    KTUI_FLUENT_PROP(NavigationView, m_props.footer_items, footer_items, std::vector<NavigationViewItem>) ///< 固定在导航栏底部的菜单项列表
+    KTUI_FLUENT_PROP(NavigationView, m_props.selected_id, selected_id, std::string) ///< 当前选中项的唯一字符串 ID
+    KTUI_FLUENT_PROP(NavigationView, m_props.pane_title, pane_title, std::string) ///< 导航侧栏顶部标题
+    KTUI_FLUENT_PROP(NavigationView, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.pane_display_mode, pane_display_mode, NavigationPaneDisplayMode) ///< 导航侧栏自适应/固定显示模式
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_open, is_pane_open, bool) ///< 导航侧栏当前是否展开
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_pane_toggle_button_visible, is_pane_toggle_button_visible, bool) ///< 是否显示汉堡菜单展开/折叠按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_button_visible, is_back_button_visible, bool) ///< 是否显示左上角导航返回按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_back_enabled, is_back_enabled, bool) ///< 返回按钮当前是否可点击
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_settings_visible, is_settings_visible, bool) ///< 是否在导航栏底部显示内置「设置」入口（ID: __settings__）
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_search_box_visible, is_search_box_visible, bool) ///< 是否在导航栏顶部显示内置菜单搜索框
+    KTUI_FLUENT_PROP(NavigationView, m_props.search_placeholder, search_placeholder, std::string) ///< 侧栏内置搜索框占位提示文本
+    KTUI_FLUENT_PROP(NavigationView, m_props.settings_label, settings_label, std::string) ///< 内置「设置」导航项显示文案
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.open_pane_length, open_pane_length, float) ///< 导航侧栏完全展开时的宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_pane_length, compact_pane_length, float) ///< 紧凑折叠态下导航栏宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_mode_threshold_width, compact_mode_threshold_width, float) ///< 自动切换为紧凑图标导航栏的窗口宽度阈值
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.expanded_mode_threshold_width, expanded_mode_threshold_width, float) ///< 自动展开完整侧边导航栏的窗口宽度阈值
+    KTUI_FLUENT_PROP(NavigationView, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(NavigationView, m_props.page_builder, page_builder, Fn<WidgetPtr(const std::string&)>) ///< 根据当前导航菜单 ID 构建对应页面的回调
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_back_requested, on_back_requested, Fn<void()>) ///< 点击导航栏返回按钮时触发的回调
+    KTUI_FLUENT_PROP(NavigationView, m_props.on_pane_toggled, on_pane_toggled, Fn<void(bool)>) ///< 导航侧栏展开/收起时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
-    NavigationView& menu_items(std::initializer_list<NavigationViewItem> list) & {
+    NavigationView& menu_items(std::initializer_list<NavigationViewItem> list) & { ///< 设置主导航菜单项列表
         m_props.menu_items.assign(list.begin(), list.end());
         return *this;
     }
@@ -426,7 +426,7 @@ public:
         return std::move(*this);
     }
 
-    NavigationView& footer_items(std::initializer_list<NavigationViewItem> list) & {
+    NavigationView& footer_items(std::initializer_list<NavigationViewItem> list) & { ///< 设置导航栏底部固定菜单项列表
         m_props.footer_items.assign(list.begin(), list.end());
         return *this;
     }
@@ -435,7 +435,7 @@ public:
         return std::move(*this);
     }
 
-    NavigationView& pointer_reveal(bool enabled) & noexcept {
+    NavigationView& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }
@@ -446,7 +446,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<INavigationViewStyle, ConcreteStyle>
-    NavigationView& style() & {
+    NavigationView& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<INavigationViewStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -462,7 +462,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<INavigationViewStyle, std::decay_t<ConcreteStyle>>
-    NavigationView& style(ConcreteStyle&& prototype) & {
+    NavigationView& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<INavigationViewStyle> {

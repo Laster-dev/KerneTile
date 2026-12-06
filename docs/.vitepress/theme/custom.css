@@ -1,0 +1,427 @@
+/* ============================================================================
+   KerneTile (KTUI) — Authentic Microsoft Fluent 2 / WinUI 3 Documentation Theme
+   ============================================================================ */
+
+:root {
+  --vp-c-brand-1: #0067c0;
+  --vp-c-brand-2: #0078d4;
+  --vp-c-brand-3: #005a9e;
+  --vp-c-brand-soft: rgba(0, 103, 192, 0.10);
+
+  /* Fluent 2 Light Mica / Layer Tokens */
+  --vp-c-bg: #f9f9f9;
+  --vp-c-bg-alt: #f3f3f3;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #ffffff;
+  --vp-c-divider: rgba(0, 0, 0, 0.08);
+  --vp-c-gutter: rgba(0, 0, 0, 0.06);
+
+  --kt-card-bg: rgba(255, 255, 255, 0.78);
+  --kt-card-bg-hover: rgba(255, 255, 255, 0.96);
+  --kt-card-border: rgba(0, 0, 0, 0.075);
+  --kt-card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --kt-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.035);
+  --kt-acrylic-nav: rgba(243, 243, 243, 0.78);
+  --kt-subtle-hover: rgba(0, 0, 0, 0.04);
+  --kt-code-bg: rgba(0, 0, 0, 0.045);
+
+  --vp-layout-max-width: 1480px;
+  --vp-font-family-base: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+  --vp-font-family-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(125deg, #005a9e 0%, #0078d4 50%, #0099bc 100%);
+}
+
+.dark {
+  --vp-c-brand-1: #60cdff;
+  --vp-c-brand-2: #4cc2ff;
+  --vp-c-brand-3: #0078d4;
+  --vp-c-brand-soft: rgba(96, 205, 255, 0.14);
+
+  /* Fluent 2 Dark Mica / Layer Tokens */
+  --vp-c-bg: #202020;
+  --vp-c-bg-alt: #1b1b1b;
+  --vp-c-bg-elv: #2c2c2c;
+  --vp-c-bg-soft: #272727;
+  --vp-c-divider: rgba(255, 255, 255, 0.085);
+  --vp-c-gutter: rgba(255, 255, 255, 0.06);
+
+  --kt-card-bg: rgba(44, 44, 44, 0.72);
+  --kt-card-bg-hover: rgba(54, 54, 54, 0.9);
+  --kt-card-border: rgba(255, 255, 255, 0.08);
+  --kt-card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --kt-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  --kt-acrylic-nav: rgba(32, 32, 32, 0.78);
+  --kt-subtle-hover: rgba(255, 255, 255, 0.055);
+  --kt-code-bg: rgba(255, 255, 255, 0.065);
+
+  --vp-home-hero-name-background: linear-gradient(125deg, #60cdff 0%, #9ce0ff 100%);
+}
+
+/* ============================================================================
+   Acrylic Top Navbar & Clean Layout Proportions
+   ============================================================================ */
+.VPNavBar {
+  background-color: var(--kt-acrylic-nav) !important;
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border-bottom: 1px solid var(--vp-c-divider) !important;
+}
+
+.VPSidebar {
+  background-color: var(--vp-c-bg-alt) !important;
+  border-right: 1px solid var(--vp-c-divider) !important;
+}
+
+@media (min-width: 1280px) {
+  .VPDoc.has-aside .content-container {
+    max-width: 840px !important;
+  }
+}
+
+/* ============================================================================
+   Fluent 2 NavigationView-Style Sidebar Active Pill Indicator
+   ============================================================================ */
+.VPSidebarItem.level-1 > .item,
+.VPSidebarItem.level-2 > .item {
+  position: relative;
+  border-radius: 6px;
+  padding: 2px 10px;
+  margin: 1px 0;
+  transition: background-color 0.14s ease;
+}
+
+.VPSidebarItem.level-1 > .item:hover,
+.VPSidebarItem.level-2 > .item:hover {
+  background-color: var(--kt-subtle-hover);
+}
+
+.VPSidebarItem.is-active > .item {
+  background-color: var(--kt-subtle-hover);
+}
+
+.VPSidebarItem.is-active > .item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--vp-c-brand-1);
+}
+
+/* ============================================================================
+   Typography & Visual Alignment
+   ============================================================================ */
+.vp-doc h1 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-bottom: 16px;
+}
+
+.vp-doc h2 {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  border-top: 1px solid var(--vp-c-divider);
+  padding-top: 24px;
+  margin-top: 40px;
+}
+
+.vp-doc h3 {
+  font-weight: 600;
+  margin-top: 24px;
+  margin-bottom: 10px;
+}
+
+/* Code blocks aligned with Fluent 2 Card radius & subtle border */
+.vp-doc div[class*='language-'],
+.vp-code-group .tabs {
+  border-radius: 8px;
+}
+
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--kt-card-border);
+  box-shadow: var(--kt-card-shadow);
+}
+
+/* ============================================================================
+   Tables: Clean Horizontal Scroll Without Outer Box Gap or Column Squishing
+   ============================================================================ */
+.vp-doc table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  margin: 12px 0 24px;
+  border: none;
+}
+
+.vp-doc tr {
+  background-color: transparent !important;
+  border-top: none;
+  border-bottom: 1px solid var(--vp-c-divider);
+  transition: background-color 0.12s ease;
+}
+
+.vp-doc tbody tr:hover {
+  background-color: var(--kt-subtle-hover) !important;
+}
+
+.vp-doc thead tr {
+  border-bottom: 1.5px solid var(--vp-c-divider);
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: none !important;
+  padding: 10px 14px 10px 0;
+  vertical-align: top;
+  text-align: left;
+}
+
+.vp-doc th {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+}
+
+.vp-doc td:last-child,
+.vp-doc th:last-child {
+  padding-right: 0;
+}
+
+.vp-doc td:last-child {
+  min-width: 240px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc table code {
+  font-size: 0.81rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background-color: var(--kt-code-bg);
+  border: 1px solid var(--kt-card-border);
+  color: var(--vp-c-text-1);
+  word-break: break-word;
+}
+
+/* ============================================================================
+   Fluent 2 WidgetHeader Metadata Card (Aligned 2-Column Grid)
+   ============================================================================ */
+.kt-widget-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+  padding: 16px 20px;
+  margin: 16px 0 24px;
+  border: 1px solid var(--kt-card-border);
+  border-radius: 8px;
+  background-color: var(--kt-card-bg);
+  box-shadow: var(--kt-card-rim), var(--kt-card-shadow);
+}
+
+@media (max-width: 640px) {
+  .kt-widget-meta {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kt-meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kt-meta-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  letter-spacing: 0.02em;
+}
+
+.kt-meta-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--vp-c-text-1);
+  font-weight: 500;
+}
+
+.kt-meta-value code {
+  font-size: 0.81rem;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background-color: var(--kt-code-bg);
+  border: 1px solid var(--kt-card-border);
+  color: var(--vp-c-text-1);
+  word-break: break-all;
+}
+
+.kt-meta-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.kt-meta-link {
+  text-decoration: none;
+}
+
+.kt-meta-link:hover code {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+/* ============================================================================
+   Fluent 2 Portal & Category Card Grid
+   ============================================================================ */
+.kt-card-grid {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0 28px;
+}
+
+.kt-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kt-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .kt-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .kt-cols-2,
+  .kt-cols-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kt-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+  border: 1px solid var(--kt-card-border);
+  border-radius: 8px;
+  background-color: var(--kt-card-bg);
+  box-shadow: var(--kt-card-rim), var(--kt-card-shadow);
+  text-decoration: none !important;
+  color: inherit !important;
+  transition: background-color 0.16s cubic-bezier(0.1, 0.9, 0.2, 1),
+              border-color 0.16s cubic-bezier(0.1, 0.9, 0.2, 1),
+              transform 0.16s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.kt-card:hover {
+  background-color: var(--kt-card-bg-hover);
+  border-color: var(--vp-c-brand-1);
+  transform: translateY(-1px);
+}
+
+.kt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.kt-card-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.kt-card-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  white-space: nowrap;
+}
+
+.kt-card-desc {
+  margin: 0 0 14px !important;
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+  flex: 1;
+}
+
+.kt-card-arrow {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+}
+
+/* ============================================================================
+   Fluent 2 Bottom Related Links
+   ============================================================================ */
+.kt-related {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.kt-related-heading {
+  margin-top: 0 !important;
+  border-top: none !important;
+  padding-top: 0 !important;
+  font-size: 1.12rem !important;
+}
+
+.kt-related-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.kt-related-card {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--kt-card-border);
+  border-radius: 8px;
+  background-color: var(--kt-card-bg);
+  box-shadow: var(--kt-card-rim), var(--kt-card-shadow);
+  text-decoration: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.kt-related-card:hover {
+  background-color: var(--kt-card-bg-hover);
+  border-color: var(--vp-c-brand-1);
+}
+
+.kt-related-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+  margin-bottom: 4px;
+}
+
+.kt-related-desc {
+  font-size: 0.83rem;
+  color: var(--vp-c-text-2);
+  line-height: 1.45;
+}

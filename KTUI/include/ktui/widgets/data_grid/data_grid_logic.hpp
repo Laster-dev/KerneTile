@@ -232,22 +232,22 @@ public:
         m_props.rows = std::move(rows);
     }
 
-    KTUI_FLUENT_PROP(DataGrid, m_props.columns, columns, std::vector<DataGridColumn>)
-    KTUI_FLUENT_PROP(DataGrid, m_props.rows, rows, std::vector<std::vector<std::string>>)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.row_height, row_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.height, height, float)
-    KTUI_FLUENT_PROP(DataGrid, m_props.on_row_selected, on_row_selected, Fn<void(size_t)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.cell_overflow, cell_overflow, DataGridCellOverflow)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool)
+    KTUI_FLUENT_PROP(DataGrid, m_props.columns, columns, std::vector<DataGridColumn>) ///< 固定列数或表格列定义集合
+    KTUI_FLUENT_PROP(DataGrid, m_props.rows, rows, std::vector<std::vector<std::string>>) ///< 数据表格二维行数据集合
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.row_height, row_height, float) ///< 数据表格单行高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP(DataGrid, m_props.on_row_selected, on_row_selected, Fn<void(size_t)>) ///< 选中表格行时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.cell_overflow, cell_overflow, DataGridCellOverflow) ///< 表格单元格文本溢出处理策略
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool) ///< 是否启用等宽数字（防止实时刷新数字左右抖动）
 
     // 控件级样式注入：按类型绑定自定义样式
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IDataGridStyle, ConcreteStyle>
-    DataGrid& style() & {
+    DataGrid& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IDataGridStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -264,7 +264,7 @@ public:
     // 控件级样式注入：按带配置原型实例绑定自定义样式
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IDataGridStyle, std::decay_t<ConcreteStyle>>
-    DataGrid& style(ConcreteStyle&& prototype) & {
+    DataGrid& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IDataGridStyle> {
@@ -280,10 +280,10 @@ public:
         return std::move(*this);
     }
 
-    DataGrid& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    DataGrid& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     DataGrid&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    DataGrid& columns(std::initializer_list<DataGridColumn> cols) & {
+    DataGrid& columns(std::initializer_list<DataGridColumn> cols) & { ///< 设置网格列数或表格列定义
         m_props.columns.assign(cols.begin(), cols.end());
         return *this;
     }
@@ -292,7 +292,7 @@ public:
         return std::move(*this);
     }
 
-    DataGrid& rows(std::initializer_list<std::vector<std::string>> list) & {
+    DataGrid& rows(std::initializer_list<std::vector<std::string>> list) & { ///< 设置数据表格行数据集合
         m_props.rows.assign(list.begin(), list.end());
         return *this;
     }
@@ -301,7 +301,7 @@ public:
         return std::move(*this);
     }
 
-    DataGrid& rubber_band(bool enabled) & noexcept {
+    DataGrid& rubber_band(bool enabled) & noexcept { ///< 开启/关闭滚动越界橡皮筋回弹
         m_props.rubber_band_overscroll = enabled;
         return *this;
     }
@@ -310,7 +310,7 @@ public:
         return std::move(*this);
     }
 
-    DataGrid& feather(bool enabled, float size = 20.0f) & noexcept {
+    DataGrid& feather(bool enabled, float size = 20.0f) & noexcept { ///< 开启/关闭滚动边缘羽化效果及尺寸
         m_props.edge_feather = enabled;
         m_props.feather_size = size;
         return *this;

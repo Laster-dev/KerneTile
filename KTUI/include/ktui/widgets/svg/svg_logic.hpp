@@ -141,27 +141,27 @@ public:
         }
     }
 
-    KTUI_FLUENT_PROP(Svg, m_props.src, src, std::string)
-    KTUI_FLUENT_PROP(Svg, m_props.xml, xml, std::string)
-    KTUI_FLUENT_PROP(Svg, m_props.path, path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.viewbox_size, viewbox_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.stroke_width, stroke_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.fill, fill, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.preserve_color, preserve_color, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.tint, tint, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.rotation, rotation, float)
+    KTUI_FLUENT_PROP(Svg, m_props.src, src, std::string) ///< 图片文件本地路径
+    KTUI_FLUENT_PROP(Svg, m_props.xml, xml, std::string) ///< SVG XML 字符串
+    KTUI_FLUENT_PROP(Svg, m_props.path, path, std::string) ///< SVG 矢量路径 data 字符串（d 属性）或文件路径
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.viewbox_size, viewbox_size, float) ///< SVG 坐标系 viewBox 基准尺寸
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.stroke_width, stroke_width, float) ///< SVG 路径或环形弧线描边宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.fill, fill, bool) ///< SVG 路径是否采用填充模式（否则为描边模式）
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.preserve_color, preserve_color, bool) ///< 是否保留 SVG 原始多色（不被 tint 覆盖）
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.tint, tint, Color) ///< 图像或矢量图标整体着色颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Svg, m_props.rotation, rotation, float) ///< 矢量图形顺时针旋转角度（弧度）
 
-    Svg& size(float s) & noexcept { m_props.width = s; m_props.height = s; return *this; }
+    Svg& size(float s) & noexcept { m_props.width = s; m_props.height = s; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Svg&& size(float s) && noexcept { m_props.width = s; m_props.height = s; return std::move(*this); }
-    Svg& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Svg& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Svg&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     // 方式 1: 按样式类型直接替换 (例如 Svg("...").style<CustomSvgStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ISvgStyle>
-    Svg& style() & {
+    Svg& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISvgStyle> {
             return std::make_unique<StyleT>();
         };
@@ -178,7 +178,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ISvgStyle>
-    Svg& style(StyleT&& proto) & {
+    Svg& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ISvgStyle> {
             return shared_proto->clone();

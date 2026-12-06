@@ -591,40 +591,40 @@ public:
     TextBox() = default;
     explicit TextBox(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(TextBox, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(TextBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.focused_border_color, focused_border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.text_color, text_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.placeholder_color, placeholder_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_password, is_password, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, is_read_only, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, read_only, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.show_reveal_button, show_reveal_button, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.smooth_caret, smooth_caret, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.inset_shadow, inset_shadow, bool)
-    KTUI_FLUENT_PROP(TextBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(TextBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(TextBox, m_props.ghost_suggestions, ghost_suggestions, std::vector<std::string>)
-    KTUI_FLUENT_PROP(TextBox, m_props.ghost_predictor, ghost_predictor, Fn<std::string(const std::string&)>)
-    KTUI_FLUENT_PROP(TextBox, m_props.on_ghost_accepted, on_ghost_accepted, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(TextBox, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(TextBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.focused_border_color, focused_border_color, Color) ///< 获得键盘焦点时的边框高亮色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.text_color, text_color, Color) ///< 文字前景色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.placeholder_color, placeholder_color, Color) ///< 占位提示文本颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_password, is_password, bool) ///< 是否以密码掩码圆点隐藏输入字符
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, is_read_only, bool) ///< 是否设为只读（禁止编辑但可选中复制）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.is_read_only, read_only, bool) ///< 是否设为只读状态
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.show_reveal_button, show_reveal_button, bool) ///< 密码模式下是否显示查看明文按钮
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.smooth_caret, smooth_caret, bool) ///< 是否启用二阶弹簧平滑移动输入光标
+    KTUI_FLUENT_PROP_NOEXCEPT(TextBox, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
+    KTUI_FLUENT_PROP(TextBox, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(TextBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>) ///< 按下回车键提交输入时触发的回调
+    KTUI_FLUENT_PROP(TextBox, m_props.ghost_suggestions, ghost_suggestions, std::vector<std::string>) ///< 预设的行内幽灵补全候选词列表
+    KTUI_FLUENT_PROP(TextBox, m_props.ghost_predictor, ghost_predictor, Fn<std::string(const std::string&)>) ///< 根据当前输入返回幽灵补全建议的预测函数
+    KTUI_FLUENT_PROP(TextBox, m_props.on_ghost_accepted, on_ghost_accepted, Fn<void(const std::string&)>) ///< 按 Tab 采纳行内幽灵补全文本时的回调
 
-    TextBox& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    TextBox& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBox&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    TextBox& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    TextBox& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBox&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    TextBox& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    TextBox& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     TextBox&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
 
     // 方式 1: 按样式类型直接替换 (例如 TextBox().style<MaterialTextBoxStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ITextBoxStyle>
-    TextBox& style() & {
+    TextBox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITextBoxStyle> {
             return std::make_unique<StyleT>();
         };
@@ -641,7 +641,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ITextBoxStyle>
-    TextBox& style(StyleT&& proto) & {
+    TextBox& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITextBoxStyle> {
             return shared_proto->clone();
@@ -782,14 +782,14 @@ public:
     GhostTextBox() = default;
     explicit GhostTextBox(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_suggestions, suggestions, std::vector<std::string>)
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_predictor, predictor, Fn<std::string(const std::string&)>)
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_ghost_accepted, on_accepted, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_suggestions, suggestions, std::vector<std::string>) ///< 自动补全候选词列表
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.ghost_predictor, predictor, Fn<std::string(const std::string&)>) ///< 根据当前输入前缀动态预测补全文本的回调
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(GhostTextBox, m_props.on_ghost_accepted, on_accepted, Fn<void(const std::string&)>) ///< 用户按 Tab 采纳幽灵补全建议时的回调
 
-    GhostTextBox& suggestions(std::initializer_list<std::string> list) & {
+    GhostTextBox& suggestions(std::initializer_list<std::string> list) & { ///< 设置自动补全建议词列表
         m_props.ghost_suggestions.assign(list.begin(), list.end());
         return *this;
     }

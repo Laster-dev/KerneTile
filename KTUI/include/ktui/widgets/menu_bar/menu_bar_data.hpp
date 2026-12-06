@@ -23,12 +23,12 @@ public:
         m_props.items = std::move(items_vec);
     }
 
-    KTUI_FLUENT_PROP(MenuBarItem, m_props.title, title, std::string)
-    KTUI_FLUENT_PROP(MenuBarItem, m_props.items, items, std::vector<MenuFlyoutItem>)
-    KTUI_FLUENT_PROP(MenuBarItem, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(MenuBarItem, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(MenuBarItem, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(MenuBarItem, m_props.items, items, std::vector<MenuFlyoutItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP(MenuBarItem, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>) ///< 弹出时动态生成菜单项列表的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(MenuBarItem, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
-    MenuBarItem& items(std::initializer_list<MenuFlyoutItem> list) & {
+    MenuBarItem& items(std::initializer_list<MenuFlyoutItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }

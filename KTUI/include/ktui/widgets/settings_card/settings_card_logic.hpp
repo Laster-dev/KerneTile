@@ -142,25 +142,25 @@ public:
     SettingsCard() = default;
     explicit SettingsCard(std::string header) { m_props.header = std::move(header); }
 
-    KTUI_FLUENT_PROP(SettingsCard, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.description, description, std::string)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon_svg, std::string)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon, std::string)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon_svg, std::string)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, is_click_enabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, click_enabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, is_nested, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, nested, bool)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.child, content, WidgetPtr)
-    KTUI_FLUENT_PROP(SettingsCard, m_props.on_click, on_click, Fn<void()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.directional_rim, directional_rim, bool)
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(SettingsCard, m_props.description, description, std::string) ///< 标题下方的辅助说明描述文本
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon_svg, std::string) ///< 头部左侧 SVG 矢量图标路径
+    KTUI_FLUENT_PROP(SettingsCard, m_props.header_icon_svg, header_icon, std::string) ///< 头部左侧图标
+    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon_svg, std::string) ///< 右侧动作指示 SVG 图标路径或名称
+    KTUI_FLUENT_PROP(SettingsCard, m_props.action_icon_svg, action_icon, std::string) ///< 右侧动作指示图标
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, is_click_enabled, bool) ///< 是否启用整卡点击交互
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_click_enabled, click_enabled, bool) ///< 是否允许整卡响应点击交互
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, is_nested, bool) ///< 是否作为 SettingsExpander 内部嵌套子卡片渲染
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.is_nested, nested, bool) ///< 是否为嵌套子卡片样式
+    KTUI_FLUENT_PROP(SettingsCard, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(SettingsCard, m_props.child, content, WidgetPtr) ///< 主体文本内容或自定义内容
+    KTUI_FLUENT_PROP(SettingsCard, m_props.on_click, on_click, Fn<void()>) ///< 点击或键盘激活（Space/Enter）时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsCard, m_props.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISettingsCardStyle, ConcreteStyle>
-    SettingsCard& style() & {
+    SettingsCard& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISettingsCardStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -176,7 +176,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISettingsCardStyle, std::decay_t<ConcreteStyle>>
-    SettingsCard& style(ConcreteStyle&& prototype) & {
+    SettingsCard& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<ISettingsCardStyle> {
@@ -192,7 +192,7 @@ public:
         return std::move(*this);
     }
 
-    SettingsCard& pointer_reveal(bool enabled) & noexcept {
+    SettingsCard& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }
@@ -441,19 +441,19 @@ public:
         m_props.items.assign(list.begin(), list.end());
     }
 
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.description, description, std::string)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon_svg, std::string)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.expanded, expanded, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_content, header_content, WidgetPtr)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.items, items, std::vector<WidgetPtr>)
-    KTUI_FLUENT_PROP(SettingsExpander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>)
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.description, description, std::string) ///< 标题下方的辅助说明描述文本
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon_svg, std::string) ///< 头部左侧 SVG 矢量图标路径
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_icon_svg, header_icon, std::string) ///< 头部左侧图标
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.expanded, expanded, bool) ///< 当前是否处于展开状态
+    KTUI_FLUENT_PROP_NOEXCEPT(SettingsExpander, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.header_content, header_content, WidgetPtr) ///< 折叠面板头部右侧附加控件
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.items, items, std::vector<WidgetPtr>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP(SettingsExpander, m_props.on_expanded_changed, on_expanded_changed, Fn<void(bool)>) ///< 展开/折叠状态变化时触发的回调
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISettingsExpanderStyle, ConcreteStyle>
-    SettingsExpander& style() & {
+    SettingsExpander& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISettingsExpanderStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -469,7 +469,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<ISettingsExpanderStyle, std::decay_t<ConcreteStyle>>
-    SettingsExpander& style(ConcreteStyle&& prototype) & {
+    SettingsExpander& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<ISettingsExpanderStyle> {
@@ -485,7 +485,7 @@ public:
         return std::move(*this);
     }
 
-    SettingsExpander& items(std::initializer_list<WidgetPtr> list) & {
+    SettingsExpander& items(std::initializer_list<WidgetPtr> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -494,7 +494,7 @@ public:
         return std::move(*this);
     }
 
-    SettingsExpander& pointer_reveal(bool enabled) & noexcept {
+    SettingsExpander& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

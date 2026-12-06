@@ -10,10 +10,10 @@ namespace ktui {
 
 // WinUI 3 ContentDialog 返回结果
 enum class ContentDialogResult : uint8_t {
-    None      = 0,
-    Primary   = 1,
-    Secondary = 2,
-    Close     = 3
+    None      = 0, ///< 未选择或外部取消
+    Primary   = 1, ///< 点击主确认按钮
+    Secondary = 2, ///< 点击次要按钮
+    Close     = 3 ///< 点击关闭/取消按钮
 };
 
 // 对话框交互状态快照 (由 Logic 层维护，只读提供给 Style 层)

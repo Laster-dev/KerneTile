@@ -317,22 +317,22 @@ public:
         m_props.items = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(ComboBox, m_props.items, items, std::vector<ComboBoxItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.selected_index, selected_index, int)
-    KTUI_FLUENT_PROP(ComboBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.item_height, item_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_visible_items, max_visible_items, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_dropdown_height, max_dropdown_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP(ComboBox, m_props.on_change, on_change, Fn<void(int, const std::string&)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(ComboBox, m_props.items, items, std::vector<ComboBoxItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.selected_index, selected_index, int) ///< 当前选中项的索引（从 0 开始）
+    KTUI_FLUENT_PROP(ComboBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.item_height, item_height, float) ///< 单行或单个下拉选项的固定高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_visible_items, max_visible_items, int) ///< 下拉列表一次最多可见的选项行数
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_dropdown_height, max_dropdown_height, float) ///< 下拉弹出列表最大高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP(ComboBox, m_props.on_change, on_change, Fn<void(int, const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IComboBoxStyle> && std::default_initializable<ConcreteStyle>
-    ComboBox& style() & {
+    ComboBox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IComboBoxStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -346,7 +346,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IComboBoxStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    ComboBox& style(ConcreteStyle&& prototype) & {
+    ComboBox& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IComboBoxStyle> {
             return std::make_unique<T>(proto);
@@ -359,7 +359,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     ComboBox&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    ComboBox& items(std::initializer_list<ComboBoxItem> list) & {
+    ComboBox& items(std::initializer_list<ComboBoxItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -368,7 +368,7 @@ public:
         return std::move(*this);
     }
 
-    ComboBox& pointer_reveal(bool enabled) & noexcept {
+    ComboBox& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

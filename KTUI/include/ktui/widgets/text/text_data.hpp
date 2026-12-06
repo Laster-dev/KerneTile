@@ -18,13 +18,13 @@ enum class TextOverflow : uint8_t {
 
 // 语义化文本角色：当未显式指定颜色时自动跟随当前深浅色主题的语义色板
 enum class TextRole : uint8_t {
-    Primary = 0,
-    Secondary,
-    Muted,
-    Accent,
-    Title,
-    Subtitle,
-    Caption
+    Primary = 0, ///< 主正文色
+    Secondary, ///< 次要说明色
+    Muted, ///< 弱化/禁用提示色
+    Accent, ///< 主题强调色
+    Title, ///< 标题样式
+    Subtitle, ///< 副标题样式
+    Caption ///< 小号说明文字
 };
 
 // 文本数据层契约 (Text Data Layer)

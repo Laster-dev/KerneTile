@@ -11,16 +11,16 @@
 namespace ktui {
 
 enum class ToastSeverity : uint8_t {
-    Informational = 0,
-    Success = 1,
-    Warning = 2,
-    Error = 3
+    Informational = 0, ///< 普通信息通知
+    Success = 1, ///< 成功通知
+    Warning = 2, ///< 警告通知
+    Error = 3 ///< 错误通知
 };
 
 enum class ToastPlacement : uint8_t {
     BottomRight = 0,  // Windows 11 默认右下角通知
-    TopRight = 1,
-    BottomCenter = 2
+    TopRight = 1, ///< 窗口右上角堆叠
+    BottomCenter = 2 ///< 窗口底部居中
 };
 
 // Toast 数据层契约 (Toast Data Layer)

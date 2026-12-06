@@ -22,8 +22,8 @@ public:
         m_props.disabled = is_disabled;
     }
 
-    KTUI_FLUENT_PROP(ComboBoxItem, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ComboBoxItem, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(ComboBoxItem, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBoxItem, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
     [[nodiscard]] const std::string& label() const noexcept { return m_props.label; }
     [[nodiscard]] bool disabled() const noexcept { return m_props.disabled; }

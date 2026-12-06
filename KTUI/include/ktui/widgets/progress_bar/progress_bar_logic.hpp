@@ -155,19 +155,19 @@ public:
     ProgressBar() = default;
     explicit ProgressBar(float value) noexcept { m_props.value = value; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.value, value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.indeterminate, indeterminate, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.state, state, ProgressBarState)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.track_height, track_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.inset_shadow, inset_shadow, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.value, value, float) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.indeterminate, indeterminate, bool) ///< 是否开启不确定加载脉冲/旋转动画
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.state, state, ProgressBarState) ///< 当前状态枚举（如三态复选框或进度条状态）
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.track_height, track_height, float) ///< 滑动条或进度条轨道高度
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressBar, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
 
     // 方式 1: 按样式类型直接替换 (例如 ProgressBar(0.5f).style<MaterialProgressBarStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IProgressBarStyle>
-    ProgressBar& style() & {
+    ProgressBar& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IProgressBarStyle> {
             return std::make_unique<StyleT>();
         };
@@ -184,7 +184,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IProgressBarStyle>
-    ProgressBar& style(StyleT&& proto) & {
+    ProgressBar& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IProgressBarStyle> {
             return shared_proto->clone();

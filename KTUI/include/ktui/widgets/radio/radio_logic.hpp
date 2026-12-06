@@ -162,16 +162,16 @@ public:
     RadioButton() = default;
     explicit RadioButton(std::string label) { m_props.label = std::move(label); }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.selected_value, selected_value, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.value, value, int)
-    KTUI_FLUENT_PROP(RadioButton, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP(RadioButton, m_props.on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.selected_value, selected_value, int) ///< 当前选中的整数选项值
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.value, value, int) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP(RadioButton, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioButton, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(RadioButton, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IRadioButtonStyle> && std::default_initializable<ConcreteStyle>
-    RadioButton& style() & {
+    RadioButton& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IRadioButtonStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -185,7 +185,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioButtonStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    RadioButton& style(ConcreteStyle&& prototype) & {
+    RadioButton& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IRadioButtonStyle> {
             return std::make_unique<T>(proto);
@@ -279,14 +279,14 @@ public:
     RadioGroup(std::initializer_list<RadioOption> opts) : m_options(opts) {}
     explicit RadioGroup(std::vector<RadioOption> opts) : m_options(std::move(opts)) {}
 
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_selected_value, selected_value, int)
-    KTUI_FLUENT_PROP(RadioGroup, m_options, options, std::vector<RadioOption>)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_horizontal, horizontal, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_spacing, spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_font_size, font_size, float)
-    KTUI_FLUENT_PROP(RadioGroup, m_on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_selected_value, selected_value, int) ///< 当前选中的整数选项值
+    KTUI_FLUENT_PROP(RadioGroup, m_options, options, std::vector<RadioOption>) ///< 单选选项列表
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_horizontal, horizontal, bool) ///< 是否采用水平方向排布
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_spacing, spacing, float) ///< 相邻子控件间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioGroup, m_font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(RadioGroup, m_on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
-    RadioGroup& options(std::initializer_list<RadioOption> opts) & {
+    RadioGroup& options(std::initializer_list<RadioOption> opts) & { ///< 设置单选选项集合
         m_options.assign(opts.begin(), opts.end());
         return *this;
     }
@@ -295,7 +295,7 @@ public:
         return std::move(*this);
     }
 
-    RadioGroup& bind_two_way(Property<int>& prop) & noexcept {
+    RadioGroup& bind_two_way(Property<int>& prop) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         m_raw_prop = &prop;
         m_shared_prop.reset();
         return *this;
@@ -306,7 +306,7 @@ public:
         return std::move(*this);
     }
 
-    RadioGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept {
+    RadioGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         m_shared_prop = std::move(prop);
         m_raw_prop = nullptr;
         return *this;
@@ -317,7 +317,7 @@ public:
         return std::move(*this);
     }
 
-    RadioGroup& bind_two_way(const State<int>& state) & noexcept {
+    RadioGroup& bind_two_way(const State<int>& state) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         return bind_two_way(state.shared());
     }
     RadioGroup&& bind_two_way(const State<int>& state) && noexcept {
@@ -517,21 +517,21 @@ public:
     RadioCard() = default;
     explicit RadioCard(std::string label) { m_props.label = std::move(label); }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.selected_value, selected_value, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.value, value, int)
-    KTUI_FLUENT_PROP(RadioCard, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP(RadioCard, m_props.icon_text, icon_text, std::string)
-    KTUI_FLUENT_PROP(RadioCard, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_width, tile_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_height, tile_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP(RadioCard, m_props.on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.selected_value, selected_value, int) ///< 当前选中的整数选项值
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.value, value, int) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP(RadioCard, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP(RadioCard, m_props.icon_text, icon_text, std::string) ///< 显示在控件或图卡内的文字图标
+    KTUI_FLUENT_PROP(RadioCard, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>) ///< 自定义矢量图标绘制回调
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_width, tile_width, float) ///< 视觉单选图卡宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.tile_height, tile_height, float) ///< 视觉单选图卡高度
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCard, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(RadioCard, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IRadioCardStyle> && std::default_initializable<ConcreteStyle>
-    RadioCard& style() & {
+    RadioCard& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IRadioCardStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -545,7 +545,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IRadioCardStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    RadioCard& style(ConcreteStyle&& prototype) & {
+    RadioCard& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IRadioCardStyle> {
             return std::make_unique<T>(proto);
@@ -558,7 +558,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     RadioCard&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    RadioCard& tile_size(float w, float h) & noexcept {
+    RadioCard& tile_size(float w, float h) & noexcept { ///< 同时设置视觉单选图卡的宽度与高度
         m_props.tile_width = w;
         m_props.tile_height = h;
         return *this;
@@ -569,7 +569,7 @@ public:
         return std::move(*this);
     }
 
-    RadioCard& pointer_reveal(bool enabled) & noexcept {
+    RadioCard& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }
@@ -664,16 +664,16 @@ public:
     RadioCardGroup(std::initializer_list<RadioCardOption> opts) : m_options(opts) {}
     explicit RadioCardGroup(std::vector<RadioCardOption> opts) : m_options(std::move(opts)) {}
 
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_selected_value, selected_value, int)
-    KTUI_FLUENT_PROP(RadioCardGroup, m_options, options, std::vector<RadioCardOption>)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_spacing, spacing, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_width, tile_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_height, tile_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_font_size, font_size, float)
-    KTUI_FLUENT_PROP(RadioCardGroup, m_on_change, on_change, Fn<void(int)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_selected_value, selected_value, int) ///< 当前选中的整数选项值
+    KTUI_FLUENT_PROP(RadioCardGroup, m_options, options, std::vector<RadioCardOption>) ///< 单选选项列表
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_spacing, spacing, float) ///< 相邻子控件间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_width, tile_width, float) ///< 视觉单选图卡宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_tile_height, tile_height, float) ///< 视觉单选图卡高度
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(RadioCardGroup, m_font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP(RadioCardGroup, m_on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
 
-    RadioCardGroup& tile_size(float w, float h) & noexcept {
+    RadioCardGroup& tile_size(float w, float h) & noexcept { ///< 同时设置视觉单选图卡的宽度与高度
         m_tile_width = w;
         m_tile_height = h;
         return *this;
@@ -684,7 +684,7 @@ public:
         return std::move(*this);
     }
 
-    RadioCardGroup& options(std::initializer_list<RadioCardOption> opts) & {
+    RadioCardGroup& options(std::initializer_list<RadioCardOption> opts) & { ///< 设置单选选项集合
         m_options.assign(opts.begin(), opts.end());
         return *this;
     }
@@ -693,7 +693,7 @@ public:
         return std::move(*this);
     }
 
-    RadioCardGroup& bind_two_way(Property<int>& prop) & noexcept {
+    RadioCardGroup& bind_two_way(Property<int>& prop) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         m_raw_prop = &prop;
         m_shared_prop.reset();
         return *this;
@@ -704,7 +704,7 @@ public:
         return std::move(*this);
     }
 
-    RadioCardGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept {
+    RadioCardGroup& bind_two_way(std::shared_ptr<Property<int>> prop) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         m_shared_prop = std::move(prop);
         m_raw_prop = nullptr;
         return *this;
@@ -715,7 +715,7 @@ public:
         return std::move(*this);
     }
 
-    RadioCardGroup& bind_two_way(const State<int>& state) & noexcept {
+    RadioCardGroup& bind_two_way(const State<int>& state) & noexcept { ///< 与 State<T> / Property<T> 建立双向数据绑定
         return bind_two_way(state.shared());
     }
     RadioCardGroup&& bind_two_way(const State<int>& state) && noexcept {

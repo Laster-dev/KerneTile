@@ -11,11 +11,11 @@
 namespace ktui {
 
 enum class PersonPresence : uint8_t {
-    None = 0,
-    Available = 1,
-    Busy = 2,
-    Away = 3,
-    Offline = 4
+    None = 0, ///< 不显示状态角标
+    Available = 1, ///< 在线可用（绿色）
+    Busy = 2, ///< 忙碌/请勿打扰（红色）
+    Away = 3, ///< 离开（黄色）
+    Offline = 4 ///< 离线（灰色）
 };
 
 // PersonPicture 数据层契约

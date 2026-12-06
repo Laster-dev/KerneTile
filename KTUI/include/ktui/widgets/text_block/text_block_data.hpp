@@ -10,9 +10,9 @@ namespace ktui {
 
 // TextBlock 水平对齐方式 (对齐 WinUI 3 TextAlignment)
 enum class TextAlignment : uint8_t {
-    Left = 0,
-    Center,
-    Right
+    Left = 0, ///< 左对齐
+    Center, ///< 居中对齐
+    Right ///< 右对齐
 };
 
 // TextBlock 排版后的视觉行快照 (供逻辑层命中测试与样式层绘制共享)

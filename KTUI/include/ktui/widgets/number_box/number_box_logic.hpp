@@ -359,22 +359,22 @@ public:
     NumberBox() = default;
     explicit NumberBox(double value) noexcept { m_props.value = value; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.value, value, double)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.minimum, minimum, double)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.maximum, maximum, double)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.small_change, small_change, double)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.large_change, large_change, double)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.precision, precision, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.accepts_expression, accepts_expression, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.spin_button_placement, spin_button_placement, NumberBoxSpinButtonPlacementMode)
-    KTUI_FLUENT_PROP(NumberBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP(NumberBox, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.smooth_caret, smooth_caret, bool)
-    KTUI_FLUENT_PROP(NumberBox, m_props.on_change, on_change, Fn<void(double)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.value, value, double) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.minimum, minimum, double) ///< 允许输入的最小数值
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.maximum, maximum, double) ///< 允许输入或滑动的最大数值
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.small_change, small_change, double) ///< 点击微调按钮或方向键的步进增量
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.large_change, large_change, double) ///< 翻页键（PageUp/PageDown）触发的大步进增量
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.precision, precision, int) ///< 数值显示保留的小数位数
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.accepts_expression, accepts_expression, bool) ///< 是否允许输入四则运算表达式并在确认时自动求值
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.spin_button_placement, spin_button_placement, NumberBoxSpinButtonPlacementMode) ///< 数值输入框上下微调按钮布局模式
+    KTUI_FLUENT_PROP(NumberBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP(NumberBox, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(NumberBox, m_props.smooth_caret, smooth_caret, bool) ///< 是否启用二阶弹簧平滑移动输入光标
+    KTUI_FLUENT_PROP(NumberBox, m_props.on_change, on_change, Fn<void(double)>) ///< 值或选中状态发生变化时触发的回调
 
-    NumberBox& range(double min_val, double max_val) & noexcept {
+    NumberBox& range(double min_val, double max_val) & noexcept { ///< 同时设置最小值、最大值与步长
         m_props.minimum = min_val;
         m_props.maximum = max_val;
         return *this;
@@ -388,7 +388,7 @@ public:
     // 方式 1: 按样式类型直接替换 (例如 NumberBox().style<CustomNumberBoxStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, INumberBoxStyle>
-    NumberBox& style() & {
+    NumberBox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<INumberBoxStyle> {
             return std::make_unique<StyleT>();
         };
@@ -405,7 +405,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, INumberBoxStyle>
-    NumberBox& style(StyleT&& proto) & {
+    NumberBox& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<INumberBoxStyle> {
             return shared_proto->clone();

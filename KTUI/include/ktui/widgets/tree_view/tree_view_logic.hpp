@@ -336,21 +336,21 @@ public:
         m_props.nodes = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(TreeView, m_props.nodes, nodes, std::vector<TreeViewNode>)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.selection_mode, selection_mode, TreeViewSelectionMode)
-    KTUI_FLUENT_PROP(TreeView, m_props.selected_id, selected_id, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.height, height, float)
-    KTUI_FLUENT_PROP(TreeView, m_props.on_change, on_change, Fn<void(const std::string&, const std::string&)>)
-    KTUI_FLUENT_PROP(TreeView, m_props.on_checked_changed, on_checked_changed, Fn<void(const std::vector<std::string>&)>)
-    KTUI_FLUENT_PROP(TreeView, m_props.columns, columns, std::vector<TreeListColumn>)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP(TreeView, m_props.nodes, nodes, std::vector<TreeViewNode>) ///< 树形目录根节点列表
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.selection_mode, selection_mode, TreeViewSelectionMode) ///< 树形视图选择模式（单选 / 多选 / 禁用）
+    KTUI_FLUENT_PROP(TreeView, m_props.selected_id, selected_id, std::string) ///< 当前选中项的唯一字符串 ID
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP(TreeView, m_props.on_change, on_change, Fn<void(const std::string&, const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(TreeView, m_props.on_checked_changed, on_checked_changed, Fn<void(const std::vector<std::string>&)>) ///< 节点勾选状态变化时触发的回调
+    KTUI_FLUENT_PROP(TreeView, m_props.columns, columns, std::vector<TreeListColumn>) ///< 固定列数或表格列定义集合
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ITreeViewStyle> && std::default_initializable<ConcreteStyle>
-    TreeView& style() & {
+    TreeView& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITreeViewStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -364,7 +364,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, ITreeViewStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    TreeView& style(ConcreteStyle&& prototype) & {
+    TreeView& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ITreeViewStyle> {
             return std::make_unique<T>(proto);
@@ -377,10 +377,10 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     TreeView&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    TreeView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    TreeView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     TreeView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    TreeView& nodes(std::initializer_list<TreeViewNode> list) & {
+    TreeView& nodes(std::initializer_list<TreeViewNode> list) & { ///< 设置树形目录节点集合
         m_props.nodes.assign(list.begin(), list.end());
         return *this;
     }
@@ -389,7 +389,7 @@ public:
         return std::move(*this);
     }
 
-    TreeView& columns(std::initializer_list<TreeListColumn> cols) & {
+    TreeView& columns(std::initializer_list<TreeListColumn> cols) & { ///< 设置网格列数或表格列定义
         m_props.columns.assign(cols.begin(), cols.end());
         return *this;
     }

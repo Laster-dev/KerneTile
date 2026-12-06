@@ -94,14 +94,14 @@ public:
     InfoBadge() = default;
     explicit InfoBadge(int value) noexcept { m_props.value = value; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.value, value, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.severity, severity, InfoBadgeSeverity)
-    KTUI_FLUENT_PROP(InfoBadge, m_props.svg_path, svg_path, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.max_value, max_value, int)
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.value, value, int) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.severity, severity, InfoBadgeSeverity) ///< 语义严重程度级别（信息 / 成功 / 警告 / 错误）
+    KTUI_FLUENT_PROP(InfoBadge, m_props.svg_path, svg_path, std::string) ///< SVG 路径 data 字符串或内置图标标识
+    KTUI_FLUENT_PROP_NOEXCEPT(InfoBadge, m_props.max_value, max_value, int) ///< 数值上限或角标溢出显示阈值（如 99+）
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IInfoBadgeStyle, ConcreteStyle>
-    InfoBadge& style() & {
+    InfoBadge& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IInfoBadgeStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -117,7 +117,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IInfoBadgeStyle, std::decay_t<ConcreteStyle>>
-    InfoBadge& style(ConcreteStyle&& prototype) & {
+    InfoBadge& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IInfoBadgeStyle> {

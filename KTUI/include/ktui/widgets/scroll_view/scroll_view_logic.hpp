@@ -138,19 +138,19 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.max_height, max_height, float)
-    KTUI_FLUENT_PROP(ScrollView, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.feather_size, feather_size, float)
-    KTUI_FLUENT_PROP(ScrollView, m_props.on_scroll, on_scroll, Fn<void(float, float)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.max_height, max_height, float) ///< 最大高度约束（逻辑像素）
+    KTUI_FLUENT_PROP(ScrollView, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
+    KTUI_FLUENT_PROP(ScrollView, m_props.on_scroll, on_scroll, Fn<void(float, float)>) ///< 滚动偏移量发生变化时触发的回调
 
-    ScrollView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    ScrollView& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     ScrollView&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    ScrollView& rubber_band(bool enabled) & noexcept {
+    ScrollView& rubber_band(bool enabled) & noexcept { ///< 开启/关闭滚动越界橡皮筋回弹
         m_props.rubber_band_overscroll = enabled;
         return *this;
     }
@@ -159,7 +159,7 @@ public:
         return std::move(*this);
     }
 
-    ScrollView& feather(bool enabled, float size = 28.0f) & noexcept {
+    ScrollView& feather(bool enabled, float size = 28.0f) & noexcept { ///< 开启/关闭滚动边缘羽化效果及尺寸
         m_props.edge_feather = enabled;
         m_props.feather_size = size;
         return *this;
@@ -172,7 +172,7 @@ public:
 
     // 控件级样式覆盖
     template<typename StyleT>
-    ScrollView& style() & {
+    ScrollView& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         static_assert(std::is_base_of_v<IScrollViewStyle, StyleT>, "StyleT must derive from IScrollViewStyle");
         m_props.style_factory = []() -> std::unique_ptr<IScrollViewStyle> { return std::make_unique<StyleT>(); };
         m_props.style_tag = style_type_tag<StyleT>();
@@ -182,7 +182,7 @@ public:
     ScrollView&& style() && { style<StyleT>(); return std::move(*this); }
 
     template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IScrollViewStyle, std::decay_t<StyleT>>>>
-    ScrollView& style(StyleT&& proto) & {
+    ScrollView& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared]() -> std::unique_ptr<IScrollViewStyle> { return shared->clone(); };
         m_props.style_tag = next_instance_style_tag();

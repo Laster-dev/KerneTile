@@ -194,21 +194,21 @@ public:
     PasswordBox() = default;
     explicit PasswordBox(std::string password) { m_props.password = std::move(password); }
 
-    KTUI_FLUENT_PROP(PasswordBox, m_props.password, password, std::string)
-    KTUI_FLUENT_PROP(PasswordBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP(PasswordBox, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.reveal_mode, reveal_mode, PasswordRevealMode)
-    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.max_length, max_length, size_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.smooth_caret, smooth_caret, bool)
-    KTUI_FLUENT_PROP(PasswordBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(PasswordBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>)
+    KTUI_FLUENT_PROP(PasswordBox, m_props.password, password, std::string) ///< 当前密码字符串
+    KTUI_FLUENT_PROP(PasswordBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP(PasswordBox, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.reveal_mode, reveal_mode, PasswordRevealMode) ///< 密码明文揭示按钮交互模式（Peek / Hidden / Visible）
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.max_length, max_length, size_t) ///< 允许输入的最大字符数
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(PasswordBox, m_props.smooth_caret, smooth_caret, bool) ///< 是否启用二阶弹簧平滑移动输入光标
+    KTUI_FLUENT_PROP(PasswordBox, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(PasswordBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>) ///< 按下回车键提交输入时触发的回调
 
     // 方式 1: 按样式类型直接替换 (例如 PasswordBox().style<CustomPasswordBoxStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IPasswordBoxStyle>
-    PasswordBox& style() & {
+    PasswordBox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IPasswordBoxStyle> {
             return std::make_unique<StyleT>();
         };
@@ -225,7 +225,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IPasswordBoxStyle>
-    PasswordBox& style(StyleT&& proto) & {
+    PasswordBox& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IPasswordBoxStyle> {
             return shared_proto->clone();

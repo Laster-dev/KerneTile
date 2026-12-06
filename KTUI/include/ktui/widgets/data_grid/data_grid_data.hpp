@@ -10,9 +10,9 @@
 namespace ktui {
 
 enum class DataGridSortDirection : uint8_t {
-    None = 0,
-    Ascending = 1,
-    Descending = 2
+    None = 0, ///< 不排序
+    Ascending = 1, ///< 升序排列
+    Descending = 2 ///< 降序排列
 };
 
 enum class DataGridCellOverflow : uint8_t {
@@ -28,10 +28,10 @@ public:
         m_props.width = width;
     }
 
-    KTUI_FLUENT_PROP(DataGridColumn, m_props.title, title, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.sortable, sortable, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.numeric, numeric, bool)
+    KTUI_FLUENT_PROP(DataGridColumn, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.sortable, sortable, bool) ///< 是否允许点击列头排序
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.numeric, numeric, bool) ///< 是否为数值列（启用右对齐与数值排序）
 
     [[nodiscard]] const std::string& title() const noexcept { return m_props.title; }
     [[nodiscard]] float width() const noexcept { return m_props.width; }

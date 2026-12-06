@@ -154,27 +154,27 @@ public:
     explicit Chart(ChartType type) noexcept { m_props.type = type; }
     explicit Chart(std::string title) { m_props.title = std::move(title); }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.type, type, ChartType)
-    KTUI_FLUENT_PROP(Chart, m_props.title, title, std::string)
-    KTUI_FLUENT_PROP(Chart, m_props.x_labels, x_labels, std::vector<std::string>)
-    KTUI_FLUENT_PROP(Chart, m_props.series, series, std::vector<ChartSeries>)
-    KTUI_FLUENT_PROP(Chart, m_props.slices, slices, std::vector<ChartSlice>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_grid, show_grid, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_legend, show_legend, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_tooltip, show_tooltip, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_points, show_points, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_min, y_min, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_max, y_max, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.donut_ratio, donut_ratio, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.live, live, bool)
-    KTUI_FLUENT_PROP(Chart, m_props.on_tick, on_tick, std::function<void(RenderChart&, float)>)
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.type, type, ChartType) ///< 图表类型或控件子类型枚举
+    KTUI_FLUENT_PROP(Chart, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(Chart, m_props.x_labels, x_labels, std::vector<std::string>) ///< 图表 X 轴分类刻度标签列表
+    KTUI_FLUENT_PROP(Chart, m_props.series, series, std::vector<ChartSeries>) ///< 折线图/柱状图的数据序列集合
+    KTUI_FLUENT_PROP(Chart, m_props.slices, slices, std::vector<ChartSlice>) ///< 饼图/环形图扇区数据列表
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_grid, show_grid, bool) ///< 是否在图表背景绘制参考网格线
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_legend, show_legend, bool) ///< 是否显示图表图例
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_tooltip, show_tooltip, bool) ///< 鼠标悬停图表数据点时是否显示数值气泡
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.show_points, show_points, bool) ///< 折线图是否在数据点处绘制圆点标记
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_min, y_min, float) ///< 图表 Y 轴手动下限
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_max, y_max, float) ///< 图表 Y 轴手动上限
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.donut_ratio, donut_ratio, float) ///< 环形图内径镂空比例（0.0 ~ 1.0）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.live, live, bool) ///< 是否启用实时波形连续滚动刷新
+    KTUI_FLUENT_PROP(Chart, m_props.on_tick, on_tick, std::function<void(RenderChart&, float)>) ///< 实时图表每帧采样更新回调
 
-    Chart& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Chart& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Chart&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    Chart& y_range(float min_val, float max_val) & noexcept {
+    Chart& y_range(float min_val, float max_val) & noexcept { ///< 设置图表 Y 轴显示上下限
         m_props.y_min = min_val;
         m_props.y_max = max_val;
         return *this;
@@ -185,7 +185,7 @@ public:
         return std::move(*this);
     }
 
-    Chart& x_labels(std::initializer_list<std::string> list) & {
+    Chart& x_labels(std::initializer_list<std::string> list) & { ///< 设置图表 X 轴刻度标签
         m_props.x_labels.assign(list.begin(), list.end());
         return *this;
     }
@@ -194,7 +194,7 @@ public:
         return std::move(*this);
     }
 
-    Chart& series(std::initializer_list<ChartSeries> list) & {
+    Chart& series(std::initializer_list<ChartSeries> list) & { ///< 设置图表数据序列集合
         m_props.series.assign(list.begin(), list.end());
         return *this;
     }
@@ -203,7 +203,7 @@ public:
         return std::move(*this);
     }
 
-    Chart& slices(std::initializer_list<ChartSlice> list) & {
+    Chart& slices(std::initializer_list<ChartSlice> list) & { ///< 设置饼图/环形图扇区数据
         m_props.slices.assign(list.begin(), list.end());
         return *this;
     }
@@ -215,7 +215,7 @@ public:
     // 方式 1: 按样式类型直接替换 (例如 Chart().style<CustomChartStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IChartStyle>
-    Chart& style() & {
+    Chart& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IChartStyle> {
             return std::make_unique<StyleT>();
         };
@@ -232,7 +232,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IChartStyle>
-    Chart& style(StyleT&& proto) & {
+    Chart& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IChartStyle> {
             return shared_proto->clone();

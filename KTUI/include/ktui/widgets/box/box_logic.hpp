@@ -220,61 +220,61 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_color, border_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_width, border_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radius, corner_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.theme_card, theme_card, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.directional_rim, directional_rim, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_light_dir, rim_light_dir, Vec2)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_intensity, rim_intensity, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_inner_glow, rim_inner_glow, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.acrylic_grain, acrylic_grain, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_amount, grain_amount, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_scale, grain_scale, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow, inset_shadow, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_blur, inset_shadow_blur, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_spread, inset_shadow_spread, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_offset, inset_shadow_offset, Vec2)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_color, inset_shadow_color, Color)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press, tactile_press, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press_scale, tactile_press_scale, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_tilt_shift, tactile_tilt_shift, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_inner, concentric_inner, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_min_radius, concentric_min_radius, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.clip_content, clip_content, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_width, min_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_width, max_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_height, min_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_height, max_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, alignment, std::optional<Alignment>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, align, std::optional<Alignment>)
-    KTUI_FLUENT_PROP(Box, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.pointer_reveal, pointer_reveal, bool)
-    KTUI_FLUENT_PROP(Box, m_props.on_click, on_click, std::function<void()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.draw_bottom_border, draw_bottom_border, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.background_color, background, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_color, border_color, Color) ///< 边框颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.border_width, border_width, float) ///< 边框描边宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radius, corner_radius, float) ///< 统一圆角半径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.theme_card, theme_card, bool) ///< 是否一键应用 Fluent 2 自适应深浅色卡片材质
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_light_dir, rim_light_dir, Vec2) ///< 方向性高光光源入射角度
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_intensity, rim_intensity, float) ///< 方向性高光边框亮度系数
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.rim_inner_glow, rim_inner_glow, float) ///< 方向性高光边框内发光强度
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.acrylic_grain, acrylic_grain, bool) ///< 是否启用亚克力微颗粒噪点质感
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_amount, grain_amount, float) ///< 亚克力微颗粒噪点强度
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.grain_scale, grain_scale, float) ///< 亚克力微颗粒纹理缩放比例
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_blur, inset_shadow_blur, float) ///< 凹槽内阴影模糊半径
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_spread, inset_shadow_spread, float) ///< 凹槽内阴影扩散范围
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_offset, inset_shadow_offset, Vec2) ///< 凹槽内阴影偏移量
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.inset_shadow_color, inset_shadow_color, Color) ///< 凹槽内阴影颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press, tactile_press, bool) ///< 是否启用触感按压弹簧缩放与倾斜微动效
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_press_scale, tactile_press_scale, float) ///< 按压瞬间缩放比例
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.tactile_tilt_shift, tactile_tilt_shift, float) ///< 按压点偏移倾斜幅度
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_inner, concentric_inner, bool) ///< 是否启用同心内圆角计算
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.concentric_min_radius, concentric_min_radius, float) ///< 同心内圆角最小半径下限
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.clip_content, clip_content, bool) ///< 是否按圆角边界裁剪超出容器的子内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_width, min_width, float) ///< 最小宽度约束（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_width, max_width, float) ///< 最大宽度约束（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.min_height, min_height, float) ///< 最小高度约束（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.max_height, max_height, float) ///< 最大高度约束（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, alignment, std::optional<Alignment>) ///< 内部子内容对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.alignment, align, std::optional<Alignment>) ///< 交叉轴对齐方式（align_items 的简写）
+    KTUI_FLUENT_PROP(Box, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.pointer_reveal, pointer_reveal, bool) ///< 是否启用鼠标移动光晕跟随效果（Pointer Reveal）
+    KTUI_FLUENT_PROP(Box, m_props.on_click, on_click, std::function<void()>) ///< 点击或键盘激活（Space/Enter）时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.corner_radii, corner_radii, std::optional<std::array<float, 4>>) ///< 四角独立圆角半径（左上、右上、右下、左下）
+    KTUI_FLUENT_PROP_NOEXCEPT(Box, m_props.draw_bottom_border, draw_bottom_border, bool) ///< 是否绘制底部分割边框
 
-    Box& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Box& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Box&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
-    Box& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; }
+    Box& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; } ///< 同时设置边框颜色与描边宽度
     Box&& border(Color c, float w = 1.0f) && noexcept { m_props.border_color = c; m_props.border_width = w; return std::move(*this); }
 
-    Box& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    Box& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     Box&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    Box& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    Box& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Box&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    Box& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; }
+    Box& padding(float v, float h) & noexcept { m_props.padding = EdgeInsets(v, h); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Box&& padding(float v, float h) && noexcept { m_props.padding = EdgeInsets(v, h); return std::move(*this); }
-    Box& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
+    Box& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; } ///< 设置内边距（支持单值、双值及四边）
     Box&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
     // 控件级样式覆盖
     template<typename StyleT>
-    Box& style() & {
+    Box& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         static_assert(std::is_base_of_v<IBoxStyle, StyleT>, "StyleT must derive from IBoxStyle");
         m_props.style_factory = []() -> std::unique_ptr<IBoxStyle> { return std::make_unique<StyleT>(); };
         m_props.style_tag = style_type_tag<StyleT>();
@@ -284,7 +284,7 @@ public:
     Box&& style() && { style<StyleT>(); return std::move(*this); }
 
     template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IBoxStyle, std::decay_t<StyleT>>>>
-    Box& style(StyleT&& proto) & {
+    Box& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared]() -> std::unique_ptr<IBoxStyle> { return shared->clone(); };
         m_props.style_tag = next_instance_style_tag();

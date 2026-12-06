@@ -232,22 +232,22 @@ public:
     ToggleSwitch() = default;
     explicit ToggleSwitch(std::string header) { m_props.header = std::move(header); }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.checked, checked, bool)
-    KTUI_FLUENT_PROP(ToggleSwitch, m_props.label, label, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_width, track_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_height, track_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.font_size, font_size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.gap, gap, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.inset_shadow, inset_shadow, bool)
-    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_change, on_change, Fn<void(bool)>)
-    KTUI_FLUENT_PROP(ToggleSwitch, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_content, on_content, std::string)
-    KTUI_FLUENT_PROP(ToggleSwitch, m_props.off_content, off_content, std::string)
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.checked, checked, bool) ///< 当前是否处于勾选/选中状态
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.label, label, std::string) ///< 旁侧说明标签文本
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_width, track_width, float) ///< 开关轨道宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.track_height, track_height, float) ///< 滑动条或进度条轨道高度
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.gap, gap, float) ///< 图标与文字或控件内部元素的间距（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ToggleSwitch, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_change, on_change, Fn<void(bool)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.on_content, on_content, std::string) ///< 开关开启状态旁显示的辅助文案
+    KTUI_FLUENT_PROP(ToggleSwitch, m_props.off_content, off_content, std::string) ///< 开关关闭状态旁显示的辅助文案
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IToggleSwitchStyle> && std::default_initializable<ConcreteStyle>
-    ToggleSwitch& style() & {
+    ToggleSwitch& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IToggleSwitchStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -264,7 +264,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IToggleSwitchStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    ToggleSwitch& style(ConcreteStyle&& prototype) & {
+    ToggleSwitch& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IToggleSwitchStyle> {
             return std::make_unique<T>(proto);
@@ -280,7 +280,7 @@ public:
         return std::move(*this);
     }
 
-    ToggleSwitch& track_size(float w, float h) & noexcept {
+    ToggleSwitch& track_size(float w, float h) & noexcept { ///< 同时设置开关轨道宽度与高度
         m_props.track_width = w;
         m_props.track_height = h;
         return *this;

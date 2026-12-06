@@ -133,17 +133,17 @@ public:
         m_props.show_track = true;
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.value, value, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.indeterminate, indeterminate, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.size, size, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.stroke_width, stroke_width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.show_track, show_track, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.value, value, float) ///< 当前数值或单选项对应的整数值
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.indeterminate, indeterminate, bool) ///< 是否开启不确定加载脉冲/旋转动画
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.size, size, float) ///< 预设尺寸规格或控件宽高
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.stroke_width, stroke_width, float) ///< SVG 路径或环形弧线描边宽度
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.show_track, show_track, bool) ///< 环形进度条是否显示底层背景圆轨
+    KTUI_FLUENT_PROP_NOEXCEPT(ProgressRing, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
     // 方式 1: 按样式类型直接替换 (例如 ProgressRing().style<MaterialProgressRingStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IProgressRingStyle>
-    ProgressRing& style() & {
+    ProgressRing& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IProgressRingStyle> {
             return std::make_unique<StyleT>();
         };
@@ -160,7 +160,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IProgressRingStyle>
-    ProgressRing& style(StyleT&& proto) & {
+    ProgressRing& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IProgressRingStyle> {
             return shared_proto->clone();

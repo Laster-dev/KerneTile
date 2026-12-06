@@ -210,15 +210,15 @@ public:
         m_props.child = std::move(child);
     }
 
-    KTUI_FLUENT_PROP(Tooltip, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.delay_sec, delay_sec, float)
-    KTUI_FLUENT_PROP(Tooltip, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(Tooltip, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.delay_sec, delay_sec, float) ///< 悬停弹出提示的延迟时间（秒）
+    KTUI_FLUENT_PROP(Tooltip, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP_NOEXCEPT(Tooltip, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
     // 方式 1: 按样式类型直接替换 (例如 Tooltip("提示", child).style<MaterialTooltipStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, ITooltipStyle>
-    Tooltip& style() & {
+    Tooltip& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ITooltipStyle> {
             return std::make_unique<StyleT>();
         };
@@ -235,7 +235,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, ITooltipStyle>
-    Tooltip& style(StyleT&& proto) & {
+    Tooltip& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<ITooltipStyle> {
             return shared_proto->clone();

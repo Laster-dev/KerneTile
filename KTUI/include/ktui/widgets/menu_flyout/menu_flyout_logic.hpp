@@ -311,12 +311,12 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items, items, std::vector<MenuFlyoutItem>)
-    KTUI_FLUENT_PROP(ContextMenuArea, m_props.child, child, WidgetPtr)
-    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>)
-    KTUI_FLUENT_PROP_NOEXCEPT(ContextMenuArea, m_props.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items, items, std::vector<MenuFlyoutItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
+    KTUI_FLUENT_PROP(ContextMenuArea, m_props.items_builder, items_builder, Fn<std::vector<MenuFlyoutItem>()>) ///< 弹出时动态生成菜单项列表的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(ContextMenuArea, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
-    ContextMenuArea& items(std::initializer_list<MenuFlyoutItem> list) & {
+    ContextMenuArea& items(std::initializer_list<MenuFlyoutItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }

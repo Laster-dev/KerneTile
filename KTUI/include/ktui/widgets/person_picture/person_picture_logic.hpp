@@ -138,18 +138,18 @@ public:
     PersonPicture() = default;
     explicit PersonPicture(std::string display_name) { m_props.display_name = std::move(display_name); }
 
-    KTUI_FLUENT_PROP(PersonPicture, m_props.display_name, display_name, std::string)
-    KTUI_FLUENT_PROP(PersonPicture, m_props.initials, initials, std::string)
-    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.diameter, diameter, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.presence, presence, PersonPresence)
-    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.background_color, background_color, Color)
-    KTUI_FLUENT_PROP(PersonPicture, m_props.image, image, std::shared_ptr<ImageBuffer>)
-    KTUI_FLUENT_PROP(PersonPicture, m_props.image_path, image_path, std::string)
+    KTUI_FLUENT_PROP(PersonPicture, m_props.display_name, display_name, std::string) ///< 用户显示名称（用于生成头像首字母缩写）
+    KTUI_FLUENT_PROP(PersonPicture, m_props.initials, initials, std::string) ///< 显式指定的头像首字母缩写
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.diameter, diameter, float) ///< 圆形头像直径（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.presence, presence, PersonPresence) ///< 用户在线状态角标枚举
+    KTUI_FLUENT_PROP_NOEXCEPT(PersonPicture, m_props.background_color, background_color, Color) ///< 背景填充颜色
+    KTUI_FLUENT_PROP(PersonPicture, m_props.image, image, std::shared_ptr<ImageBuffer>) ///< 已解码的内存图像缓冲区（ImageBuffer）
+    KTUI_FLUENT_PROP(PersonPicture, m_props.image_path, image_path, std::string) ///< 图片文件路径
 
     // 方式 1: 按样式类型直接替换 (例如 PersonPicture("Jane").style<CustomPersonPictureStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IPersonPictureStyle>
-    PersonPicture& style() & {
+    PersonPicture& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IPersonPictureStyle> {
             return std::make_unique<StyleT>();
         };
@@ -166,7 +166,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IPersonPictureStyle>
-    PersonPicture& style(StyleT&& proto) & {
+    PersonPicture& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IPersonPictureStyle> {
             return shared_proto->clone();

@@ -348,19 +348,19 @@ public:
     AutoSuggestBox() = default;
     explicit AutoSuggestBox(std::string text) { m_props.text = std::move(text); }
 
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.text, text, std::string)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.placeholder, placeholder, std::string)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.header, header, std::string)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.items, items, std::vector<std::string>)
-    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.disabled, disabled, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.smooth_caret, smooth_caret, bool)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_change, on_change, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_suggestion_chosen, on_suggestion_chosen, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_query_submitted, on_query_submitted, Fn<void(const std::string&)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.popup_mode, popup_mode, PopupPresentationMode)
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.text, text, std::string) ///< 显示或编辑的文本内容
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.placeholder, placeholder, std::string) ///< 输入为空时显示的占位提示文本
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.header, header, std::string) ///< 控件上方的标题文案或头部自定义控件
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.items, items, std::vector<std::string>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.smooth_caret, smooth_caret, bool) ///< 是否启用二阶弹簧平滑移动输入光标
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_change, on_change, Fn<void(const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_suggestion_chosen, on_suggestion_chosen, Fn<void(const std::string&)>) ///< 从下拉候选列表中选中某一项时触发的回调
+    KTUI_FLUENT_PROP(AutoSuggestBox, m_props.on_query_submitted, on_query_submitted, Fn<void(const std::string&)>) ///< 用户按回车提交搜索查询时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(AutoSuggestBox, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
-    AutoSuggestBox& items(std::initializer_list<std::string> list) & {
+    AutoSuggestBox& items(std::initializer_list<std::string> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -372,7 +372,7 @@ public:
     // 方式 1: 按样式类型直接替换 (例如 AutoSuggestBox().style<CustomAutoSuggestBoxStyle>())
     template<typename StyleT>
         requires std::derived_from<StyleT, IAutoSuggestBoxStyle>
-    AutoSuggestBox& style() & {
+    AutoSuggestBox& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IAutoSuggestBoxStyle> {
             return std::make_unique<StyleT>();
         };
@@ -389,7 +389,7 @@ public:
     // 方式 2: 传入带参数的自定义样式原型对象
     template<typename StyleT>
         requires std::derived_from<std::decay_t<StyleT>, IAutoSuggestBoxStyle>
-    AutoSuggestBox& style(StyleT&& proto) & {
+    AutoSuggestBox& style(StyleT&& proto) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
         m_props.style_factory = [shared_proto]() -> std::unique_ptr<IAutoSuggestBoxStyle> {
             return shared_proto->clone();

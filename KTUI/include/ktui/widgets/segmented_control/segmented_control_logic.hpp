@@ -220,16 +220,16 @@ public:
         m_props.items = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(SegmentedControl, m_props.items, items, std::vector<SegmentedItem>)
-    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.selected_index, selected_index, int)
-    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.inset_shadow, inset_shadow, bool)
-    KTUI_FLUENT_PROP(SegmentedControl, m_props.on_change, on_change, Fn<void(int)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.disabled, disabled, bool)
+    KTUI_FLUENT_PROP(SegmentedControl, m_props.items, items, std::vector<SegmentedItem>) ///< 下拉选项、菜单项或子卡片集合
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.selected_index, selected_index, int) ///< 当前选中项的索引（从 0 开始）
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.inset_shadow, inset_shadow, bool) ///< 是否启用凹槽内阴影质感
+    KTUI_FLUENT_PROP(SegmentedControl, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(SegmentedControl, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ISegmentedControlStyle> && std::default_initializable<ConcreteStyle>
-    SegmentedControl& style() & {
+    SegmentedControl& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<ISegmentedControlStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -243,7 +243,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, ISegmentedControlStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    SegmentedControl& style(ConcreteStyle&& prototype) & {
+    SegmentedControl& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<ISegmentedControlStyle> {
             return std::make_unique<T>(proto);
@@ -256,7 +256,7 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     SegmentedControl&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    SegmentedControl& items(std::initializer_list<SegmentedItem> list) & {
+    SegmentedControl& items(std::initializer_list<SegmentedItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
@@ -265,7 +265,7 @@ public:
         return std::move(*this);
     }
 
-    SegmentedControl& pointer_reveal(bool enabled) & noexcept {
+    SegmentedControl& pointer_reveal(bool enabled) & noexcept { ///< 开启/关闭鼠标光晕跟随效果（Pointer Reveal）
         m_props.enable_pointer_reveal = enabled;
         return *this;
     }

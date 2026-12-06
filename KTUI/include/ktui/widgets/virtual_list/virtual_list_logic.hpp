@@ -149,19 +149,19 @@ public:
     VirtualList() = default;
     explicit VirtualList(size_t item_count) noexcept { m_props.item_count = item_count; }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_count, item_count, size_t)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_height, item_height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.height, height, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.overscan, overscan, size_t)
-    KTUI_FLUENT_PROP(VirtualList, m_props.item_builder, item_builder, Fn<WidgetPtr(size_t)>)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.rubber_band_overscroll, rubber_band_overscroll, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.edge_feather, edge_feather, bool)
-    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.feather_size, feather_size, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_count, item_count, size_t) ///< 虚拟化列表总数据行数
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.item_height, item_height, float) ///< 单行或单个下拉选项的固定高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.overscan, overscan, size_t) ///< 虚拟列表在可视区上下额外预挂载的缓冲行数
+    KTUI_FLUENT_PROP(VirtualList, m_props.item_builder, item_builder, Fn<WidgetPtr(size_t)>) ///< 按行索引按需构建虚拟化列表项的回调
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
+    KTUI_FLUENT_PROP_NOEXCEPT(VirtualList, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, IVirtualListStyle> && std::default_initializable<ConcreteStyle>
-    VirtualList& style() & {
+    VirtualList& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IVirtualListStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -175,7 +175,7 @@ public:
     template <typename ConcreteStyle>
         requires std::derived_from<std::decay_t<ConcreteStyle>, IVirtualListStyle> &&
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
-    VirtualList& style(ConcreteStyle&& prototype) & {
+    VirtualList& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         m_props.style_factory = [proto = T(std::forward<ConcreteStyle>(prototype))]() -> std::unique_ptr<IVirtualListStyle> {
             return std::make_unique<T>(proto);
@@ -188,13 +188,13 @@ public:
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     VirtualList&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    VirtualList& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    VirtualList& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     VirtualList&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    VirtualList& rubber_band(bool enabled) & noexcept { m_props.rubber_band_overscroll = enabled; return *this; }
+    VirtualList& rubber_band(bool enabled) & noexcept { m_props.rubber_band_overscroll = enabled; return *this; } ///< 开启/关闭滚动越界橡皮筋回弹
     VirtualList&& rubber_band(bool enabled) && noexcept { m_props.rubber_band_overscroll = enabled; return std::move(*this); }
 
-    VirtualList& feather(bool enabled, float size = 28.0f) & noexcept {
+    VirtualList& feather(bool enabled, float size = 28.0f) & noexcept { ///< 开启/关闭滚动边缘羽化效果及尺寸
         m_props.edge_feather = enabled;
         m_props.feather_size = size;
         return *this;

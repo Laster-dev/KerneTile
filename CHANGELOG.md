@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **官方 VitePress 开发手册站（`docs/`）**：新增覆盖快速上手、DSL 与布局、响应式绑定、`v2.3.0` 三层解耦与可插拔样式实战、全控件参考、跨平台构建与 Windows 极致体积优化的详尽开发手册，并通过 `deploy-pages.yml` 与 WebAssembly 展厅并行部署至 `/docs/`。
+
+## [2.3.0] - 2026-12-06
+
+### Added
+- **全量 45 个视觉控件 Data / Style / Logic 三层解耦与可插拔样式系统**：
+  - 新增 `StyleRegistry`、`StyleHost`、`StyleScopeGuard` 及顶层 `ktui::use_style<IStyle, ConcreteStyle>()` / `ktui::reset_style<IStyle>()`，支持四级优先级解析（单控件 `.style<T>()` > 局部 `StyleScopeGuard` > 全局 `StyleRegistry` > 内置 `Fluent*Style`），全程零 RTTI、O(1) 查找。
+  - 完成基础输入、集合与对话框、视觉布局、导航、菜单与工具栏、状态与反馈、文本与数值输入、媒体与图表等全量 45 个 `I*Style` 接口拆分与单测覆盖。
+- **新增 CMake 构建开关 `KERNETILE_ENABLE_LTO`**（默认 `ON`）：CI 测试关闭 LTO 与 Gallery 构建，Windows Release 拆分为 `x64` / `x86` / `arm64` 三路并行矩阵并启用按架构隔离的 `ccache`，大幅缩短 CI 耗时。
+
+### Fixed
+- **修复 WebAssembly 窗口放大后仅初始区域可点击的 Bug**：在 `WebWindow::handle_viewport_resized()` 中重置画布 CSS 尺寸为 `100% × 100%`，引入 `ResizeObserver` 监听 `#ktui-stage`，并联动 `KerneTile-Core v2.1.2` 在 WebGPU 渲染接管后恢复事件接收画布 CSS 尺寸。
+
+## [2.2.3] - 2026-12-06
+
+### Fixed
+- **Web 端 IME 与滚轮体验修复**：在画布 `pointerdown` 时保留隐藏 IME `<input>` 焦点，补充可打印字符兜底输入，并将跨浏览器滚轮增量归一化为 `36px / notch`。
+
+## [2.2.2] - 2026-12-05
+
+### Fixed
+- 修复 Linux Wayland `TouchPoint` 字段与 E2E `TextBox` 溢出触控拖拽测试。
+
+## [2.2.1] - 2026-12-05
+
+### Changed
+- Windows Release 默认启用 GUI 子系统（无控制台黑框窗口），锁定 `KerneTile-Core v2.1.1`。
+
+## [2.2.0] - 2026-12-05
+
+### Changed & Fixed
+- 优化 Android 端渲染帧率（~89 FPS）与触控人体工学体验。
+- 精修 `TreeView` / `DataGrid` / `CodeView` 交互细节，移除 `scroll_hairline`，锁定 `KerneTile-Core v2.1.0`。
+
 ## [2.1.0] - 2026-12-05
 
 ### Added

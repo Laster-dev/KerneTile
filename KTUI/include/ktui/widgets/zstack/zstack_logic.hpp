@@ -84,15 +84,15 @@ public:
         if (items.size() > 0) m_props.child = *items.begin();
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.left, left, std::optional<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.top, top, std::optional<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.right, right, std::optional<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.bottom, bottom, std::optional<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.width, width, std::optional<float>)
-    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.height, height, std::optional<float>)
-    KTUI_FLUENT_PROP(Positioned, m_props.child, child, WidgetPtr)
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.left, left, std::optional<float>) ///< 相对左边的绝对偏移距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.top, top, std::optional<float>) ///< 相对顶边的绝对偏移距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.right, right, std::optional<float>) ///< 相对右边的绝对偏移距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.bottom, bottom, std::optional<float>) ///< 相对底边的绝对偏移距离（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.width, width, std::optional<float>) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Positioned, m_props.height, height, std::optional<float>) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP(Positioned, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
-    Positioned& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    Positioned& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     Positioned&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
     operator WidgetPtr() const&;
@@ -230,24 +230,24 @@ public:
         m_props.children = std::move(items);
     }
 
-    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, alignment, Alignment)
-    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, align, Alignment)
-    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.fit, fit, StackFit)
-    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.width, width, float)
-    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.height, height, float)
-    KTUI_FLUENT_PROP(ZStack, m_props.children, children, std::vector<WidgetPtr>)
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, alignment, Alignment) ///< 内部子内容对齐方式
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.alignment, align, Alignment) ///< 交叉轴对齐方式（align_items 的简写）
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.fit, fit, StackFit) ///< 弹性或叠层容器的尺寸适配策略（Loose / Tight / Expand）
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.width, width, float) ///< 显式宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ZStack, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP(ZStack, m_props.children, children, std::vector<WidgetPtr>) ///< 子控件或子节点集合
 
-    ZStack& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
+    ZStack& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
     ZStack&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
-    ZStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; }
+    ZStack& padding(EdgeInsets pad) & noexcept { m_props.padding = pad; return *this; } ///< 设置内边距（支持单值、双值及四边）
     ZStack&& padding(EdgeInsets pad) && noexcept { m_props.padding = pad; return std::move(*this); }
-    ZStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; }
+    ZStack& padding(float all) & noexcept { m_props.padding = EdgeInsets(all); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ZStack&& padding(float all) && noexcept { m_props.padding = EdgeInsets(all); return std::move(*this); }
-    ZStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; }
+    ZStack& padding(float vertical, float horizontal) & noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return *this; } ///< 设置内边距（支持单值、双值及四边）
     ZStack&& padding(float vertical, float horizontal) && noexcept { m_props.padding = EdgeInsets(vertical, horizontal); return std::move(*this); }
 
-    ZStack& add(WidgetPtr child) & {
+    ZStack& add(WidgetPtr child) & { ///< 追加子控件
         if (child) m_props.children.push_back(std::move(child));
         return *this;
     }

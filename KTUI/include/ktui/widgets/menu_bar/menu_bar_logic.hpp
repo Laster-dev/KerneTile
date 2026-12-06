@@ -142,11 +142,11 @@ public:
         m_props.items = std::move(list);
     }
 
-    KTUI_FLUENT_PROP(MenuBar, m_props.items, items, std::vector<MenuBarItem>)
+    KTUI_FLUENT_PROP(MenuBar, m_props.items, items, std::vector<MenuBarItem>) ///< 下拉选项、菜单项或子卡片集合
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IMenuBarStyle, ConcreteStyle>
-    MenuBar& style() & {
+    MenuBar& style() & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         m_props.style_factory = []() -> std::unique_ptr<IMenuBarStyle> {
             return std::make_unique<ConcreteStyle>();
         };
@@ -162,7 +162,7 @@ public:
 
     template <typename ConcreteStyle>
         requires std::is_base_of_v<IMenuBarStyle, std::decay_t<ConcreteStyle>>
-    MenuBar& style(ConcreteStyle&& prototype) & {
+    MenuBar& style(ConcreteStyle&& prototype) & { ///< 为当前单控件注入自定义 I*Style 样式实现（最高优先级）
         using T = std::decay_t<ConcreteStyle>;
         auto proto = std::make_shared<T>(std::forward<ConcreteStyle>(prototype));
         m_props.style_factory = [proto]() -> std::unique_ptr<IMenuBarStyle> {
@@ -178,7 +178,7 @@ public:
         return std::move(*this);
     }
 
-    MenuBar& items(std::initializer_list<MenuBarItem> list) & {
+    MenuBar& items(std::initializer_list<MenuBarItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
         return *this;
     }
