@@ -2,6 +2,14 @@
 
 namespace ktui {
 
+IBoxStyle& RenderDecoratedBox::active_style() const {
+    if (!m_style) {
+        m_style = StyleRegistry::create<IBoxStyle, FluentBoxStyle>();
+        m_style->set_tactile_press(m_tactile_enabled, m_tactile_press_scale, m_tactile_tilt_shift);
+    }
+    return *m_style;
+}
+
 InputMessageResult RenderDecoratedBox::handle_input_message(const InputMessage& msg) {
     switch (msg.kind) {
         case InputMessageKind::Pointer:    return route_pointer_input(msg);
@@ -17,18 +25,18 @@ InputMessageResult RenderDecoratedBox::handle_input_message(const InputMessage& 
 
 void RenderDecoratedBox::set_properties(float w, float h, Color bg, Color border, float border_w, float radius, EdgeInsets pad, bool clip) {
     bool needs_relayout = (m_width != w || m_height != h || !(m_padding == pad));
-    bool needs_repainting = (m_background_color != bg || m_border_color != border ||
-                             m_border_width != border_w || m_corner_radius != radius ||
-                             m_clip_content != clip);
+    bool needs_repainting = (m_data.background_color != bg || m_data.border_color != border ||
+                             m_data.border_width != border_w || m_data.corner_radius != radius ||
+                             m_data.clip_content != clip);
 
     m_width = w;
     m_height = h;
-    m_background_color = bg;
-    m_border_color = border;
-    m_border_width = border_w;
-    m_corner_radius = radius;
+    m_data.background_color = bg;
+    m_data.border_color = border;
+    m_data.border_width = border_w;
+    m_data.corner_radius = radius;
     m_padding = pad;
-    m_clip_content = clip;
+    m_data.clip_content = clip;
 
     if (needs_relayout) {
         mark_needs_layout();
@@ -119,32 +127,37 @@ void RenderDecoratedBox::perform_layout() {
 }
 
 void RenderDecoratedBox::set_tactile_press(bool enabled, float press_scale, float tilt_shift) {
-    m_tactile_press.set_tuning(press_scale, tilt_shift);
-    if ((enabled || m_pointer_reveal || m_on_click) && !m_tactile_handlers_ready) {
+    const bool changed = (m_tactile_enabled != enabled);
+    m_tactile_enabled = enabled;
+    m_tactile_press_scale = press_scale;
+    m_tactile_tilt_shift = tilt_shift;
+    if (m_style) {
+        m_style->set_tactile_press(enabled, press_scale, tilt_shift);
+    }
+    if ((enabled || m_data.pointer_reveal || m_on_click) && !m_tactile_handlers_ready) {
         setup_tactile_handlers();
     }
-    if (m_tactile_press.enabled() != enabled) {
-        m_tactile_press.set_enabled(enabled);
+    if (changed) {
         mark_needs_paint();
     }
 }
 
 void RenderDecoratedBox::set_pointer_reveal(bool enabled) {
-    if (m_pointer_reveal == enabled) return;
-    m_pointer_reveal = enabled;
+    if (m_data.pointer_reveal == enabled) return;
+    m_data.pointer_reveal = enabled;
     if (enabled && !m_tactile_handlers_ready) {
         setup_tactile_handlers();
     }
     if (!enabled) {
-        m_is_hovered = false;
-        m_hover_spring.reset(0.0f);
-        m_has_hover_tick = false;
+        m_state.is_hovered = false;
+        if (m_style) m_style->reset_hover();
     }
     mark_needs_paint();
 }
 
 void RenderDecoratedBox::set_on_click(std::function<void()> cb) {
     m_on_click = std::move(cb);
+    m_data.has_on_click = static_cast<bool>(m_on_click);
     if (m_on_click) {
         cursor_shape = CursorShape::PointingHand;
         is_focusable = true;
@@ -154,14 +167,13 @@ void RenderDecoratedBox::set_on_click(std::function<void()> cb) {
     } else {
         cursor_shape = CursorShape::Defer;
         is_focusable = false;
-        m_is_hovered = false;
-        m_hover_spring.reset(0.0f);
-        m_has_hover_tick = false;
+        m_state.is_hovered = false;
+        if (m_style) m_style->reset_hover();
     }
 }
 
 float RenderDecoratedBox::resolve_effective_corner_radius() const noexcept {
-    if (!m_concentric_inner) return m_corner_radius;
+    if (!m_concentric_inner) return m_data.corner_radius;
     Vec2 rel = m_offset;
     const RenderNode* cur = parent();
     while (cur) {
@@ -177,128 +189,22 @@ float RenderDecoratedBox::resolve_effective_corner_radius() const noexcept {
         }
         cur = cur->parent();
     }
-    return m_corner_radius;
+    return m_data.corner_radius;
 }
 
 void RenderDecoratedBox::paint(PaintContext& context) {
-    const Theme& theme = ThemeContext::current();
-    if (m_tactile_press.update()) {
-        mark_needs_paint();
-    }
-    if (m_pointer_reveal || (m_theme_card && m_on_click)) {
-        if (!m_hover_spring.is_settled()) {
-            const auto now = std::chrono::steady_clock::now();
-            float dt = 1.0f / 60.0f;
-            if (m_has_hover_tick) {
-                dt = std::clamp(std::chrono::duration<float>(now - m_last_hover_tick).count(), 0.001f, 0.05f);
-            }
-            m_last_hover_tick = now;
-            m_has_hover_tick = true;
-            m_hover_spring.update(dt);
-            if (!m_hover_spring.is_settled()) {
-                mark_needs_paint();
-            } else {
-                m_has_hover_tick = false;
-            }
-        }
-    }
-
-    const bool tactile_active = m_tactile_press.is_active();
     const Rect base_rect = bounds();
-    if (!tactile_active && context.has_clip() &&
-        m_size.x > 0.0f && m_size.y > 0.0f &&
-        !context.is_rect_visible(base_rect, 64.0f)) {
-        return;
-    }
-    const Rect paint_rect = tactile_active ? m_tactile_press.transform_rect(base_rect) : base_rect;
-    const float eff_scale = tactile_active ? m_tactile_press.current_scale() : 1.0f;
-    const float eff_radius = resolve_effective_corner_radius() * eff_scale;
-    const float r_tl = m_corner_radii ? ((*m_corner_radii)[0] * eff_scale) : eff_radius;
-    const float r_tr = m_corner_radii ? ((*m_corner_radii)[1] * eff_scale) : eff_radius;
-    const float r_br = m_corner_radii ? ((*m_corner_radii)[2] * eff_scale) : eff_radius;
-    const float r_bl = m_corner_radii ? ((*m_corner_radii)[3] * eff_scale) : eff_radius;
-    const float clip_radius = std::max({r_tl, r_tr, r_br, r_bl});
-    const float hover_k = std::clamp(m_hover_spring.value(), 0.0f, 1.0f);
-    const float press_k = m_tactile_press.enabled() ? std::clamp(m_tactile_press.press_amount(), 0.0f, 1.0f) : 0.0f;
+    const float effective_r = resolve_effective_corner_radius();
+    const BoxPaintResult res = active_style().paint_background(
+        context, base_rect, effective_r, m_data, m_state, ThemeContext::current(), *this);
+    if (res.culled) return;
 
-    Color bg = m_background_color;
-    Color bd = m_border_color;
-    if (m_theme_card) {
-        if (theme.is_dark) {
-            const float bg_a = std::clamp(0.046f + 0.032f * hover_k - 0.014f * press_k, 0.028f, 0.10f);
-            const float bd_a = std::clamp(0.068f + 0.058f * hover_k, 0.055f, 0.16f);
-            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
-            bd = Color{1.0f, 1.0f, 1.0f, bd_a};
-        } else {
-            const float bg_a = std::clamp(0.72f + 0.22f * hover_k - 0.08f * press_k, 0.62f, 0.96f);
-            const float bd_a = std::clamp(0.058f + 0.044f * hover_k, 0.045f, 0.13f);
-            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
-            bd = Color{0.0f, 0.0f, 0.0f, bd_a};
-        }
+    if (m_data.clip_content) {
+        context.push_clip(res.paint_rect, res.eff_radius);
     }
-
-    if (m_acrylic_grain) {
-        Color grain_bg = (bg.a > 0.001f) ? bg : (theme.is_dark ? Color{0.12f, 0.14f, 0.18f, 0.56f} : Color{0.96f, 0.97f, 0.99f, 0.64f});
-        context.draw_acrylic_panel(paint_rect, grain_bg, clip_radius, m_grain_amount, m_grain_scale);
-    } else if (bg.a > 0.001f) {
-        if (m_corner_radii) {
-            context.draw_rounded_rect(paint_rect, bg, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 0.0f);
-        } else {
-            context.draw_rect(paint_rect, bg, eff_radius, 0.0f);
-        }
-    }
-
-    if (m_inset_shadow) {
-        Color scol = (m_inset_color.a > 0.001f)
-            ? m_inset_color
-            : (theme.is_dark ? Color{0.0f, 0.0f, 0.0f, 0.45f} : Color{0.0f, 0.02f, 0.08f, 0.16f});
-        context.draw_inset_shadow(paint_rect, scol, clip_radius, m_inset_blur, m_inset_spread, m_inset_offset);
-    }
-    if (m_directional_rim) {
-        const float bw = (m_border_width > 0.0f) ? m_border_width : 1.0f;
-        const float k = std::clamp(m_rim_intensity, 0.0f, 2.0f);
-        if (k > 0.001f) {
-            Color top_rim = theme.is_dark
-                ? Color{1.0f, 1.0f, 1.0f, std::clamp(0.32f * k, 0.0f, 1.0f)}
-                : Color{1.0f, 1.0f, 1.0f, std::clamp(0.85f * k, 0.0f, 1.0f)};
-            Color bot_rim = theme.is_dark
-                ? Color{0.0f, 0.0f, 0.0f, std::clamp(0.34f * k, 0.0f, 1.0f)}
-                : Color{0.0f, 0.04f, 0.12f, std::clamp(0.14f * k, 0.0f, 1.0f)};
-            const Vec2 light_dir = tactile_active ? m_tactile_press.tilted_light_dir() : m_rim_light_dir;
-            context.draw_directional_rim(paint_rect, top_rim, bot_rim, clip_radius, bw, light_dir, m_rim_inner_glow);
-        }
-    } else if (m_border_width > 0.0f && bd.a > 0.001f) {
-        if (!m_draw_bottom_border) {
-            context.push_clip(paint_rect, 0.0f);
-            Rect ext_rect{paint_rect.min_x, paint_rect.min_y, paint_rect.max_x, paint_rect.max_y + m_border_width + 2.0f};
-            context.draw_rounded_rect(ext_rect, bd, r_tl, r_tr, 0.0f, 0.0f, 0.0f, Vec2{0.0f, 0.0f}, m_border_width);
-            context.pop_clip();
-        } else if (m_corner_radii) {
-            context.draw_rounded_rect(paint_rect, bd, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, m_border_width);
-        } else {
-            context.draw_rect(paint_rect, bd, eff_radius, m_border_width);
-        }
-    }
-
-    // Fluent 2 原生指针跟随柔光 Reveal（仅在悬停时柔和点亮表面与边框，零抖动）
-    if (m_pointer_reveal && hover_k > 0.005f) {
-        const float radius = std::clamp(std::max(paint_rect.width(), paint_rect.height()) * 0.55f, 90.0f, 180.0f);
-        const Color surf_glow = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.045f * hover_k}
-            : Color{0.0f, 0.42f, 0.80f, 0.032f * hover_k};
-        const Color edge_glow = theme.is_dark
-            ? Color{1.0f, 1.0f, 1.0f, 0.22f * hover_k}
-            : Color{0.0f, 0.42f, 0.80f, 0.22f * hover_k};
-        context.draw_pointer_reveal_rounded(paint_rect, m_hover_pos, radius, surf_glow, edge_glow,
-                                            r_tl, r_tr, r_br, r_bl, (m_border_width > 0.0f) ? m_border_width : 1.0f);
-    }
-
-    if (m_clip_content) {
-        context.push_clip(paint_rect, eff_radius);
-    }
-    if (tactile_active) {
-        const float dx = (paint_rect.min_x + paint_rect.max_x) * 0.5f - (base_rect.min_x + base_rect.max_x) * 0.5f;
-        const float dy = (paint_rect.min_y + paint_rect.max_y) * 0.5f - (base_rect.min_y + base_rect.max_y) * 0.5f;
+    if (res.tactile_active) {
+        const float dx = (res.paint_rect.min_x + res.paint_rect.max_x) * 0.5f - (base_rect.min_x + base_rect.max_x) * 0.5f;
+        const float dy = (res.paint_rect.min_y + res.paint_rect.max_y) * 0.5f - (base_rect.min_y + base_rect.max_y) * 0.5f;
         if (std::abs(dx) > 0.001f || std::abs(dy) > 0.001f) {
             PaintContext::OffsetScope tactile_offset(context, Vec2{dx, dy});
             RenderBox::paint(context);
@@ -308,7 +214,7 @@ void RenderDecoratedBox::paint(PaintContext& context) {
     } else {
         RenderBox::paint(context);
     }
-    if (m_clip_content) {
+    if (m_data.clip_content) {
         context.pop_clip();
     }
 }
@@ -316,31 +222,25 @@ void RenderDecoratedBox::paint(PaintContext& context) {
 void RenderDecoratedBox::setup_tactile_handlers() {
     m_tactile_handlers_ready = true;
     m_tactile_tap.allow_pointer_predicate = [this](const PointerEvent& ev) {
-        return (m_tactile_press.enabled() || static_cast<bool>(m_on_click)) && ev.button == PointerButton::Primary;
+        return (m_tactile_enabled || static_cast<bool>(m_on_click)) && ev.button == PointerButton::Primary;
     };
     m_tactile_tap.on_tap_down = [this](const PointerEvent& ev) {
         m_arena_tap_active = true;
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_down(ev.local_position, m_size);
-            mark_needs_paint();
-        }
+        m_state.is_pressed = true;
+        active_style().on_pointer_down(ev.local_position, m_size, m_data, *this);
     };
     m_tactile_tap.on_tap = [this](const PointerEvent&) {
         m_arena_tap_active = false;
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_up();
-            mark_needs_paint();
-        }
+        m_state.is_pressed = false;
+        active_style().on_pointer_up(m_data, *this);
         if (m_on_click) {
             m_on_click();
         }
     };
     m_tactile_tap.on_tap_cancel = [this]() {
         m_arena_tap_active = false;
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_exit();
-            mark_needs_paint();
-        }
+        m_state.is_pressed = false;
+        active_style().on_pointer_cancel(m_data, *this);
     };
     add_recognizer(&m_tactile_tap);
 
@@ -354,73 +254,42 @@ void RenderDecoratedBox::setup_tactile_handlers() {
     };
 
     on_pointer_enter = [this](PointerEvent& ev) {
-        m_is_hovered = true;
-        m_hover_pos = ev.local_position;
-        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
-            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
-            m_has_hover_tick = false;
-            mark_needs_paint();
-        }
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_enter();
-            mark_needs_paint();
-        }
+        m_state.is_hovered = true;
+        m_state.hover_pos = ev.local_position;
+        active_style().on_pointer_enter(m_data, *this);
     };
     on_pointer_hover = [this](PointerEvent& ev) {
         if (ev.device_kind != PointerDeviceKind::Touch) {
-            m_hover_pos = ev.local_position;
-            if (m_pointer_reveal) {
-                if (!m_is_hovered) {
-                    m_is_hovered = true;
-                    m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
-                    m_has_hover_tick = false;
-                }
-                mark_needs_paint();
+            m_state.hover_pos = ev.local_position;
+            if (m_data.pointer_reveal && !m_state.is_hovered) {
+                m_state.is_hovered = true;
             }
-            if (m_tactile_press.enabled()) {
-                m_tactile_press.on_move(ev.local_position, m_size);
-                mark_needs_paint();
-            }
+            active_style().on_pointer_hover(ev.local_position, m_size, m_data, *this);
         }
     };
     on_pointer_down = [this](PointerEvent& ev) {
         if (m_arena_tap_active) return;
-        if (m_tactile_press.enabled() && ev.button == PointerButton::Primary) {
-            m_tactile_press.on_down(ev.local_position, m_size);
-            mark_needs_paint();
+        if (ev.button == PointerButton::Primary) {
+            m_state.is_pressed = true;
+            active_style().on_pointer_down(ev.local_position, m_size, m_data, *this);
         }
     };
     on_pointer_up = [this](PointerEvent& ev) {
         if (m_arena_tap_active) return;
-        if (m_tactile_press.enabled() && ev.button == PointerButton::Primary) {
-            m_tactile_press.on_up();
-            mark_needs_paint();
+        if (ev.button == PointerButton::Primary) {
+            m_state.is_pressed = false;
+            active_style().on_pointer_up(m_data, *this);
         }
     };
     on_pointer_exit = [this](PointerEvent&) {
-        m_is_hovered = false;
-        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
-            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
-            m_has_hover_tick = false;
-            mark_needs_paint();
-        }
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_exit();
-            mark_needs_paint();
-        }
+        m_state.is_hovered = false;
+        active_style().on_pointer_exit(m_data, *this);
     };
     on_pointer_cancel = [this](PointerEvent&) {
         m_arena_tap_active = false;
-        m_is_hovered = false;
-        if (m_pointer_reveal || (m_theme_card && m_on_click)) {
-            m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
-            m_has_hover_tick = false;
-            mark_needs_paint();
-        }
-        if (m_tactile_press.enabled()) {
-            m_tactile_press.on_exit();
-            mark_needs_paint();
-        }
+        m_state.is_hovered = false;
+        m_state.is_pressed = false;
+        active_style().on_pointer_cancel(m_data, *this);
     };
 }
 

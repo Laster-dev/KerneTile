@@ -2,22 +2,41 @@
 
 #include "box_data.hpp"
 #include "box_style.hpp"
-#include <ktui/animation/tactile_press.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <type_traits>
 
 namespace ktui {
 
-
 // 万能装饰与尺寸修饰渲染盒 (RenderDecoratedBox)
-class RenderDecoratedBox : public RenderBox {
+class RenderDecoratedBox : public RenderBox, public StyleHost {
 public:
     RenderDecoratedBox() noexcept = default;
     ~RenderDecoratedBox() override = default;
+
+    // StyleHost 接口
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    // 样式注入接口
+    void set_style(std::unique_ptr<IBoxStyle> style) {
+        if (style) {
+            m_style = std::move(style);
+            m_style->set_tactile_press(m_tactile_enabled, m_tactile_press_scale, m_tactile_tilt_shift);
+        } else {
+            m_style.reset();
+        }
+        mark_needs_paint();
+    }
+    void reset_style() { set_style(nullptr); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -32,48 +51,48 @@ public:
     void perform_layout() override;
 
     void set_theme_card(bool v) {
-        if (m_theme_card != v) { m_theme_card = v; mark_needs_paint(); }
+        if (m_data.theme_card != v) { m_data.theme_card = v; mark_needs_paint(); }
     }
 
     void set_directional_rim(bool enabled, Vec2 light_dir = Vec2{-0.18f, -0.98f},
                              float intensity = 1.0f, float inner_glow = 0.35f) {
-        if (m_directional_rim != enabled || m_rim_light_dir != light_dir ||
-            m_rim_intensity != intensity || m_rim_inner_glow != inner_glow) {
-            m_directional_rim = enabled;
-            m_rim_light_dir = light_dir;
-            m_rim_intensity = intensity;
-            m_rim_inner_glow = inner_glow;
+        if (m_data.directional_rim != enabled || m_data.rim_light_dir != light_dir ||
+            m_data.rim_intensity != intensity || m_data.rim_inner_glow != inner_glow) {
+            m_data.directional_rim = enabled;
+            m_data.rim_light_dir = light_dir;
+            m_data.rim_intensity = intensity;
+            m_data.rim_inner_glow = inner_glow;
             mark_needs_paint();
         }
     }
 
     void set_acrylic_grain(bool enabled, float grain_amount = 0.028f, float grain_scale = 1.0f) {
-        if (m_acrylic_grain != enabled || m_grain_amount != grain_amount || m_grain_scale != grain_scale) {
-            m_acrylic_grain = enabled;
-            m_grain_amount = grain_amount;
-            m_grain_scale = grain_scale;
+        if (m_data.acrylic_grain != enabled || m_data.grain_amount != grain_amount || m_data.grain_scale != grain_scale) {
+            m_data.acrylic_grain = enabled;
+            m_data.grain_amount = grain_amount;
+            m_data.grain_scale = grain_scale;
             mark_needs_paint();
         }
     }
 
     void set_inset_shadow(bool enabled, float blur = 6.0f, float spread = 0.0f,
                           Vec2 offset = Vec2{0.0f, 2.0f}, Color color = Color::transparent()) {
-        if (m_inset_shadow != enabled || m_inset_blur != blur || m_inset_spread != spread ||
-            m_inset_offset != offset || m_inset_color != color) {
-            m_inset_shadow = enabled;
-            m_inset_blur = blur;
-            m_inset_spread = spread;
-            m_inset_offset = offset;
-            m_inset_color = color;
+        if (m_data.inset_shadow != enabled || m_data.inset_blur != blur || m_data.inset_spread != spread ||
+            m_data.inset_offset != offset || m_data.inset_color != color) {
+            m_data.inset_shadow = enabled;
+            m_data.inset_blur = blur;
+            m_data.inset_spread = spread;
+            m_data.inset_offset = offset;
+            m_data.inset_color = color;
             mark_needs_paint();
         }
     }
 
     void set_tactile_press(bool enabled, float press_scale = 0.968f, float tilt_shift = 3.5f);
-    [[nodiscard]] bool tactile_press_enabled() const noexcept { return m_tactile_press.enabled(); }
+    [[nodiscard]] bool tactile_press_enabled() const noexcept { return m_tactile_enabled; }
 
     void set_pointer_reveal(bool enabled);
-    [[nodiscard]] bool pointer_reveal_enabled() const noexcept { return m_pointer_reveal; }
+    [[nodiscard]] bool pointer_reveal_enabled() const noexcept { return m_data.pointer_reveal; }
 
     void set_on_click(std::function<void()> cb);
 
@@ -97,27 +116,28 @@ public:
 
     void set_width(float w) { if (m_width != w) { m_width = w; mark_needs_layout(); } }
     void set_height(float h) { if (m_height != h) { m_height = h; mark_needs_layout(); } }
-    void set_background_color(Color bg) { if (m_background_color != bg) { m_background_color = bg; mark_needs_paint(); } }
-    void set_border_color(Color c) { if (m_border_color != c) { m_border_color = c; mark_needs_paint(); } }
-    void set_border_width(float bw) { if (m_border_width != bw) { m_border_width = bw; mark_needs_paint(); } }
-    void set_corner_radius(float r) { if (m_corner_radius != r) { m_corner_radius = r; mark_needs_paint(); } }
+    void set_background_color(Color bg) { if (m_data.background_color != bg) { m_data.background_color = bg; mark_needs_paint(); } }
+    void set_border_color(Color c) { if (m_data.border_color != c) { m_data.border_color = c; mark_needs_paint(); } }
+    void set_border_width(float bw) { if (m_data.border_width != bw) { m_data.border_width = bw; mark_needs_paint(); } }
+    void set_corner_radius(float r) { if (m_data.corner_radius != r) { m_data.corner_radius = r; mark_needs_paint(); } }
     void set_corner_radii(std::optional<std::array<float, 4>> radii) {
-        if (m_corner_radii != radii) {
-            m_corner_radii = radii;
+        if (m_data.corner_radii != radii) {
+            m_data.corner_radii = radii;
             mark_needs_paint();
         }
     }
     void set_draw_bottom_border(bool draw) {
-        if (m_draw_bottom_border != draw) {
-            m_draw_bottom_border = draw;
+        if (m_data.draw_bottom_border != draw) {
+            m_data.draw_bottom_border = draw;
             mark_needs_paint();
         }
     }
     void set_padding(EdgeInsets pad) { if (!(m_padding == pad)) { m_padding = pad; mark_needs_layout(); } }
-    void set_clip_content(bool clip) { if (m_clip_content != clip) { m_clip_content = clip; mark_needs_paint(); } }
+    void set_clip_content(bool clip) { if (m_data.clip_content != clip) { m_data.clip_content = clip; mark_needs_paint(); } }
     void set_alignment(std::optional<Alignment> a) { if (m_alignment != a) { m_alignment = a; mark_needs_layout(); } }
 
 private:
+    IBoxStyle& active_style() const;
     void setup_tactile_handlers();
 
     float m_width{-1.0f};
@@ -127,41 +147,24 @@ private:
     float m_min_height{-1.0f};
     float m_max_height{-1.0f};
     std::optional<Alignment> m_alignment{std::nullopt};
-    Color m_background_color{Color::transparent()};
-    Color m_border_color{Color::transparent()};
-    float m_border_width{0.0f};
-    float m_corner_radius{0.0f};
-    std::optional<std::array<float, 4>> m_corner_radii{std::nullopt};
-    bool m_draw_bottom_border{true};
     EdgeInsets m_padding{EdgeInsets::zero()};
-    bool m_clip_content{true};
-    bool m_theme_card{false};
-    bool m_directional_rim{false};
-    Vec2 m_rim_light_dir{-0.18f, -0.98f};
-    float m_rim_intensity{1.0f};
-    float m_rim_inner_glow{0.35f};
-    bool m_acrylic_grain{false};
-    float m_grain_amount{0.028f};
-    float m_grain_scale{1.0f};
-    bool m_inset_shadow{false};
-    float m_inset_blur{6.0f};
-    float m_inset_spread{0.0f};
-    Vec2 m_inset_offset{0.0f, 2.0f};
-    Color m_inset_color{Color::transparent()};
-    TactilePressPhysics m_tactile_press;
+
+    BoxData m_data;
+    BoxInteractiveState m_state;
+
+    bool m_tactile_enabled{false};
+    float m_tactile_press_scale{0.968f};
+    float m_tactile_tilt_shift{3.5f};
+
     TapGestureRecognizer m_tactile_tap{nullptr};
     bool m_arena_tap_active{false};
     bool m_tactile_handlers_ready{false};
     bool m_concentric_inner{false};
     float m_concentric_min_radius{2.0f};
-    bool m_pointer_reveal{false};
-    bool m_is_hovered{false};
-    PointF m_hover_pos{0.0f, 0.0f};
-    SpringSolver m_hover_spring{0.0f, SpringConfig(260.0f, 34.0f)};
-    bool m_has_hover_tick{false};
-    std::chrono::steady_clock::time_point m_last_hover_tick{};
     std::function<void()> m_on_click{nullptr};
     std::shared_ptr<RenderBox> m_child_box{nullptr};
+
+    mutable std::unique_ptr<IBoxStyle> m_style;
 };
 
 class BoxWidget;
@@ -203,6 +206,8 @@ struct BoxProps {
     std::optional<std::array<float, 4>> corner_radii{std::nullopt};
     bool draw_bottom_border{true};
     WidgetPtr child{nullptr};
+    std::function<std::unique_ptr<IBoxStyle>()> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式装饰盒容器 (Box)
@@ -267,10 +272,41 @@ public:
     Box& padding(float t, float r, float b, float l) & noexcept { m_props.padding = EdgeInsets(t, r, b, l); return *this; }
     Box&& padding(float t, float r, float b, float l) && noexcept { m_props.padding = EdgeInsets(t, r, b, l); return std::move(*this); }
 
+    // 控件级样式覆盖
+    template<typename StyleT>
+    Box& style() & {
+        static_assert(std::is_base_of_v<IBoxStyle, StyleT>, "StyleT must derive from IBoxStyle");
+        m_props.style_factory = []() -> std::unique_ptr<IBoxStyle> { return std::make_unique<StyleT>(); };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+    template<typename StyleT>
+    Box&& style() && { style<StyleT>(); return std::move(*this); }
+
+    template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IBoxStyle, std::decay_t<StyleT>>>>
+    Box& style(StyleT&& proto) & {
+        auto shared = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared]() -> std::unique_ptr<IBoxStyle> { return shared->clone(); };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IBoxStyle, std::decay_t<StyleT>>>>
+    Box&& style(StyleT&& proto) && { style(std::forward<StyleT>(proto)); return std::move(*this); }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return seq.fetch_add(1, std::memory_order_relaxed) | (uintptr_t{1} << (sizeof(uintptr_t) * 8 - 1));
+    }
+
     BoxProps m_props;
 };
 
@@ -288,6 +324,10 @@ public:
         }
         node->set_child_box(std::move(cb));
         apply_props(node);
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         apply_bindings(node);
         return node;
     }
@@ -299,6 +339,10 @@ public:
                 [](const RenderDecoratedBox& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
                 [](RenderDecoratedBox& n, std::shared_ptr<RenderBox> c) { n.set_child_box(std::move(c)); });
             apply_props(dec_box);
+            if (m_desc.style_tag != m_applied_style_tag) {
+                dec_box->set_style(m_desc.style_factory ? m_desc.style_factory() : nullptr);
+                m_applied_style_tag = m_desc.style_tag;
+            }
         }
         apply_bindings(node);
     }
@@ -331,6 +375,7 @@ private:
     }
 
     BoxProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 KTUI_NOINLINE inline Box::operator WidgetPtr() const& {
@@ -340,4 +385,3 @@ KTUI_NOINLINE inline Box::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<BoxWidget>(std::move(m_props)));
 }
 } // namespace ktui
- // namespace ktui

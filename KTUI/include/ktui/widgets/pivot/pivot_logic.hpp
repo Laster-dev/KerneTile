@@ -4,28 +4,42 @@
 #include "pivot_style.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// WinUI 3 / Fluent 2 Pivot 无边框下划线页签渲染盒 (RenderPivot)
-// 适用场景：计算器 [历史记录 | 内存]、[日期差值 | 加减天数]、视图局部标签切换等。
-// 特点：零外框/内框描边噪点、自然紧凑文字宽度、平滑主题色滑动下划线指示条、可选关联内容区。
-class RenderPivot : public RenderBox {
+// WinUI 3 / Fluent 2 Pivot 无边框下划线页签渲染盒 (RenderPivot - Pure Logic Layer)
+class RenderPivot : public RenderBox, public StyleHost {
 public:
-    RenderPivot() noexcept {
+    RenderPivot() noexcept
+        : m_style(StyleRegistry::create<IPivotStyle, FluentPivotStyle>()) {
         cursor_shape = CursorShape::PointingHand;
         is_focusable = true;
         setup_behavior();
     }
 
     ~RenderPivot() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IPivotStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IPivotStyle, FluentPivotStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IPivotStyle* style() const noexcept { return m_style.get(); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -44,7 +58,7 @@ public:
 
     [[nodiscard]] int selected_index() const noexcept { return m_selected; }
     [[nodiscard]] Rect item_rect(size_t idx) const noexcept {
-        return idx < m_item_rects.size() ? m_item_rects[idx] : Rect{};
+        return idx < m_strip_layout.item_rects.size() ? m_strip_layout.item_rects[idx] : Rect{};
     }
 
     void select(int idx);
@@ -58,28 +72,6 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    [[nodiscard]] float strip_height() const noexcept {
-        return std::max(32.0f, std::ceil(m_font_size + 18.0f));
-    }
-
-    [[nodiscard]] float item_content_width(const PivotItem& it) const {
-        float w = TextMeasure::measure_width(it.header(), m_font_size);
-        if (!it.svg_path().empty()) w += 19.0f;
-        return w;
-    }
-
-    [[nodiscard]] float compute_natural_strip_width() const {
-        if (m_items.empty()) return 0.0f;
-        float total = 0.0f;
-        for (size_t i = 0; i < m_items.size(); ++i) {
-            total += std::ceil(item_content_width(m_items[i])) + 16.0f;
-            if (i + 1 < m_items.size()) total += m_item_spacing;
-        }
-        return total;
-    }
-
-    void compute_item_rects(float w, float row_h);
-
     void clear_active_content() {
         if (m_active_content_box) {
             remove_child(m_active_content_box.get());
@@ -93,9 +85,9 @@ private:
     void trigger_slide_anim(int old_idx, int new_idx) noexcept;
 
     [[nodiscard]] int hit_item(Vec2 local) const noexcept {
-        if (local.y < 0.0f || local.y > m_strip_total_h) return -1;
-        for (size_t i = 0; i < m_item_rects.size(); ++i) {
-            if (m_item_rects[i].contains(local)) return static_cast<int>(i);
+        if (local.y < 0.0f || local.y > m_strip_layout.strip_total_h) return -1;
+        for (size_t i = 0; i < m_strip_layout.item_rects.size(); ++i) {
+            if (m_strip_layout.item_rects[i].contains(local)) return static_cast<int>(i);
         }
         return -1;
     }
@@ -121,19 +113,10 @@ private:
     Fn<WidgetPtr(int)> m_content_builder;
     Fn<void(int)> m_on_selected;
 
-    struct IndSpan { float x; float y; float w; };
-    std::vector<Rect> m_item_rects;
-    std::vector<IndSpan> m_ind_spans;
-    bool m_ind_init{false};
-    float m_strip_total_h{40.0f};
-    float m_ind_x{0.0f};
-    float m_ind_y{40.0f};
-    float m_ind_w{0.0f};
-    float m_content_slide_x{0.0f};
-    bool m_has_last_frame{false};
-    std::chrono::steady_clock::time_point m_last_frame{};
+    PivotStripLayout m_strip_layout{};
     WidgetPtr m_active_content_widget;
     std::shared_ptr<RenderBox> m_active_content_box;
+    std::unique_ptr<IPivotStyle> m_style;
 
 public:
     void wrap_on_selected(Fn<void(int)> extra) {
@@ -156,6 +139,8 @@ struct PivotProps {
     bool show_divider{false};
     Fn<WidgetPtr(int)> content_builder{nullptr};
     Fn<void(int)> on_change{nullptr};
+    std::function<std::unique_ptr<IPivotStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 Pivot 控件
@@ -192,10 +177,56 @@ public:
     Pivot& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     Pivot&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 Pivot({"A", "B"}).style<CustomPivotStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IPivotStyle>
+    Pivot& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IPivotStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IPivotStyle>
+    Pivot&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IPivotStyle>
+    Pivot& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IPivotStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IPivotStyle>
+    Pivot&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     PivotProps m_props;
 };
 
@@ -225,6 +256,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderPivot>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -232,12 +264,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderPivot>(node)) {
+            apply_style_to_node(n);
             apply(n);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderPivot>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderPivot>& node) const {
         node->set_properties(
             m_desc.items,
@@ -254,6 +294,7 @@ private:
     }
 
     PivotProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline Pivot::operator WidgetPtr() const& {

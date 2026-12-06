@@ -19,4 +19,29 @@ ResolvedScrollViewStyle ScrollViewStyleResolver::resolve(const Theme& theme) noe
     return style;
 }
 
+void FluentScrollViewStyle::push_content_clip(
+    PaintContext& ctx,
+    const Rect& viewport,
+    const ScrollViewData& data,
+    const SmoothScrollPhysics& physics) const {
+    ScrollableController::push_feathered_clip(
+        ctx, viewport, 0.0f, physics, data.edge_feather, data.feather_size);
+}
+
+void FluentScrollViewStyle::pop_content_clip(PaintContext& ctx) const {
+    ctx.pop_clip();
+}
+
+void FluentScrollViewStyle::paint_overlay(
+    PaintContext& ctx,
+    const Rect& viewport,
+    const ScrollViewData& /*data*/,
+    ScrollableController& scroll,
+    const Theme& theme,
+    StyleHost& /*host*/) {
+    ctx.push_clip(viewport, 0.0f);
+    scroll.paint_scrollbar(ctx, theme);
+    ctx.pop_clip();
+}
+
 } // namespace ktui

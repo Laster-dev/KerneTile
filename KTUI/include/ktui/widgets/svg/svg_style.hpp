@@ -1,8 +1,13 @@
 #pragma once
 
 #include "svg_data.hpp"
+#include <ktui/layout/box_constraints.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+
+#include <memory>
 
 namespace ktui {
 
@@ -26,6 +31,47 @@ struct ResolvedSvgStyle {
 class SvgStyleResolver {
 public:
     [[nodiscard]] static ResolvedSvgStyle resolve(const Theme& theme) noexcept;
+};
+
+// =========================================================================
+// Svg 样式抽象接口 (Svg Pluggable Style Interface)
+// =========================================================================
+class ISvgStyle {
+public:
+    virtual ~ISvgStyle() = default;
+
+    [[nodiscard]] virtual std::unique_ptr<ISvgStyle> clone() const = 0;
+
+    [[nodiscard]] virtual Vec2 measure(const SvgData& data,
+                                       const BoxConstraints& constraints,
+                                       const Theme& theme) const = 0;
+
+    virtual void paint(PaintContext& ctx,
+                       Vec2 size,
+                       const SvgData& data,
+                       const Theme& theme) = 0;
+};
+
+// =========================================================================
+// 默认 WinUI 3 / Fluent 2 Svg 样式 (FluentSvgStyle)
+// =========================================================================
+class FluentSvgStyle : public ISvgStyle {
+public:
+    FluentSvgStyle() = default;
+    ~FluentSvgStyle() override = default;
+
+    [[nodiscard]] std::unique_ptr<ISvgStyle> clone() const override {
+        return std::make_unique<FluentSvgStyle>();
+    }
+
+    [[nodiscard]] Vec2 measure(const SvgData& data,
+                               const BoxConstraints& constraints,
+                               const Theme& theme) const override;
+
+    void paint(PaintContext& ctx,
+               Vec2 size,
+               const SvgData& data,
+               const Theme& theme) override;
 };
 
 } // namespace ktui

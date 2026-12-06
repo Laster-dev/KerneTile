@@ -5,23 +5,39 @@
 #include "../scroll/scrollable_controller.hpp"
 #include <ktui/event/event_types.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-
 // 通用垂直滚动容器渲染盒 (RenderScrollView)
 // 内置 Chromium / Edge Impulse 平滑滚动算法 + WinUI 3 像素级对齐自动展开滚动条
-class RenderScrollView : public RenderBox {
+class RenderScrollView : public RenderBox, public StyleHost {
 public:
     RenderScrollView() noexcept {
         setup_behavior();
     }
 
     ~RenderScrollView() override = default;
+
+    // StyleHost 接口
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    // 样式注入接口
+    void set_style(std::unique_ptr<IScrollViewStyle> style) {
+        m_style = std::move(style);
+        mark_needs_paint();
+    }
+    void reset_style() { set_style(nullptr); }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -84,6 +100,7 @@ public:
     }
 
 private:
+    IScrollViewStyle& active_style() const;
     void setup_behavior();
 
     float m_width{0.0f};
@@ -95,6 +112,8 @@ private:
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
     Fn<void(float, float)> m_on_scroll;
+
+    mutable std::unique_ptr<IScrollViewStyle> m_style;
 };
 
 struct ScrollViewProps {
@@ -106,6 +125,8 @@ struct ScrollViewProps {
     float feather_size{20.0f};
     Fn<void(float, float)> on_scroll{nullptr};
     WidgetPtr child{nullptr};
+    std::function<std::unique_ptr<IScrollViewStyle>()> style_factory{nullptr};
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式滚动容器 (ScrollView)
@@ -149,10 +170,41 @@ public:
         return std::move(*this);
     }
 
+    // 控件级样式覆盖
+    template<typename StyleT>
+    ScrollView& style() & {
+        static_assert(std::is_base_of_v<IScrollViewStyle, StyleT>, "StyleT must derive from IScrollViewStyle");
+        m_props.style_factory = []() -> std::unique_ptr<IScrollViewStyle> { return std::make_unique<StyleT>(); };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+    template<typename StyleT>
+    ScrollView&& style() && { style<StyleT>(); return std::move(*this); }
+
+    template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IScrollViewStyle, std::decay_t<StyleT>>>>
+    ScrollView& style(StyleT&& proto) & {
+        auto shared = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared]() -> std::unique_ptr<IScrollViewStyle> { return shared->clone(); };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+    template<typename StyleT, typename = std::enable_if_t<std::is_base_of_v<IScrollViewStyle, std::decay_t<StyleT>>>>
+    ScrollView&& style(StyleT&& proto) && { style(std::forward<StyleT>(proto)); return std::move(*this); }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char tag = 0;
+        return reinterpret_cast<uintptr_t>(&tag);
+    }
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> seq{1};
+        return seq.fetch_add(1, std::memory_order_relaxed) | (uintptr_t{1} << (sizeof(uintptr_t) * 8 - 1));
+    }
+
     ScrollViewProps m_props;
 };
 
@@ -168,6 +220,10 @@ public:
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_on_scroll(m_desc.on_scroll);
+        if (m_desc.style_factory) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
         if (m_desc.child) {
             auto cb = m_desc.child->create_render_node();
             m_desc.child->set_render_node(cb);
@@ -183,6 +239,10 @@ public:
             sv->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             sv->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
             sv->set_on_scroll(m_desc.on_scroll);
+            if (m_desc.style_tag != m_applied_style_tag) {
+                sv->set_style(m_desc.style_factory ? m_desc.style_factory() : nullptr);
+                m_applied_style_tag = m_desc.style_tag;
+            }
             reconcile_single_child(
                 m_desc.child, *sv,
                 [](const RenderScrollView& n) -> const std::shared_ptr<RenderBox>& { return n.child_box(); },
@@ -193,6 +253,7 @@ public:
 
 private:
     ScrollViewProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline ScrollView::operator WidgetPtr() const& {
@@ -202,4 +263,3 @@ inline ScrollView::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<ScrollViewWidget>(std::move(m_props)));
 }
 } // namespace ktui
- // namespace ktui

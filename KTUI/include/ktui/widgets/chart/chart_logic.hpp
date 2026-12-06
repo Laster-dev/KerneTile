@@ -2,30 +2,47 @@
 
 #include "chart_data.hpp"
 #include "chart_style.hpp"
-#include <ktui/animation/spring_curve.hpp>
 #include <ktui/binding/binding.hpp>
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/text_measure.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/widget.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
 // ============================================================================
-// 框架内置数据可视化图表渲染盒 (RenderChart)
-// 支持折线图 (Line)、波形图 (Waveform)、柱形图 (Bar)、扇形图 (Pie) 与环形图 (Donut)
-// 内置坐标网格、图例、悬停准星与数据提示胶囊
+// 框架内置数据可视化图表渲染盒 (RenderChart - Pure Logic Layer)
 // ============================================================================
-class RenderChart : public RenderBox {
+class RenderChart : public RenderBox, public StyleHost {
 public:
     RenderChart() noexcept;
     ~RenderChart() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IChartStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IChartStyle, FluentChartStyle>();
+        if (m_style) {
+            m_style->on_type_or_ratio_changed(m_data.type, m_data.donut_ratio);
+            m_style->on_plot_invalidated();
+        }
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IChartStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const ChartData& data() const noexcept { return m_data; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
@@ -54,14 +71,14 @@ public:
     void set_show_grid(bool show) {
         if (m_data.show_grid != show) {
             m_data.show_grid = show;
-            m_plot_dirty = true;
+            if (m_style) m_style->on_plot_invalidated();
             mark_needs_paint();
         }
     }
     void set_show_points(bool show) {
         if (m_data.show_points != show) {
             m_data.show_points = show;
-            m_plot_dirty = true;
+            if (m_style) m_style->on_plot_invalidated();
             mark_needs_paint();
         }
     }
@@ -70,13 +87,7 @@ public:
         if (std::abs(m_data.donut_ratio - clamped) > 0.001f) {
             m_data.donut_ratio = clamped;
             if (m_data.type == ChartType::Donut) {
-                if (!m_donut_ratio_init) {
-                    m_donut_ratio_spring.reset(clamped);
-                    m_donut_ratio_init = true;
-                } else {
-                    m_donut_ratio_spring.rebind(m_donut_ratio_spring.value(), m_donut_ratio_spring.velocity(), clamped);
-                    m_has_anim_tick = false;
-                }
+                if (m_style) m_style->on_type_or_ratio_changed(m_data.type, clamped);
                 mark_needs_paint();
             }
         }
@@ -85,19 +96,17 @@ public:
         if (std::abs(m_data.y_min - min_val) > 0.001f || std::abs(m_data.y_max - max_val) > 0.001f) {
             m_data.y_min = min_val;
             m_data.y_max = max_val;
-            m_plot_dirty = true;
+            if (m_style) m_style->on_plot_invalidated();
             mark_needs_paint();
         }
     }
-    // 实时流式追加单个采样点（滚动窗口，零形变延迟，适合示波器/实时帧率）
     void push_stream_sample(size_t series_idx, float value, size_t max_points = 96);
-    // 设置流式滚动亚像素相位 [0, 1)，让波形在每一渲染帧按亚像素连续平滑左移
     void set_stream_scroll_phase(float phase) {
         const float clamped = std::clamp(phase, 0.0f, 1.0f);
         if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.0002f) {
             m_stream_scroll_active = true;
             m_stream_scroll_phase = clamped;
-            m_plot_dirty = true;
+            if (m_style) m_style->on_plot_invalidated();
             mark_needs_paint();
         }
     }
@@ -106,70 +115,15 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
-    void paint_line_or_waveform(PaintContext& ctx, const Rect& plot, const Theme& theme);
-    void paint_bar(PaintContext& ctx, const Rect& plot, const Theme& theme);
-    void paint_pie_or_donut(PaintContext& ctx, const Rect& area, const Theme& theme);
-    void paint_legend(PaintContext& ctx, const Rect& area, const Theme& theme);
-    void paint_tooltip_box(PaintContext& ctx, PointF anchor, const Rect& bounds_rect,
-                           const std::vector<std::string>& lines, const Theme& theme);
-    static std::string format_number(float v);
-    bool step_springs();
-    std::vector<ChartSeries> current_interpolated_series() const;
-    std::vector<ChartSlice> current_interpolated_slices() const;
-    void begin_series_transition();
-    void begin_slices_transition();
-
     ChartData m_data;
     bool m_has_initialized{false};
-    std::vector<ChartSeries> m_from_series;
-    std::vector<ChartSlice> m_from_slices;
-    SpringSolver m_series_morph{1.0f, SpringConfig(240.0f, 31.0f)};
-    SpringSolver m_slices_morph{1.0f, SpringConfig(220.0f, 30.0f)};
-    SpringSolver m_donut_ratio_spring{0.0f, SpringConfig(220.0f, 30.0f)};
-    bool m_donut_ratio_init{false};
     bool m_hovered{false};
     PointF m_hover_pos{0.0f, 0.0f};
-    SpringSolver m_crosshair_x{0.0f, SpringConfig(260.0f, 34.0f)};
-    bool m_crosshair_init{false};
-    SpringSolver m_bar_band_x{0.0f, SpringConfig(260.0f, 34.0f)};
-    bool m_bar_band_init{false};
-    std::vector<SpringSolver> m_slice_pops;
-    bool m_has_anim_tick{false};
-    std::chrono::steady_clock::time_point m_last_anim_tick{};
     bool m_has_live_tick{false};
     std::chrono::steady_clock::time_point m_last_live_tick{};
     bool m_stream_scroll_active{false};
     float m_stream_scroll_phase{0.0f};
-    // 波形/折线独立 RGBA8 离屏绘图区缓冲（原地 draw_image 覆写，零 R8 图集溢出频闪）
-    uint64_t m_plot_cache_key{0};
-    uint32_t m_plot_buf_w{0};
-    uint32_t m_plot_buf_h{0};
-    uint32_t m_plot_buf_cap_w{0};
-    uint32_t m_plot_buf_cap_h{0};
-    float m_plot_buf_scale{0.0f};
-    bool m_plot_buf_dark{false};
-    uint32_t m_plot_rev{1};
-    bool m_plot_dirty{true};
-    std::vector<uint8_t> m_plot_rgba;
-
-    // 扇形/环形图独立 RGBA8 离屏缓冲（解析扇环 SDF 合成 + draw_image 原地覆写，彻底消除切换/形变时 R8 图集溢出频闪）
-    struct PieSliceCacheEntry {
-        float start_ang{0.0f};
-        float sweep{0.0f};
-        float pop{0.0f};
-        Color color{};
-    };
-    uint64_t m_pie_cache_key{0};
-    uint32_t m_pie_cap_px{0};
-    uint32_t m_pie_box_px{0};
-    uint32_t m_pie_rev{1};
-    float m_pie_buf_scale{0.0f};
-    float m_pie_buf_radius{0.0f};
-    float m_pie_buf_inner_r{0.0f};
-    bool m_pie_buf_dark{false};
-    bool m_pie_valid{false};
-    std::vector<PieSliceCacheEntry> m_pie_cached_slices;
-    std::vector<uint8_t> m_pie_rgba;
+    std::unique_ptr<IChartStyle> m_style;
 };
 
 struct ChartProps {
@@ -189,6 +143,8 @@ struct ChartProps {
     float donut_ratio{0.56f};
     bool live{true};
     std::function<void(RenderChart&, float)> on_tick{nullptr};
+    std::function<std::unique_ptr<IChartStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式图表控件 (Chart)
@@ -256,10 +212,56 @@ public:
         return std::move(*this);
     }
 
+    // 方式 1: 按样式类型直接替换 (例如 Chart().style<CustomChartStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IChartStyle>
+    Chart& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IChartStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IChartStyle>
+    Chart&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IChartStyle>
+    Chart& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IChartStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IChartStyle>
+    Chart&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     ChartProps m_props;
 };
 
@@ -270,6 +272,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderChart>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -277,12 +280,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto c = std::static_pointer_cast<RenderChart>(node)) {
+            apply_style_to_node(c);
             apply(c);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderChart>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderChart>& node) const {
         ChartData d{};
         d.type = m_desc.type;
@@ -305,6 +316,7 @@ private:
     }
 
     ChartProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline Chart::operator WidgetPtr() const& {

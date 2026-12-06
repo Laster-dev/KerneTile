@@ -1499,6 +1499,141 @@ void test_pluggable_text_and_input_styles() {
     }
 }
 
+void test_pluggable_media_and_remaining_styles() {
+    std::cout << "[Test] Running Media & Remaining Pluggable Style Tests..." << std::endl;
+
+    // 1. Pivot
+    {
+        struct CustomPivotStyle final : public IPivotStyle {
+            std::unique_ptr<IPivotStyle> clone() const override { return std::make_unique<CustomPivotStyle>(); }
+            PivotStripLayout layout_strip(const PivotData&, const BoxConstraints& c, const Theme&) const override {
+                PivotStripLayout out;
+                out.width = c.constrain_width(310.0f);
+                out.strip_total_h = 46.0f;
+                return out;
+            }
+            void paint_strip(PaintContext&, Vec2, const PivotData&, const PivotInteractiveState&,
+                             const PivotStripLayout&, const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(Pivot({PivotItem{"Overview"}, PivotItem{"Specs"}}).style<CustomPivotStyle>());
+        auto n = std::static_pointer_cast<RenderPivot>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{500.0f, 300.0f}));
+        check(std::abs(n->size().x - 310.0f) < 0.01f && std::abs(n->size().y - 46.0f) < 0.01f,
+              "Pivot pluggable IPivotStyle layout");
+    }
+
+    // 2. PersonPicture
+    {
+        struct CustomPersonPictureStyle final : public IPersonPictureStyle {
+            std::unique_ptr<IPersonPictureStyle> clone() const override { return std::make_unique<CustomPersonPictureStyle>(); }
+            Vec2 measure(const PersonPictureData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{64.0f, 64.0f});
+            }
+            void paint(PaintContext&, Vec2, const PersonPictureData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(PersonPicture("Ada Lovelace").style<CustomPersonPictureStyle>());
+        auto n = std::static_pointer_cast<RenderPersonPicture>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{200.0f, 200.0f}));
+        check(std::abs(n->size().x - 64.0f) < 0.01f && std::abs(n->size().y - 64.0f) < 0.01f,
+              "PersonPicture pluggable IPersonPictureStyle layout");
+    }
+
+    // 3. Image
+    {
+        struct CustomImageStyle final : public IImageStyle {
+            std::unique_ptr<IImageStyle> clone() const override { return std::make_unique<CustomImageStyle>(); }
+            Vec2 measure(const ImageData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{180.0f, 120.0f});
+            }
+            void paint(PaintContext&, Vec2, const ImageData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(Image("placeholder.png").style<CustomImageStyle>());
+        auto n = std::static_pointer_cast<RenderImage>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{400.0f, 400.0f}));
+        check(std::abs(n->size().x - 180.0f) < 0.01f && std::abs(n->size().y - 120.0f) < 0.01f,
+              "Image pluggable IImageStyle layout");
+    }
+
+    // 4. Svg
+    {
+        struct CustomSvgStyle final : public ISvgStyle {
+            std::unique_ptr<ISvgStyle> clone() const override { return std::make_unique<CustomSvgStyle>(); }
+            Vec2 measure(const SvgData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{72.0f, 72.0f});
+            }
+            void paint(PaintContext&, Vec2, const SvgData&, const Theme&) override {}
+        };
+        auto w = WidgetPtr(Svg("icon.svg").style<CustomSvgStyle>());
+        auto n = std::static_pointer_cast<RenderSvg>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{200.0f, 200.0f}));
+        check(std::abs(n->size().x - 72.0f) < 0.01f && std::abs(n->size().y - 72.0f) < 0.01f,
+              "Svg pluggable ISvgStyle layout");
+    }
+
+    // 5. Chart
+    {
+        struct CustomChartStyle final : public IChartStyle {
+            std::unique_ptr<IChartStyle> clone() const override { return std::make_unique<CustomChartStyle>(); }
+            Vec2 measure(const ChartData&, const BoxConstraints& c, const Theme&) const override {
+                return c.constrain(Vec2{360.0f, 210.0f});
+            }
+            void paint(PaintContext&, Vec2, const ChartData&, const ChartInteractiveState&,
+                       const Theme&, StyleHost&) override {}
+        };
+        auto w = WidgetPtr(Chart(ChartType::Line).style<CustomChartStyle>());
+        auto n = std::static_pointer_cast<RenderChart>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{600.0f, 400.0f}));
+        check(std::abs(n->size().x - 360.0f) < 0.01f && std::abs(n->size().y - 210.0f) < 0.01f,
+              "Chart pluggable IChartStyle layout");
+    }
+
+    // 6. Box
+    {
+        int painted_count = 0;
+        struct CustomBoxStyle final : public IBoxStyle {
+            int* counter{nullptr};
+            explicit CustomBoxStyle(int* c) : counter(c) {}
+            std::unique_ptr<IBoxStyle> clone() const override { return std::make_unique<CustomBoxStyle>(counter); }
+            BoxPaintResult paint_background(PaintContext&, const Rect& base_rect, float r,
+                                            const BoxData&, const BoxInteractiveState&,
+                                            const Theme&, StyleHost&) override {
+                if (counter) ++(*counter);
+                return BoxPaintResult{base_rect, r, false, false};
+            }
+        };
+        auto w = WidgetPtr(Box().size(120.0f, 80.0f).style(CustomBoxStyle(&painted_count)));
+        auto n = std::static_pointer_cast<RenderDecoratedBox>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{300.0f, 300.0f}));
+        PaintContext ctx;
+        n->paint(ctx);
+        check(painted_count == 1, "Box pluggable IBoxStyle paint_background invoked");
+    }
+
+    // 7. ScrollView
+    {
+        int overlay_count = 0;
+        struct CustomScrollViewStyle final : public IScrollViewStyle {
+            int* counter{nullptr};
+            explicit CustomScrollViewStyle(int* c) : counter(c) {}
+            std::unique_ptr<IScrollViewStyle> clone() const override { return std::make_unique<CustomScrollViewStyle>(counter); }
+            void push_content_clip(PaintContext& ctx, const Rect& vp, const ScrollViewData&, const SmoothScrollPhysics&) const override {
+                ctx.push_clip(vp, 0.0f);
+            }
+            void pop_content_clip(PaintContext& ctx) const override { ctx.pop_clip(); }
+            void paint_overlay(PaintContext&, const Rect&, const ScrollViewData&, ScrollableController&,
+                               const Theme&, StyleHost&) override {
+                if (counter) ++(*counter);
+            }
+        };
+        auto w = WidgetPtr(ScrollView(Box().size(100.0f, 400.0f)).size(100.0f, 150.0f).style(CustomScrollViewStyle(&overlay_count)));
+        auto n = std::static_pointer_cast<RenderScrollView>(w->create_render_node());
+        n->layout(BoxConstraints::loose(Vec2{300.0f, 300.0f}));
+        PaintContext ctx;
+        n->paint(ctx);
+        check(overlay_count == 1, "ScrollView pluggable IScrollViewStyle paint_overlay invoked");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1527,6 +1662,7 @@ int main() {
     test_pluggable_menu_and_toolbar_styles();
     test_pluggable_status_and_feedback_styles();
     test_pluggable_text_and_input_styles();
+    test_pluggable_media_and_remaining_styles();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

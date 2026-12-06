@@ -37,4 +37,30 @@ private:
     } m_props;
 };
 
+// Pivot 指示条锚点跨度
+struct PivotIndSpan {
+    float x{0.0f};
+    float y{0.0f};
+    float w{0.0f};
+};
+
+// Pivot 数据层契约
+struct PivotData {
+    std::vector<PivotItem> items;
+    float width{0.0f};
+    float height{0.0f};
+    float font_size{14.0f};
+    float item_spacing{6.0f};
+    bool equal_width{false};
+    bool show_divider{false};
+    bool has_content{false};
+};
+
+// Pivot 交互状态快照
+struct PivotInteractiveState {
+    int selected_index{0};
+    int hovered_index{-1};
+    int pressed_index{-1};
+};
+
 } // namespace ktui

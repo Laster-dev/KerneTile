@@ -1,10 +1,22 @@
 #pragma once
 
+#include "chart_data.hpp"
+#include <ktui/animation/spring_curve.hpp>
+#include <ktui/layout/box_constraints.hpp>
+#include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace ktui {
 
+// 保留静态配色工具以兼容外部访问
 struct ChartStyle {
     static Color palette_color(size_t index, bool is_dark) noexcept {
         static constexpr Color kDarkPalette[8] = {
@@ -49,6 +61,135 @@ struct ChartStyle {
     static Color card_border(bool is_dark) noexcept {
         return is_dark ? Color{1.0f, 1.0f, 1.0f, 0.075f} : Color{0.0f, 0.0f, 0.0f, 0.065f};
     }
+};
+
+// Chart 交互只读快照
+struct ChartInteractiveState {
+    bool is_hovered{false};
+    PointF hover_pos{0.0f, 0.0f};
+    bool stream_scroll_active{false};
+    float stream_scroll_phase{0.0f};
+};
+
+// =========================================================================
+// Chart 样式抽象接口 (Chart Pluggable Style Interface)
+// =========================================================================
+class IChartStyle {
+public:
+    virtual ~IChartStyle() = default;
+
+    [[nodiscard]] virtual std::unique_ptr<IChartStyle> clone() const = 0;
+
+    [[nodiscard]] virtual Vec2 measure(const ChartData& data,
+                                       const BoxConstraints& constraints,
+                                       const Theme& theme) const = 0;
+
+    virtual void on_hover_exit(StyleHost& /*host*/) {}
+    virtual void on_data_will_change(const ChartData& /*old_data*/, const ChartData& /*new_data*/, bool /*animate*/) {}
+    virtual void on_series_will_change(const ChartData& /*old_data*/, bool /*animate*/) {}
+    virtual void on_slices_will_change(const ChartData& /*old_data*/, size_t /*new_count*/, bool /*animate*/) {}
+    virtual void on_type_or_ratio_changed(ChartType /*type*/, float /*donut_ratio*/) {}
+    virtual void on_plot_invalidated() {}
+
+    virtual void paint(PaintContext& ctx,
+                       Vec2 size,
+                       const ChartData& data,
+                       const ChartInteractiveState& state,
+                       const Theme& theme,
+                       StyleHost& host) = 0;
+};
+
+// =========================================================================
+// 默认 WinUI 3 / Fluent 2 Chart 样式 (FluentChartStyle)
+// 包含折线/波形 Catmull-Rom 离屏缓冲、柱状图、扇形/环形解析 SDF 离屏缓冲与弹簧动效
+// =========================================================================
+class FluentChartStyle : public IChartStyle {
+public:
+    FluentChartStyle() noexcept;
+    ~FluentChartStyle() override = default;
+
+    [[nodiscard]] std::unique_ptr<IChartStyle> clone() const override {
+        return std::make_unique<FluentChartStyle>();
+    }
+
+    [[nodiscard]] Vec2 measure(const ChartData& data,
+                               const BoxConstraints& constraints,
+                               const Theme& theme) const override;
+
+    void on_hover_exit(StyleHost& host) override;
+    void on_data_will_change(const ChartData& old_data, const ChartData& new_data, bool animate) override;
+    void on_series_will_change(const ChartData& old_data, bool animate) override;
+    void on_slices_will_change(const ChartData& old_data, size_t new_count, bool animate) override;
+    void on_type_or_ratio_changed(ChartType type, float donut_ratio) override;
+    void on_plot_invalidated() override { m_plot_dirty = true; }
+
+    void paint(PaintContext& ctx,
+               Vec2 size,
+               const ChartData& data,
+               const ChartInteractiveState& state,
+               const Theme& theme,
+               StyleHost& host) override;
+
+private:
+    void paint_line_or_waveform(PaintContext& ctx, const Rect& bounds_rect, const Rect& plot,
+                                const ChartData& data, const ChartInteractiveState& state,
+                                const Theme& theme, StyleHost& host);
+    void paint_bar(PaintContext& ctx, const Rect& bounds_rect, const Rect& plot,
+                   const ChartData& data, const ChartInteractiveState& state,
+                   const Theme& theme, StyleHost& host);
+    void paint_pie_or_donut(PaintContext& ctx, const Rect& bounds_rect, const Rect& area,
+                            const ChartData& data, const ChartInteractiveState& state,
+                            const Theme& theme, StyleHost& host);
+    void paint_legend(PaintContext& ctx, const Rect& area, const ChartData& data, const Theme& theme);
+    void paint_tooltip_box(PaintContext& ctx, PointF anchor, const Rect& bounds_rect,
+                           const std::vector<std::string>& lines, const Theme& theme);
+    static std::string format_number(float v);
+    bool step_springs();
+    std::vector<ChartSeries> current_interpolated_series(const ChartData& data) const;
+    std::vector<ChartSlice> current_interpolated_slices(const ChartData& data) const;
+
+    std::vector<ChartSeries> m_from_series;
+    std::vector<ChartSlice> m_from_slices;
+    SpringSolver m_series_morph{1.0f, SpringConfig(240.0f, 31.0f)};
+    SpringSolver m_slices_morph{1.0f, SpringConfig(220.0f, 30.0f)};
+    SpringSolver m_donut_ratio_spring{0.0f, SpringConfig(220.0f, 30.0f)};
+    bool m_donut_ratio_init{false};
+    SpringSolver m_crosshair_x{0.0f, SpringConfig(260.0f, 34.0f)};
+    bool m_crosshair_init{false};
+    SpringSolver m_bar_band_x{0.0f, SpringConfig(260.0f, 34.0f)};
+    bool m_bar_band_init{false};
+    std::vector<SpringSolver> m_slice_pops;
+    bool m_has_anim_tick{false};
+    std::chrono::steady_clock::time_point m_last_anim_tick{};
+
+    uint64_t m_plot_cache_key{0};
+    uint32_t m_plot_buf_w{0};
+    uint32_t m_plot_buf_h{0};
+    uint32_t m_plot_buf_cap_w{0};
+    uint32_t m_plot_buf_cap_h{0};
+    float m_plot_buf_scale{0.0f};
+    bool m_plot_buf_dark{false};
+    uint32_t m_plot_rev{1};
+    bool m_plot_dirty{true};
+    std::vector<uint8_t> m_plot_rgba;
+
+    struct PieSliceCacheEntry {
+        float start_ang{0.0f};
+        float sweep{0.0f};
+        float pop{0.0f};
+        Color color{};
+    };
+    uint64_t m_pie_cache_key{0};
+    uint32_t m_pie_cap_px{0};
+    uint32_t m_pie_box_px{0};
+    uint32_t m_pie_rev{1};
+    float m_pie_buf_scale{0.0f};
+    float m_pie_buf_radius{0.0f};
+    float m_pie_buf_inner_r{0.0f};
+    bool m_pie_buf_dark{false};
+    bool m_pie_valid{false};
+    std::vector<PieSliceCacheEntry> m_pie_cached_slices;
+    std::vector<uint8_t> m_pie_rgba;
 };
 
 } // namespace ktui

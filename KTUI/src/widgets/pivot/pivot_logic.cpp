@@ -98,28 +98,20 @@ void RenderPivot::select(int idx) {
 }
 
 void RenderPivot::perform_layout() {
-    float strip_h = strip_height();
-    float natural_w = compute_natural_strip_width();
-    float w = (m_width > 0.0f)
-        ? m_width
-        : (m_content_builder && std::isfinite(m_constraints.max_width)
-               ? m_constraints.max_width
-               : (m_equal_width && std::isfinite(m_constraints.max_width)
-                      ? m_constraints.max_width
-                      : std::max(64.0f, natural_w)));
-    w = m_constraints.constrain_width(w);
-    compute_item_rects(w, strip_h);
-
-    if (!m_ind_init && m_selected >= 0 && m_selected < static_cast<int>(m_ind_spans.size())) {
-        const auto& sp = m_ind_spans[static_cast<size_t>(m_selected)];
-        m_ind_x = sp.x;
-        m_ind_y = sp.y;
-        m_ind_w = sp.w;
-        m_ind_init = true;
+    const Theme& theme = ThemeContext::current();
+    PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
+                static_cast<bool>(m_content_builder) || static_cast<bool>(m_active_content_box)};
+    if (m_style) {
+        m_strip_layout = m_style->layout_strip(d, m_constraints, theme);
+    } else {
+        m_strip_layout = PivotStripLayout{};
+        m_strip_layout.width = m_constraints.constrain_width(m_width > 0.0f ? m_width : 64.0f);
+        m_strip_layout.strip_total_h = 40.0f;
     }
+    const float w = m_strip_layout.width;
 
     if (m_active_content_box) {
-        float content_top = m_strip_total_h + 6.0f;
+        float content_top = m_strip_layout.strip_total_h + 6.0f;
         float min_total_h = content_top + 80.0f;
         float eff_m_h = (m_height > 0.0f) ? std::max(m_height, min_total_h) : 0.0f;
         float avail_h = std::isfinite(m_constraints.max_height)
@@ -142,7 +134,7 @@ void RenderPivot::perform_layout() {
                    : (content_top + m_active_content_box->size().y));
         set_size(m_constraints.constrain(Vec2{w, h}));
     } else {
-        float h = (m_height > 0.0f) ? std::max(m_height, m_strip_total_h) : m_strip_total_h;
+        float h = (m_height > 0.0f) ? std::max(m_height, m_strip_layout.strip_total_h) : m_strip_layout.strip_total_h;
         set_size(m_constraints.constrain(Vec2{w, h}));
     }
 }
@@ -182,171 +174,29 @@ bool RenderPivot::hit_test_touch(HitTestResult& result, PointF local_position) {
 void RenderPivot::paint(PaintContext& ctx) {
     if (m_items.empty()) return;
     const Theme& theme = ThemeContext::current();
-    const auto resolved_style = PivotStyleResolver::resolve(theme);
     const float w = size().x;
 
-    // 1. 平滑滑动下划线指示条 (steady_clock 指数阻尼)
-    auto now = std::chrono::steady_clock::now();
-    float dt = m_has_last_frame
-        ? std::clamp(std::chrono::duration<float>(now - m_last_frame).count(), 0.001f, 0.05f)
-        : (1.0f / 60.0f);
-    m_last_frame = now;
-    m_has_last_frame = true;
-
-    bool animating = false;
-    if (m_selected >= 0 && m_selected < static_cast<int>(m_ind_spans.size())) {
-        const auto& target = m_ind_spans[static_cast<size_t>(m_selected)];
-        if (!m_ind_init) {
-            m_ind_x = target.x;
-            m_ind_y = target.y;
-            m_ind_w = target.w;
-            m_ind_init = true;
-        } else if (std::abs(m_ind_x - target.x) > 0.15f || std::abs(m_ind_y - target.y) > 0.15f ||
-                   std::abs(m_ind_w - target.w) > 0.15f) {
-            float k = 1.0f - std::exp(-dt * 24.0f);
-            m_ind_x += (target.x - m_ind_x) * k;
-            m_ind_y += (target.y - m_ind_y) * k;
-            m_ind_w += (target.w - m_ind_w) * k;
-            animating = true;
-        } else {
-            m_ind_x = target.x;
-            m_ind_y = target.y;
-            m_ind_w = target.w;
-        }
-    }
-    if (std::abs(m_content_slide_x) > 0.2f) {
-        m_content_slide_x *= std::exp(-dt * 20.0f);
-        animating = true;
-    } else {
-        m_content_slide_x = 0.0f;
-    }
-    if (animating) mark_needs_paint();
-    else m_has_last_frame = false;
-
-    // 2. 可选底部分割细线 (带内容区或显式开启时)
-    if (m_show_divider || m_active_content_box) {
-        Color div_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.07f} : Color{0.0f, 0.0f, 0.0f, 0.07f};
-        ctx.draw_rect(Rect::from_xywh(0.0f, m_strip_total_h - 1.0f, w, 1.0f), div_c, 0.0f, 0.0f);
+    if (m_style) {
+        PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
+                    static_cast<bool>(m_active_content_box)};
+        PivotInteractiveState st{m_selected, m_hovered, m_pressed};
+        m_style->paint_strip(ctx, size(), d, st, m_strip_layout, theme, *this);
     }
 
-    // 3. 页签文字与无边框 Hover 柔和衬底
-    Color active_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.96f} : Color{0.0f, 0.0f, 0.0f, 0.92f};
-    Color hover_c    = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.88f} : Color{0.0f, 0.0f, 0.0f, 0.84f};
-    Color idle_c     = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.60f} : Color{0.0f, 0.0f, 0.0f, 0.58f};
-    Color disabled_c = theme.colors.text_disabled;
-
-    for (size_t i = 0; i < m_items.size() && i < m_item_rects.size(); ++i) {
-        int idx = static_cast<int>(i);
-        const auto& it = m_items[i];
-        const Rect& ir = m_item_rects[i];
-        bool is_sel = (idx == m_selected);
-        bool is_hov = (!it.disabled() && idx == m_hovered);
-        bool is_prs = (!it.disabled() && idx == m_pressed);
-
-        if (is_hov || is_prs) {
-            Color hbg = is_prs ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
-            ctx.draw_rect(Rect::from_xywh(ir.min_x, ir.min_y + 2.0f, ir.width(), std::max(0.0f, ir.height() - 6.0f)),
-                          hbg, 4.0f, 0.0f);
-        }
-
-        Color fg = it.disabled() ? disabled_c : (is_sel ? active_c : (is_hov ? hover_c : idle_c));
-        FontWeight fw = is_sel ? FontWeight::SemiBold : FontWeight::Regular;
-
-        Vec2 ts = TextMeasure::measure(it.header(), m_font_size);
-        float content_w = ts.x + (it.svg_path().empty() ? 0.0f : 19.0f);
-        float sx = std::round(ir.min_x + (ir.width() - content_w) * 0.5f);
-        float cy = std::round(ir.min_y + (ir.height() - 3.0f - ts.y) * 0.5f);
-
-        if (!it.svg_path().empty()) {
-            Rect icr = Rect::from_xywh(sx, std::round(ir.min_y + (ir.height() - 17.0f) * 0.5f), 14.0f, 14.0f);
-            SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icr, fg);
-            sx += 19.0f;
-        }
-        ctx.draw_text(it.header(), PointF{sx, cy}, m_font_size, fg, fw);
-    }
-
-    // 4. WinUI 3 Pivot 滑动主题色下划线指示条
-    if (m_ind_init && m_ind_w > 0.5f) {
-        const Rect lead = Rect::from_xywh(m_ind_x, m_ind_y - 3.0f, m_ind_w, 2.5f);
-        ctx.draw_rect(lead, resolved_style.accent, 1.25f, 0.0f);
-    }
-
-    // 5. 关联内容区绘制
     if (m_active_content_box) {
         float content_top = m_active_content_box->offset().y;
         Rect content_clip = Rect::from_xywh(0.0f, content_top, w, std::max(0.0f, size().y - content_top));
         ctx.push_clip(content_clip, 0.0f);
         {
             Vec2 off = m_active_content_box->offset();
-            off.x += m_content_slide_x;
+            if (m_style) {
+                off.x += m_style->content_slide_offset_x();
+            }
             PaintContext::OffsetScope scope(ctx, off);
             m_active_content_box->paint(ctx);
         }
         ctx.pop_clip();
     }
-}
-
-void RenderPivot::compute_item_rects(float w, float row_h) {
-    m_item_rects.clear();
-    m_ind_spans.clear();
-    if (m_items.empty()) {
-        m_strip_total_h = row_h;
-        return;
-    }
-
-    size_t n = m_items.size();
-    if (m_equal_width) {
-        float gap_sum = m_item_spacing * static_cast<float>(n > 1 ? n - 1 : 0);
-        float iw = (w - gap_sum) / static_cast<float>(n);
-        if (iw >= 60.0f || n <= 1) {
-            iw = std::max(36.0f, iw);
-            float x = 0.0f;
-            for (size_t i = 0; i < n; ++i) {
-                Rect r = Rect::from_xywh(x, 0.0f, iw, row_h);
-                m_item_rects.push_back(r);
-                float cw = std::max(14.0f, std::min(iw - 8.0f, item_content_width(m_items[i])));
-                m_ind_spans.push_back({r.min_x + (r.width() - cw) * 0.5f, r.max_y, cw});
-                x += iw + m_item_spacing;
-            }
-            m_strip_total_h = row_h;
-            return;
-        }
-        // 等宽模式窄屏折行成多列网格
-        int cols = std::max(1, static_cast<int>((w + m_item_spacing) / (76.0f + m_item_spacing)));
-        float col_w = std::max(44.0f, (w - m_item_spacing * static_cast<float>(cols - 1)) / static_cast<float>(cols));
-        float y = 0.0f;
-        for (size_t i = 0; i < n; ++i) {
-            int c = static_cast<int>(i % static_cast<size_t>(cols));
-            int row = static_cast<int>(i / static_cast<size_t>(cols));
-            float rx = static_cast<float>(c) * (col_w + m_item_spacing);
-            float ry = static_cast<float>(row) * (row_h + 2.0f);
-            Rect r = Rect::from_xywh(rx, ry, col_w, row_h);
-            m_item_rects.push_back(r);
-            float cw = std::max(14.0f, std::min(col_w - 8.0f, item_content_width(m_items[i])));
-            m_ind_spans.push_back({r.min_x + (r.width() - cw) * 0.5f, r.max_y, cw});
-            y = ry + row_h;
-        }
-        m_strip_total_h = y;
-        return;
-    }
-
-    // 流式页签：超出容器宽时自动换行
-    float x = 0.0f;
-    float y = 0.0f;
-    for (size_t i = 0; i < n; ++i) {
-        float cw = item_content_width(m_items[i]);
-        float iw = std::min(std::ceil(cw) + 16.0f, std::max(48.0f, w));
-        if (x > 0.0f && x + iw > w + 0.5f) {
-            x = 0.0f;
-            y += row_h + 2.0f;
-        }
-        Rect r = Rect::from_xywh(x, y, iw, row_h);
-        m_item_rects.push_back(r);
-        float span_w = std::max(14.0f, std::min(iw - 8.0f, cw));
-        m_ind_spans.push_back({r.min_x + (r.width() - span_w) * 0.5f, r.max_y, span_w});
-        x += iw + m_item_spacing;
-    }
-    m_strip_total_h = y + row_h;
 }
 
 void RenderPivot::rebuild_active_content() {
@@ -363,13 +213,9 @@ void RenderPivot::rebuild_active_content() {
 }
 
 void RenderPivot::trigger_slide_anim(int old_idx, int new_idx) noexcept {
-    if (old_idx >= 0 && new_idx >= 0 && old_idx != new_idx) {
-        if (m_active_content_box || m_content_builder) {
-            m_content_slide_x = (new_idx > old_idx ? 1.0f : -1.0f) * 14.0f;
-        }
-        m_last_frame = std::chrono::steady_clock::now();
-        m_has_last_frame = true;
-        mark_needs_paint();
+    if (m_style) {
+        m_style->on_selection_changed(old_idx, new_idx,
+                                      static_cast<bool>(m_active_content_box || m_content_builder), *this);
     }
 }
 
@@ -406,7 +252,7 @@ void RenderPivot::setup_behavior() {
 
     m_swipe_drag.touch_only = true;
     m_swipe_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
-        return e.button == PointerButton::Primary && e.local_position.y > m_strip_total_h && m_items.size() > 1;
+        return e.button == PointerButton::Primary && e.local_position.y > m_strip_layout.strip_total_h && m_items.size() > 1;
     };
     m_swipe_drag.on_start = [this](const DragStartDetails& d) {
         m_touch_swiping = true;
@@ -458,7 +304,7 @@ void RenderPivot::setup_behavior() {
             select(idx);
             return;
         }
-        if (e.is_touch() && e.local_position.y > m_strip_total_h && !m_touch_swiping) {
+        if (e.is_touch() && e.local_position.y > m_strip_layout.strip_total_h && !m_touch_swiping) {
             m_touch_swiping = true;
             m_touch_start_x = e.local_position.x;
             m_touch_start_y = e.local_position.y;

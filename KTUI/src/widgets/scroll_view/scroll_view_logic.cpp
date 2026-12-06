@@ -2,6 +2,13 @@
 
 namespace ktui {
 
+IScrollViewStyle& RenderScrollView::active_style() const {
+    if (!m_style) {
+        m_style = StyleRegistry::create<IScrollViewStyle, FluentScrollViewStyle>();
+    }
+    return *m_style;
+}
+
 InputMessageResult RenderScrollView::handle_input_message(const InputMessage& msg) {
     switch (msg.kind) {
         case InputMessageKind::Pointer:    return route_pointer_input(msg);
@@ -119,7 +126,17 @@ void RenderScrollView::paint(PaintContext& ctx) {
     }
 
     Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
-    ScrollableController::push_feathered_clip(ctx, vp, 0.0f, m_scroll.physics(), m_edge_feather, m_feather_size);
+    ScrollViewData data{
+        m_content_height,
+        size().y,
+        m_scroll.offset(),
+        m_scroll.max_scroll(),
+        m_edge_feather,
+        m_feather_size
+    };
+
+    IScrollViewStyle& st = active_style();
+    st.push_content_clip(ctx, vp, data, m_scroll.physics());
     if (m_child_box) {
         // 像素对齐滚动平移 (std::round)，确保内容与文字随滚动整像素同步移动，杜绝子像素抖动
         const float snapped_scroll = std::round(m_scroll.offset());
@@ -127,11 +144,9 @@ void RenderScrollView::paint(PaintContext& ctx) {
         PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
         m_child_box->paint(ctx);
     }
-    ctx.pop_clip();
+    st.pop_content_clip(ctx);
 
-    ctx.push_clip(vp, 0.0f);
-    m_scroll.paint_scrollbar(ctx, ThemeContext::current());
-    ctx.pop_clip();
+    st.paint_overlay(ctx, vp, data, m_scroll, ThemeContext::current(), *this);
 }
 
 void RenderScrollView::setup_behavior() {

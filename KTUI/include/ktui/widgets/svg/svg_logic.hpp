@@ -3,40 +3,59 @@
 #include "svg_data.hpp"
 #include "svg_style.hpp"
 #include <ktui/presentation/paint_context.hpp>
-#include <ktui/presentation/svg_engine.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-
-// NanoSVG 矢量渲染盒 (RenderSvg)
-class RenderSvg : public RenderBox {
+// NanoSVG 矢量渲染盒 (RenderSvg - Pure Logic Layer)
+class RenderSvg : public RenderBox, public StyleHost {
 public:
-    RenderSvg() noexcept = default;
+    RenderSvg() noexcept
+        : m_style(StyleRegistry::create<ISvgStyle, FluentSvgStyle>()) {}
+
     ~RenderSvg() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<ISvgStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<ISvgStyle, FluentSvgStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] ISvgStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const SvgData& data() const noexcept { return m_data; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_source(std::string src_file, std::string xml_data, std::string path_data,
                     float viewbox_size, float stroke_width, bool fill,
                     bool preserve_color = false) {
-        m_src = std::move(src_file);
-        m_xml = std::move(xml_data);
-        m_path = std::move(path_data);
-        m_viewbox = viewbox_size > 0.0f ? viewbox_size : 24.0f;
-        m_stroke_width = stroke_width;
-        m_fill = fill;
-        m_preserve_color = preserve_color;
+        m_data.src = std::move(src_file);
+        m_data.xml = std::move(xml_data);
+        m_data.path = std::move(path_data);
+        m_data.viewbox = viewbox_size > 0.0f ? viewbox_size : 24.0f;
+        m_data.stroke_width = stroke_width;
+        m_data.fill = fill;
+        m_data.preserve_color = preserve_color;
         mark_needs_paint();
     }
 
     void set_dimensions(float w, float h) {
-        if (std::abs(m_width - w) > 0.001f || std::abs(m_height - h) > 0.001f) {
-            m_width = w > 0.0f ? w : 20.0f;
-            m_height = h > 0.0f ? h : 20.0f;
+        if (std::abs(m_data.width - w) > 0.001f || std::abs(m_data.height - h) > 0.001f) {
+            m_data.width = w > 0.0f ? w : 20.0f;
+            m_data.height = h > 0.0f ? h : 20.0f;
             mark_needs_layout();
         }
     }
@@ -44,58 +63,54 @@ public:
     void set_size_uniform(float s) { set_dimensions(s, s); }
 
     void set_fill(bool fill) {
-        if (m_fill != fill) {
-            m_fill = fill;
+        if (m_data.fill != fill) {
+            m_data.fill = fill;
             mark_needs_paint();
         }
     }
 
     void set_stroke_width(float sw) {
-        if (std::abs(m_stroke_width - sw) > 0.001f) {
-            m_stroke_width = sw;
+        if (std::abs(m_data.stroke_width - sw) > 0.001f) {
+            m_data.stroke_width = sw;
             mark_needs_paint();
         }
     }
 
     void set_preserve_color(bool preserve) {
-        if (m_preserve_color != preserve) {
-            m_preserve_color = preserve;
+        if (m_data.preserve_color != preserve) {
+            m_data.preserve_color = preserve;
             mark_needs_paint();
         }
     }
 
     void set_tint(Color c) {
-        if (m_tint != c) {
-            m_tint = c;
+        if (m_data.tint != c) {
+            m_data.tint = c;
             mark_needs_paint();
         }
     }
 
     void set_rotation(float rad) {
-        if (std::abs(m_rotation - rad) > 0.0005f) {
-            m_rotation = rad;
+        if (std::abs(m_data.rotation - rad) > 0.0005f) {
+            m_data.rotation = rad;
             mark_needs_paint();
         }
     }
 
     void perform_layout() override {
-        m_size = m_constraints.constrain(Vec2{m_width, m_height});
+        const Theme& theme = ThemeContext::current();
+        if (m_style) {
+            m_size = m_style->measure(m_data, m_constraints, theme);
+        } else {
+            m_size = m_constraints.constrain(Vec2{m_data.width, m_data.height});
+        }
     }
 
     void paint(PaintContext& ctx) override;
 
 private:
-    std::string m_src;
-    std::string m_xml;
-    std::string m_path;
-    float m_viewbox{24.0f};
-    float m_stroke_width{0.0f};
-    bool m_fill{true};
-    bool m_preserve_color{false};
-    float m_width{20.0f};
-    float m_height{20.0f};
-    Color m_tint{0.0f, 0.0f, 0.0f, -1.0f}; // 默认自动跟随当前主题文字色
-    float m_rotation{0.0f};
+    SvgData m_data;
+    std::unique_ptr<ISvgStyle> m_style;
 };
 
 struct SvgProps {
@@ -110,6 +125,8 @@ struct SvgProps {
     float height{20.0f};
     Color tint{Color{0.0f, 0.0f, 0.0f, -1.0f}};
     float rotation{0.0f};
+    std::function<std::unique_ptr<ISvgStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 SVG 组件 (支持 .src() / .xml() / .path())
@@ -141,10 +158,56 @@ public:
     Svg& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; }
     Svg&& size(float w, float h) && noexcept { m_props.width = w; m_props.height = h; return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 Svg("...").style<CustomSvgStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ISvgStyle>
+    Svg& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<ISvgStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, ISvgStyle>
+    Svg&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ISvgStyle>
+    Svg& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<ISvgStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, ISvgStyle>
+    Svg&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     SvgProps m_props;
 };
 
@@ -156,6 +219,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderSvg>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -163,12 +227,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto s = std::static_pointer_cast<RenderSvg>(node)) {
+            apply_style_to_node(s);
             apply(s);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderSvg>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderSvg>& node) {
         node->set_source(m_desc.src, m_desc.xml, m_desc.path, m_desc.viewbox_size, m_desc.stroke_width,
                          m_desc.fill, m_desc.preserve_color);
@@ -178,6 +250,7 @@ private:
     }
 
     SvgProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline Svg::operator WidgetPtr() const& {
@@ -186,5 +259,5 @@ inline Svg::operator WidgetPtr() const& {
 inline Svg::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<SvgWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui

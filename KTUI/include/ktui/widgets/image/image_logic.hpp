@@ -3,106 +3,111 @@
 #include "image_data.hpp"
 #include "image_style.hpp"
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace ktui {
 
-// 彩色位图渲染节点 (RenderImage)
-class RenderImage : public RenderBox {
+// 彩色位图渲染节点 (RenderImage - Pure Logic Layer)
+class RenderImage : public RenderBox, public StyleHost {
 public:
-    RenderImage() noexcept = default;
+    RenderImage() noexcept
+        : m_style(StyleRegistry::create<IImageStyle, FluentImageStyle>()) {}
+
     ~RenderImage() override = default;
+
+    // StyleHost 接口实现
+    void request_paint() override { mark_needs_paint(); }
+    void request_layout() override { mark_needs_layout(); }
+
+    void set_style(std::unique_ptr<IImageStyle> style) {
+        m_style = style ? std::move(style) : StyleRegistry::create<IImageStyle, FluentImageStyle>();
+        mark_needs_layout();
+        mark_needs_paint();
+    }
+
+    [[nodiscard]] IImageStyle* style() const noexcept { return m_style.get(); }
+    [[nodiscard]] const ImageData& data() const noexcept { return m_data; }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_source(std::shared_ptr<ImageBuffer> src);
-
-    // 按路径加载 PNG / JPEG / BMP / GIF (自动去重缓存，路径不变时不重复解码)
     void set_source_file(const std::string& path, uint32_t max_dim = 2048);
 
     void set_auto_play(bool play) {
-        if (m_auto_play != play) {
-            m_auto_play = play;
+        if (m_data.auto_play != play) {
+            m_data.auto_play = play;
             m_last_frame_time = std::chrono::steady_clock::now();
             mark_needs_paint();
         }
     }
 
-    [[nodiscard]] bool auto_play() const noexcept { return m_auto_play; }
-
-    [[nodiscard]] const std::shared_ptr<ImageBuffer>& source() const noexcept { return m_source; }
+    [[nodiscard]] bool auto_play() const noexcept { return m_data.auto_play; }
+    [[nodiscard]] const std::shared_ptr<ImageBuffer>& source() const noexcept { return m_data.source; }
 
     void set_dimensions(float w, float h) {
-        if (std::abs(m_width - w) > 0.001f || std::abs(m_height - h) > 0.001f) {
-            m_width = w;
-            m_height = h;
+        if (std::abs(m_data.width - w) > 0.001f || std::abs(m_data.height - h) > 0.001f) {
+            m_data.width = w;
+            m_data.height = h;
             mark_needs_layout();
         }
     }
 
     void set_stretch(ImageStretch s) {
-        if (m_stretch != s) {
-            m_stretch = s;
+        if (m_data.stretch != s) {
+            m_data.stretch = s;
             mark_needs_paint();
         }
     }
 
     void set_corner_radius(float r) {
-        if (std::abs(m_corner_radius - r) > 0.001f) {
-            m_corner_radius = std::max(0.0f, r);
+        if (std::abs(m_data.corner_radius - r) > 0.001f) {
+            m_data.corner_radius = std::max(0.0f, r);
             mark_needs_paint();
         }
     }
 
     void set_tint(Color c) {
-        if (m_tint != c) {
-            m_tint = c;
+        if (m_data.tint != c) {
+            m_data.tint = c;
             mark_needs_paint();
         }
     }
 
     void set_opacity(float op) {
         float clamped = std::clamp(op, 0.0f, 1.0f);
-        if (std::abs(m_opacity - clamped) > 0.001f) {
-            m_opacity = clamped;
+        if (std::abs(m_data.opacity - clamped) > 0.001f) {
+            m_data.opacity = clamped;
             mark_needs_paint();
         }
     }
 
     void set_border(Color color, float width) {
-        if (m_border_color != color || std::abs(m_border_width - width) > 0.001f) {
-            m_border_color = color;
-            m_border_width = std::max(0.0f, width);
+        if (m_data.border_color != color || std::abs(m_data.border_width - width) > 0.001f) {
+            m_data.border_color = color;
+            m_data.border_width = std::max(0.0f, width);
             mark_needs_paint();
         }
     }
 
     void perform_layout() override;
-
     void paint(PaintContext& ctx) override;
 
 private:
-    std::shared_ptr<ImageBuffer> m_source{};
+    ImageData m_data;
     std::string m_source_path{};
     uint32_t m_source_max_dim{2048};
-    size_t m_frame_index{0};
     std::chrono::steady_clock::time_point m_last_frame_time{};
-    bool m_auto_play{true};
-    float m_width{0.0f};
-    float m_height{0.0f};
-    ImageStretch m_stretch{ImageStretch::Uniform};
-    float m_corner_radius{0.0f};
-    Color m_tint{1.0f, 1.0f, 1.0f, 1.0f};
-    float m_opacity{1.0f};
-    Color m_border_color{0.0f, 0.0f, 0.0f, 0.0f};
-    float m_border_width{0.0f};
+    std::unique_ptr<IImageStyle> m_style;
 };
 
 struct ImageProps {
@@ -119,6 +124,8 @@ struct ImageProps {
     float opacity{1.0f};
     Color border_color{0.0f, 0.0f, 0.0f, 0.0f};
     float border_width{0.0f};
+    std::function<std::unique_ptr<IImageStyle>()> style_factory;
+    uintptr_t style_tag{0};
 };
 
 // SwiftUI / Flutter 风格流式链式 Image 组件
@@ -147,10 +154,56 @@ public:
     Image& border(Color c, float w = 1.0f) & noexcept { m_props.border_color = c; m_props.border_width = w; return *this; }
     Image&& border(Color c, float w = 1.0f) && noexcept { m_props.border_color = c; m_props.border_width = w; return std::move(*this); }
 
+    // 方式 1: 按样式类型直接替换 (例如 Image("a.png").style<CustomImageStyle>())
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IImageStyle>
+    Image& style() & {
+        m_props.style_factory = []() -> std::unique_ptr<IImageStyle> {
+            return std::make_unique<StyleT>();
+        };
+        m_props.style_tag = style_type_tag<StyleT>();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<StyleT, IImageStyle>
+    Image&& style() && {
+        return std::move(style<StyleT>());
+    }
+
+    // 方式 2: 传入带参数的自定义样式原型对象
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IImageStyle>
+    Image& style(StyleT&& proto) & {
+        auto shared_proto = std::make_shared<std::decay_t<StyleT>>(std::forward<StyleT>(proto));
+        m_props.style_factory = [shared_proto]() -> std::unique_ptr<IImageStyle> {
+            return shared_proto->clone();
+        };
+        m_props.style_tag = next_instance_style_tag();
+        return *this;
+    }
+
+    template<typename StyleT>
+        requires std::derived_from<std::decay_t<StyleT>, IImageStyle>
+    Image&& style(StyleT&& proto) && {
+        return std::move(style(std::forward<StyleT>(proto)));
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
 private:
+    template<typename T>
+    static uintptr_t style_type_tag() noexcept {
+        static const char s_anchor = 0;
+        return reinterpret_cast<uintptr_t>(&s_anchor);
+    }
+
+    static uintptr_t next_instance_style_tag() noexcept {
+        static std::atomic<uintptr_t> s_counter{1};
+        return (s_counter.fetch_add(1, std::memory_order_relaxed) << 1) | 1u;
+    }
+
     ImageProps m_props;
 };
 
@@ -162,6 +215,7 @@ public:
 
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderImage>();
+        apply_style_to_node(node);
         apply(node);
         apply_bindings(node);
         return node;
@@ -169,12 +223,20 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto img = std::static_pointer_cast<RenderImage>(node)) {
+            apply_style_to_node(img);
             apply(img);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply_style_to_node(const std::shared_ptr<RenderImage>& node) {
+        if (m_desc.style_factory && m_desc.style_tag != m_applied_style_tag) {
+            node->set_style(m_desc.style_factory());
+            m_applied_style_tag = m_desc.style_tag;
+        }
+    }
+
     void apply(const std::shared_ptr<RenderImage>& img) {
         if (m_desc.source) {
             img->set_source(m_desc.source);
@@ -195,6 +257,7 @@ private:
     }
 
     ImageProps m_desc;
+    uintptr_t m_applied_style_tag{0};
 };
 
 inline Image::operator WidgetPtr() const& {
@@ -204,5 +267,5 @@ inline Image::operator WidgetPtr() const& {
 inline Image::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<ImageWidget>(std::move(m_props)));
 }
+
 } // namespace ktui
- // namespace ktui
