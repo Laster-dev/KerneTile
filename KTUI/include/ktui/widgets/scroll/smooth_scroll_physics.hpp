@@ -500,12 +500,13 @@ private:
         if (lift_t_sec - newest.t_sec > 0.095) {
             return 0.0;
         }
-        // 在最近 100ms 窗口内选取最早的有效样本计算平均速度，抗单帧 dy=0 / 抬手微抖
+        // 在最近 100ms 窗口内选取最早的有效样本计算平均速度，抗单帧 dy=0 / 抬手微抖；
+        // 若倒数第二个样本因卡顿略超 100ms（<= 250ms），仍至少保留最后一段有效位移避免 dt 归零丢弃惯性
         const TouchSample* oldest = &newest;
         for (int i = 1; i < m_sample_count; ++i) {
             int idx = (m_sample_head + kMaxSamples - 1 - i) % kMaxSamples;
             const TouchSample& s = m_samples[idx];
-            if (newest.t_sec - s.t_sec <= 0.100) {
+            if (newest.t_sec - s.t_sec <= 0.100 || (i == 1 && newest.t_sec - s.t_sec <= 0.250)) {
                 oldest = &s;
             } else {
                 break;

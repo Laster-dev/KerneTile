@@ -504,6 +504,19 @@ void test_smooth_scroll_rubber_band_and_spring_handoff() {
         require(std::abs(phys.offset()) < 1e-3f && !phys.is_bouncing(), "max_scroll==0 rebounds to 0");
     }
 
+    // 7. Release velocity estimation survives a single >100ms frame hitch between last two samples
+    {
+        SmoothScrollPhysics phys;
+        phys.set_viewport_extent(400.0f);
+        phys.set_max_scroll(1000.0f);
+        phys.begin_touch_drag();
+        phys.apply_touch_drag_with_dt(-40.0f, 0.012);
+        phys.apply_touch_drag_with_dt(-40.0f, 0.120); // >100ms frame hitch before lift
+        phys.end_touch_drag_for_test(0.0);
+        require(phys.is_flinging() && phys.velocity() > 250.0f,
+                "release velocity survives a single 120ms frame hitch");
+    }
+
     std::cout << "  -> R4 橡皮筋公式、SpringSolver 速度保真交接、中断再抓与滚轮越界回弹全部通过！" << std::endl;
 }
 

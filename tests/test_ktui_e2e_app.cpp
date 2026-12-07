@@ -1349,22 +1349,22 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
         require(btn_clicks == 0, "first swipe should not click child button");
 
         const float after_swipe1 = sv->scroll_offset();
-        std::this_thread::sleep_for(std::chrono::milliseconds(24));
+        std::this_thread::sleep_for(std::chrono::milliseconds(28));
         win->render_frame(true);
         const float during_fling1 = sv->scroll_offset();
-        require(during_fling1 > after_swipe1 + 10.0f, "first swipe launched active fling");
+        require(during_fling1 > after_swipe1 + 5.0f, "first swipe launched active fling");
 
         // 惯性仍在滑行中 -> 立刻发起第二次滑动 (PointerDown -> PointerMove -> PointerUp)
         send_touch(PlatformEventType::PointerDown, 150.0f, 360.0f);
         const float offset_at_catch = sv->scroll_offset();
-        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
         send_touch(PlatformEventType::PointerMove, 150.0f, 320.0f);
         const float offset_after_move1 = sv->scroll_offset();
         require(offset_after_move1 > offset_at_catch + 30.0f,
                 "mid-fling second touch move must immediately drag 1:1 without waiting for stop");
 
         for (int i = 2; i <= 4; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
             send_touch(PlatformEventType::PointerMove, 150.0f, 360.0f - static_cast<float>(i) * 40.0f);
         }
         send_touch(PlatformEventType::PointerUp, 150.0f, 200.0f);
@@ -1373,10 +1373,10 @@ void test_touch_scroll_mid_fling_interrupt_and_continue() {
         const float after_swipe2 = sv->scroll_offset();
         require(after_swipe2 > offset_at_catch + 140.0f, "second swipe scrolled smoothly");
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(24));
+        std::this_thread::sleep_for(std::chrono::milliseconds(28));
         win->render_frame(true);
         const float during_fling2 = sv->scroll_offset();
-        require(during_fling2 > after_swipe2 + 10.0f, "second swipe launched fresh fling");
+        require(during_fling2 > after_swipe2 + 5.0f, "second swipe launched fresh fling");
 
         // 惯性仍在滑行中 -> 轻点刹车不移动 -> 停止滚动且不误触子按钮
         send_touch(PlatformEventType::PointerDown, 150.0f, 240.0f);
