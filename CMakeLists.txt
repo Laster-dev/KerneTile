@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTile VERSION 2.3.0 LANGUAGES CXX)
+project(KerneTile VERSION 2.4.0 LANGUAGES CXX)
 
 # 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

@@ -106,6 +106,96 @@ void RenderTreeView::compute_column_widths() {
     }
 }
 
+void RenderTreeView::set_columns(std::vector<TreeListColumn> cols) {
+    const bool had_cols = !m_columns.empty();
+    const bool same_count = (cols.size() == m_columns.size());
+    m_columns = std::move(cols);
+    if (!same_count) {
+        m_user_resized = false;
+        compute_column_widths();
+    } else if (!m_user_resized) {
+        compute_column_widths();
+    }
+    if (had_cols != !m_columns.empty() || !same_count) {
+        clamp_scroll();
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+}
+
+bool RenderTreeView::update_column(size_t col_idx, const TreeListColumn& col) {
+    if (col_idx >= m_columns.size()) return false;
+    const float prev_w = m_columns[col_idx].width();
+    m_columns[col_idx] = col;
+    if (!m_user_resized && std::abs(prev_w - col.width()) > 0.01f) {
+        compute_column_widths();
+    }
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderTreeView::set_column_title(size_t col_idx, std::string title) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_title(std::move(title));
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderTreeView::set_column_icon(size_t col_idx, std::string icon_svg, std::optional<Color> tint) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_icon_svg(std::move(icon_svg));
+    m_columns[col_idx].set_icon_tint(tint);
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderTreeView::set_column_width(size_t col_idx, float width) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_width(width);
+    if (col_idx < m_col_widths.size()) {
+        if (width > 0.0f) {
+            m_col_widths[col_idx] = std::max(40.0f, width);
+            m_user_resized = true;
+        } else if (!m_user_resized) {
+            compute_column_widths();
+        }
+    }
+    mark_needs_paint();
+    return true;
+}
+
+void RenderTreeView::insert_column(size_t index, TreeListColumn col) {
+    if (index > m_columns.size()) index = m_columns.size();
+    const bool had_cols = !m_columns.empty();
+    m_columns.insert(m_columns.begin() + static_cast<std::ptrdiff_t>(index), std::move(col));
+    if (!m_user_resized) {
+        compute_column_widths();
+    } else {
+        m_col_widths.insert(m_col_widths.begin() + static_cast<std::ptrdiff_t>(index),
+                            m_columns[index].width() > 0.0f ? m_columns[index].width() : 120.0f);
+    }
+    if (!had_cols) {
+        clamp_scroll();
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+}
+
+bool RenderTreeView::erase_column(size_t index) {
+    if (index >= m_columns.size()) return false;
+    m_columns.erase(m_columns.begin() + static_cast<std::ptrdiff_t>(index));
+    if (index < m_col_widths.size()) {
+        m_col_widths.erase(m_col_widths.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    if (!m_user_resized) compute_column_widths();
+    if (m_columns.empty()) {
+        clamp_scroll();
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+    return true;
+}
+
 bool RenderTreeView::step_expand_recursive(const std::vector<TreeViewNode>& list, float k, bool& changed) {
     bool moving = false;
     for (const auto& n : list) {

@@ -8,7 +8,9 @@
 #include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,8 +23,15 @@ class ScrollableController;
 struct TreeViewStyleConfig {
     float width{0.0f};
     float height{0.0f};
+    float row_height{0.0f};    ///< 0.0f 表示使用样式默认行高
+    float header_height{0.0f}; ///< 0.0f 表示使用样式默认表头高度
     bool edge_feather{true};
     float feather_size{20.0f};
+    std::optional<Color> header_background{};
+    std::optional<Color> header_text_color{};
+    float header_font_size{0.0f};
+    std::optional<FontWeight> header_font_weight{};
+    std::string header_font_family{};
 };
 
 struct ResolvedTreeViewStyle {
@@ -72,6 +81,13 @@ public:
     [[nodiscard]] virtual float row_height() const noexcept { return 34.0f; }
     [[nodiscard]] virtual float header_height(bool has_columns) const noexcept { return has_columns ? 32.0f : 0.0f; }
     [[nodiscard]] virtual float indent_width() const noexcept { return 20.0f; }
+    [[nodiscard]] float effective_row_height(const TreeViewStyleConfig& cfg) const noexcept {
+        return (cfg.row_height > 0.0f) ? std::max(24.0f, cfg.row_height) : row_height();
+    }
+    [[nodiscard]] float effective_header_height(const TreeViewStyleConfig& cfg, bool has_columns) const noexcept {
+        if (!has_columns) return 0.0f;
+        return (cfg.header_height > 0.0f) ? std::max(20.0f, cfg.header_height) : header_height(true);
+    }
 
     [[nodiscard]] virtual Vec2 measure(const TreeViewStyleConfig& cfg,
                                        float total_rows_h,

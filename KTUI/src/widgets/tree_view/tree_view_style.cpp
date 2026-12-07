@@ -1,4 +1,5 @@
 #include <ktui/widgets/tree_view/tree_view_style.hpp>
+#include <ktui/widgets/common/fluent_icons.hpp>
 #include <ktui/presentation/svg_engine.hpp>
 #include <ktui/presentation/text_measure.hpp>
 #include <ktui/widgets/checkbox/checkbox_logic.hpp>
@@ -40,7 +41,7 @@ Vec2 FluentTreeViewStyle::measure(const TreeViewStyleConfig& cfg,
     const float w = (cfg.width > 0.0f)
         ? cfg.width
         : (std::isfinite(constraints.max_width) ? constraints.max_width : 320.0f);
-    const float content_h = header_height(has_columns) + total_rows_h + 8.0f;
+    const float content_h = effective_header_height(cfg, has_columns) + total_rows_h + 8.0f;
     const float h = (cfg.height > 0.0f) ? cfg.height : std::max(44.0f, content_h);
     return constraints.constrain(Vec2{w, h});
 }
@@ -55,10 +56,10 @@ void FluentTreeViewStyle::paint(PaintContext& ctx,
     const auto resolved_style = TreeViewStyleResolver::resolve(theme);
     const float w = bounds.width();
     const float h = bounds.height();
-    const float row_h = row_height();
+    const float row_h = effective_row_height(cfg);
     const float indent = indent_width();
     const bool has_cols = !ps.columns->empty();
-    const float hdr_h = header_height(has_cols);
+    const float hdr_h = effective_header_height(cfg, has_cols);
 
     // 1. 单选平滑滑动指示条动画
     bool anim_sel = false;
@@ -118,17 +119,31 @@ void FluentTreeViewStyle::paint(PaintContext& ctx,
 
     // 3. 多列表头
     if (has_cols) {
-        const Color head_bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.042f} : Color{0.0f, 0.0f, 0.0f, 0.032f};
+        const Color default_head_bg = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.042f} : Color{0.0f, 0.0f, 0.0f, 0.032f};
+        const Color head_bg = cfg.header_background.value_or(default_head_bg);
+        const Color head_tc = cfg.header_text_color.value_or(sub_col);
+        const float hdr_fs = (cfg.header_font_size > 0.0f) ? cfg.header_font_size : 12.0f;
+        const FontWeight hdr_fw = cfg.header_font_weight.value_or(FontWeight::SemiBold);
+        const std::string_view hdr_ff = cfg.header_font_family;
+
         ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), hdr_h), 5.0f);
         ctx.draw_rect(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), hdr_h), head_bg, 0.0f, 0.0f);
         float cx = 4.0f;
         for (size_t c = 0; c < ps.columns->size(); ++c) {
             const float cw = (c < ps.col_widths->size()) ? (*ps.col_widths)[c] : 140.0f;
+            const auto& col = (*ps.columns)[c];
+            const bool has_col_icon = !col.icon_svg().empty();
+            const float icon_res = has_col_icon ? 18.0f : 0.0f;
             ctx.push_clip(Rect::from_xywh(cx + 6.0f, 1.0f, std::max(0.0f, cw - 12.0f), hdr_h));
-            const Vec2 ts = TextMeasure::measure((*ps.columns)[c].title(), 12.0f, FontWeight::SemiBold);
-            ctx.draw_text((*ps.columns)[c].title(),
-                          PointF{std::round(cx + 10.0f), std::round(1.0f + (hdr_h - ts.y) * 0.5f)},
-                          12.0f, sub_col, FontWeight::SemiBold);
+            if (has_col_icon) {
+                fluent_icons::draw_icon(ctx, col.icon_svg(),
+                                        Rect::from_xywh(cx + 9.0f, 1.0f, 14.0f, hdr_h),
+                                        13.0f, col.icon_tint().value_or(head_tc));
+            }
+            const Vec2 ts = TextMeasure::measure(col.title(), hdr_fs, hdr_fw, false, hdr_ff);
+            ctx.draw_text(col.title(),
+                          PointF{std::round(cx + 10.0f + icon_res), std::round(1.0f + (hdr_h - ts.y) * 0.5f)},
+                          hdr_fs, head_tc, hdr_fw, false, hdr_ff);
             ctx.pop_clip();
             if (c + 1 < ps.columns->size()) {
                 const bool div_hot = (ps.interactive.resizing_col == static_cast<int>(c) ||

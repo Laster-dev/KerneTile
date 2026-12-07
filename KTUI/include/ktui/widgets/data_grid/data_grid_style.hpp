@@ -1,11 +1,14 @@
 #pragma once
 
 #include "data_grid_data.hpp"
+#include <ktui/pal/font_resolver.hpp>
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,12 +43,18 @@ public:
 // DataGrid 视觉样式配置 (Style Layer)
 struct DataGridStyleConfig {
     float row_height{34.0f};
+    float header_height{0.0f}; ///< 0.0f 表示使用样式默认表头高度
     float width{0.0f};
     float height{320.0f};
     DataGridCellOverflow cell_overflow{DataGridCellOverflow::Ellipsis};
     bool edge_feather{true};
     float feather_size{20.0f};
     bool tabular_nums{false};
+    std::optional<Color> header_background{};
+    std::optional<Color> header_text_color{};
+    float header_font_size{0.0f};
+    std::optional<FontWeight> header_font_weight{};
+    std::string header_font_family{};
 };
 
 // DataGrid 绘制期状态快照 (由逻辑层构造并传给样式层)
@@ -65,6 +74,9 @@ struct DataGridPaintState {
     ScrollableController* scroll{nullptr};
     size_t* out_visible_count{nullptr};
     const std::vector<DataGridRowVisual>* row_visuals{nullptr};
+    const std::vector<float>* row_tops{nullptr};
+    float total_content_height{0.0f};
+    bool expand_anim_active{false};
     bool has_summary_header{false};
 };
 
@@ -76,6 +88,9 @@ public:
     [[nodiscard]] virtual float header_height() const noexcept { return 36.0f; }
     [[nodiscard]] virtual float header_height_for(bool has_summary) const noexcept {
         return has_summary ? 54.0f : header_height();
+    }
+    [[nodiscard]] float effective_header_height(const DataGridStyleConfig& config, bool has_summary) const noexcept {
+        return (config.header_height > 0.0f) ? std::max(20.0f, config.header_height) : header_height_for(has_summary);
     }
 
     [[nodiscard]] virtual Vec2 measure(const DataGridStyleConfig& config,

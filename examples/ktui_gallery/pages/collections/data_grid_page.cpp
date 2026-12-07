@@ -1,4 +1,6 @@
 #include "../gallery_pages.hpp"
+#include <ktui/pal/clipboard.hpp>
+#include <ktui/widgets/common/fluent_icons.hpp>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -101,6 +103,7 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
 
     const std::vector<DataGridRow> task_rows = {
         DataGridRow({"应用 (4)"})
+            .id("group_apps")
             .is_group_header(true)
             .is_expanded(true)
             .children({
@@ -160,14 +163,42 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
             })
     };
 
-    State<std::string> task_status{"输出：点击行首 > / v 箭头可展开或折叠子进程（双行汇总表头 + 热力图着色 + 效率模式图标）"};
+    State<std::string> task_status{"输出：点击“应用 (4)”或子进程箭头可平滑折叠/展开；右键任意行可打开上下文菜单，右键表头可显隐列"};
+
+    static const std::vector<DataGridColumn> kCustomCols = {
+        DataGridColumn("服务名称", 190.0f).sortable(true).icon(fluent_icons::kSearch).icon_tint(Color{0.42f, 0.72f, 1.0f, 1.0f}),
+        DataGridColumn("状态", 115.0f).sortable(true).icon(fluent_icons::kEye),
+        DataGridColumn("CPU", 86.0f).sortable(true).numeric(true),
+        DataGridColumn("更新周期", 0.0f).sortable(true).icon(fluent_icons::kCalendar)
+    };
+    const std::vector<DataGridRow> custom_tree_rows = {
+        DataGridRow({"系统服务 (3)"})
+            .id("grp_svc")
+            .is_group_header(true)
+            .is_expanded(true)
+            .children({
+                DataGridRow({"RenderPipeline", "运行中", "1.4%", "8 ms"})
+                    .id("svc_render")
+                    .is_expanded(true)
+                    .children({
+                        DataGridRow({"TileBinner", "活跃", "0.6%", "2 ms"}).id("svc_binner"),
+                        DataGridRow({"GlyphAtlas", "活跃", "0.8%", "4 ms"}).id("svc_atlas")
+                    }),
+                DataGridRow({"ThemeWatcher", "空闲", "0.1%", "16 ms"}).id("svc_theme")
+            })
+    };
+    State<int> hdr_theme_idx{0};
+    State<int> density_idx{1};
+    State<int> rename_tick{0};
+    State<bool> extra_col_on{false};
+    State<std::string> custom_status{"输出：可动态切换行高、表头高度、背景/字体、列图标及增删列"};
 
     return app.make_scroll_page(VStack {
         page_header(app, "数据表格 (DataGrid / TreeDataGrid)",
-                    "WinUI 3 高性能虚拟化数据表格，支持 5,000+ 行视口虚拟化渲染、Windows 11 任务管理器级双行汇总表头、热力图单元格着色、多列可展开进程树、表头排序、拖拽调列宽与换列。"),
+                    "WinUI 3 高性能虚拟化数据表格，支持 5,000+ 行视口虚拟化渲染、Windows 11 任务管理器级双行汇总表头、热力图单元格着色、可折叠分组与子进程平滑动画、自定义表头样式/图标及动态改列。"),
 
         ControlExample {
-            .title = "任务管理器多列树表 (TreeDataGrid：双行汇总表头 + 热力图 + 展开子进程)",
+            .title = "任务管理器多列树表 (TreeDataGrid：分组折叠动画 + 右键菜单 + 双行汇总表头 + 热力图)",
             .content = TreeDataGrid()
                 .columns(kTaskCols)
                 .tree_rows(task_rows)
@@ -179,6 +210,73 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
                 })
                 .on_row_selected([task_status](size_t idx) mutable {
                     task_status.set("输出：已选中当前可见树表行 #" + std::to_string(idx + 1));
+                })
+                .context_menu_builder([task_status](const DataGridContextMenuEvent& ev) mutable -> std::vector<MenuFlyoutItem> {
+                    if (!ev.grid || ev.orig_row < 0 || static_cast<size_t>(ev.orig_row) >= ev.grid->rows().size()) {
+                        return {};
+                    }
+                    RenderDataGrid* grid = ev.grid;
+                    auto alive = grid->alive_token();
+                    const size_t orig = static_cast<size_t>(ev.orig_row);
+                    const auto& row_cells = grid->rows()[orig];
+                    const std::string row_name = row_cells.empty() ? std::string("行") : row_cells[0];
+
+                    std::vector<MenuFlyoutItem> items;
+                    if (orig < grid->row_visuals().size() && grid->row_visuals()[orig].has_children) {
+                        const bool is_exp = grid->row_visuals()[orig].is_expanded;
+                        items.push_back(MenuFlyoutItem(is_exp ? "折叠分组/子进程" : "展开分组/子进程")
+                            .on_click([grid, alive, orig]() {
+                                if (alive.expired()) return;
+                                grid->toggle_row_expanded(orig);
+                            }));
+                        items.push_back(MenuFlyoutItem::separator());
+                    }
+
+                    items.push_back(MenuFlyoutItem("复制名称: " + row_name)
+                        .shortcut("Ctrl+C")
+                        .on_click([task_status, row_name]() mutable {
+                            Clipboard::set_text(row_name);
+                            task_status.set("输出：已复制名称「" + row_name + "」到剪贴板");
+                        }));
+
+                    std::string full_line;
+                    for (size_t i = 0; i < row_cells.size(); ++i) {
+                        if (i > 0) full_line += " | ";
+                        full_line += row_cells[i];
+                    }
+                    items.push_back(MenuFlyoutItem("复制整行数据")
+                        .on_click([task_status, full_line, row_name]() mutable {
+                            Clipboard::set_text(full_line);
+                            task_status.set("输出：已复制「" + row_name + "」整行 -> " + full_line);
+                        }));
+
+                    if (ev.col >= 0 && static_cast<size_t>(ev.col) < grid->columns().size()) {
+                        const size_t c = static_cast<size_t>(ev.col);
+                        const std::string col_title = grid->columns()[c].title();
+                        items.push_back(MenuFlyoutItem::separator());
+                        items.push_back(MenuFlyoutItem("按「" + col_title + "」排序")
+                            .on_click([grid, alive, c, task_status, col_title]() mutable {
+                                if (alive.expired()) return;
+                                grid->sort_by_column(c);
+                                task_status.set("输出：已按列「" + col_title + "」切换排序");
+                            }));
+                        if (c > 0) {
+                            items.push_back(MenuFlyoutItem("隐藏列「" + col_title + "」")
+                                .on_click([grid, alive, c, task_status, col_title]() mutable {
+                                    if (alive.expired()) return;
+                                    grid->set_column_visible(c, false);
+                                    task_status.set("输出：已隐藏列「" + col_title + "」（右键表头可恢复显示）");
+                                }));
+                        }
+                    }
+
+                    items.push_back(MenuFlyoutItem::separator());
+                    items.push_back(MenuFlyoutItem("结束任务 (演示)")
+                        .shortcut("Del")
+                        .on_click([task_status, row_name]() mutable {
+                            task_status.set("输出：右键菜单触发「结束任务」-> " + row_name);
+                        }));
+                    return items;
                 }),
             .output = TextBlock()
                 .font_size(12.5f)
@@ -222,7 +320,148 @@ WidgetPtr build_data_grid_page(GalleryApp& app) {
     .tabular_nums(true)
     .on_row_expanded([task_status](const std::string& id, bool expanded) mutable {
         task_status.set("输出：进程组 [" + id + "] 已" + (expanded ? "展开" : "折叠"));
+    })
+    .context_menu_builder([task_status](const DataGridContextMenuEvent& ev) mutable -> std::vector<MenuFlyoutItem> {
+        if (!ev.grid || ev.orig_row < 0) return {};
+        const auto& cells = ev.grid->rows()[static_cast<size_t>(ev.orig_row)];
+        const std::string name = cells.empty() ? "" : cells[0];
+        return {
+            MenuFlyoutItem("复制名称: " + name).on_click([task_status, name]() mutable {
+                Clipboard::set_text(name);
+                task_status.set("输出：已复制「" + name + "」");
+            }),
+            MenuFlyoutItem("按当前列排序").on_click([grid = ev.grid, alive = ev.grid->alive_token(), c = ev.col]() {
+                if (!alive.expired() && c >= 0) grid->sort_by_column(static_cast<size_t>(c));
+            })
+        };
     }))ktui"
+        },
+
+        ControlExample {
+            .title = "自定义行高、表头样式/图标与运行时动态改列",
+            .content = TreeDataGrid()
+                .columns(kCustomCols)
+                .tree_rows(custom_tree_rows)
+                .row_height(36.0f)
+                .header_height(44.0f)
+                .height(235.0f)
+                .tabular_nums(true)
+                .on_row_expanded([custom_status](const std::string& id, bool expanded) mutable {
+                    custom_status.set("输出：节点 [" + id + "] 已" + (expanded ? "展开" : "折叠"));
+                })
+                .bind(hdr_theme_idx, [](RenderDataGrid& n, int mode) {
+                    if (mode == 0) {
+                        n.set_header_background(std::nullopt);
+                        n.set_header_text_color(std::nullopt);
+                        n.set_header_font_size(0.0f);
+                        n.set_header_font_weight(std::nullopt);
+                        n.set_header_font_family("");
+                    } else if (mode == 1) {
+                        n.set_header_background(Color{0.10f, 0.22f, 0.38f, 0.92f});
+                        n.set_header_text_color(Color{0.88f, 0.95f, 1.0f, 1.0f});
+                        n.set_header_font_size(13.5f);
+                        n.set_header_font_weight(FontWeight::SemiBold);
+                        n.set_header_font_family("Segoe UI");
+                    } else {
+                        n.set_header_background(Color{0.30f, 0.20f, 0.08f, 0.92f});
+                        n.set_header_text_color(Color{1.0f, 0.88f, 0.62f, 1.0f});
+                        n.set_header_font_size(14.0f);
+                        n.set_header_font_weight(FontWeight::Bold);
+                        n.set_header_font_family("Consolas");
+                    }
+                })
+                .bind(density_idx, [](RenderDataGrid& n, int idx) {
+                    if (idx == 0) {
+                        n.set_row_height(28.0f);
+                        n.set_header_height(32.0f);
+                    } else if (idx == 1) {
+                        n.set_row_height(36.0f);
+                        n.set_header_height(44.0f);
+                    } else {
+                        n.set_row_height(44.0f);
+                        n.set_header_height(54.0f);
+                    }
+                })
+                .bind(rename_tick, [](RenderDataGrid& n, int tick) {
+                    const bool alt = (tick % 2) != 0;
+                    n.set_column_title(0, alt ? "核心进程" : "服务名称");
+                    n.set_column_icon(1, alt ? fluent_icons::kCalendar : fluent_icons::kEye,
+                                      alt ? std::optional<Color>{Color{0.96f, 0.68f, 0.28f, 1.0f}} : std::nullopt);
+                })
+                .bind(extra_col_on, [](RenderDataGrid& n, bool on) {
+                    if (on && n.columns().size() == 4) {
+                        n.insert_column(4, DataGridColumn("GPU", 82.0f).numeric(true).icon(fluent_icons::kSearch));
+                    } else if (!on && n.columns().size() > 4) {
+                        n.erase_column(4);
+                    }
+                }),
+            .output = TextBlock()
+                .font_size(12.5f)
+                .overflow(TextOverflow::Wrap)
+                .bind(&RenderTextBlock::set_text, custom_status)
+                .is_text_selection_enabled(true)
+                .bind(&RenderTextBlock::set_color, app.muted_text),
+            .options = VStack {
+                HStack {
+                    SegmentedControl {
+                        SegmentedItem("默认表头"),
+                        SegmentedItem("深蓝强调"),
+                        SegmentedItem("琥珀粗体")
+                    }
+                    .selected_index(0)
+                    .on_change([hdr_theme_idx, custom_status](int idx) mutable {
+                        hdr_theme_idx.set(idx);
+                        custom_status.set("输出：已切换表头背景与字体样式 #" + std::to_string(idx + 1));
+                    }),
+                    SegmentedControl {
+                        SegmentedItem("紧凑 28/32"),
+                        SegmentedItem("标准 36/44"),
+                        SegmentedItem("宽松 44/54")
+                    }
+                    .selected_index(1)
+                    .on_change([density_idx, custom_status](int idx) mutable {
+                        density_idx.set(idx);
+                        custom_status.set("输出：已动态调整行高 / 表头高度");
+                    })
+                }
+                .align_items(AlignItems::Center)
+                .spacing(12.0f),
+                HStack {
+                    Button("切换列名与图标")
+                        .on_click([rename_tick, custom_status]() mutable {
+                            rename_tick.set(rename_tick.get() + 1);
+                            custom_status.set("输出：已动态更新列标题与列图标");
+                        }),
+                    Checkbox("动态插入 GPU 列").bind_two_way(extra_col_on)
+                }
+                .align_items(AlignItems::Center)
+                .spacing(12.0f)
+            }
+            .align_items(AlignItems::FlexStart)
+            .spacing(8.0f),
+            .stacked_layout = true,
+            .source_code = R"ktui(TreeDataGrid()
+    .columns({
+        DataGridColumn("服务名称", 190.0f).icon(fluent_icons::kSearch).icon_tint(Color{0.42f, 0.72f, 1.0f, 1.0f}),
+        DataGridColumn("状态", 115.0f).icon(fluent_icons::kEye),
+        DataGridColumn("CPU", 86.0f).numeric(true),
+        DataGridColumn("更新周期", 0.0f).icon(fluent_icons::kCalendar)
+    })
+    .tree_rows(custom_tree_rows)
+    .row_height(36.0f)
+    .header_height(44.0f)
+    .header_background(Color{0.10f, 0.22f, 0.38f, 0.92f})
+    .header_text_color(Color{0.88f, 0.95f, 1.0f, 1.0f})
+    .header_font_size(13.5f)
+    .header_font_weight(FontWeight::SemiBold)
+    .header_font_family("Segoe UI")
+    .height(235.0f);
+
+// 运行时动态修改表头：
+// grid.set_column_title(0, "核心进程");
+// grid.set_column_icon(1, fluent_icons::kCalendar, Color{...});
+// grid.insert_column(4, DataGridColumn("GPU", 82.0f).icon(fluent_icons::kSearch));
+// grid.set_header_height(54.0f);)ktui"
         },
 
         ControlExample {

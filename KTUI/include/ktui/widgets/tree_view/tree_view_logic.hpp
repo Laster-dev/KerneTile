@@ -142,6 +142,76 @@ public:
     }
     [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_style_config.edge_feather; }
 
+    // 行高、表头高度/字体/背景/图标与列定义动态修改接口
+    void set_columns(std::vector<TreeListColumn> cols);
+    bool update_column(size_t col_idx, const TreeListColumn& col);
+    bool set_column_title(size_t col_idx, std::string title);
+    bool set_column_icon(size_t col_idx, std::string icon_svg, std::optional<Color> tint = std::nullopt);
+    bool set_column_width(size_t col_idx, float width);
+    void insert_column(size_t index, TreeListColumn col);
+    bool erase_column(size_t index);
+    [[nodiscard]] const std::vector<TreeListColumn>& columns() const noexcept { return m_columns; }
+
+    void set_row_height(float rh) noexcept {
+        const float v = (rh > 0.0f) ? std::max(24.0f, rh) : 0.0f;
+        if (std::abs(m_style_config.row_height - v) > 0.01f) {
+            m_style_config.row_height = v;
+            clamp_scroll();
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] float row_height() const noexcept {
+        return m_style ? m_style->effective_row_height(m_style_config)
+                       : (m_style_config.row_height > 0.0f ? std::max(24.0f, m_style_config.row_height) : 34.0f);
+    }
+
+    void set_header_height(float hh) noexcept {
+        const float v = (hh > 0.0f) ? std::max(20.0f, hh) : 0.0f;
+        if (std::abs(m_style_config.header_height - v) > 0.01f) {
+            m_style_config.header_height = v;
+            clamp_scroll();
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] float header_height() const noexcept {
+        return m_style ? m_style->effective_header_height(m_style_config, !m_columns.empty())
+                       : (m_columns.empty() ? 0.0f : (m_style_config.header_height > 0.0f ? std::max(20.0f, m_style_config.header_height) : 32.0f));
+    }
+
+    void set_header_background(std::optional<Color> bg) noexcept {
+        if (m_style_config.header_background != bg) {
+            m_style_config.header_background = bg;
+            mark_needs_paint();
+        }
+    }
+    void set_header_text_color(std::optional<Color> color) noexcept {
+        if (m_style_config.header_text_color != color) {
+            m_style_config.header_text_color = color;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_size(float font_size) noexcept {
+        const float fs = (font_size > 0.0f) ? font_size : 0.0f;
+        if (std::abs(m_style_config.header_font_size - fs) > 0.01f) {
+            m_style_config.header_font_size = fs;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_weight(std::optional<FontWeight> weight) noexcept {
+        if (m_style_config.header_font_weight != weight) {
+            m_style_config.header_font_weight = weight;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_family(std::string family) {
+        if (m_style_config.header_font_family != family) {
+            m_style_config.header_font_family = std::move(family);
+            mark_needs_paint();
+        }
+    }
+
     void wrap_on_selection_changed(Fn<void(const std::string&, const std::string&)> extra) {
         auto prev = std::move(m_on_selection_changed);
         m_on_selection_changed = [prev = std::move(prev), extra = std::move(extra)](const std::string& id, const std::string& label) {
@@ -151,8 +221,6 @@ public:
     }
 
 private:
-    [[nodiscard]] float row_height() const noexcept { return m_style ? m_style->row_height() : 34.0f; }
-    [[nodiscard]] float header_height() const noexcept { return m_style ? m_style->header_height(!m_columns.empty()) : (m_columns.empty() ? 0.0f : 32.0f); }
     [[nodiscard]] float indent_width() const noexcept { return m_style ? m_style->indent_width() : 20.0f; }
 
     [[nodiscard]] Rect body_rect() const noexcept {
@@ -315,12 +383,19 @@ struct TreeViewProps {
     std::string selected_id{std::string{}};
     float width{0.0f};
     float height{0.0f};
+    float row_height{0.0f};
+    float header_height{0.0f};
     Fn<void(const std::string&, const std::string&)> on_change{nullptr};
     Fn<void(const std::vector<std::string>&)> on_checked_changed{nullptr};
     std::vector<TreeListColumn> columns{};
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
+    std::optional<Color> header_background{};
+    std::optional<Color> header_text_color{};
+    float header_font_size{0.0f};
+    std::optional<FontWeight> header_font_weight{};
+    std::string header_font_family{};
 
     StyleFactory<ITreeViewStyle> style_factory{nullptr};
     uintptr_t style_tag{0};
@@ -341,12 +416,28 @@ public:
     KTUI_FLUENT_PROP(TreeView, m_props.selected_id, selected_id, std::string) ///< 当前选中项的唯一字符串 ID
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.row_height, row_height, float) ///< 自定义单行行高（0.0f 为样式默认）
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.header_height, header_height, float) ///< 自定义多列表头高度（0.0f 为样式默认）
     KTUI_FLUENT_PROP(TreeView, m_props.on_change, on_change, Fn<void(const std::string&, const std::string&)>) ///< 值或选中状态发生变化时触发的回调
     KTUI_FLUENT_PROP(TreeView, m_props.on_checked_changed, on_checked_changed, Fn<void(const std::vector<std::string>&)>) ///< 节点勾选状态变化时触发的回调
     KTUI_FLUENT_PROP(TreeView, m_props.columns, columns, std::vector<TreeListColumn>) ///< 固定列数或表格列定义集合
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
     KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
+    KTUI_FLUENT_PROP(TreeView, m_props.header_background, header_background, std::optional<Color>) ///< 自定义表头背景色
+    KTUI_FLUENT_PROP(TreeView, m_props.header_text_color, header_text_color, std::optional<Color>) ///< 自定义表头文字颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(TreeView, m_props.header_font_size, header_font_size, float) ///< 自定义表头字号（0.0f 为默认）
+    KTUI_FLUENT_PROP(TreeView, m_props.header_font_weight, header_font_weight, std::optional<FontWeight>) ///< 自定义表头字重
+    KTUI_FLUENT_PROP(TreeView, m_props.header_font_family, header_font_family, std::string) ///< 自定义表头字体族
+
+    TreeView& header_background(Color c) & noexcept { m_props.header_background = c; return *this; }
+    TreeView&& header_background(Color c) && noexcept { m_props.header_background = c; return std::move(*this); }
+    TreeView& header_bg(Color c) & noexcept { m_props.header_background = c; return *this; }
+    TreeView&& header_bg(Color c) && noexcept { m_props.header_background = c; return std::move(*this); }
+    TreeView& header_text_color(Color c) & noexcept { m_props.header_text_color = c; return *this; }
+    TreeView&& header_text_color(Color c) && noexcept { m_props.header_text_color = c; return std::move(*this); }
+    TreeView& header_font_weight(FontWeight w) & noexcept { m_props.header_font_weight = w; return *this; }
+    TreeView&& header_font_weight(FontWeight w) && noexcept { m_props.header_font_weight = w; return std::move(*this); }
 
     template <typename ConcreteStyle>
         requires std::derived_from<ConcreteStyle, ITreeViewStyle> && std::default_initializable<ConcreteStyle>
@@ -462,6 +553,13 @@ private:
             m_desc.columns);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+        node->set_row_height(m_desc.row_height);
+        node->set_header_height(m_desc.header_height);
+        node->set_header_background(m_desc.header_background);
+        node->set_header_text_color(m_desc.header_text_color);
+        node->set_header_font_size(m_desc.header_font_size);
+        node->set_header_font_weight(m_desc.header_font_weight);
+        node->set_header_font_family(m_desc.header_font_family);
     }
 
     TreeViewProps m_desc;

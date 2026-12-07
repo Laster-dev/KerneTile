@@ -52,6 +52,12 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
     m_drop_vis_slot = -1;
     m_order.resize(m_rows.size());
     std::iota(m_order.begin(), m_order.end(), size_t{0});
+    m_tree_rows.clear();
+    m_row_visuals.clear();
+    m_row_paths.clear();
+    m_row_tops.clear();
+    m_expand_anim.clear();
+    m_expand_anim_active = false;
     mark_needs_layout();
 }
 
@@ -142,6 +148,10 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
             const bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
             const bool num = m_columns[col_idx].numeric();
             sort_tree_level(m_tree_rows, col_idx, num, asc);
+            m_expand_anim.clear();
+            std::vector<size_t> p;
+            sync_expand_anim_targets(m_tree_rows, p, true);
+            m_expand_anim_active = false;
             flatten_tree_rows();
         }
         m_scroll.physics().scroll_to(0.0f);
@@ -245,49 +255,177 @@ void RenderDataGrid::reset_rows(std::vector<std::vector<std::string>> rows) {
 
 void RenderDataGrid::set_tree_rows(std::vector<DataGridRow> tree_rows) {
     m_tree_rows = std::move(tree_rows);
+    m_expand_anim.clear();
+    std::vector<size_t> path;
+    sync_expand_anim_targets(m_tree_rows, path, true);
+    m_expand_anim_active = false;
     flatten_tree_rows();
 }
 
-void RenderDataGrid::flatten_tree_rows() {
+std::string RenderDataGrid::row_anim_key(const DataGridRow& r, const std::vector<size_t>& path) {
+    if (!r.id().empty()) return "id:" + r.id();
+    std::string k = "path:";
+    for (size_t i = 0; i < path.size(); ++i) {
+        if (i > 0) k.push_back('/');
+        k += std::to_string(path[i]);
+    }
+    return k;
+}
+
+float RenderDataGrid::get_expand_anim(const std::string& key, bool fallback_expanded) const noexcept {
+    for (const auto& kv : m_expand_anim) {
+        if (kv.first == key) return kv.second;
+    }
+    return fallback_expanded ? 1.0f : 0.0f;
+}
+
+void RenderDataGrid::set_expand_anim(const std::string& key, float v) {
+    for (auto& kv : m_expand_anim) {
+        if (kv.first == key) { kv.second = v; return; }
+    }
+    m_expand_anim.emplace_back(key, v);
+}
+
+void RenderDataGrid::sync_expand_anim_targets(const std::vector<DataGridRow>& list, std::vector<size_t>& path, bool snap) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& r = list[i];
+        path.push_back(i);
+        if (!r.children().empty()) {
+            if (snap) set_expand_anim(row_anim_key(r, path), r.is_expanded() ? 1.0f : 0.0f);
+            sync_expand_anim_targets(r.children(), path, snap);
+        }
+        path.pop_back();
+    }
+}
+
+bool RenderDataGrid::step_expand_recursive(const std::vector<DataGridRow>& list, std::vector<size_t>& path, float k, bool& changed) {
+    bool moving = false;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& r = list[i];
+        path.push_back(i);
+        if (!r.children().empty()) {
+            const float target = r.is_expanded() ? 1.0f : 0.0f;
+            const std::string key = row_anim_key(r, path);
+            const float cur = get_expand_anim(key, r.is_expanded());
+            if (std::abs(cur - target) > 0.008f) {
+                set_expand_anim(key, cur + (target - cur) * k);
+                moving = true;
+                changed = true;
+            } else if (cur != target) {
+                set_expand_anim(key, target);
+                changed = true;
+            }
+            if (step_expand_recursive(r.children(), path, k, changed)) moving = true;
+        }
+        path.pop_back();
+    }
+    return moving;
+}
+
+bool RenderDataGrid::step_expand_animations() {
+    if (!m_expand_anim_active) return false;
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::clamp(std::chrono::duration<float>(now - m_last_expand_time).count(), 0.001f, 0.05f);
+    m_last_expand_time = now;
+    const float k = 1.0f - std::exp(-dt * 18.0f);
+    bool changed = false;
+    std::vector<size_t> path;
+    const bool moving = step_expand_recursive(m_tree_rows, path, k, changed);
+    m_expand_anim_active = moving;
+    return changed;
+}
+
+void RenderDataGrid::flatten_tree_rows(bool preserve_selection) {
+    std::vector<std::vector<size_t>> prev_sel_paths;
+    std::vector<size_t> prev_primary_path;
+    if (preserve_selection) {
+        for (size_t i = 0; i < m_selected_mask.size() && i < m_row_paths.size(); ++i) {
+            if (m_selected_mask[i]) prev_sel_paths.push_back(m_row_paths[i]);
+        }
+        if (m_selected_orig_row >= 0 && static_cast<size_t>(m_selected_orig_row) < m_row_paths.size()) {
+            prev_primary_path = m_row_paths[static_cast<size_t>(m_selected_orig_row)];
+        }
+    }
+
     m_rows.clear();
     m_row_visuals.clear();
     m_row_paths.clear();
 
-    auto dfs = [&](auto& self, const std::vector<DataGridRow>& nodes, uint16_t depth, std::vector<size_t>& path) -> void {
+    auto dfs = [&](auto& self, const std::vector<DataGridRow>& nodes, uint16_t depth,
+                   std::vector<size_t>& path, float parent_scale, bool parent_collapsing) -> void {
         for (size_t i = 0; i < nodes.size(); ++i) {
             const auto& r = nodes[i];
             path.push_back(i);
+            const std::string anim_key = row_anim_key(r, path);
+            const float anim = !r.children().empty() ? get_expand_anim(anim_key, r.is_expanded()) : 0.0f;
+
             m_rows.push_back(r.cells());
             DataGridRowVisual vis;
             vis.depth = depth;
             vis.has_children = !r.children().empty();
             vis.is_expanded = r.is_expanded();
             vis.is_group_header = r.is_group_header();
+            vis.height_scale = parent_scale;
+            vis.expand_anim = anim;
+            vis.collapsing = parent_collapsing;
             vis.icon_svg = r.icon_svg();
             vis.cell_meta = r.cell_meta();
             m_row_visuals.push_back(std::move(vis));
             m_row_paths.push_back(path);
 
-            if (!r.children().empty() && (r.is_group_header() || r.is_expanded())) {
+            if (!r.children().empty() && (r.is_expanded() || anim > 0.01f)) {
                 // 分组集合头本身不增加子项缩进深度（其一级子进程仍保持 depth 0）
                 const uint16_t child_depth = r.is_group_header() ? depth : static_cast<uint16_t>(depth + 1);
-                self(self, r.children(), child_depth, path);
+                const float child_scale = parent_scale * (r.is_expanded() ? std::max(0.02f, anim) : anim);
+                self(self, r.children(), child_depth, path, child_scale, parent_collapsing || !r.is_expanded());
             }
             path.pop_back();
         }
     };
 
     std::vector<size_t> cur_path;
-    dfs(dfs, m_tree_rows, 0, cur_path);
+    dfs(dfs, m_tree_rows, 0, cur_path, 1.0f, false);
 
     m_selected_mask.assign(m_rows.size(), false);
     m_selected_count = 0;
     m_selected_orig_row = -1;
+    if (preserve_selection && !prev_sel_paths.empty()) {
+        for (size_t i = 0; i < m_row_paths.size(); ++i) {
+            if (m_row_visuals[i].collapsing) continue;
+            for (const auto& sp : prev_sel_paths) {
+                if (m_row_paths[i] == sp) {
+                    m_selected_mask[i] = true;
+                    ++m_selected_count;
+                    break;
+                }
+            }
+            if (!prev_primary_path.empty() && m_row_paths[i] == prev_primary_path) {
+                m_selected_orig_row = static_cast<int>(i);
+            }
+        }
+    }
+
     m_order.resize(m_rows.size());
     std::iota(m_order.begin(), m_order.end(), size_t{0});
+
+    bool has_scaled = false;
+    for (const auto& rv : m_row_visuals) {
+        if (rv.height_scale < 0.999f) { has_scaled = true; break; }
+    }
+    if (has_scaled) {
+        m_row_tops.resize(m_order.size() + 1);
+        float acc = 0.0f;
+        m_row_tops[0] = 0.0f;
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            acc += m_style_config.row_height * m_row_visuals[m_order[i]].height_scale;
+            m_row_tops[i + 1] = acc;
+        }
+    } else {
+        m_row_tops.clear();
+    }
+
     const float body_h = std::max(0.0f, size().y - header_height());
-    const float total_h = static_cast<float>(m_rows.size()) * m_style_config.row_height;
-    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_content_height() - body_h));
     mark_needs_paint();
 }
 
@@ -308,7 +446,9 @@ bool RenderDataGrid::toggle_row_expanded(size_t flat_row_idx) {
     const bool next_state = !target->is_expanded();
     target->set_expanded(next_state);
     const std::string row_id = target->id();
-    flatten_tree_rows();
+    m_expand_anim_active = true;
+    m_last_expand_time = std::chrono::steady_clock::now();
+    flatten_tree_rows(true);
     if (m_on_row_expanded) {
         m_on_row_expanded(row_id, next_state);
     }
@@ -323,6 +463,147 @@ void RenderDataGrid::update_column_summary(size_t col_idx, std::string summary) 
         mark_needs_layout();
     }
     mark_needs_paint();
+}
+
+void RenderDataGrid::set_columns(std::vector<DataGridColumn> columns) {
+    const bool had_sum = has_summary_header();
+    const bool same_count = (columns.size() == m_columns.size());
+    m_columns = std::move(columns);
+    if (!same_count) {
+        m_col_order.resize(m_columns.size());
+        std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
+        m_col_visible.assign(m_columns.size(), true);
+        m_user_resized = false;
+        if (m_sort_col >= static_cast<int>(m_columns.size())) {
+            m_sort_col = -1;
+            m_sort_dir = DataGridSortDirection::None;
+        }
+        compute_column_widths();
+    } else if (!m_user_resized) {
+        compute_column_widths();
+    }
+    if (had_sum != has_summary_header() || !same_count) {
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+}
+
+bool RenderDataGrid::update_column(size_t col_idx, const DataGridColumn& col) {
+    if (col_idx >= m_columns.size()) return false;
+    const bool had_sum = has_summary_header();
+    const float prev_w = m_columns[col_idx].width();
+    m_columns[col_idx] = col;
+    if (!m_user_resized && std::abs(prev_w - col.width()) > 0.01f) {
+        compute_column_widths();
+    }
+    if (had_sum != has_summary_header()) {
+        mark_needs_layout();
+    }
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderDataGrid::set_column_title(size_t col_idx, std::string title) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_title(std::move(title));
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderDataGrid::set_column_icon(size_t col_idx, std::string icon_svg, std::optional<Color> tint) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_icon_svg(std::move(icon_svg));
+    m_columns[col_idx].set_icon_tint(tint);
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderDataGrid::set_column_width(size_t col_idx, float width) {
+    if (col_idx >= m_columns.size()) return false;
+    m_columns[col_idx].set_width(width);
+    if (col_idx < m_col_widths.size()) {
+        if (width > 0.0f) {
+            m_col_widths[col_idx] = std::max(40.0f, width);
+            m_user_resized = true;
+        } else if (!m_user_resized) {
+            compute_column_widths();
+        }
+    }
+    mark_needs_paint();
+    return true;
+}
+
+bool RenderDataGrid::set_column_visible(size_t col_idx, bool visible) {
+    if (col_idx >= m_columns.size()) return false;
+    if (m_col_visible.size() != m_columns.size()) {
+        m_col_visible.assign(m_columns.size(), true);
+    }
+    if (!visible) {
+        size_t vis_cnt = 0;
+        for (bool v : m_col_visible) if (v) ++vis_cnt;
+        if (m_col_visible[col_idx] && vis_cnt <= 1) return false;
+    }
+    if (m_col_visible[col_idx] != visible) {
+        m_col_visible[col_idx] = visible;
+        if (!m_user_resized) compute_column_widths();
+        mark_needs_paint();
+    }
+    return true;
+}
+
+void RenderDataGrid::insert_column(size_t index, DataGridColumn col) {
+    if (index > m_columns.size()) index = m_columns.size();
+    const bool had_sum = has_summary_header();
+    m_columns.insert(m_columns.begin() + static_cast<std::ptrdiff_t>(index), std::move(col));
+    if (m_col_order.size() + 1 == m_columns.size()) {
+        for (auto& o : m_col_order) {
+            if (o >= index) ++o;
+        }
+        m_col_order.insert(m_col_order.begin() + static_cast<std::ptrdiff_t>(index), index);
+    } else {
+        m_col_order.resize(m_columns.size());
+        std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
+    }
+    if (m_col_visible.size() + 1 == m_columns.size()) {
+        m_col_visible.insert(m_col_visible.begin() + static_cast<std::ptrdiff_t>(index), true);
+    } else {
+        m_col_visible.assign(m_columns.size(), true);
+    }
+    if (m_sort_col >= static_cast<int>(index)) ++m_sort_col;
+    if (!m_user_resized) compute_column_widths();
+    else m_col_widths.insert(m_col_widths.begin() + static_cast<std::ptrdiff_t>(index),
+                             m_columns[index].width() > 0.0f ? m_columns[index].width() : 120.0f);
+    if (had_sum != has_summary_header()) mark_needs_layout();
+    mark_needs_paint();
+}
+
+bool RenderDataGrid::erase_column(size_t index) {
+    if (index >= m_columns.size() || m_columns.size() <= 1) return false;
+    const bool had_sum = has_summary_header();
+    m_columns.erase(m_columns.begin() + static_cast<std::ptrdiff_t>(index));
+    m_col_order.erase(std::remove(m_col_order.begin(), m_col_order.end(), index), m_col_order.end());
+    for (auto& o : m_col_order) {
+        if (o > index) --o;
+    }
+    if (index < m_col_visible.size()) {
+        m_col_visible.erase(m_col_visible.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    bool any_vis = false;
+    for (bool v : m_col_visible) if (v) { any_vis = true; break; }
+    if (!any_vis && !m_col_visible.empty()) m_col_visible[0] = true;
+    if (index < m_col_widths.size()) {
+        m_col_widths.erase(m_col_widths.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    if (m_sort_col == static_cast<int>(index)) {
+        m_sort_col = -1;
+        m_sort_dir = DataGridSortDirection::None;
+    } else if (m_sort_col > static_cast<int>(index)) {
+        --m_sort_col;
+    }
+    if (!m_user_resized) compute_column_widths();
+    if (had_sum != has_summary_header()) mark_needs_layout();
+    mark_needs_paint();
+    return true;
 }
 
 bool RenderDataGrid::hit_row_expand_chevron(size_t vis_row, Vec2 local_pos) const noexcept {
@@ -342,13 +623,18 @@ void RenderDataGrid::perform_layout() {
     set_size(m_style->measure(m_style_config, m_constraints));
     if (!m_user_resized) compute_column_widths();
     float body_h = std::max(0.0f, size().y - header_height());
-    float total_h = static_cast<float>(m_rows.size()) * m_style_config.row_height;
+    float total_h = total_content_height();
     m_scroll.physics().set_viewport_extent(body_h);
     m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
 }
 
 void RenderDataGrid::paint(PaintContext& ctx) {
-    if (m_scroll.update_frame()) {
+    const bool anim_exp_changed = step_expand_animations();
+    if (anim_exp_changed) {
+        flatten_tree_rows(true);
+    }
+    const bool anim_scroll_or_bar = m_scroll.update_frame();
+    if (m_expand_anim_active || anim_scroll_or_bar) {
         mark_needs_paint();
     }
 
@@ -424,6 +710,9 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         .scroll = &m_scroll,
         .out_visible_count = &m_last_visible_count,
         .row_visuals = m_row_visuals.empty() ? nullptr : &m_row_visuals,
+        .row_tops = m_row_tops.empty() ? nullptr : &m_row_tops,
+        .total_content_height = total_content_height(),
+        .expand_anim_active = m_expand_anim_active,
         .has_summary_header = has_summary_header()
     };
 
@@ -461,17 +750,20 @@ int RenderDataGrid::hit_header_divider(Vec2 local) const noexcept {
 }
 
 void RenderDataGrid::update_marquee_selection() {
-    const float row_h = m_style_config.row_height;
     float y0 = std::min(m_marquee_start_cy, m_marquee_cur_cy);
     float y1 = std::max(m_marquee_start_cy, m_marquee_cur_cy);
     std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
     size_t sel_count = 0;
     int last_orig = -1;
     for (size_t vi = 0; vi < m_order.size(); ++vi) {
-        float ry0 = static_cast<float>(vi) * row_h;
-        float ry1 = ry0 + row_h;
+        size_t orig = m_order[vi];
+        if (!m_row_visuals.empty() && orig < m_row_visuals.size() &&
+            (m_row_visuals[orig].is_group_header || m_row_visuals[orig].collapsing)) {
+            continue;
+        }
+        float ry0 = row_top_y(vi);
+        float ry1 = row_bottom_y(vi);
         if (ry1 >= y0 && ry0 <= y1) {
-            size_t orig = m_order[vi];
             if (orig < m_selected_mask.size()) {
                 if (!m_selected_mask[orig]) {
                     m_selected_mask[orig] = true;
@@ -509,6 +801,18 @@ void RenderDataGrid::compute_column_widths() {
 
 int RenderDataGrid::hit_header_col(Vec2 local) const noexcept {
     if (local.y < 1.0f || local.y > header_height()) return -1;
+    auto vis_cols = visible_col_indices();
+    float x = 1.0f;
+    for (size_t c : vis_cols) {
+        float cw = (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+        if (local.x >= x && local.x < x + cw) return static_cast<int>(c);
+        x += cw;
+    }
+    return -1;
+}
+
+int RenderDataGrid::hit_body_col(Vec2 local) const noexcept {
+    if (local.y <= header_height() || local.y >= size().y - 1.0f) return -1;
     auto vis_cols = visible_col_indices();
     float x = 1.0f;
     for (size_t c : vis_cols) {
@@ -606,10 +910,46 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
     if (overlay_id != 0) m_popup.attach_external(win, overlay_id);
 }
 
+bool RenderDataGrid::show_body_context_menu(Vec2 local_pos, PointF global_pos) {
+    if (!m_context_menu_builder && m_context_menu_items.empty()) return false;
+    Window* win = Window::active_window();
+    if (!win) return false;
+
+    const int vis_row = hit_body_row(local_pos);
+    const int orig_row = (vis_row >= 0 && static_cast<size_t>(vis_row) < m_order.size())
+        ? static_cast<int>(m_order[static_cast<size_t>(vis_row)])
+        : -1;
+    const int col = hit_body_col(local_pos);
+
+    DataGridContextMenuEvent ev{
+        .grid = this,
+        .vis_row = vis_row,
+        .orig_row = orig_row,
+        .col = col,
+        .local_pos = local_pos,
+        .global_pos = global_pos
+    };
+
+    std::vector<MenuFlyoutItem> items = m_context_menu_builder
+        ? m_context_menu_builder(ev)
+        : m_context_menu_items;
+    if (items.empty()) return false;
+
+    auto alive = alive_token();
+    m_popup.close();
+    Vec2 win_pos{global_pos.x, global_pos.y + win->titlebar_height()};
+    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [this, alive]() {
+        if (alive.expired()) return;
+        m_popup.reset_tracking();
+    });
+    if (overlay_id != 0) m_popup.attach_external(win, overlay_id);
+    return true;
+}
+
 void RenderDataGrid::setup_behavior() {
     m_scroll.attach(*this, ScrollableController::Config{
         .get_viewport = [this]() { return body_rect(); },
-        .get_content_height = [this]() { return static_cast<float>(m_rows.size()) * m_style_config.row_height; },
+        .get_content_height = [this]() { return total_content_height(); },
         .on_scroll_changed = nullptr,
         .can_start_touch_drag = [this](const PointerEvent& e) { return e.local_position.y > header_height(); },
         .line_step = 32.0f,
@@ -725,6 +1065,9 @@ void RenderDataGrid::setup_behavior() {
             if (!m_row_visuals.empty() && vis_idx < m_order.size()) {
                 const size_t orig = m_order[vis_idx];
                 if (orig < m_row_visuals.size() && m_row_visuals[orig].is_group_header) {
+                    if (m_row_visuals[orig].has_children) {
+                        toggle_row_expanded(orig);
+                    }
                     return;
                 }
             }
@@ -819,6 +1162,18 @@ void RenderDataGrid::setup_behavior() {
             if (e.local_position.y >= 1.0f && e.local_position.y <= hh) {
                 show_header_column_menu(e.position);
                 e.stop_propagation();
+            } else if (e.local_position.y > hh && (m_context_menu_builder || !m_context_menu_items.empty())) {
+                const int hr = hit_body_row(e.local_position);
+                if (hr >= 0 && static_cast<size_t>(hr) < m_order.size()) {
+                    const size_t orig = m_order[static_cast<size_t>(hr)];
+                    const bool is_grp = (!m_row_visuals.empty() && orig < m_row_visuals.size() && m_row_visuals[orig].is_group_header);
+                    if (!is_grp && orig < m_selected_mask.size() && !m_selected_mask[orig]) {
+                        select_body_row(hr, KeyModifiers{});
+                    }
+                }
+                if (show_body_context_menu(e.local_position, e.position)) {
+                    e.stop_propagation();
+                }
             }
             return;
         }

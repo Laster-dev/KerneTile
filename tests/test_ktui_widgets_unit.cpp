@@ -1887,6 +1887,160 @@ void test_tree_data_grid_summary_header_and_heatmap() {
     node->paint(ctx);
 }
 
+void test_tree_data_grid_group_collapse_and_header_customization() {
+    std::cout << "[Unit] TreeDataGrid 分组行折叠/动画 + DataGrid/TreeView 行高与表头动态定制..." << std::endl;
+
+    // 1. TreeDataGrid group header collapse & expand + animation + header customization
+    {
+        std::string toggled_id;
+        bool toggled_open = true;
+        WidgetPtr w = TreeDataGrid()
+            .columns({
+                DataGridColumn("名称").width(200.0f).icon(fluent_icons::kSearch).icon_tint(Color{0.4f, 0.7f, 1.0f, 1.0f}),
+                DataGridColumn("CPU").width(80.0f).numeric(true),
+                DataGridColumn("内存").width(100.0f).numeric(true)
+            })
+            .tree_rows({
+                DataGridRow({"应用 (2)"})
+                    .id("grp_apps")
+                    .is_group_header(true)
+                    .is_expanded(true)
+                    .children({
+                        DataGridRow({"App A", "1.0%", "120 MB"}).id("app_a"),
+                        DataGridRow({"App B", "2.0%", "240 MB"}).id("app_b")
+                    })
+            })
+            .row_height(40.0f)
+            .header_height(46.0f)
+            .header_background(Color{0.12f, 0.14f, 0.18f, 1.0f})
+            .header_text_color(Color{0.92f, 0.94f, 1.0f, 1.0f})
+            .header_font_size(14.0f)
+            .header_font_weight(FontWeight::SemiBold)
+            .header_font_family("Segoe UI")
+            .size(420.0f, 240.0f)
+            .on_row_expanded([&](const std::string& id, bool open) {
+                toggled_id = id;
+                toggled_open = open;
+            });
+
+        auto node = std::static_pointer_cast<RenderDataGrid>(w->create_render_node());
+        node->layout(BoxConstraints::tight(Vec2{420.0f, 240.0f}));
+        check(std::abs(node->row_height() - 40.0f) < 0.01f, "DataGrid custom row_height applied");
+        check(std::abs(node->header_height() - 46.0f) < 0.01f, "DataGrid custom header_height applied");
+        check(node->row_count() == 3, "Initial group + 2 children == 3");
+
+        // Collapse group header
+        check(node->toggle_row_expanded(0), "toggle_row_expanded(0) collapses group header");
+        check(toggled_id == "grp_apps" && !toggled_open, "Group header collapse fires on_row_expanded(grp_apps, false)");
+        check(node->row_count() == 1, "Collapsed group header leaves logical row_count == 1");
+
+        // Paint during animation & re-expand
+        PaintContext ctx;
+        node->paint(ctx);
+        check(node->toggle_row_expanded(0), "toggle_row_expanded(0) expands group header back");
+        check(toggled_id == "grp_apps" && toggled_open, "Group header expand fires on_row_expanded(grp_apps, true)");
+        check(node->row_count() == 3, "Re-expanded group header restores row_count == 3");
+        node->paint(ctx);
+
+        // Runtime header mutations
+        check(node->set_column_title(0, "进程名称") && node->columns()[0].title() == "进程名称",
+              "DataGrid set_column_title updates column title");
+        check(node->set_column_icon(1, fluent_icons::kCalendar, Color{1.0f, 0.5f, 0.2f, 1.0f}) &&
+                  !node->columns()[1].icon_svg().empty(),
+              "DataGrid set_column_icon updates column icon");
+        check(node->set_column_width(1, 110.0f) && std::abs(node->columns()[1].width() - 110.0f) < 0.01f,
+              "DataGrid set_column_width updates width");
+        check(node->set_column_visible(2, false), "DataGrid set_column_visible hides column 2");
+        check(node->set_column_visible(1, false), "DataGrid set_column_visible hides column 1");
+        check(!node->set_column_visible(0, false), "DataGrid refuses to hide the last visible column");
+        check(node->set_column_visible(1, true) && node->set_column_visible(2, true),
+              "DataGrid restores column visibility");
+        node->insert_column(3, DataGridColumn("GPU", 90.0f).icon(fluent_icons::kEye));
+        check(node->columns().size() == 4, "DataGrid insert_column adds 4th column");
+        check(node->erase_column(3) && node->columns().size() == 3, "DataGrid erase_column removes 4th column");
+        node->set_header_height(52.0f);
+        node->set_row_height(36.0f);
+        check(std::abs(node->header_height() - 52.0f) < 0.01f && std::abs(node->row_height() - 36.0f) < 0.01f,
+              "DataGrid runtime set_header_height/set_row_height take effect");
+        node->set_header_background(Color{0.2f, 0.22f, 0.28f, 1.0f});
+        node->set_header_text_color(Color{1.0f, 1.0f, 1.0f, 1.0f});
+        node->set_header_font_size(13.0f);
+        node->set_header_font_weight(FontWeight::Bold);
+        node->set_header_font_family("Consolas");
+        node->paint(ctx);
+
+        // Body right-click context menu builder & hit_body_col
+        int ctx_vis_row = -1;
+        int ctx_orig_row = -1;
+        int ctx_col = -1;
+        node->set_context_menu_builder([&](const DataGridContextMenuEvent& ev) -> std::vector<MenuFlyoutItem> {
+            ctx_vis_row = ev.vis_row;
+            ctx_orig_row = ev.orig_row;
+            ctx_col = ev.col;
+            return {MenuFlyoutItem("Copy Row")};
+        });
+        check(node->hit_body_col(Vec2{230.0f, 80.0f}) == 1, "DataGrid hit_body_col resolves second column");
+        PointerEvent rclick(PointerEventKind::Down);
+        rclick.button = PointerButton::Secondary;
+        rclick.local_position = Vec2{230.0f, node->header_height() + 42.0f};
+        rclick.position = PointF{230.0f, node->header_height() + 42.0f};
+        if (node->on_pointer_down) node->on_pointer_down(rclick);
+        // Without an active Window, MenuFlyout::show_at returns early before builder or after builder depending on win:
+        // verify hit_body_col and set_context_menu_items compile cleanly
+        node->set_context_menu_items({MenuFlyoutItem("Static Action")});
+        (void)ctx_vis_row;
+        (void)ctx_orig_row;
+        (void)ctx_col;
+    }
+
+    // 2. TreeView / TreeListView custom row_height, header customization & runtime mutations
+    {
+        WidgetPtr tv = TreeView({
+                TreeViewNode("root", "Root")
+                    .is_expanded(true)
+                    .sub_columns({"Folder", "12 KB"})
+                    .children({
+                        TreeViewNode("child", "Child").sub_columns({"File", "4 KB"})
+                    })
+            })
+            .columns({
+                TreeListColumn("Name", 180.0f).icon(fluent_icons::kSearch),
+                TreeListColumn("Type", 100.0f),
+                TreeListColumn("Size", 80.0f)
+            })
+            .row_height(38.0f)
+            .header_height(44.0f)
+            .header_background(Color{0.10f, 0.12f, 0.16f, 1.0f})
+            .header_text_color(Color{0.9f, 0.95f, 1.0f, 1.0f})
+            .header_font_size(13.5f)
+            .header_font_weight(FontWeight::Bold)
+            .header_font_family("Segoe UI")
+            .size(380.0f, 220.0f);
+
+        auto tv_node = std::static_pointer_cast<RenderTreeView>(tv->create_render_node());
+        tv_node->layout(BoxConstraints::tight(Vec2{380.0f, 220.0f}));
+        check(std::abs(tv_node->row_height() - 38.0f) < 0.01f, "TreeView custom row_height applied");
+        check(std::abs(tv_node->header_height() - 44.0f) < 0.01f, "TreeView custom header_height applied");
+
+        check(tv_node->set_column_title(0, "文件名") && tv_node->columns()[0].title() == "文件名",
+              "TreeView set_column_title updates title");
+        check(tv_node->set_column_icon(1, fluent_icons::kCalendar) && !tv_node->columns()[1].icon_svg().empty(),
+              "TreeView set_column_icon updates icon");
+        check(tv_node->set_column_width(1, 120.0f) && std::abs(tv_node->columns()[1].width() - 120.0f) < 0.01f,
+              "TreeView set_column_width updates width");
+        tv_node->insert_column(3, TreeListColumn("Modified", 90.0f));
+        check(tv_node->columns().size() == 4, "TreeView insert_column adds column");
+        check(tv_node->erase_column(3) && tv_node->columns().size() == 3, "TreeView erase_column removes column");
+        tv_node->set_header_height(48.0f);
+        tv_node->set_row_height(32.0f);
+        check(std::abs(tv_node->header_height() - 48.0f) < 0.01f && std::abs(tv_node->row_height() - 32.0f) < 0.01f,
+              "TreeView runtime set_header_height/set_row_height take effect");
+
+        PaintContext ctx;
+        tv_node->paint(ctx);
+    }
+}
+
 void test_widget_audit_regressions() {
     std::cout << "[Unit] 全量控件审计回归测试 (Svg / ProgressRing / .bind / NumberBox / TextBlock / PersonPicture / Checkbox / NavigationView)..." << std::endl;
 
@@ -1999,6 +2153,7 @@ int main() {
     test_router_and_navigation_stack();
     test_observable_list_virtual_list_and_data_grid();
     test_tree_data_grid_summary_header_and_heatmap();
+    test_tree_data_grid_group_collapse_and_header_customization();
     test_widget_audit_regressions();
 
     if (g_failed > 0) {

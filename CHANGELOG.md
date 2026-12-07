@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-07
+
 ### Added
 - **官方 VitePress 开发手册站（`docs/`）**：新增覆盖快速上手、DSL 与布局、响应式绑定、`v2.3.0` 三层解耦与可插拔样式实战、全控件参考、跨平台构建与 Windows 极致体积优化的详尽开发手册，并通过 `deploy-pages.yml` 与 WebAssembly 展厅并行部署至 `/docs/`。
+- **`Router` 声明式路由、`ObservableList<T>` 增量 Diff 绑定与 `TreeDataGrid` 任务管理器级多列树表**：新增双行 KPI 汇总表头、热力图单元格着色、嵌套子行与树形保序排序。
+- **`TreeDataGrid` 分组折叠与平滑展开/折叠动画**：支持 `DataGridRow::is_group_header(true)` 分组标题行点击折叠/展开，并加入箭头旋转动画、子行高度缩放裁剪及渐隐过渡。
+- **`DataGrid / TreeDataGrid` 与 `TreeView / TreeListView` 行高、表头样式与动态列更新能力**：
+  - 支持 DSL 与运行时定制 `row_height`、`header_height`、`header_background`、`header_text_color`、`header_font_size`、`header_font_weight`、`header_font_family` 及列头 SVG 图标（`icon_svg` / `icon_tint`）；
+  - 新增运行时动态表头/列修改接口：`set_columns`、`update_column`、`set_column_title`、`set_column_icon`、`set_column_width`、`set_column_visible`（DataGrid）、`insert_column`、`erase_column`。
+- **`DataGrid / TreeDataGrid` 原生表体右键上下文菜单**：新增 `.context_menu_builder(...)` 与 `.context_menu(...)`（支持命中行/列上下文感知与右键自动选中行），并在 `ktui_gallery` 中加入交互示例。
+
+### Fixed
+- 升级默认锁定 `KerneTile-Core` 至 `v2.1.3`，修复 headless/WASM 环境下的壁纸异步加载与 `EM_JS` 编译告警。
 
 ## [2.3.0] - 2026-12-06
 

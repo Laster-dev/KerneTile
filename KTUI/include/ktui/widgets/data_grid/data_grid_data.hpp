@@ -12,6 +12,18 @@
 
 namespace ktui {
 
+class RenderDataGrid;
+
+// DataGrid 表体右键上下文菜单命中信息
+struct DataGridContextMenuEvent {
+    RenderDataGrid* grid{nullptr}; ///< 触发菜单的表格节点指针（异步回调请配合 alive_token() 判活）
+    int vis_row{-1};               ///< 命中的可见行索引（未命中行为 -1）
+    int orig_row{-1};              ///< 命中的原始数据行索引（未命中行为 -1）
+    int col{-1};                   ///< 命中的列索引（未命中列为 -1）
+    Vec2 local_pos{};              ///< 相对 DataGrid 左上角的局部坐标
+    PointF global_pos{};           ///< 相对窗口客户区的全局坐标
+};
+
 enum class DataGridSortDirection : uint8_t {
     None = 0, ///< 不排序
     Ascending = 1, ///< 升序排列
@@ -92,6 +104,9 @@ struct DataGridRowVisual {
     bool has_children{false};
     bool is_expanded{false};
     bool is_group_header{false};
+    float height_scale{1.0f};
+    float expand_anim{0.0f};
+    bool collapsing{false};
     std::string icon_svg;
     std::vector<DataGridCellMeta> cell_meta;
 };
@@ -106,21 +121,37 @@ public:
 
     KTUI_FLUENT_PROP(DataGridColumn, m_props.title, title, std::string) ///< 主标题文案
     KTUI_FLUENT_PROP(DataGridColumn, m_props.summary, summary, std::string) ///< 可选表头上行汇总 KPI 文案（如 "66%"，非空时自动启用双行汇总表头）
+    KTUI_FLUENT_PROP(DataGridColumn, m_props.icon_svg, icon_svg, std::string) ///< 可选表头左侧 SVG 图标（XML/Path/文件）
+    KTUI_FLUENT_PROP(DataGridColumn, m_props.icon_svg, icon, std::string) ///< 表头左侧 SVG 图标简写
+    KTUI_FLUENT_PROP(DataGridColumn, m_props.icon_tint, icon_tint, std::optional<Color>) ///< 可选表头图标着色
     KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.sortable, sortable, bool) ///< 是否允许点击列头排序
     KTUI_FLUENT_PROP_NOEXCEPT(DataGridColumn, m_props.numeric, numeric, bool) ///< 是否为数值列（启用右对齐与数值排序）
 
+    DataGridColumn& icon_tint(Color c) & noexcept { m_props.icon_tint = c; return *this; }
+    DataGridColumn&& icon_tint(Color c) && noexcept { m_props.icon_tint = c; return std::move(*this); }
+
     [[nodiscard]] const std::string& title() const noexcept { return m_props.title; }
+    void set_title(std::string t) { m_props.title = std::move(t); }
     [[nodiscard]] const std::string& summary() const noexcept { return m_props.summary; }
     void set_summary(std::string s) { m_props.summary = std::move(s); }
+    [[nodiscard]] const std::string& icon_svg() const noexcept { return m_props.icon_svg; }
+    void set_icon_svg(std::string icon) { m_props.icon_svg = std::move(icon); }
+    [[nodiscard]] const std::optional<Color>& icon_tint() const noexcept { return m_props.icon_tint; }
+    void set_icon_tint(std::optional<Color> tint) noexcept { m_props.icon_tint = tint; }
     [[nodiscard]] float width() const noexcept { return m_props.width; }
+    void set_width(float w) noexcept { m_props.width = w; }
     [[nodiscard]] bool sortable() const noexcept { return m_props.sortable; }
+    void set_sortable(bool s) noexcept { m_props.sortable = s; }
     [[nodiscard]] bool numeric() const noexcept { return m_props.numeric; }
+    void set_numeric(bool n) noexcept { m_props.numeric = n; }
 
 private:
     struct Props {
         std::string title;
         std::string summary;
+        std::string icon_svg;
+        std::optional<Color> icon_tint;
         float width{140.0f};
         bool sortable{true};
         bool numeric{false};

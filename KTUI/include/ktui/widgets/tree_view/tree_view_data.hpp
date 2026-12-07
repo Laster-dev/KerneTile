@@ -3,6 +3,7 @@
 #include "../checkbox/checkbox_data.hpp"
 #include "../widget.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,14 +24,28 @@ public:
     }
 
     KTUI_FLUENT_PROP(TreeListColumn, m_props.title, title, std::string) ///< 主标题文案
+    KTUI_FLUENT_PROP(TreeListColumn, m_props.icon_svg, icon_svg, std::string) ///< 可选表头左侧 SVG 图标（XML/Path/文件）
+    KTUI_FLUENT_PROP(TreeListColumn, m_props.icon_svg, icon, std::string) ///< 表头左侧 SVG 图标简写
+    KTUI_FLUENT_PROP(TreeListColumn, m_props.icon_tint, icon_tint, std::optional<Color>) ///< 可选表头图标着色
     KTUI_FLUENT_PROP_NOEXCEPT(TreeListColumn, m_props.width, width, float) ///< 显式宽度（逻辑像素）
 
+    TreeListColumn& icon_tint(Color c) & noexcept { m_props.icon_tint = c; return *this; }
+    TreeListColumn&& icon_tint(Color c) && noexcept { m_props.icon_tint = c; return std::move(*this); }
+
     [[nodiscard]] const std::string& title() const noexcept { return m_props.title; }
+    void set_title(std::string t) { m_props.title = std::move(t); }
+    [[nodiscard]] const std::string& icon_svg() const noexcept { return m_props.icon_svg; }
+    void set_icon_svg(std::string icon) { m_props.icon_svg = std::move(icon); }
+    [[nodiscard]] const std::optional<Color>& icon_tint() const noexcept { return m_props.icon_tint; }
+    void set_icon_tint(std::optional<Color> tint) noexcept { m_props.icon_tint = tint; }
     [[nodiscard]] float width() const noexcept { return m_props.width; }
+    void set_width(float w) noexcept { m_props.width = w; }
 
 private:
     struct Props {
         std::string title;
+        std::string icon_svg;
+        std::optional<Color> icon_tint;
         float width{0.0f};
     } m_props;
 };

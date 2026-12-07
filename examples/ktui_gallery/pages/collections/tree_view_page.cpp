@@ -1,4 +1,5 @@
 #include "../gallery_pages.hpp"
+#include <ktui/widgets/common/fluent_icons.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -81,6 +82,10 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
 
     auto tl_status   = std::make_shared<Property<std::string>>("输出：当前节点 tile_binner.cpp (tl_bin)");
     auto tl_feather  = std::make_shared<Property<bool>>(true);
+    State<int> tl_density{0};
+    State<int> tl_hdr_style{0};
+    State<int> tl_rename_tick{0};
+    State<bool> tl_extra_col{false};
 
     auto single_status = std::make_shared<Property<std::string>>(
         app.tree_single_status.get().empty() ? "输出：点击节点切换选中并双向同步" : "输出：" + app.tree_single_status.get());
@@ -94,31 +99,87 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
                     "WinUI 3 层级树形视图，内置平滑展开/折叠与箭头旋转动效、单选/多选父子三态复选联动，以及支持表头拖拽调列宽的多列 TreeListView 模式。"),
 
         ControlExample {
-            .title = "多列树形表格 (TreeListView)",
+            .title = "多列树形表格 (TreeListView：支持自定义行高/表头样式/列图标与动态改列)",
             .content = TreeView(std::move(tree_list_nodes))
                 .selection_mode(TreeViewSelectionMode::Single)
                 .selected_id("tl_bin")
-                .height(230.0f)
+                .height(250.0f)
                 .columns({
-                    TreeListColumn("名称", 230.0f),
-                    TreeListColumn("类型", 110.0f),
+                    TreeListColumn("名称", 230.0f).icon(fluent_icons::kSearch),
+                    TreeListColumn("类型", 115.0f).icon(fluent_icons::kEye),
                     TreeListColumn("体积", 100.0f),
-                    TreeListColumn("耗时 / 帧率", 0.0f)
+                    TreeListColumn("耗时 / 帧率", 0.0f).icon(fluent_icons::kCalendar)
                 })
                 .on_change([tl_status](const std::string& id, const std::string& label) {
                     tl_status->set("输出：当前节点 " + label + " (" + id + ")");
                 })
-                .bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); }),
+                .bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); })
+                .bind(tl_density, [](RenderTreeView& n, int idx) {
+                    n.set_row_height(idx == 0 ? 34.0f : 42.0f);
+                    n.set_header_height(idx == 0 ? 34.0f : 44.0f);
+                })
+                .bind(tl_hdr_style, [](RenderTreeView& n, int idx) {
+                    if (idx == 0) {
+                        n.set_header_background(std::nullopt);
+                        n.set_header_text_color(std::nullopt);
+                        n.set_header_font_size(0.0f);
+                        n.set_header_font_weight(std::nullopt);
+                    } else {
+                        n.set_header_background(Color{0.10f, 0.22f, 0.34f, 0.90f});
+                        n.set_header_text_color(Color{0.86f, 0.95f, 1.0f, 1.0f});
+                        n.set_header_font_size(13.0f);
+                        n.set_header_font_weight(FontWeight::Bold);
+                    }
+                })
+                .bind(tl_rename_tick, [](RenderTreeView& n, int tick) {
+                    const bool alt = (tick % 2) != 0;
+                    n.set_column_title(0, alt ? "模块文件" : "名称");
+                    n.set_column_icon(0, alt ? fluent_icons::kCalendar : fluent_icons::kSearch,
+                                      alt ? std::optional<Color>{Color{0.40f, 0.82f, 1.0f, 1.0f}} : std::nullopt);
+                })
+                .bind(tl_extra_col, [](RenderTreeView& n, bool on) {
+                    if (on && n.columns().size() == 4) {
+                        n.insert_column(4, TreeListColumn("状态", 80.0f).icon(fluent_icons::kEye));
+                    } else if (!on && n.columns().size() > 4) {
+                        n.erase_column(4);
+                    }
+                }),
             .output = TextBlock()
                 .font_size(12.5f)
                 .bind(&RenderTextBlock::set_text, tl_status)
                 .is_text_selection_enabled(true)
                 .bind(&RenderTextBlock::set_color, app.muted_text),
-            .options = HStack {
-                Checkbox("边缘羽化").bind_two_way(tl_feather)
+            .options = VStack {
+                HStack {
+                    Checkbox("边缘羽化").bind_two_way(tl_feather),
+                    SegmentedControl {
+                        SegmentedItem("标准 34/34"),
+                        SegmentedItem("宽松 42/44")
+                    }
+                    .selected_index(0)
+                    .on_change([tl_density](int idx) mutable { tl_density.set(idx); }),
+                    SegmentedControl {
+                        SegmentedItem("默认表头"),
+                        SegmentedItem("强调表头")
+                    }
+                    .selected_index(0)
+                    .on_change([tl_hdr_style](int idx) mutable { tl_hdr_style.set(idx); })
+                }
+                .align_items(AlignItems::Center)
+                .spacing(12.0f),
+                HStack {
+                    Button("切换列名与图标")
+                        .on_click([tl_rename_tick, tl_status]() mutable {
+                            tl_rename_tick.set(tl_rename_tick.get() + 1);
+                            tl_status->set("输出：已动态更新 TreeListView 列标题与图标");
+                        }),
+                    Checkbox("动态插入状态列").bind_two_way(tl_extra_col)
+                }
+                .align_items(AlignItems::Center)
+                .spacing(12.0f)
             }
-            .align_items(AlignItems::Center)
-            .spacing(14.0f),
+            .align_items(AlignItems::FlexStart)
+            .spacing(8.0f),
             .stacked_layout = true,
             .source_code = R"ktui(TreeView {
     TreeViewNode("tl_engine", "KerneTile.Core")
@@ -141,17 +202,18 @@ WidgetPtr build_tree_view_page(GalleryApp& app) {
 }
 .selection_mode(TreeViewSelectionMode::Single)
 .selected_id("tl_bin")
-.height(230.0f)
+.row_height(34.0f)
+.header_height(34.0f)
+.height(250.0f)
 .columns({
-    TreeListColumn("名称", 230.0f),
-    TreeListColumn("类型", 110.0f),
+    TreeListColumn("名称", 230.0f).icon(fluent_icons::kSearch),
+    TreeListColumn("类型", 115.0f).icon(fluent_icons::kEye),
     TreeListColumn("体积", 100.0f),
-    TreeListColumn("耗时 / 帧率", 0.0f)
+    TreeListColumn("耗时 / 帧率", 0.0f).icon(fluent_icons::kCalendar)
 })
 .on_change([tl_status](const std::string& id, const std::string& label) {
     tl_status->set("输出：当前节点 " + label + " (" + id + ")");
-})
-.bind(tl_feather, [](RenderTreeView& n, bool on) { n.set_edge_feather(on); }))ktui"
+}))ktui"
         },
 
         ControlExample {

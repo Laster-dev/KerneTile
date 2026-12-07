@@ -58,12 +58,108 @@ public:
     bool toggle_row_expanded(size_t flat_row_idx);
     void update_column_summary(size_t col_idx, std::string summary);
     void set_on_row_expanded(Fn<void(const std::string&, bool)> cb) { m_on_row_expanded = std::move(cb); }
+    void set_context_menu_builder(Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)> builder) {
+        m_context_menu_builder = std::move(builder);
+    }
+    void set_context_menu_items(std::vector<MenuFlyoutItem> items) {
+        m_context_menu_items = std::move(items);
+    }
     [[nodiscard]] bool has_tree_rows() const noexcept { return !m_tree_rows.empty(); }
     [[nodiscard]] bool has_summary_header() const noexcept {
         for (const auto& c : m_columns) {
             if (!c.summary().empty()) return true;
         }
         return false;
+    }
+
+    // 表头与列定义动态修改及外观定制接口
+    void set_columns(std::vector<DataGridColumn> columns);
+    bool update_column(size_t col_idx, const DataGridColumn& col);
+    bool set_column_title(size_t col_idx, std::string title);
+    bool set_column_icon(size_t col_idx, std::string icon_svg, std::optional<Color> tint = std::nullopt);
+    bool set_column_width(size_t col_idx, float width);
+    bool set_column_visible(size_t col_idx, bool visible);
+    void insert_column(size_t index, DataGridColumn col);
+    bool erase_column(size_t index);
+    [[nodiscard]] const std::vector<DataGridColumn>& columns() const noexcept { return m_columns; }
+    [[nodiscard]] const std::vector<std::vector<std::string>>& rows() const noexcept { return m_rows; }
+    [[nodiscard]] const std::vector<DataGridRowVisual>& row_visuals() const noexcept { return m_row_visuals; }
+    [[nodiscard]] const std::vector<size_t>& row_order() const noexcept { return m_order; }
+    [[nodiscard]] int hit_body_col(Vec2 local) const noexcept;
+    [[nodiscard]] int hit_body_row(Vec2 local) const noexcept {
+        const float hh = header_height();
+        if (local.y <= hh || local.y >= size().y - 1.0f) return -1;
+        const float target_y = local.y - hh - 1.0f + m_scroll.offset();
+        if (target_y < 0.0f) return -1;
+        if (!m_row_tops.empty() && m_row_tops.size() == m_order.size() + 1) {
+            if (target_y >= m_row_tops.back()) return -1;
+            auto it = std::upper_bound(m_row_tops.begin(), m_row_tops.end(), target_y);
+            if (it == m_row_tops.begin()) return -1;
+            const size_t idx = static_cast<size_t>(std::distance(m_row_tops.begin(), it) - 1);
+            return (idx < m_order.size()) ? static_cast<int>(idx) : -1;
+        }
+        int idx = static_cast<int>(std::floor(target_y / m_style_config.row_height));
+        return (idx >= 0 && idx < static_cast<int>(m_order.size())) ? idx : -1;
+    }
+
+    void set_row_height(float row_height) noexcept {
+        const float rh = std::max(26.0f, row_height);
+        if (std::abs(m_style_config.row_height - rh) > 0.01f) {
+            m_style_config.row_height = rh;
+            if (!m_tree_rows.empty()) {
+                flatten_tree_rows(true);
+            }
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] float row_height() const noexcept { return m_style_config.row_height; }
+
+    void set_header_height(float hh) noexcept {
+        const float v = (hh > 0.0f) ? std::max(20.0f, hh) : 0.0f;
+        if (std::abs(m_style_config.header_height - v) > 0.01f) {
+            m_style_config.header_height = v;
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] float header_height() const noexcept {
+        const bool sum = has_summary_header();
+        return m_style ? m_style->effective_header_height(m_style_config, sum)
+                       : (m_style_config.header_height > 0.0f ? std::max(20.0f, m_style_config.header_height)
+                                                              : (sum ? 54.0f : 36.0f));
+    }
+
+    void set_header_background(std::optional<Color> bg) noexcept {
+        if (m_style_config.header_background != bg) {
+            m_style_config.header_background = bg;
+            mark_needs_paint();
+        }
+    }
+    void set_header_text_color(std::optional<Color> color) noexcept {
+        if (m_style_config.header_text_color != color) {
+            m_style_config.header_text_color = color;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_size(float font_size) noexcept {
+        const float fs = (font_size > 0.0f) ? font_size : 0.0f;
+        if (std::abs(m_style_config.header_font_size - fs) > 0.01f) {
+            m_style_config.header_font_size = fs;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_weight(std::optional<FontWeight> weight) noexcept {
+        if (m_style_config.header_font_weight != weight) {
+            m_style_config.header_font_weight = weight;
+            mark_needs_paint();
+        }
+    }
+    void set_header_font_family(std::string family) {
+        if (m_style_config.header_font_family != family) {
+            m_style_config.header_font_family = std::move(family);
+            mark_needs_paint();
+        }
     }
 
     void set_list_unsub(Fn<void()> unsub) {
@@ -101,7 +197,14 @@ public:
 
     [[nodiscard]] DataGridCellOverflow cell_overflow() const noexcept { return m_style_config.cell_overflow; }
 
-    [[nodiscard]] size_t row_count() const noexcept { return m_rows.size(); }
+    [[nodiscard]] size_t row_count() const noexcept {
+        if (m_row_visuals.empty()) return m_rows.size();
+        size_t cnt = 0;
+        for (const auto& rv : m_row_visuals) {
+            if (!rv.collapsing) ++cnt;
+        }
+        return cnt;
+    }
     [[nodiscard]] int sorted_column() const noexcept { return m_sort_col; }
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
@@ -154,10 +257,27 @@ public:
 private:
     inline static const std::string kEmpty{};
 
-    [[nodiscard]] float header_height() const noexcept {
-        const bool sum = has_summary_header();
-        return m_style ? m_style->header_height_for(sum) : (sum ? 54.0f : 36.0f);
+    [[nodiscard]] float total_content_height() const noexcept {
+        return !m_row_tops.empty() ? m_row_tops.back()
+                                   : static_cast<float>(m_rows.size()) * m_style_config.row_height;
     }
+
+    [[nodiscard]] float row_top_y(size_t vis_row) const noexcept {
+        if (!m_row_tops.empty() && vis_row < m_row_tops.size()) return m_row_tops[vis_row];
+        return static_cast<float>(vis_row) * m_style_config.row_height;
+    }
+
+    [[nodiscard]] float row_bottom_y(size_t vis_row) const noexcept {
+        if (!m_row_tops.empty() && vis_row + 1 < m_row_tops.size()) return m_row_tops[vis_row + 1];
+        return static_cast<float>(vis_row + 1) * m_style_config.row_height;
+    }
+
+    [[nodiscard]] static std::string row_anim_key(const DataGridRow& r, const std::vector<size_t>& path);
+    [[nodiscard]] float get_expand_anim(const std::string& key, bool fallback_expanded) const noexcept;
+    void set_expand_anim(const std::string& key, float v);
+    void sync_expand_anim_targets(const std::vector<DataGridRow>& list, std::vector<size_t>& path, bool snap);
+    bool step_expand_recursive(const std::vector<DataGridRow>& list, std::vector<size_t>& path, float k, bool& changed);
+    bool step_expand_animations();
 
     int find_visible_index(int orig_row) const noexcept {
         if (orig_row < 0) return -1;
@@ -182,13 +302,7 @@ private:
     void reorder_column(size_t orig_col, int target_vis_slot);
 
     void show_header_column_menu(PointF global_pos);
-
-    int hit_body_row(Vec2 local) const noexcept {
-        const float hh = header_height();
-        if (local.y <= hh || local.y >= size().y - 1.0f) return -1;
-        int idx = static_cast<int>(std::floor((local.y - hh - 1.0f + m_scroll.offset()) / m_style_config.row_height));
-        return (idx >= 0 && idx < static_cast<int>(m_order.size())) ? idx : -1;
-    }
+    bool show_body_context_menu(Vec2 local_pos, PointF global_pos);
 
     Rect body_rect() const noexcept {
         const float hh = header_height();
@@ -203,7 +317,7 @@ private:
         }
     }
 
-    void flatten_tree_rows();
+    void flatten_tree_rows(bool preserve_selection = false);
     bool hit_row_expand_chevron(size_t vis_row, Vec2 local_pos) const noexcept;
     void rebuild_row_order_preserve_sort();
     void setup_behavior();
@@ -214,6 +328,10 @@ private:
     std::vector<DataGridRow> m_tree_rows;
     std::vector<DataGridRowVisual> m_row_visuals;
     std::vector<std::vector<size_t>> m_row_paths;
+    std::vector<float> m_row_tops;
+    std::vector<std::pair<std::string, float>> m_expand_anim;
+    bool m_expand_anim_active{false};
+    std::chrono::steady_clock::time_point m_last_expand_time{};
     DataGridStyleConfig m_style_config{};
     std::vector<DataGridColumn> m_columns;
     std::vector<std::vector<std::string>> m_rows;
@@ -255,6 +373,8 @@ private:
     bool m_arena_tap_active{false};
     bool m_arena_resize_active{false};
     Fn<void(size_t)> m_on_row_selected;
+    Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)> m_context_menu_builder{nullptr};
+    std::vector<MenuFlyoutItem> m_context_menu_items;
     PopupHandle m_popup;
     size_t m_selected_count{0};
 };
@@ -264,7 +384,10 @@ struct DataGridProps {
     std::vector<std::vector<std::string>> rows;
     std::vector<DataGridRow> tree_rows;
     Fn<void(const std::string&, bool)> on_row_expanded{nullptr};
+    Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)> context_menu_builder{nullptr};
+    std::vector<MenuFlyoutItem> context_menu_items;
     float row_height{34.0f};
+    float header_height{0.0f};
     float width{0.0f};
     float height{320.0f};
     Fn<void(size_t)> on_row_selected{nullptr};
@@ -273,6 +396,11 @@ struct DataGridProps {
     bool edge_feather{true};
     float feather_size{20.0f};
     bool tabular_nums{false};
+    std::optional<Color> header_background{};
+    std::optional<Color> header_text_color{};
+    float header_font_size{0.0f};
+    std::optional<FontWeight> header_font_weight{};
+    std::string header_font_family{};
     StyleFactory<IDataGridStyle> style_factory{};
     uintptr_t style_tag{0};
     Fn<void(const std::shared_ptr<RenderDataGrid>&)> list_binder{nullptr};
@@ -292,6 +420,7 @@ public:
     KTUI_FLUENT_PROP(DataGrid, m_props.tree_rows, tree_rows, std::vector<DataGridRow>) ///< 可展开树形多列行集合（支持分组头、子进程展开与热力图单元格）
     KTUI_FLUENT_PROP(DataGrid, m_props.on_row_expanded, on_row_expanded, Fn<void(const std::string&, bool)>) ///< 树形行展开或折叠时触发的回调
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.row_height, row_height, float) ///< 数据表格单行高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.header_height, header_height, float) ///< 自定义表头高度（0.0f 为样式默认）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.height, height, float) ///< 显式高度（逻辑像素）
     KTUI_FLUENT_PROP(DataGrid, m_props.on_row_selected, on_row_selected, Fn<void(size_t)>) ///< 选中表格行时触发的回调
@@ -300,6 +429,31 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool) ///< 是否启用等宽数字（防止实时刷新数字左右抖动）
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_background, header_background, std::optional<Color>) ///< 自定义表头背景色
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_text_color, header_text_color, std::optional<Color>) ///< 自定义表头文字颜色
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.header_font_size, header_font_size, float) ///< 自定义表头字号（0.0f 为默认）
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_font_weight, header_font_weight, std::optional<FontWeight>) ///< 自定义表头字重
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_font_family, header_font_family, std::string) ///< 自定义表头字体族
+    KTUI_FLUENT_PROP(DataGrid, m_props.context_menu_builder, context_menu_builder, Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)>) ///< 表体右键上下文菜单动态构建回调
+    KTUI_FLUENT_PROP(DataGrid, m_props.context_menu_items, context_menu, std::vector<MenuFlyoutItem>) ///< 静态表体右键上下文菜单项列表
+
+    DataGrid& context_menu(std::initializer_list<MenuFlyoutItem> items) & {
+        m_props.context_menu_items.assign(items.begin(), items.end());
+        return *this;
+    }
+    DataGrid&& context_menu(std::initializer_list<MenuFlyoutItem> items) && {
+        m_props.context_menu_items.assign(items.begin(), items.end());
+        return std::move(*this);
+    }
+
+    DataGrid& header_background(Color c) & noexcept { m_props.header_background = c; return *this; }
+    DataGrid&& header_background(Color c) && noexcept { m_props.header_background = c; return std::move(*this); }
+    DataGrid& header_bg(Color c) & noexcept { m_props.header_background = c; return *this; }
+    DataGrid&& header_bg(Color c) && noexcept { m_props.header_background = c; return std::move(*this); }
+    DataGrid& header_text_color(Color c) & noexcept { m_props.header_text_color = c; return *this; }
+    DataGrid&& header_text_color(Color c) && noexcept { m_props.header_text_color = c; return std::move(*this); }
+    DataGrid& header_font_weight(FontWeight w) & noexcept { m_props.header_font_weight = w; return *this; }
+    DataGrid&& header_font_weight(FontWeight w) && noexcept { m_props.header_font_weight = w; return std::move(*this); }
 
     // 控件级样式注入：按类型绑定自定义样式
     template <typename ConcreteStyle>
@@ -502,17 +656,7 @@ public:
             node->set_style(m_desc.style_factory());
             m_applied_style_tag = m_desc.style_tag;
         }
-        node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
-        node->set_on_row_expanded(m_desc.on_row_expanded);
-        if (!m_desc.tree_rows.empty()) {
-            node->set_tree_rows(m_desc.tree_rows);
-        }
-        node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
-        node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_tabular_nums(m_desc.tabular_nums);
-        if (m_desc.list_binder) {
-            m_desc.list_binder(node);
-        }
+        apply(node);
         apply_bindings(node);
         return node;
     }
@@ -523,22 +667,34 @@ public:
                 n->set_style(m_desc.style_factory());
                 m_applied_style_tag = m_desc.style_tag;
             }
-            n->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
-            n->set_on_row_expanded(m_desc.on_row_expanded);
-            if (!m_desc.tree_rows.empty()) {
-                n->set_tree_rows(m_desc.tree_rows);
-            }
-            n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
-            n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-            n->set_tabular_nums(m_desc.tabular_nums);
-            if (m_desc.list_binder) {
-                m_desc.list_binder(n);
-            }
+            apply(n);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply(const std::shared_ptr<RenderDataGrid>& node) {
+        node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+        node->set_on_row_expanded(m_desc.on_row_expanded);
+        if (!m_desc.tree_rows.empty()) {
+            node->set_tree_rows(m_desc.tree_rows);
+        }
+        node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
+        node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+        node->set_tabular_nums(m_desc.tabular_nums);
+        node->set_header_height(m_desc.header_height);
+        node->set_header_background(m_desc.header_background);
+        node->set_header_text_color(m_desc.header_text_color);
+        node->set_header_font_size(m_desc.header_font_size);
+        node->set_header_font_weight(m_desc.header_font_weight);
+        node->set_header_font_family(m_desc.header_font_family);
+        node->set_context_menu_builder(m_desc.context_menu_builder);
+        node->set_context_menu_items(m_desc.context_menu_items);
+        if (m_desc.list_binder) {
+            m_desc.list_binder(node);
+        }
+    }
+
     DataGridProps m_desc;
     uintptr_t m_applied_style_tag{0};
 };

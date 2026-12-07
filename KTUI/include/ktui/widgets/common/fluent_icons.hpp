@@ -60,4 +60,20 @@ inline void draw_centered(PaintContext& ctx, const char* svg_xml, Rect container
     SvgEngine::draw_svg_xml(ctx, svg_xml, ir, tint);
 }
 
+inline void draw_icon(PaintContext& ctx, std::string_view icon_src, Rect container, float icon_size, Color tint) {
+    if (icon_src.empty()) return;
+    Rect ir = Rect::from_xywh(
+        std::round(container.min_x + (container.width() - icon_size) * 0.5f),
+        std::round(container.min_y + (container.height() - icon_size) * 0.5f),
+        icon_size,
+        icon_size);
+    if (icon_src.front() == '<') {
+        SvgEngine::draw_svg_xml(ctx, icon_src, ir, tint);
+    } else if (icon_src.size() >= 4 && icon_src.substr(icon_src.size() - 4) == ".svg") {
+        SvgEngine::draw_svg_file(ctx, std::string(icon_src), ir, tint);
+    } else {
+        SvgEngine::draw_svg_path(ctx, icon_src, 24.0f, 24.0f, ir, tint);
+    }
+}
+
 } // namespace ktui::fluent_icons
