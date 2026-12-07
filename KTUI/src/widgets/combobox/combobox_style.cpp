@@ -166,7 +166,10 @@ Vec2 FluentComboBoxStyle::measure(const ComboBoxData&,
                                   const ComboBoxStyleConfig& cfg,
                                   const BoxConstraints& constraints,
                                   const Theme&) {
-    const float w = constraints.constrain_width(cfg.width > 0.0f ? cfg.width : 180.0f);
+    const float desired_w = (cfg.width > 0.0f)
+        ? cfg.width
+        : (std::isfinite(constraints.max_width) ? constraints.max_width : 180.0f);
+    const float w = constraints.constrain_width(desired_w);
     const float h = constraints.constrain_height(cfg.height > 0.0f ? cfg.height : 32.0f);
     return Vec2{w, h};
 }
@@ -183,41 +186,54 @@ void FluentComboBoxStyle::paint_trigger(PaintContext& ctx,
     const float box_w = bounds.width();
     const float box_h = bounds.height();
     const ResolvedComboBoxStyle style = ComboBoxStyleResolver::resolve(cfg, state, theme);
-    const Rect box_rect = Rect::from_xywh(0.0f, 0.0f, box_w, box_h);
 
-    ctx.draw_rect(box_rect, style.background, style.corner_radius, 0.0f);
-    if (style.border.a > 0.001f) {
-        ctx.draw_rect(box_rect, style.border, style.corner_radius, style.border_width);
+    if (data.is_editable) {
+        // Editable ComboBox: inner RenderTextBox paints the input chrome & text;
+        // style paints only the right-side dropdown button highlight + chevron.
+        if (!state.is_disabled && (state.is_chevron_hovered || state.is_chevron_pressed || state.is_open)) {
+            const Rect btn_rect = Rect::from_xywh(std::max(0.0f, box_w - 30.0f), 3.0f, 27.0f, std::max(0.0f, box_h - 6.0f));
+            const Color btn_bg = (state.is_chevron_pressed || state.is_open)
+                ? (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.045f} : Color{0.0f, 0.0f, 0.0f, 0.045f})
+                : (theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.075f} : Color{0.0f, 0.0f, 0.0f, 0.038f});
+            ctx.draw_rect(btn_rect, btn_bg, 3.0f, 0.0f);
+        }
+    } else {
+        const Rect box_rect = Rect::from_xywh(0.0f, 0.0f, box_w, box_h);
+
+        ctx.draw_rect(box_rect, style.background, style.corner_radius, 0.0f);
+        if (style.border.a > 0.001f) {
+            ctx.draw_rect(box_rect, style.border, style.corner_radius, style.border_width);
+        }
+        if (!state.is_disabled && style.bottom_border.a > 0.001f) {
+            const float line_x = style.corner_radius;
+            const float line_w = std::max(0.0f, box_w - style.corner_radius * 2.0f);
+            ctx.draw_rect(Rect::from_xywh(line_x, box_h - 1.0f, line_w, 1.0f), style.bottom_border, 0.0f, 0.0f);
+        }
+
+        if (theme.resolve_pointer_reveal(cfg.enable_pointer_reveal) && m_reveal_active && !state.is_disabled) {
+            const Color surf = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.10f} : Color{0.0f, 0.0f, 0.0f, 0.055f};
+            const Color edge = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.32f} : Color{0.0f, 0.0f, 0.0f, 0.22f};
+            ctx.draw_pointer_reveal(box_rect, m_reveal_pos, 68.0f, surf, edge, style.corner_radius, style.border_width);
+        }
+
+        const bool has_selection =
+            (data.selected_index >= 0 && data.selected_index < static_cast<int>(data.items.size()));
+        const std::string& display_text = has_selection
+            ? data.items[static_cast<size_t>(data.selected_index)].label()
+            : data.placeholder;
+        const Color text_col = has_selection ? style.text : style.placeholder_text;
+
+        const float text_clip_w = std::max(0.0f, box_w - style.padding_x - 28.0f);
+        if (text_clip_w > 1.0f && !display_text.empty()) {
+            ctx.push_clip(Rect::from_xywh(style.padding_x, 0.0f, text_clip_w, box_h), 0.0f);
+            const Vec2 text_sz = TextMeasure::measure(display_text, style.font_size);
+            const float ty = (box_h - text_sz.y) * 0.5f;
+            ctx.draw_text(display_text, PointF{style.padding_x, ty}, style.font_size, text_col);
+            ctx.pop_clip();
+        }
     }
-    if (!state.is_disabled && style.bottom_border.a > 0.001f) {
-        const float line_x = style.corner_radius;
-        const float line_w = std::max(0.0f, box_w - style.corner_radius * 2.0f);
-        ctx.draw_rect(Rect::from_xywh(line_x, box_h - 1.0f, line_w, 1.0f), style.bottom_border, 0.0f, 0.0f);
-    }
 
-    if (theme.resolve_pointer_reveal(cfg.enable_pointer_reveal) && m_reveal_active && !state.is_disabled) {
-        const Color surf = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.10f} : Color{0.0f, 0.0f, 0.0f, 0.055f};
-        const Color edge = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.32f} : Color{0.0f, 0.0f, 0.0f, 0.22f};
-        ctx.draw_pointer_reveal(box_rect, m_reveal_pos, 68.0f, surf, edge, style.corner_radius, style.border_width);
-    }
-
-    const bool has_selection =
-        (data.selected_index >= 0 && data.selected_index < static_cast<int>(data.items.size()));
-    const std::string& display_text = has_selection
-        ? data.items[static_cast<size_t>(data.selected_index)].label()
-        : data.placeholder;
-    const Color text_col = has_selection ? style.text : style.placeholder_text;
-
-    const float text_clip_w = std::max(0.0f, box_w - style.padding_x - 28.0f);
-    if (text_clip_w > 1.0f && !display_text.empty()) {
-        ctx.push_clip(Rect::from_xywh(style.padding_x, 0.0f, text_clip_w, box_h), 0.0f);
-        const Vec2 text_sz = TextMeasure::measure(display_text, style.font_size);
-        const float ty = (box_h - text_sz.y) * 0.5f;
-        ctx.draw_text(display_text, PointF{style.padding_x, ty}, style.font_size, text_col);
-        ctx.pop_clip();
-    }
-
-    const float cx = box_w - 15.0f;
+    const float cx = box_w - 16.0f;
     const float cy = box_h * 0.5f + m_chevron_offset;
     const float half_w = 3.8f;
     const float half_h = 2.0f;

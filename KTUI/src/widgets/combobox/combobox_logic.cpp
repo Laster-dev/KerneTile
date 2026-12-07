@@ -267,18 +267,320 @@ void RenderComboBox::set_selected_index(int idx, bool notify) {
     if (clamped >= 0 && m_data.items[static_cast<size_t>(clamped)].disabled()) {
         return;
     }
-    if (m_data.selected_index != clamped) {
-        m_data.selected_index = clamped;
-        if (notify && m_on_change) {
-            m_on_change(m_data.selected_index, selected_label());
+    const bool idx_changed = (m_data.selected_index != clamped);
+    m_data.selected_index = clamped;
+
+    bool text_changed = false;
+    if (m_data.is_editable && clamped >= 0) {
+        const std::string& lbl = m_data.items[static_cast<size_t>(clamped)].label();
+        if (m_data.text != lbl) {
+            m_data.text = lbl;
+            text_changed = true;
         }
+        if (m_input) {
+            m_input->set_text(m_data.text);
+            m_input->set_cursor_index(m_data.text.size());
+        }
+    }
+
+    if (idx_changed && notify && m_on_change) {
+        m_on_change(m_data.selected_index, selected_label());
+    }
+    if (text_changed && notify && m_on_text_changed) {
+        m_on_text_changed(m_data.text);
+    }
+    if (idx_changed || text_changed) {
         mark_needs_paint();
     }
 }
 
+void RenderComboBox::set_text(const std::string& text, bool notify) {
+    if (m_data.text == text) {
+        if (m_data.is_editable && m_input && m_input->text() != text) {
+            m_input->set_text(text);
+        }
+        return;
+    }
+    m_data.text = text;
+    if (m_data.is_editable && m_input) {
+        m_input->set_text(m_data.text);
+        m_input->set_cursor_index(m_data.text.size());
+    }
+    int matched = -1;
+    for (size_t i = 0; i < m_data.items.size(); ++i) {
+        if (m_data.items[i].label() == m_data.text) {
+            matched = static_cast<int>(i);
+            break;
+        }
+    }
+    m_data.selected_index = matched;
+    if (notify && m_on_text_changed) {
+        m_on_text_changed(m_data.text);
+    }
+    mark_needs_paint();
+}
+
+void RenderComboBox::set_editable(bool editable) {
+    if (m_data.is_editable == editable) return;
+    m_data.is_editable = editable;
+    m_state.is_editable = editable;
+    if (editable) {
+        if (m_data.text.empty() && m_data.selected_index >= 0 &&
+            m_data.selected_index < static_cast<int>(m_data.items.size())) {
+            m_data.text = m_data.items[static_cast<size_t>(m_data.selected_index)].label();
+        }
+        is_focusable = false;
+        cursor_shape = CursorShape::IBeam;
+        attach_editable_input();
+    } else {
+        detach_editable_input();
+        m_state.is_chevron_hovered = false;
+        m_state.is_chevron_pressed = false;
+        is_focusable = !m_state.is_disabled;
+        cursor_shape = m_state.is_disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+    }
+    mark_needs_layout();
+    mark_needs_paint();
+}
+
+void RenderComboBox::attach_editable_input() {
+    if (!m_input) {
+        m_input = make_render_node<RenderTextBox>();
+        append_child(m_input.get());
+        setup_editable_input_bridge();
+    }
+    sync_editable_input();
+}
+
+void RenderComboBox::detach_editable_input() {
+    if (m_input) {
+        m_input->remove_recognizer(&m_chevron_tap);
+        m_input->set_touch_tap_exclude_predicate(nullptr);
+        m_input->set_on_change(nullptr);
+        m_input->on_pointer_hover = nullptr;
+        m_input->on_pointer_exit = nullptr;
+        m_input->on_pointer_down = nullptr;
+        m_input->on_pointer_up = nullptr;
+        m_input->on_pointer_cancel = nullptr;
+        m_input->on_focus = nullptr;
+        m_input->on_key_event = nullptr;
+        if (m_input->parent() == this) {
+            remove_child(m_input.get());
+        }
+        m_input.reset();
+    }
+}
+
+void RenderComboBox::sync_editable_input() {
+    if (!m_input) return;
+    auto alive = alive_token();
+    const float h = (m_style_config.height > 0.0f) ? m_style_config.height : 32.0f;
+    const float fsz = (m_style_config.font_size > 0.0f) ? m_style_config.font_size : 13.0f;
+    m_input->set_properties(
+        m_data.text, m_data.placeholder,
+        h, 4.0f,
+        EdgeInsets{6.0f, 34.0f, 6.0f, 10.0f},
+        Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
+        Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, fsz,
+        [this, alive](const std::string& updated) {
+            if (auto g = alive.lock(); !g || !*g) return;
+            m_data.text = updated;
+            int matched = -1;
+            for (size_t i = 0; i < m_data.items.size(); ++i) {
+                if (m_data.items[i].label() == m_data.text) {
+                    matched = static_cast<int>(i);
+                    break;
+                }
+            }
+            m_data.selected_index = matched;
+            if (m_on_text_changed) {
+                m_on_text_changed(m_data.text);
+            }
+        },
+        [this, alive](const std::string& submitted) {
+            if (auto g = alive.lock(); !g || !*g) return;
+            m_data.text = submitted;
+            close_popup(true);
+            if (m_on_submit) {
+                m_on_submit(m_data.text);
+            }
+        });
+    m_input->set_disabled(m_state.is_disabled);
+}
+
+void RenderComboBox::setup_editable_input_bridge() {
+    if (!m_input) return;
+    auto alive = alive_token();
+    auto orig_hover = m_input->on_pointer_hover;
+    auto orig_exit = m_input->on_pointer_exit;
+    auto orig_down = m_input->on_pointer_down;
+    auto orig_up = m_input->on_pointer_up;
+    auto orig_cancel = m_input->on_pointer_cancel;
+    auto orig_focus = m_input->on_focus;
+    auto orig_key = m_input->on_key_event;
+
+    auto hit_chevron = [this, alive](const PointerEvent& e) -> bool {
+        if (auto g = alive.lock(); !g || !*g) return false;
+        if (m_state.is_disabled || e.button != PointerButton::Primary) return false;
+        const Rect hit = e.is_touch()
+            ? touch::expand_hit_rect(chevron_btn_rect(), touch::kCompactTargetSize)
+            : chevron_btn_rect();
+        return hit.contains(e.local_position);
+    };
+
+    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        if (!m_state.is_disabled && !e.is_touch()) {
+            const bool hc = chevron_btn_rect().contains(e.local_position);
+            m_input->cursor_shape = hc ? CursorShape::PointingHand : CursorShape::IBeam;
+            if (m_state.is_chevron_hovered != hc) {
+                m_state.is_chevron_hovered = hc;
+                mark_needs_paint();
+            }
+        }
+        if (orig_hover) orig_hover(e);
+    };
+
+    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        if (m_state.is_chevron_hovered || m_state.is_chevron_pressed) {
+            m_state.is_chevron_hovered = false;
+            m_state.is_chevron_pressed = false;
+            mark_needs_paint();
+        }
+        if (orig_exit) orig_exit(e);
+    };
+
+    m_input->set_touch_tap_exclude_predicate([hit_chevron](const PointerEvent& e) {
+        return hit_chevron(e);
+    });
+    m_chevron_tap.allow_pointer_predicate = [hit_chevron](const PointerEvent& e) {
+        return hit_chevron(e);
+    };
+    m_chevron_tap.on_tap_down = [this, alive](const PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        m_arena_chevron_active = true;
+        const auto now = std::chrono::steady_clock::now();
+        if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
+            std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
+            m_suppress_next_open = true;
+            return;
+        }
+        m_suppress_next_open = false;
+        m_state.is_chevron_pressed = true;
+        if (!e.is_touch()) {
+            toggle_popup();
+        }
+        mark_needs_paint();
+    };
+    m_chevron_tap.on_tap = [this, alive](const PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        m_arena_chevron_active = false;
+        m_state.is_chevron_pressed = false;
+        if (e.is_touch() && !m_suppress_next_open && !m_state.is_disabled) {
+            toggle_popup();
+        }
+        m_suppress_next_open = false;
+        mark_needs_paint();
+    };
+    m_chevron_tap.on_tap_cancel = [this, alive]() {
+        if (auto g = alive.lock(); !g || !*g) return;
+        m_arena_chevron_active = false;
+        m_suppress_next_open = false;
+        m_state.is_chevron_pressed = false;
+        mark_needs_paint();
+    };
+    m_input->add_recognizer(&m_chevron_tap);
+
+    m_input->on_pointer_down = [this, alive, orig_down, hit_chevron](PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        if (m_state.is_disabled || m_arena_chevron_active) return;
+        if (e.button == PointerButton::Primary && !e.is_touch() && hit_chevron(e)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
+                std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
+                return;
+            }
+            m_state.is_chevron_pressed = true;
+            toggle_popup();
+            mark_needs_paint();
+            return;
+        }
+        if (orig_down) orig_down(e);
+    };
+
+    m_input->on_pointer_up = [this, alive, orig_up](PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        if (m_state.is_chevron_pressed) {
+            m_state.is_chevron_pressed = false;
+            mark_needs_paint();
+        }
+        if (orig_up) orig_up(e);
+    };
+
+    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        m_arena_chevron_active = false;
+        m_state.is_chevron_hovered = false;
+        m_state.is_chevron_pressed = false;
+        mark_needs_paint();
+        if (orig_cancel) orig_cancel(e);
+    };
+
+    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
+        if (auto g = alive.lock(); !g || !*g) return;
+        if (orig_focus) orig_focus(e);
+        if (auto g2 = alive.lock(); !g2 || !*g2) return;
+        m_state.is_focused = e.gained_focus;
+        if (!e.gained_focus && m_state.is_open) {
+            close_popup();
+        }
+        mark_needs_paint();
+    };
+
+    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
+        if (auto g = alive.lock(); !g || !*g) return KeyEventResult::Ignored;
+        if (m_state.is_disabled) return KeyEventResult::Ignored;
+        if (e.is_down_or_repeat()) {
+            if (e.logical_key == LogicalKey::f4 ||
+                (e.modifiers.alt && (e.logical_key == LogicalKey::arrow_down || e.logical_key == LogicalKey::arrow_up))) {
+                toggle_popup();
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::arrow_down) {
+                if (!m_state.is_open) {
+                    open_popup();
+                } else {
+                    step_selection(+1);
+                }
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::arrow_up) {
+                if (m_state.is_open) {
+                    step_selection(-1);
+                    return KeyEventResult::Handled;
+                }
+                if (!m_data.items.empty()) {
+                    step_selection(-1);
+                    return KeyEventResult::Handled;
+                }
+            }
+            if (e.logical_key == LogicalKey::escape && m_state.is_open) {
+                close_popup();
+                return KeyEventResult::Handled;
+            }
+            if (e.logical_key == LogicalKey::tab && m_state.is_open) {
+                close_popup();
+                return KeyEventResult::Ignored;
+            }
+        }
+        return orig_key ? orig_key(e) : KeyEventResult::Ignored;
+    };
+}
+
 void RenderComboBox::set_dimensions(float w, float h, float item_h, float font_sz, int max_vis, float max_dd_h) {
     bool layout_changed = false;
-    if (w > 0.0f && std::abs(m_style_config.width - w) > 0.001f) {
+    if (w >= 0.0f && std::abs(m_style_config.width - w) > 0.001f) {
         m_style_config.width = w;
         layout_changed = true;
     }
@@ -290,6 +592,9 @@ void RenderComboBox::set_dimensions(float w, float h, float item_h, float font_s
     if (font_sz > 0.0f) m_style_config.font_size = font_sz;
     if (max_vis > 0) m_style_config.max_visible_items = max_vis;
     if (max_dd_h > 0.0f) m_style_config.max_dropdown_height = max_dd_h;
+    if (m_data.is_editable && m_input) {
+        sync_editable_input();
+    }
     if (layout_changed) {
         mark_needs_layout();
     }
@@ -299,8 +604,12 @@ void RenderComboBox::set_disabled(bool disabled) {
     if (m_state.is_disabled != disabled) {
         m_state.is_disabled = disabled;
         m_data.disabled = disabled;
-        is_focusable = !disabled;
-        cursor_shape = disabled ? CursorShape::Forbidden : CursorShape::PointingHand;
+        is_focusable = !disabled && !m_data.is_editable;
+        cursor_shape = disabled ? CursorShape::Forbidden
+                                : (m_data.is_editable ? CursorShape::IBeam : CursorShape::PointingHand);
+        if (m_input) {
+            m_input->set_disabled(disabled);
+        }
         if (disabled) {
             close_popup(true);
             dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::StateReset});
@@ -364,6 +673,11 @@ void RenderComboBox::open_popup() {
                 set_selected_index(chosen_idx, true);
                 if (auto g2 = alive.lock(); !g2 || !*g2) return;
                 close_popup(false);
+                if (m_data.is_editable && m_input) {
+                    if (Window* active = Window::active_window()) {
+                        active->focus_manager().request_focus(m_input.get(), false);
+                    }
+                }
             });
 
         m_popup_weak = popup;
@@ -456,11 +770,19 @@ void RenderComboBox::perform_layout() {
         m_style = std::shared_ptr<IComboBoxStyle>(StyleRegistry::create<IComboBoxStyle, FluentComboBoxStyle>());
     }
     set_size(m_style->measure(m_data, m_state, m_style_config, m_constraints, ThemeContext::current()));
+    if (m_data.is_editable && m_input) {
+        m_input->layout(BoxConstraints::tight(size()), false);
+        m_input->set_offset(Vec2{0.0f, 0.0f});
+    }
 }
 
 void RenderComboBox::paint(PaintContext& ctx) {
     if (!m_style) {
         m_style = std::shared_ptr<IComboBoxStyle>(StyleRegistry::create<IComboBoxStyle, FluentComboBoxStyle>());
+    }
+    if (m_data.is_editable && m_input) {
+        PaintContext::OffsetScope scope(ctx, m_input->offset());
+        m_input->paint(ctx);
     }
     m_style->paint_trigger(ctx, bounds(), m_data, m_state, m_style_config, ThemeContext::current(), *this);
 }
@@ -487,11 +809,13 @@ void RenderComboBox::step_selection(int delta) {
 
 void RenderComboBox::setup_behavior() {
     on_pointer_enter = [this](PointerEvent&) {
+        if (m_data.is_editable) return;
         m_state.is_hovered = true;
         mark_needs_paint();
     };
 
     on_pointer_hover = [this](PointerEvent& e) {
+        if (m_data.is_editable) return;
         if (!m_state.is_disabled) {
             dispatch_style_event(ComboBoxStyleEvent{
                 ComboBoxStyleEvent::Kind::PointerHover,
@@ -502,6 +826,7 @@ void RenderComboBox::setup_behavior() {
     };
 
     on_pointer_exit = [this](PointerEvent&) {
+        if (m_data.is_editable) return;
         m_state.is_hovered = false;
         m_state.is_pressed = false;
         dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::PointerExit});
@@ -509,7 +834,7 @@ void RenderComboBox::setup_behavior() {
     };
 
     m_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
-        return !m_state.is_disabled && e.button == PointerButton::Primary;
+        return !m_state.is_disabled && !m_data.is_editable && e.button == PointerButton::Primary;
     };
     m_tap.on_tap_down = [this](const PointerEvent& e) {
         m_arena_tap_active = true;
@@ -563,6 +888,7 @@ void RenderComboBox::setup_behavior() {
     };
 
     on_pointer_down = [this](PointerEvent&) {
+        if (m_data.is_editable) return;
         if (m_arena_tap_active) return;
         if (m_state.is_disabled) return;
         const auto now = std::chrono::steady_clock::now();
@@ -577,6 +903,7 @@ void RenderComboBox::setup_behavior() {
     };
 
     on_pointer_up = [this](PointerEvent&) {
+        if (m_data.is_editable) return;
         if (m_arena_tap_active) return;
         if (m_state.is_pressed) {
             m_state.is_pressed = false;

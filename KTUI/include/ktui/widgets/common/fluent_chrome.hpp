@@ -115,8 +115,21 @@ public:
                                                    Rect anchor_box,
                                                    Vec2 popup_size,
                                                    float gap = 4.0f,
-                                                   PopupPresentationMode popup_mode = PopupPresentationMode::Auto) noexcept {
-        const float tb = win.titlebar_height();
+                                                   PopupPresentationMode popup_mode = PopupPresentationMode::Auto,
+                                                   const RenderNode* anchor_node = nullptr) noexcept {
+        float tb = win.titlebar_height();
+        if (anchor_node) {
+            bool in_client_tree = false;
+            for (const RenderNode* p = anchor_node; p != nullptr; p = p->parent()) {
+                if (p == win.root_render_box()) {
+                    in_client_tree = true;
+                    break;
+                }
+            }
+            if (!in_client_tree) {
+                tb = 0.0f;
+            }
+        }
         if (win.should_use_os_popup(popup_mode)) {
             const Rect bounds = win.monitor_work_area_in_window_coords();
             float gx = std::clamp(anchor_global.x, bounds.min_x + 4.0f,

@@ -42,17 +42,22 @@ struct ComboBoxInteractiveState {
     bool is_open{false};
     bool is_focused{false};
     bool is_disabled{false};
+    bool is_editable{false};
+    bool is_chevron_hovered{false};
+    bool is_chevron_pressed{false};
 };
 
 // ==============================================================================
 // 下拉框数据层 (ComboBox Data Layer)
-// 职责：只保存选项列表、当前选中索引、占位文本、禁用态与弹出呈现模式
+// 职责：只保存选项列表、当前选中索引、可编辑文本、占位文本、禁用态与弹出呈现模式
 // ==============================================================================
 struct ComboBoxData {
     std::vector<ComboBoxItem> items;
     int selected_index{-1};
     std::string placeholder{FrameworkStrings::current().select_placeholder};
     bool disabled{false};
+    bool is_editable{false};
+    std::string text;
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };
 

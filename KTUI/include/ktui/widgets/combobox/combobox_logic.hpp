@@ -12,6 +12,7 @@
 #include <ktui/tree/overlay.hpp>
 #include <ktui/tree/render_box.hpp>
 #include <ktui/widgets/scroll/scrollable_controller.hpp>
+#include <ktui/widgets/textbox/textbox_logic.hpp>
 #include <ktui/widgets/widget.hpp>
 
 #include <algorithm>
@@ -146,6 +147,7 @@ public:
     ~RenderComboBox() override {
         invalidate_alive_token();
         close_popup(true);
+        detach_editable_input();
     }
 
     void request_paint() override { mark_needs_paint(); }
@@ -196,12 +198,25 @@ public:
     void describe_semantics(SemanticInfo& out) const override {
         out.role = A11yRole::ComboBox;
         out.name = m_data.placeholder;
-        if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
+        if (m_data.is_editable) {
+            out.value = m_data.text;
+        } else if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
             out.value = m_data.items[static_cast<size_t>(m_data.selected_index)].label();
         }
         if (m_state.is_disabled) out.state |= A11yState_Disabled;
         out.state |= m_state.is_open ? A11yState_Expanded : A11yState_Collapsed;
     }
+
+    [[nodiscard]] bool is_editable() const noexcept { return m_data.is_editable; }
+    [[nodiscard]] const std::string& text() const noexcept { return m_data.text; }
+    [[nodiscard]] const std::shared_ptr<RenderTextBox>& input_box() const noexcept { return m_input; }
+
+    void set_editable(bool editable);
+    void set_text(const std::string& text, bool notify = false);
+    void set_on_text_changed(Fn<void(const std::string&)> cb) { m_on_text_changed = std::move(cb); }
+    [[nodiscard]] const Fn<void(const std::string&)>& on_text_changed_handler() const noexcept { return m_on_text_changed; }
+    void set_on_submit(Fn<void(const std::string&)> cb) { m_on_submit = std::move(cb); }
+    [[nodiscard]] const Fn<void(const std::string&)>& on_submit_handler() const noexcept { return m_on_submit; }
 
     [[nodiscard]] std::string selected_label() const {
         if (m_data.selected_index >= 0 && m_data.selected_index < static_cast<int>(m_data.items.size())) {
@@ -223,6 +238,9 @@ public:
     void set_placeholder(std::string text) {
         if (m_data.placeholder != text) {
             m_data.placeholder = std::move(text);
+            if (m_data.is_editable && m_input) {
+                sync_editable_input();
+            }
             mark_needs_paint();
         }
     }
@@ -267,17 +285,30 @@ private:
     void step_selection(int delta);
     void dispatch_style_event(const ComboBoxStyleEvent& ev);
     void setup_behavior();
+    void attach_editable_input();
+    void detach_editable_input();
+    void setup_editable_input_bridge();
+    void sync_editable_input();
+    [[nodiscard]] Rect chevron_btn_rect() const noexcept {
+        const float w = std::min(32.0f, size().x);
+        return Rect::from_xywh(std::max(0.0f, size().x - w), 0.0f, w, size().y);
+    }
 
     TapGestureRecognizer m_tap{nullptr};
+    TapGestureRecognizer m_chevron_tap{nullptr};
     bool m_arena_tap_active{false};
+    bool m_arena_chevron_active{false};
     bool m_suppress_next_open{false};
 
+    std::shared_ptr<RenderTextBox> m_input;
     ComboBoxData m_data;
     ComboBoxInteractiveState m_state;
     ComboBoxStyleConfig m_style_config;
     std::shared_ptr<IComboBoxStyle> m_style;
     uintptr_t m_style_tag{0};
     Fn<void(int, const std::string&)> m_on_change{nullptr};
+    Fn<void(const std::string&)> m_on_text_changed{nullptr};
+    Fn<void(const std::string&)> m_on_submit{nullptr};
 
     uint64_t m_overlay_id{0};
     Window* m_overlay_win{nullptr};
@@ -291,9 +322,13 @@ struct ComboBoxProps {
     int selected_index{-1};
     std::string placeholder{FrameworkStrings::current().select_placeholder};
     bool disabled{false};
+    bool is_editable{false};
+    std::string text;
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 
     Fn<void(int, const std::string&)> on_change{nullptr};
+    Fn<void(const std::string&)> on_text_changed{nullptr};
+    Fn<void(const std::string&)> on_submit{nullptr};
 
     StyleFactory<IComboBoxStyle> style_factory{nullptr};
     uintptr_t style_tag{0};
@@ -327,7 +362,11 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_visible_items, max_visible_items, int) ///< 下拉列表一次最多可见的选项行数
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.max_dropdown_height, max_dropdown_height, float) ///< 下拉弹出列表最大高度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.disabled, disabled, bool) ///< 是否禁用控件（禁用后不响应输入并降低对比度）
+    KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.is_editable, is_editable, bool) ///< 是否允许用户直接在下拉框内输入自由文本（WinUI 3 ComboBox.IsEditable）
+    KTUI_FLUENT_PROP(ComboBox, m_props.text, text, std::string) ///< 可编辑下拉框当前的文本内容
     KTUI_FLUENT_PROP(ComboBox, m_props.on_change, on_change, Fn<void(int, const std::string&)>) ///< 值或选中状态发生变化时触发的回调
+    KTUI_FLUENT_PROP(ComboBox, m_props.on_text_changed, on_text_changed, Fn<void(const std::string&)>) ///< 可编辑模式下输入文本发生变化时触发的回调
+    KTUI_FLUENT_PROP(ComboBox, m_props.on_submit, on_submit, Fn<void(const std::string&)>) ///< 可编辑模式下按回车提交文本时触发的回调
     KTUI_FLUENT_PROP_NOEXCEPT(ComboBox, m_props.popup_mode, popup_mode, PopupPresentationMode) ///< 弹出层呈现模式（InWindow 窗内模糊浮层 / OsWindow 独立窗口）
 
     template <typename ConcreteStyle>
@@ -404,6 +443,26 @@ inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Prope
     });
 }
 
+inline void ktui_bind_two_way(const std::shared_ptr<RenderComboBox>& node, Property<std::string>& prop, BindingGroup& bg) {
+    auto guard = std::make_shared<bool>(false);
+    node->set_text(prop.get(), false);
+    std::weak_ptr<RenderComboBox> weak = node;
+    bg.subscribe(prop, [weak, guard](const std::string& v) {
+        if (!*guard) {
+            if (auto n = weak.lock()) n->set_text(v, false);
+        }
+    });
+    auto prev = node->on_text_changed_handler();
+    Property<std::string>* p = &prop;
+    auto alive = prop.alive_token();
+    node->set_on_text_changed([prev = std::move(prev), p, guard, alive](const std::string& v) {
+        *guard = true;
+        if (auto ag = alive.lock(); ag && *ag) { p->set(v); }
+        if (prev) prev(v);
+        *guard = false;
+    });
+}
+
 class ComboBoxWidget : public Widget {
 public:
     explicit ComboBoxWidget(const ComboBoxProps& desc) : m_desc(desc) {}
@@ -433,17 +492,23 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderComboBox>& node) {
         node->set_items(m_desc.items);
-        if (!has_bindings()) {
-            node->set_selected_index(m_desc.selected_index, false);
-        }
         node->set_placeholder(m_desc.placeholder);
         node->set_dimensions(m_desc.width, m_desc.height,
                              m_desc.item_height, m_desc.font_size,
                              m_desc.max_visible_items, m_desc.max_dropdown_height);
         node->set_disabled(m_desc.disabled);
+        node->set_editable(m_desc.is_editable);
+        if (!has_bindings()) {
+            node->set_selected_index(m_desc.selected_index, false);
+            if (m_desc.is_editable && !m_desc.text.empty()) {
+                node->set_text(m_desc.text, false);
+            }
+        }
         node->set_pointer_reveal_enabled(m_desc.enable_pointer_reveal);
         node->set_popup_mode(m_desc.popup_mode);
         node->set_on_change(m_desc.on_change);
+        node->set_on_text_changed(m_desc.on_text_changed);
+        node->set_on_submit(m_desc.on_submit);
     }
 
     ComboBoxProps m_desc;
