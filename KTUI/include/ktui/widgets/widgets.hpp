@@ -56,6 +56,10 @@
 #include "button/button_style.hpp"
 #include "button/button_logic.hpp"
 
+#include "hyperlink_button/hyperlink_button_data.hpp"
+#include "hyperlink_button/hyperlink_button_style.hpp"
+#include "hyperlink_button/hyperlink_button_logic.hpp"
+
 #include "checkbox/checkbox_data.hpp"
 #include "checkbox/checkbox_style.hpp"
 #include "checkbox/checkbox_logic.hpp"

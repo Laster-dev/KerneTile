@@ -16,6 +16,7 @@ namespace ktui {
 
 class PaintContext;
 class ScrollableController;
+class WinUIScrollBar;
 struct BoxConstraints;
 
 // DataGrid 解析后视觉样式快照 (Fluent 2 Resolved Visual Tokens)
@@ -78,6 +79,10 @@ struct DataGridPaintState {
     float total_content_height{0.0f};
     bool expand_anim_active{false};
     bool has_summary_header{false};
+    float scroll_x{0.0f};
+    float max_scroll_x{0.0f};
+    float total_content_width{0.0f};
+    WinUIScrollBar* hscrollbar{nullptr};
 };
 
 // 可插拔 DataGrid 样式接口 (Style Layer)

@@ -116,6 +116,12 @@ public:
     [[nodiscard]] bool show_titlebar() const noexcept { return m_show_titlebar; }
     [[nodiscard]] bool has_custom_titlebar() const { return m_show_titlebar && !is_decorated(); }
     [[nodiscard]] float titlebar_height() const { return has_custom_titlebar() ? m_titlebar.height() : 0.0f; }
+    void set_titlebar_center_widget(WidgetPtr widget) {
+        m_titlebar_center_widget = std::move(widget);
+        m_titlebar_center_box = m_titlebar_center_widget ? m_titlebar_center_widget->create_render_node() : nullptr;
+        request_redraw();
+    }
+    [[nodiscard]] const std::shared_ptr<RenderBox>& titlebar_center_box() const noexcept { return m_titlebar_center_box; }
     // 允许自定义无边框浮窗（如 DockPanel 浮动工具窗）注册自定义非客户区命中测试（例如返回 MaximizeBtn 以对接 Win11 分屏布局 Snap Layouts）
     void set_custom_hit_test(Fn<TitlebarHitTest(PointF)> cb) { m_custom_hit_test = std::move(cb); }
     void set_resizable(bool resizable) {
@@ -328,6 +334,9 @@ public:
     void request_redraw() noexcept { m_needs_redraw = true; }
     [[nodiscard]] bool needs_redraw() const noexcept {
         return m_needs_redraw || m_overlay_manager.needs_redraw() ||
+               (m_titlebar_center_box && (m_titlebar_center_box->needs_paint() ||
+                                          m_titlebar_center_box->needs_layout() ||
+                                          m_titlebar_center_box->child_needs_layout())) ||
 #if KTUI_INSPECTOR_ACTIVE
                UiInspector::has_active_animations(m_inspector) ||
 #endif
@@ -395,6 +404,17 @@ private:
     float m_ui_scale{s_default_ui_scale};
     void* m_last_native_handle{nullptr};
     WindowTitlebar m_titlebar;
+    WidgetPtr m_titlebar_center_widget;
+    std::shared_ptr<RenderBox> m_titlebar_center_box;
+    bool m_titlebar_center_captured{false};
+    bool m_titlebar_center_hovered{false};
+    [[nodiscard]] bool is_on_titlebar_center(PointF pos) const noexcept {
+        if (!m_titlebar_center_box) return false;
+        const Vec2 off = m_titlebar_center_box->offset();
+        const Vec2 csz = m_titlebar_center_box->size();
+        return csz.x > 0.0f && csz.y > 0.0f &&
+               Rect::from_xywh(off.x, off.y, csz.x, csz.y).contains(pos);
+    }
 
     WidgetPtr m_content_widget;
     std::shared_ptr<RenderBox> m_root_render_box;

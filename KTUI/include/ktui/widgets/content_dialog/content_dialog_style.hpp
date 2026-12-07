@@ -17,6 +17,7 @@ struct ContentDialogStyleConfig {
     float width{420.0f};
     bool directional_rim{false};
     bool acrylic_grain{false};
+    float content_widget_height{0.0f};
 };
 
 // 对话框按钮命中区域（由样式层排版输出，供逻辑层处理点击与悬停）

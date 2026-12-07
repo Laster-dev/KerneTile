@@ -3,6 +3,7 @@
 #include <ktui/core/fn.hpp>
 #include <ktui/core/strings.hpp>
 #include <ktui/pal/platform_types.hpp>
+#include <ktui/widgets/widget.hpp>
 #include <cstdint>
 #include <string>
 
@@ -45,6 +46,7 @@ struct ContentDialogDesc {
     float width{420.0f};
     bool directional_rim{false};
     bool acrylic_grain{false};
+    WidgetPtr content_widget{nullptr};
     Fn<void(ContentDialogResult)> on_result{nullptr};
 };
 

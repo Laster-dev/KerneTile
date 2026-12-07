@@ -84,6 +84,8 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.expanded, expanded, bool) ///< 当前是否处于展开状态
     KTUI_FLUENT_PROP(NavigationViewItem, m_props.children, children, std::vector<NavigationViewItem>) ///< 子控件或子节点集合
     KTUI_FLUENT_PROP(NavigationViewItem, m_props.icon_painter, icon_painter, Fn<void(PaintContext&, Rect, Color)>) ///< 自定义矢量图标绘制回调
+    KTUI_FLUENT_PROP_NOEXCEPT(NavigationViewItem, m_props.selects_on_invoked, selects_on_invoked, bool) ///< 点击时是否选中该导航项（false 表示纯动作按钮）
+    KTUI_FLUENT_PROP(NavigationViewItem, m_props.on_click, on_click, Fn<void()>) ///< 点击该导航项时触发的自定义动作回调
 
     NavigationViewItem& children(std::initializer_list<NavigationViewItem> list) & { ///< 子控件或子节点集合
         m_props.children.assign(list.begin(), list.end());
@@ -104,6 +106,8 @@ public:
     [[nodiscard]] std::vector<NavigationViewItem>& children() noexcept { return m_props.children; }
     [[nodiscard]] const std::vector<NavigationViewItem>& children() const noexcept { return m_props.children; }
     [[nodiscard]] const Fn<void(PaintContext&, Rect, Color)>& icon_painter() const noexcept { return m_props.icon_painter; }
+    [[nodiscard]] bool selects_on_invoked() const noexcept { return m_props.selects_on_invoked; }
+    [[nodiscard]] const Fn<void()>& on_click() const noexcept { return m_props.on_click; }
 
     static NavigationViewItem header(std::string title);
     static NavigationViewItem separator();
@@ -123,6 +127,8 @@ private:
         bool expanded{false};
         std::vector<NavigationViewItem> children;
         Fn<void(PaintContext&, Rect, Color)> icon_painter{nullptr};
+        bool selects_on_invoked{true};
+        Fn<void()> on_click{nullptr};
     } m_props;
 };
 
@@ -154,6 +160,7 @@ struct NavigationViewData {
     Fn<void(const std::string&)> on_selection_changed{nullptr};
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
+    Fn<void(PaintContext&, Rect, Color)> settings_icon_painter{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
 };

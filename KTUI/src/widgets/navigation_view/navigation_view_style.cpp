@@ -311,9 +311,18 @@ void FluentNavigationViewStyle::paint_content_area(PaintContext& ctx,
         float ease = 1.0f - std::pow(1.0f - m_page_enter_progress, 3.0f);
         float slide_y = std::round((1.0f - ease) * 10.0f);
 
+        const bool clip_tl = state.data.header.empty() && tl_rad > 0.0f;
         ctx.push_clip(body, 0.0f);
-        PaintContext::OffsetScope scope(ctx, Vec2{state.content_box->offset().x, state.content_box->offset().y + slide_y});
-        state.content_box->paint(ctx);
+        if (clip_tl) {
+            ctx.push_clip(Rect::from_xywh(body.min_x, body.min_y, body.width() + tl_rad, body.height() + tl_rad), tl_rad);
+        }
+        {
+            PaintContext::OffsetScope scope(ctx, Vec2{state.content_box->offset().x, state.content_box->offset().y + slide_y});
+            state.content_box->paint(ctx);
+        }
+        if (clip_tl) {
+            ctx.pop_clip();
+        }
         ctx.pop_clip();
     }
 }
@@ -411,8 +420,12 @@ void FluentNavigationViewStyle::paint_left_row(PaintContext& ctx,
              : (is_selected ? style.icon_selected_color : style.icon_color);
 
     if (row.is_settings) {
-        float gear_scale = is_prs ? 0.90f : 1.0f;
-        NavigationViewStyleResolver::paint_settings_gear(ctx, icon_rect, ic, m_settings_gear_angle, gear_scale);
+        if (item.icon_painter()) {
+            item.icon_painter()(ctx, icon_rect, ic);
+        } else {
+            float gear_scale = is_prs ? 0.90f : 1.0f;
+            NavigationViewStyleResolver::paint_settings_gear(ctx, icon_rect, ic, m_settings_gear_angle, gear_scale);
+        }
     } else if (item.icon_painter()) {
         item.icon_painter()(ctx, icon_rect, ic);
     } else if (item.icon() != NavigationIcon::None) {

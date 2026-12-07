@@ -274,15 +274,41 @@ void FluentChartStyle::paint(PaintContext& ctx,
     }
 
     const Rect r = Rect::from_xywh(0.0f, 0.0f, size.x, size.y);
-    if (r.width() < 20.0f || r.height() < 20.0f) return;
+    if (r.width() < 8.0f || r.height() < 8.0f) return;
 
-    ctx.draw_box(r, ChartStyle::card_bg(theme.is_dark), ChartStyle::card_border(theme.is_dark), 8.0f, 1.0f);
-    ctx.push_clip(r, 8.0f);
+    const float rad = (data.corner_radius >= 0.0f) ? data.corner_radius : (data.compact ? 0.0f : 8.0f);
+    Color card_bd = ChartStyle::card_border(theme.is_dark);
+    if (data.compact && !data.series.empty()) {
+        Color sc = ChartStyle::resolve_color(data.series.front().color(), 0, theme.is_dark);
+        sc.a = theme.is_dark ? 0.65f : 0.75f;
+        card_bd = sc;
+    }
+    ctx.draw_box(r, ChartStyle::card_bg(theme.is_dark), card_bd, rad, 1.0f);
+    ctx.push_clip(r, rad);
 
-    float top_y = 14.0f;
+    if (data.compact) {
+        const Rect plot = Rect::from_xywh(1.0f, 1.0f, std::max(4.0f, r.width() - 2.0f),
+                                          std::max(4.0f, r.height() - 2.0f));
+        if (data.type == ChartType::Bar) {
+            paint_bar(ctx, r, plot, data, state, theme, host);
+        } else {
+            paint_line_or_waveform(ctx, r, plot, data, state, theme, host);
+        }
+        ctx.pop_clip();
+        return;
+    }
+
+    const bool small_tile = (!data.show_grid && data.title_font_size > 0.0f && data.title_font_size <= 11.5f);
+    const float title_y = small_tile ? 7.0f : 14.0f;
+    float top_y = title_y;
+    const float title_x = small_tile ? 10.0f : 16.0f;
+    float title_end_x = title_x;
     if (!data.title.empty()) {
-        ctx.draw_text(data.title, PointF{16.0f, top_y}, 13.5f, theme.colors.text_primary, FontWeight::SemiBold);
-        top_y += 24.0f;
+        const float title_sz = (data.title_font_size > 0.0f) ? data.title_font_size : 13.5f;
+        const FontWeight title_w = small_tile ? FontWeight::Medium : FontWeight::SemiBold;
+        ctx.draw_text(data.title, PointF{title_x, title_y}, title_sz, theme.colors.text_primary, title_w);
+        title_end_x = title_x + TextMeasure::measure_width(data.title, title_sz);
+        top_y += small_tile ? (title_sz + 6.0f) : 24.0f;
     }
 
     if (data.type == ChartType::Pie || data.type == ChartType::Donut) {
@@ -290,14 +316,26 @@ void FluentChartStyle::paint(PaintContext& ctx,
                                           std::max(40.0f, r.height() - top_y - 14.0f));
         paint_pie_or_donut(ctx, r, area, data, state, theme, host);
     } else {
+        const float left_pad = data.show_grid ? 48.0f : (small_tile ? 8.0f : 14.0f);
+        const float right_pad = small_tile ? 8.0f : 18.0f;
         if (data.show_legend && !data.series.empty()) {
-            const Rect leg = Rect::from_xywh(16.0f, top_y, std::max(40.0f, r.width() - 32.0f), 18.0f);
+            float legend_w = 0.0f;
+            for (size_t i = 0; i < data.series.size(); ++i) {
+                const std::string label = data.series[i].name().empty() ? ("Series " + std::to_string(i + 1)) : data.series[i].name();
+                if (i > 0) legend_w += 16.0f;
+                legend_w += 12.0f + TextMeasure::measure_width(label, 11.5f);
+            }
+            const float right_edge = r.width() - right_pad;
+            const bool fits_on_title_row = data.title.empty() || ((right_edge - legend_w) >= (title_end_x + 16.0f));
+            const float leg_x = std::max(title_x, right_edge - legend_w);
+            const float leg_y = fits_on_title_row ? (title_y + (small_tile ? -1.0f : 1.0f)) : top_y;
+            const Rect leg = Rect::from_xywh(leg_x, leg_y, std::max(40.0f, right_edge - leg_x + 2.0f), 18.0f);
             paint_legend(ctx, leg, data, theme);
-            top_y += 24.0f;
+            if (!fits_on_title_row || data.title.empty()) {
+                top_y += 22.0f;
+            }
         }
-        const float left_pad = 48.0f;
-        const float right_pad = 18.0f;
-        const float bottom_pad = data.x_labels.empty() ? 16.0f : 28.0f;
+        const float bottom_pad = data.x_labels.empty() ? (small_tile ? 8.0f : 16.0f) : 28.0f;
         const Rect plot = Rect::from_xywh(
             left_pad, top_y,
             std::max(40.0f, r.width() - left_pad - right_pad),
@@ -322,6 +360,9 @@ void FluentChartStyle::paint_legend(PaintContext& ctx, const Rect& area, const C
         const float tw = TextMeasure::measure_width(label, 11.5f);
         if (x + 14.0f + tw > area.max_x && i > 0) break;
         ctx.draw_rect(Rect::from_xywh(x, area.min_y + 4.0f, 8.0f, 8.0f), col, 4.0f, 0.0f);
+        if (s.dashed()) {
+            ctx.draw_rect(Rect::from_xywh(x + 1.0f, area.min_y + 7.2f, 2.5f, 1.6f), Color{0.0f, 0.0f, 0.0f, 0.55f}, 0.5f, 0.0f);
+        }
         ctx.draw_text(label, PointF{x + 12.0f, area.min_y + 1.0f}, 11.5f, theme.colors.text_secondary);
         x += 12.0f + tw + 16.0f;
     }
@@ -400,7 +441,7 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         return plot.max_y - norm * plot.height();
     };
 
-    if (data.show_grid) {
+    if (data.show_grid && !data.compact) {
         constexpr int kTicks = 4;
         const Color gcol = ChartStyle::grid_color(theme.is_dark);
         for (int i = 0; i <= kTicks; ++i) {
@@ -418,7 +459,7 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         }
     }
 
-    if (!data.x_labels.empty()) {
+    if (!data.x_labels.empty() && !data.compact) {
         const size_t n = data.x_labels.size();
         const size_t step = std::max<size_t>(1, n / 6);
         for (size_t i = 0; i < n; i += step) {
@@ -431,78 +472,253 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         }
     }
 
-    const float rs = std::clamp(ctx.render_scale(), 1.0f, 2.5f);
-    const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(plot.width() * rs), 1L, 3840L));
-    const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(plot.height() * rs), 1L, 2160L));
-    const uint32_t need_cap_w = std::min<uint32_t>(3840u, std::max<uint32_t>(256u, (pw + 255u) & ~255u));
-    const uint32_t need_cap_h = std::min<uint32_t>(2160u, std::max<uint32_t>(128u, (ph + 127u) & ~127u));
-    const bool morphing = !m_series_morph.is_settled();
-    if (need_cap_w > m_plot_buf_cap_w || need_cap_h > m_plot_buf_cap_h) {
-        m_plot_buf_cap_w = std::max(m_plot_buf_cap_w, need_cap_w);
-        m_plot_buf_cap_h = std::max(m_plot_buf_cap_h, need_cap_h);
-        m_plot_rgba.assign(static_cast<size_t>(m_plot_buf_cap_w) * m_plot_buf_cap_h * 4u, 0);
-        m_plot_dirty = true;
-    }
-    if (pw != m_plot_buf_w || ph != m_plot_buf_h ||
-        std::abs(rs - m_plot_buf_scale) > 0.01f || m_plot_buf_dark != theme.is_dark) {
-        m_plot_buf_w = pw;
-        m_plot_buf_h = ph;
-        m_plot_buf_scale = rs;
-        m_plot_buf_dark = theme.is_dark;
-        m_plot_dirty = true;
-    }
-
-    if (m_plot_dirty || morphing) {
-        const uint32_t clear_w = std::min(m_plot_buf_cap_w, pw + 1u);
-        const uint32_t clear_h = std::min(m_plot_buf_cap_h, ph + 1u);
-        for (uint32_t y = 0; y < clear_h; ++y) {
-            std::memset(m_plot_rgba.data() + static_cast<size_t>(y) * m_plot_buf_cap_w * 4u,
-                        0, static_cast<size_t>(clear_w) * 4u);
+    // Zero-bitmap direct GPU vector fast path for Waveform & compact charts:
+    // avoids allocating per-chart RGBA8 CPU buffers and DynamicAtlas texture pages (0 MB overhead for 30+ charts!)
+    if (data.type == ChartType::Waveform || data.compact) {
+        if (!m_plot_rgba.empty()) {
+            std::vector<uint8_t>().swap(m_plot_rgba);
+            m_plot_buf_cap_w = 0;
+            m_plot_buf_cap_h = 0;
         }
-        const float local_base_y = ((y_lo < 0.0f && y_hi > 0.0f) ? map_y(0.0f) : plot.max_y) - plot.min_y;
+        const float base_y = (y_lo < 0.0f && y_hi > 0.0f) ? map_y(0.0f) : plot.max_y;
+        ctx.push_clip(plot, 0.0f);
         for (size_t si = 0; si < active_series.size(); ++si) {
             const auto& s = active_series[si];
-            if (s.values().size() < 2) continue;
-            const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             const size_t n = s.values().size();
-
-            std::vector<PointF> local_pts;
-            local_pts.reserve(n);
+            if (n < 2) continue;
+            const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
+            Color fill_col = col;
+            fill_col.a = theme.is_dark ? 0.18f : 0.15f;
+            const float stroke_w = data.compact ? 1.0f : std::max(0.75f, s.stroke_width());
             const bool streaming_scroll = (state.stream_scroll_active && n >= 3);
             const float dx = streaming_scroll
                 ? (plot.width() / static_cast<float>(n - 2))
                 : (plot.width() / static_cast<float>(n - 1));
-            for (size_t i = 0; i < n; ++i) {
-                const float x = streaming_scroll
-                    ? ((static_cast<float>(i) - state.stream_scroll_phase) * dx)
-                    : (static_cast<float>(i) * dx);
-                local_pts.push_back(PointF{x, map_y(s.values()[i]) - plot.min_y});
+            const bool do_fill = s.fill_area() || data.compact;
+            const int kSub = (dx <= 4.5f || data.compact) ? 1 : ((dx <= 9.0f) ? 2 : 3);
+            auto eval_val = [&](float fidx) -> float {
+                const float cf = std::clamp(fidx, 0.0f, static_cast<float>(n - 1));
+                const size_t i1 = std::min(n - 1, static_cast<size_t>(std::floor(cf)));
+                const size_t i2 = std::min(n - 1, i1 + 1);
+                const float t = cf - static_cast<float>(i1);
+                const float v1 = s.values()[i1];
+                const float v2 = s.values()[i2];
+                if (kSub == 1) {
+                    return v1 + (v2 - v1) * t;
+                }
+                const size_t i0 = (i1 > 0) ? (i1 - 1) : i1;
+                const size_t i3 = std::min(n - 1, i2 + 1);
+                const float t2 = t * t;
+                const float t3 = t2 * t;
+                const float v0 = s.values()[i0];
+                const float v3 = s.values()[i3];
+                const float v = 0.5f * (
+                    (2.0f * v1) +
+                    (-v0 + v2) * t +
+                    (2.0f * v0 - 5.0f * v1 + 4.0f * v2 - v3) * t2 +
+                    (-v0 + 3.0f * v1 - 3.0f * v2 + v3) * t3);
+                return std::clamp(v, std::min(v1, v2), std::max(v1, v2));
+            };
+
+            if (do_fill && dx > 0.01f) {
+                const int col_w = data.compact ? 3 : 2;
+                const int px_start = static_cast<int>(std::floor(plot.min_x));
+                const int px_end = static_cast<int>(std::ceil(plot.max_x));
+                bool run_open = false;
+                float run_x = 0.0f, run_w = 0.0f, run_top = 0.0f, run_h = 0.0f;
+                auto flush_run = [&]() {
+                    if (run_open && run_w > 0.0f && run_h > 0.5f) {
+                        ctx.draw_rect(Rect::from_xywh(run_x, run_top, run_w, run_h),
+                                      fill_col, 0.0f, 0.0f);
+                    }
+                    run_open = false;
+                };
+                for (int px = px_start; px < px_end; px += col_w) {
+                    const float w_cur = static_cast<float>(std::min(col_w, px_end - px));
+                    const float xc = static_cast<float>(px) + w_cur * 0.5f;
+                    const float fidx = streaming_scroll
+                        ? (((xc - plot.min_x) / dx) + state.stream_scroll_phase)
+                        : ((xc - plot.min_x) / dx);
+                    if (fidx < 0.0f || fidx > static_cast<float>(n - 1)) {
+                        flush_run();
+                        continue;
+                    }
+                    const float y = std::clamp(map_y(eval_val(fidx)), plot.min_y, plot.max_y);
+                    const float top = std::min(y, base_y);
+                    const float h_fill = std::abs(base_y - y);
+                    if (h_fill <= 0.5f) {
+                        flush_run();
+                        continue;
+                    }
+                    if (run_open && std::abs(top - run_top) <= 0.75f && std::abs(h_fill - run_h) <= 0.75f) {
+                        run_w += w_cur;
+                    } else {
+                        flush_run();
+                        run_open = true;
+                        run_x = static_cast<float>(px);
+                        run_w = w_cur;
+                        run_top = top;
+                        run_h = h_fill;
+                    }
+                }
+                flush_run();
             }
 
-            if (s.fill_area()) {
-                const Path area = build_smooth_spline(local_pts, true, local_base_y);
-                Color fill_col = col;
-                fill_col.a = theme.is_dark ? 0.16f : 0.14f;
-                const auto mask = area.rasterize_fill(rs);
-                blend_chart_mask(m_plot_rgba, m_plot_buf_cap_w, pw, ph, mask, fill_col);
+            if (dx > 0.01f) {
+                // Sample in sample-locked parameter space (i + sub/kSub) so every data peak/corner
+                // is an exact vertex on every frame and translates rigidly with zero aliasing wobble;
+                // collapse collinear horizontal runs (e.g. 0% baselines) into single line segments!
+                bool has_prev = false;
+                bool horiz_run = false;
+                PointF prev_pt{};
+                PointF run_start{};
+                const bool is_dashed = s.dashed();
+                const float dash_on = std::max(1.5f, s.dash_length());
+                const float dash_off = std::max(1.5f, s.dash_gap());
+                const float dash_period = dash_on + dash_off;
+                float dash_acc = 0.0f;
+                auto emit_seg = [&](PointF a, PointF b) {
+                    const bool skip = (b.x < plot.min_x - 4.0f && a.x < plot.min_x - 4.0f) ||
+                                      (b.x > plot.max_x + 4.0f && a.x > plot.max_x + 4.0f);
+                    if (!is_dashed) {
+                        if (!skip) ctx.draw_line(a, b, col, stroke_w);
+                        return;
+                    }
+                    const float seg_dx = b.x - a.x;
+                    const float seg_dy = b.y - a.y;
+                    const float seg_len = std::sqrt(seg_dx * seg_dx + seg_dy * seg_dy);
+                    if (seg_len <= 0.001f) return;
+                    if (skip) {
+                        dash_acc = std::fmod(dash_acc + seg_len, dash_period);
+                        return;
+                    }
+                    float pos = 0.0f;
+                    while (pos < seg_len - 0.001f) {
+                        const float mod = std::fmod(dash_acc, dash_period);
+                        if (mod < dash_on) {
+                            const float draw_len = std::min(dash_on - mod, seg_len - pos);
+                            const float t0 = pos / seg_len;
+                            const float t1 = (pos + draw_len) / seg_len;
+                            ctx.draw_line(PointF{a.x + seg_dx * t0, a.y + seg_dy * t0},
+                                          PointF{a.x + seg_dx * t1, a.y + seg_dy * t1}, col, stroke_w);
+                            pos += draw_len;
+                            dash_acc += draw_len;
+                        } else {
+                            const float gap_len = std::min(dash_period - mod, seg_len - pos);
+                            pos += gap_len;
+                            dash_acc += gap_len;
+                        }
+                    }
+                };
+                for (size_t i = 0; i < n; ++i) {
+                    const int sub_end = (i + 1 < n) ? kSub : 1;
+                    for (int sub = 0; sub < sub_end; ++sub) {
+                        const float fidx = static_cast<float>(i) +
+                                           (static_cast<float>(sub) / static_cast<float>(kSub));
+                        const float cx = plot.min_x + (streaming_scroll
+                            ? ((fidx - state.stream_scroll_phase) * dx)
+                            : (fidx * dx));
+                        const float val = (sub == 0) ? s.values()[i] : eval_val(fidx);
+                        const float y = std::clamp(map_y(val), plot.min_y, plot.max_y);
+                        PointF cur_pt{cx, y};
+                        if (has_prev) {
+                            if (std::abs(cur_pt.y - prev_pt.y) <= 0.15f) {
+                                if (!horiz_run) {
+                                    horiz_run = true;
+                                    run_start = prev_pt;
+                                }
+                            } else {
+                                if (horiz_run) {
+                                    emit_seg(run_start, prev_pt);
+                                    horiz_run = false;
+                                }
+                                emit_seg(prev_pt, cur_pt);
+                            }
+                        }
+                        prev_pt = cur_pt;
+                        has_prev = true;
+                    }
+                }
+                if (horiz_run) {
+                    emit_seg(run_start, prev_pt);
+                }
             }
-
-            const Path curve = build_smooth_spline(local_pts, false, local_base_y);
-            const auto mask = curve.rasterize_stroke(s.stroke_width(), rs);
-            blend_chart_mask(m_plot_rgba, m_plot_buf_cap_w, pw, ph, mask, col);
         }
-        m_plot_dirty = false;
-        m_plot_rev++;
-    }
+        ctx.pop_clip();
+    } else {
+        const float rs = std::clamp(ctx.render_scale(), 1.0f, 2.5f);
+        const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(plot.width() * rs), 1L, 3840L));
+        const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(plot.height() * rs), 1L, 2160L));
+        const uint32_t need_cap_w = std::min<uint32_t>(3840u, std::max<uint32_t>(256u, (pw + 255u) & ~255u));
+        const uint32_t need_cap_h = std::min<uint32_t>(2160u, std::max<uint32_t>(128u, (ph + 127u) & ~127u));
+        const bool morphing = !m_series_morph.is_settled();
+        if (need_cap_w > m_plot_buf_cap_w || need_cap_h > m_plot_buf_cap_h) {
+            m_plot_buf_cap_w = std::max(m_plot_buf_cap_w, need_cap_w);
+            m_plot_buf_cap_h = std::max(m_plot_buf_cap_h, need_cap_h);
+            m_plot_rgba.assign(static_cast<size_t>(m_plot_buf_cap_w) * m_plot_buf_cap_h * 4u, 0);
+            m_plot_dirty = true;
+        }
+        if (pw != m_plot_buf_w || ph != m_plot_buf_h ||
+            std::abs(rs - m_plot_buf_scale) > 0.01f || m_plot_buf_dark != theme.is_dark) {
+            m_plot_buf_w = pw;
+            m_plot_buf_h = ph;
+            m_plot_buf_scale = rs;
+            m_plot_buf_dark = theme.is_dark;
+            m_plot_dirty = true;
+        }
 
-    const Rect uv_sub{
-        0.0f,
-        0.0f,
-        static_cast<float>(pw) / static_cast<float>(std::max(1u, m_plot_buf_cap_w)),
-        static_cast<float>(ph) / static_cast<float>(std::max(1u, m_plot_buf_cap_h))
-    };
-    ctx.draw_image(m_plot_cache_key, plot, m_plot_buf_cap_w, m_plot_buf_cap_h, m_plot_rgba.data(), 0.0f,
-                   Color::white(), uv_sub, m_plot_rev);
+        if (m_plot_dirty || morphing) {
+            const uint32_t clear_w = std::min(m_plot_buf_cap_w, pw + 1u);
+            const uint32_t clear_h = std::min(m_plot_buf_cap_h, ph + 1u);
+            for (uint32_t y = 0; y < clear_h; ++y) {
+                std::memset(m_plot_rgba.data() + static_cast<size_t>(y) * m_plot_buf_cap_w * 4u,
+                            0, static_cast<size_t>(clear_w) * 4u);
+            }
+            const float local_base_y = ((y_lo < 0.0f && y_hi > 0.0f) ? map_y(0.0f) : plot.max_y) - plot.min_y;
+            for (size_t si = 0; si < active_series.size(); ++si) {
+                const auto& s = active_series[si];
+                if (s.values().size() < 2) continue;
+                const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
+                const size_t n = s.values().size();
+
+                std::vector<PointF> local_pts;
+                local_pts.reserve(n);
+                const bool streaming_scroll = (state.stream_scroll_active && n >= 3);
+                const float dx = streaming_scroll
+                    ? (plot.width() / static_cast<float>(n - 2))
+                    : (plot.width() / static_cast<float>(n - 1));
+                for (size_t i = 0; i < n; ++i) {
+                    const float x = streaming_scroll
+                        ? ((static_cast<float>(i) - state.stream_scroll_phase) * dx)
+                        : (static_cast<float>(i) * dx);
+                    local_pts.push_back(PointF{x, map_y(s.values()[i]) - plot.min_y});
+                }
+
+                if (s.fill_area()) {
+                    const Path area = build_smooth_spline(local_pts, true, local_base_y);
+                    Color fill_col = col;
+                    fill_col.a = theme.is_dark ? 0.16f : 0.14f;
+                    const auto mask = area.rasterize_fill(rs);
+                    blend_chart_mask(m_plot_rgba, m_plot_buf_cap_w, pw, ph, mask, fill_col);
+                }
+
+                const Path curve = build_smooth_spline(local_pts, false, local_base_y);
+                const auto mask = curve.rasterize_stroke(s.stroke_width(), rs);
+                blend_chart_mask(m_plot_rgba, m_plot_buf_cap_w, pw, ph, mask, col);
+            }
+            m_plot_dirty = false;
+            m_plot_rev++;
+        }
+
+        const Rect uv_sub{
+            0.0f,
+            0.0f,
+            static_cast<float>(pw) / static_cast<float>(std::max(1u, m_plot_buf_cap_w)),
+            static_cast<float>(ph) / static_cast<float>(std::max(1u, m_plot_buf_cap_h))
+        };
+        ctx.draw_image(m_plot_cache_key, plot, m_plot_buf_cap_w, m_plot_buf_cap_h, m_plot_rgba.data(), 0.0f,
+                       Color::white(), uv_sub, m_plot_rev);
+    }
 
     if (data.show_points) {
         for (size_t si = 0; si < active_series.size(); ++si) {

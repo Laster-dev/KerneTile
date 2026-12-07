@@ -143,6 +143,9 @@ struct ChartProps {
     float y_max{0.0f};
     float donut_ratio{0.56f};
     bool live{true};
+    bool compact{false};
+    float corner_radius{-1.0f};
+    float title_font_size{-1.0f};
     std::function<void(RenderChart&, float)> on_tick{nullptr};
     std::function<std::unique_ptr<IChartStyle>()> style_factory;
     uintptr_t style_tag{0};
@@ -170,6 +173,9 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.y_max, y_max, float) ///< 图表 Y 轴手动上限
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.donut_ratio, donut_ratio, float) ///< 环形图内径镂空比例（0.0 ~ 1.0）
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.live, live, bool) ///< 是否启用实时波形连续滚动刷新
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.compact, compact, bool) ///< 紧凑缩略图模式（去边距/坐标轴/标题，满框绘制）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.corner_radius, corner_radius, float) ///< 显式圆角半径（<0 使用样式默认值）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.title_font_size, title_font_size, float) ///< 显式标题字号（<0 使用默认值 13.5）
     KTUI_FLUENT_PROP(Chart, m_props.on_tick, on_tick, std::function<void(RenderChart&, float)>) ///< 实时图表每帧采样更新回调
 
     Chart& size(float w, float h) & noexcept { m_props.width = w; m_props.height = h; return *this; } ///< 同时设置控件宽高或预设尺寸规格
@@ -312,6 +318,9 @@ private:
         d.y_max = m_desc.y_max;
         d.donut_ratio = m_desc.donut_ratio;
         d.live = m_desc.live;
+        d.compact = m_desc.compact;
+        d.corner_radius = m_desc.corner_radius;
+        d.title_font_size = m_desc.title_font_size;
         d.on_tick = m_desc.on_tick;
         node->set_data(d);
     }

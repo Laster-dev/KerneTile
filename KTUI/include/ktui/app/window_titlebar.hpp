@@ -37,11 +37,13 @@ public:
     Fn<void()> on_pin_toggle;
     Fn<void()> on_theme_toggle;
 
-    [[nodiscard]] float height() const noexcept { return kHeight; }
+    [[nodiscard]] float height() const noexcept { return m_height; }
+    void set_height(float h) noexcept { m_height = std::clamp(h, 28.0f, 64.0f); }
 
     // ==================== 自定义扩展接口 ====================
     void set_icon_text(std::string icon) { m_icon_text = std::move(icon); }
     [[nodiscard]] const std::string& icon_text() const noexcept { return m_icon_text; }
+    void set_icon_painter(Fn<void(PaintContext&, Rect)> painter) { m_icon_painter = std::move(painter); }
 
     void add_action(std::string glyph, std::string tooltip, Fn<void()> on_click) {
         m_actions.push_back(TitlebarAction{std::move(glyph), std::move(tooltip), std::move(on_click), true});
@@ -64,13 +66,13 @@ public:
     // ==================== 按钮几何计算 (右对齐依次排布) ====================
     [[nodiscard]] Rect close_rect(Vec2 win_size) const noexcept {
         if (!m_show_close) return Rect{};
-        return Rect::from_xywh(win_size.x - kButtonWidth, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - kButtonWidth, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] Rect maximize_rect(Vec2 win_size, bool resizable) const noexcept {
         if (!m_show_maximize || !resizable) return Rect{};
         float offset = kButtonWidth + (m_show_close ? kButtonWidth : 0.0f);
-        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] Rect minimize_rect(Vec2 win_size, bool resizable) const noexcept {
@@ -78,7 +80,7 @@ public:
         float offset = kButtonWidth;
         if (m_show_close) offset += kButtonWidth;
         if (m_show_maximize && resizable) offset += kButtonWidth;
-        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] Rect theme_rect(Vec2 win_size, bool resizable) const noexcept {
@@ -87,7 +89,7 @@ public:
         if (m_show_close) offset += kButtonWidth;
         if (m_show_maximize && resizable) offset += kButtonWidth;
         if (m_show_minimize) offset += kButtonWidth;
-        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] Rect pin_rect(Vec2 win_size, bool resizable) const noexcept {
@@ -97,7 +99,7 @@ public:
         if (m_show_maximize && resizable) offset += kButtonWidth;
         if (m_show_minimize) offset += kButtonWidth;
         if (m_show_theme) offset += kButtonWidth;
-        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] Rect action_rect(size_t index, Vec2 win_size, bool resizable) const noexcept {
@@ -109,7 +111,7 @@ public:
         if (m_show_theme) offset += kButtonWidth;
         if (m_show_pin) offset += kButtonWidth;
         offset += static_cast<float>(m_actions.size() - index) * kButtonWidth;
-        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, kHeight);
+        return Rect::from_xywh(win_size.x - offset, 0.0f, kButtonWidth, m_height);
     }
 
     [[nodiscard]] float buttons_left(Vec2 win_size, bool resizable) const noexcept {
@@ -125,7 +127,7 @@ public:
 
     // 坐标是否命中交互型标题栏按钮 (Pin / Theme / Custom Actions -> 返回 HTCLIENT 以接收点击并显示手型光标)
     [[nodiscard]] bool is_interactive_button_hit(PointF local_pos, Vec2 win_size, bool resizable) const noexcept {
-        if (local_pos.y < 0.0f || local_pos.y >= kHeight) return false;
+        if (local_pos.y < 0.0f || local_pos.y >= m_height) return false;
         if (m_show_theme && theme_rect(win_size, resizable).contains(local_pos)) return true;
         if (m_show_pin && pin_rect(win_size, resizable).contains(local_pos)) return true;
         for (size_t i = 0; i < m_actions.size(); ++i) {
@@ -142,7 +144,7 @@ public:
         }
 
         // 1. 优先测试标题栏右侧所有按钮 (必须在顶部/右侧缩放边界之前，确保 Win11 Snap Layout 准确命中 HTMAXBUTTON!)
-        if (local_pos.y >= 0.0f && local_pos.y < kHeight &&
+        if (local_pos.y >= 0.0f && local_pos.y < m_height &&
             local_pos.x >= 0.0f && local_pos.x <= win_size.x) {
             if (m_show_close && close_rect(win_size).contains(local_pos)) {
                 return TitlebarHitTest::CloseBtn;
@@ -176,7 +178,7 @@ public:
         }
 
         // 3. 标题栏左侧图标、标题与中间留白拖拽区
-        if (local_pos.y >= 0.0f && local_pos.y < kHeight &&
+        if (local_pos.y >= 0.0f && local_pos.y < m_height &&
             local_pos.x >= 0.0f && local_pos.x <= win_size.x) {
             return TitlebarHitTest::Caption;
         }
@@ -305,20 +307,22 @@ public:
             : Color{0xCF / 255.0f, 0x22 / 255.0f, 0x2E / 255.0f, 1.0f};
         const Color close_press = Color{close_hover.r * 0.85f, close_hover.g * 0.85f, close_hover.b * 0.85f, 1.0f};
 
-        const float cy = kHeight * 0.5f;
+        const float cy = m_height * 0.5f;
 
         // 1. 标题栏底盘 (启用自算云母时完全透出底层流动云母，非云母模式填充主题纯色)
         if (!transparent_bg) {
-            ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, win_size.x, kHeight), bar_bg, 0.0f, 0.0f);
+            ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, win_size.x, m_height), bar_bg, 0.0f, 0.0f);
         }
 
         // 2. 左侧应用图标 (16x16 @ x=10) + 左对齐标题文本 (裁剪在按钮区左侧 - 8px)
         const float title_right = buttons_left(win_size, resizable) - 8.0f;
         if (title_right > 20.0f) {
-            ctx.push_clip(Rect::from_xywh(0.0f, 0.0f, title_right, kHeight), 0.0f);
+            ctx.push_clip(Rect::from_xywh(0.0f, 0.0f, title_right, m_height), 0.0f);
 
-            const Rect icon_rect = Rect::from_xywh(10.0f, (kHeight - kIconSize) * 0.5f, kIconSize, kIconSize);
-            if (!m_icon_text.empty()) {
+            const Rect icon_rect = Rect::from_xywh(10.0f, (m_height - kIconSize) * 0.5f, kIconSize, kIconSize);
+            if (m_icon_painter) {
+                m_icon_painter(ctx, icon_rect);
+            } else if (!m_icon_text.empty()) {
                 ctx.draw_text(m_icon_text, PointF{icon_rect.min_x, icon_rect.min_y}, 13.0f, text_primary);
             } else {
                 // 默认几何双层窗格徽标
@@ -336,7 +340,7 @@ public:
             if (!title.empty()) {
                 constexpr float kTitleFontSize = 12.5f;
                 const float title_left = icon_rect.max_x + 8.0f;
-                const float text_y = (kHeight - kTitleFontSize * 1.35f) * 0.5f;
+                const float text_y = (m_height - kTitleFontSize * 1.35f) * 0.5f;
                 ctx.draw_text(title, PointF{title_left, text_y}, kTitleFontSize, text_primary);
             }
             ctx.pop_clip();
@@ -358,7 +362,7 @@ public:
                 ctx.draw_line(PointF{cx, cy - 4.5f}, PointF{cx, cy + 4.5f}, fg, 1.3f);
             } else if (!act.glyph.empty()) {
                 constexpr float fs = 13.0f;
-                ctx.draw_text(act.glyph, PointF{cx - 4.5f, (kHeight - fs * 1.35f) * 0.5f}, fs, fg);
+                ctx.draw_text(act.glyph, PointF{cx - 4.5f, (m_height - fs * 1.35f) * 0.5f}, fs, fg);
             }
         }
 
@@ -480,7 +484,7 @@ private:
     static constexpr int kRegionActionBase = 100;
 
     [[nodiscard]] int hit_region(PointF local_pos, Vec2 win_size, bool resizable) const noexcept {
-        if (local_pos.y < 0.0f || local_pos.y >= kHeight) return -1;
+        if (local_pos.y < 0.0f || local_pos.y >= m_height) return -1;
         if (m_show_close && close_rect(win_size).contains(local_pos)) return kRegionClose;
         if (m_show_maximize && resizable && maximize_rect(win_size, resizable).contains(local_pos)) return kRegionMax;
         if (m_show_minimize && minimize_rect(win_size, resizable).contains(local_pos)) return kRegionMin;
@@ -494,7 +498,9 @@ private:
         return -1;
     }
 
+    float m_height{kHeight};
     std::string m_icon_text;
+    Fn<void(PaintContext&, Rect)> m_icon_painter;
     std::vector<TitlebarAction> m_actions;
     bool m_show_pin{false};
     bool m_show_theme{false};

@@ -44,10 +44,22 @@ public:
     [[nodiscard]] float scroll_offset() const noexcept { return m_scroll.offset(); }
     [[nodiscard]] float max_scroll() const noexcept { return m_scroll.max_scroll(); }
     [[nodiscard]] float content_height() const noexcept { return m_content_height; }
+    [[nodiscard]] float scroll_offset_x() const noexcept { return m_hscroll.offset(); }
+    [[nodiscard]] float max_scroll_x() const noexcept { return m_hscroll.max_scroll(); }
+    [[nodiscard]] float content_width() const noexcept { return m_content_width; }
+    [[nodiscard]] bool horizontal_scroll_enabled() const noexcept { return m_horizontal_scroll; }
+    void set_horizontal_scroll(bool enabled) noexcept {
+        if (m_horizontal_scroll != enabled) {
+            m_horizontal_scroll = enabled;
+            if (!enabled) m_hscroll.jump_to(0.0f);
+            mark_needs_layout();
+        }
+    }
     [[nodiscard]] const WinUIScrollBar& scrollbar() const noexcept { return m_scroll.scrollbar(); }
 
     void set_rubber_band_enabled(bool enabled) noexcept {
         m_scroll.set_rubber_band_enabled(enabled);
+        m_hscroll.set_rubber_band_enabled(enabled);
     }
     [[nodiscard]] bool is_rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
     [[nodiscard]] bool rubber_band_enabled() const noexcept { return m_scroll.is_rubber_band_enabled(); }
@@ -107,11 +119,17 @@ private:
     float m_height{0.0f};
     float m_max_height{0.0f};
     float m_content_height{0.0f};
+    float m_content_width{0.0f};
+    bool m_horizontal_scroll{false};
     std::shared_ptr<RenderBox> m_child_box;
     ScrollableController m_scroll;
+    SmoothScrollPhysics m_hscroll;
+    WinUIScrollBar m_hbar;
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
     Fn<void(float, float)> m_on_scroll;
+
+    [[nodiscard]] Rect hscroll_viewport() const noexcept;
 
     mutable std::unique_ptr<IScrollViewStyle> m_style;
 };
@@ -120,6 +138,7 @@ struct ScrollViewProps {
     float width{0.0f};
     float height{0.0f};
     float max_height{0.0f};
+    bool horizontal_scroll{false};
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
@@ -141,6 +160,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.height, height, float) ///< 显式高度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.max_height, max_height, float) ///< 最大高度约束（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.horizontal_scroll, horizontal_scroll, bool) ///< 是否启用平滑横向滚动
     KTUI_FLUENT_PROP(ScrollView, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
@@ -217,6 +237,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderScrollView>();
         node->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
+        node->set_horizontal_scroll(m_desc.horizontal_scroll);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_on_scroll(m_desc.on_scroll);
@@ -236,6 +257,7 @@ public:
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto sv = std::static_pointer_cast<RenderScrollView>(node)) {
             sv->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
+            sv->set_horizontal_scroll(m_desc.horizontal_scroll);
             sv->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             sv->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
             sv->set_on_scroll(m_desc.on_scroll);

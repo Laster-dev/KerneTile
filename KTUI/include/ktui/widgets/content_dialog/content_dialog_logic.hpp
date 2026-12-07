@@ -39,10 +39,20 @@ public:
         m_style_config.width = desc.width;
         m_style_config.directional_rim = desc.directional_rim;
         m_style_config.acrylic_grain = desc.acrylic_grain;
+        if (desc.content_widget) {
+            m_content_widget = std::move(desc.content_widget);
+            m_content_box = m_content_widget->create_render_node();
+            if (m_content_box) {
+                append_child(m_content_box.get());
+            }
+        }
         setup_behavior();
     }
 
     ~RenderContentDialog() override {
+        if (m_content_box && m_content_box->parent() == this) {
+            remove_child(m_content_box.get());
+        }
         if (Window* win = Window::active_window()) {
             win->focus_manager().pop_focus_scope(this);
         }
@@ -61,9 +71,11 @@ public:
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
-    [[nodiscard]] Vec2 compute_size() const;
+    [[nodiscard]] Vec2 compute_size();
 
     void perform_layout() override { set_size(compute_size()); }
+    bool hit_test(HitTestResult& result, PointF local_position) override;
+    bool hit_test_touch(HitTestResult& result, PointF local_position) override;
     void paint(PaintContext& ctx) override;
 
     void set_smoke_backdrop_bounds(Vec2 dialog_global_pos, Vec2 window_size) {
@@ -93,6 +105,8 @@ private:
     ContentDialogInteractiveState m_state;
     ContentDialogStyleConfig m_style_config;
     std::unique_ptr<IContentDialogStyle> m_style;
+    WidgetPtr m_content_widget;
+    std::shared_ptr<RenderBox> m_content_box;
 
     Fn<void(ContentDialogResult)> m_on_close;
     Fn<void()> m_on_close_anim_done;
@@ -111,6 +125,8 @@ struct ContentDialog {
 
     KTUI_FLUENT_PROP(ContentDialog, desc.title, title, std::string) ///< 主标题文案
     KTUI_FLUENT_PROP(ContentDialog, desc.content, content, std::string) ///< 主体文本内容或自定义内容
+    KTUI_FLUENT_PROP(ContentDialog, desc.content_widget, content_widget, WidgetPtr) ///< 内嵌自定义子控件树
+    KTUI_FLUENT_PROP(ContentDialog, desc.content_widget, child, WidgetPtr) ///< 内嵌自定义子控件树（别名）
     KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button_text, std::string) ///< 主确认按钮文案
     KTUI_FLUENT_PROP(ContentDialog, desc.primary_button_text, primary_button, std::string) ///< 主确认按钮文案
     KTUI_FLUENT_PROP(ContentDialog, desc.secondary_button_text, secondary_button_text, std::string) ///< 次要操作按钮文案

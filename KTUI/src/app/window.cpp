@@ -66,6 +66,20 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
                 return !res.is_empty();
             }
         }
+        if (m_titlebar_center_box && tb_h > 0.0f) {
+            const Vec2 win_pos{client_pos.x, client_pos.y + tb_h};
+            if (is_on_titlebar_center(win_pos)) {
+                const Vec2 off = m_titlebar_center_box->offset();
+                const PointF local_pos{win_pos.x - off.x, win_pos.y - off.y};
+                const bool hit = (kind == PointerDeviceKind::Touch)
+                    ? m_titlebar_center_box->hit_test_touch(res, local_pos)
+                    : m_titlebar_center_box->hit_test(res, local_pos);
+                for (auto& entry : res.path()) {
+                    entry.viewport_offset = Vec2{0.0f, tb_h};
+                }
+                if (hit) return true;
+            }
+        }
         if (!m_root_render_box) return false;
         return (kind == PointerDeviceKind::Touch)
             ? m_root_render_box->hit_test_touch(res, client_pos)
@@ -621,8 +635,19 @@ void Window::ensure_renderer() {
 
 Rect Window::offset_ime_rect(Rect r) const {
     const float tb_h = titlebar_height();
-    r.min_y += tb_h;
-    r.max_y += tb_h;
+    bool in_titlebar_center = false;
+    if (m_titlebar_center_box) {
+        for (RenderNode* p = m_focus_manager.focused_node(); p != nullptr; p = p->parent()) {
+            if (p == m_titlebar_center_box.get()) {
+                in_titlebar_center = true;
+                break;
+            }
+        }
+    }
+    if (!in_titlebar_center) {
+        r.min_y += tb_h;
+        r.max_y += tb_h;
+    }
     if (m_ui_scale != 1.0f) {
         r.min_x *= m_ui_scale;
         r.min_y *= m_ui_scale;
@@ -698,6 +723,22 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         }
         ctx.pop_clip();
         m_titlebar.paint(ctx, sz, title(), m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), mica_flag);
+        if (m_titlebar_center_box) {
+            const float avail_left = 152.0f;
+            const float avail_right = m_titlebar.buttons_left(sz, is_resizable()) - 12.0f;
+            const float avail_w = std::max(0.0f, avail_right - avail_left);
+            const float box_w = std::min(380.0f, avail_w);
+            const float box_h = std::min(32.0f, std::max(24.0f, tb_h - 10.0f));
+            if (box_w >= 80.0f) {
+                m_titlebar_center_box->layout(BoxConstraints{box_w, box_w, box_h, box_h});
+                const Vec2 csz = m_titlebar_center_box->size();
+                const float cx = std::clamp((sz.x - csz.x) * 0.5f, avail_left, std::max(avail_left, avail_right - csz.x));
+                const float cy = std::round((tb_h - csz.y) * 0.5f);
+                m_titlebar_center_box->set_offset(Vec2{std::round(cx), cy});
+                PaintContext::OffsetScope center_scope(ctx, m_titlebar_center_box->offset());
+                m_titlebar_center_box->paint(ctx);
+            }
+        }
     } else {
         m_root_render_box->paint(ctx);
     }
@@ -708,8 +749,16 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         if (RenderBox* focused = m_focus_manager.focused_node();
             focused && !focused->draws_own_focus_ring() &&
             focused->size().x > 0.0f && focused->size().y > 0.0f) {
-            // 判断焦点节点是否位于 overlay 内（overlay 坐标不含 tb_h）
+            // 判断焦点节点是否位于 overlay 或标题栏中心区（其坐标已为窗口空间，不含 tb_h）
             bool in_overlay = false;
+            if (m_titlebar_center_box) {
+                for (RenderNode* p = focused; p != nullptr; p = p->parent()) {
+                    if (p == m_titlebar_center_box.get()) {
+                        in_overlay = true;
+                        break;
+                    }
+                }
+            }
             for (const auto& entry : m_overlay_manager.entries()) {
                 for (RenderNode* p = focused; p != nullptr; p = p->parent()) {
                     if (p == entry.content.get()) {
@@ -781,6 +830,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
 
     // 2. 清理上一帧脏标记 (在 paint() 前清空以保留动效步进产生的新脏标)
     m_root_render_box->clear_dirty_recursive();
+    if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
     clear_redraw_flag();
 
     // 3. 推进场景转场与自算云母焦点平滑过渡
@@ -1094,6 +1144,19 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
     const Vec2 win_sz = size();
     const bool resizable = is_resizable();
     const bool maximized = is_maximized();
+
+    if (m_titlebar_center_box && is_on_titlebar_center(pe.position)) {
+        if (m_titlebar.handle_pointer_leave()) {
+            request_redraw();
+        }
+        if (m_nonclient_cursor_active) {
+            m_nonclient_cursor_active = false;
+            if (m_platform_window) {
+                m_platform_window->set_cursor(m_event_dispatcher.mouse_tracker().active_cursor());
+            }
+        }
+        return false;
+    }
 
     if (pe.type == PlatformEventType::PointerHover || pe.type == PlatformEventType::PointerMove ||
         pe.type == PlatformEventType::PointerRemoved) {
@@ -1626,6 +1689,7 @@ void Window::init_internal_hooks() {
             local_pos.y *= inv_s;
         }
         if (has_custom_titlebar()) {
+            if (is_on_titlebar_center(local_pos)) return TitlebarHitTest::Client;
             return m_titlebar.hit_test(local_pos, size(), is_resizable(), is_maximized());
         }
         if (m_custom_hit_test) {

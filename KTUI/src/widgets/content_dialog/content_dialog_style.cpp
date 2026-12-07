@@ -62,7 +62,7 @@ Vec2 FluentContentDialogStyle::measure(const ContentDialogData& data,
                                        const BoxConstraints& constraints,
                                        Vec2 window_size,
                                        const Theme&) const {
-    float max_w = 540.0f;
+    float max_w = 760.0f;
     if (constraints.has_bounded_width()) {
         max_w = std::min(max_w, std::max(220.0f, constraints.max_width));
     } else if (window_size.x > 1.0f) {
@@ -71,9 +71,15 @@ Vec2 FluentContentDialogStyle::measure(const ContentDialogData& data,
     const float min_w = std::min(300.0f, max_w);
     const float w = std::clamp(cfg.width > 0.0f ? cfg.width : 420.0f, min_w, max_w);
     const float text_w = std::max(80.0f, w - 48.0f);
-    const int lines = static_cast<int>(wrap_lines(data.content, 13.5f, text_w).size());
-    const float body_h = 24.0f + (data.title.empty() ? 0.0f : 32.0f) +
-                         static_cast<float>(std::max(1, lines)) * 21.0f + 22.0f;
+    const int lines = data.content.empty() ? 0 : static_cast<int>(wrap_lines(data.content, 13.5f, text_w).size());
+    float text_h = static_cast<float>(lines) * 21.0f;
+    float custom_h = (cfg.content_widget_height > 0.0f)
+                         ? ((text_h > 0.0f ? 10.0f : 0.0f) + cfg.content_widget_height)
+                         : 0.0f;
+    if (text_h <= 0.0f && custom_h <= 0.0f) {
+        text_h = 21.0f;
+    }
+    const float body_h = 24.0f + (data.title.empty() ? 0.0f : 32.0f) + text_h + custom_h + 22.0f;
     constexpr float footer_h = 72.0f;
     return Vec2{w, std::ceil(body_h + footer_h)};
 }

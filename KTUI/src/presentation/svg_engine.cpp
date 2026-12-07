@@ -276,9 +276,10 @@ void SvgEngine::draw_svg_xml(PaintContext& ctx,
         return;
     }
 
+    const uint64_t xml_hash = fnv1a_hash(svg_xml);
     const float scale = std::max(1.0f, ctx.render_scale());
-    const uint32_t px_w = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.width() * scale)), 1U, 256U);
-    const uint32_t px_h = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.height() * scale)), 1U, 256U);
+    const uint32_t px_w = std::clamp(static_cast<uint32_t>(std::max(1L, std::lround(dst_rect.width() * scale))), 1U, 256U);
+    const uint32_t px_h = std::clamp(static_cast<uint32_t>(std::max(1L, std::lround(dst_rect.height() * scale))), 1U, 256U);
 
     // 角度量化至 3° 步长 (120 档，覆盖 360° 丝滑旋转且限制图集槽位占用)
     constexpr float kTwoPi = 6.28318530718f;
@@ -286,7 +287,6 @@ void SvgEngine::draw_svg_xml(PaintContext& ctx,
     if (norm_ang < 0.0f) norm_ang += kTwoPi;
     int angle_bucket = static_cast<int>(std::lround(norm_ang / kTwoPi * 120.0f)) % 120;
 
-    uint64_t xml_hash = fnv1a_hash(svg_xml);
     uint64_t base_key = combine_hash(combine_hash(xml_hash, px_w), px_h);
     uint64_t atlas_key = combine_hash(base_key, static_cast<uint64_t>(angle_bucket) + 0x517cc1b727220a95ULL);
 
@@ -316,8 +316,8 @@ void SvgEngine::draw_svg_xml_color(PaintContext& ctx,
     }
 
     const float scale = std::max(1.0f, ctx.render_scale());
-    const uint32_t px_w = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.width() * scale)), 1U, 256U);
-    const uint32_t px_h = std::clamp(static_cast<uint32_t>(std::ceil(dst_rect.height() * scale)), 1U, 256U);
+    const uint32_t px_w = std::clamp(static_cast<uint32_t>(std::max(1L, std::lround(dst_rect.width() * scale))), 1U, 256U);
+    const uint32_t px_h = std::clamp(static_cast<uint32_t>(std::max(1L, std::lround(dst_rect.height() * scale))), 1U, 256U);
 
     const uint64_t xml_hash = fnv1a_hash(svg_xml, 0x9e3779b97f4a7c15ULL);
     const uint64_t base_key = combine_hash(combine_hash(xml_hash, px_w), px_h);

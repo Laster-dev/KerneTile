@@ -107,6 +107,7 @@ struct DataGridRowVisual {
     float height_scale{1.0f};
     float expand_anim{0.0f};
     bool collapsing{false};
+    std::string row_id;
     std::string icon_svg;
     std::vector<DataGridCellMeta> cell_meta;
 };

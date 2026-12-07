@@ -23,6 +23,16 @@
 
 namespace ktui {
 
+// DataGrid 表头右键上下文菜单命中与定制信息
+struct DataGridHeaderContextMenuEvent {
+    class RenderDataGrid* grid{nullptr};         ///< 触发表头菜单的表格节点指针（异步回调请配合 alive_token() 判活）
+    int vis_col{-1};                             ///< 命中的可见列索引（未命中为 -1）
+    int orig_col{-1};                            ///< 命中的原始数据列索引（未命中为 -1）
+    Vec2 local_pos{};                            ///< 相对 DataGrid 左上角的局部坐标
+    PointF global_pos{};                         ///< 相对窗口客户区的全局坐标
+    std::vector<MenuFlyoutItem> default_items;   ///< 内置默认表头列显隐与重置菜单项（可追加/修改或直接返回全新列表）
+};
+
 // WinUI 3 高性能虚拟化数据表格 (RenderDataGrid - Logic Layer)
 // 固定表头 + 点击表头升/降序排序 + 列宽拖拽/列重排/右键显隐 + 拉框多选 + O(1) 视口虚拟化
 // 所有绘制与选中条动画完全委托给可插拔的 IDataGridStyle
@@ -55,6 +65,7 @@ public:
 
     // 任务管理器级树形多列行（TreeDataGrid）与双行汇总表头接口
     void set_tree_rows(std::vector<DataGridRow> tree_rows);
+    bool select_row_by_id(const std::string& row_id, bool scroll_into_view = true);
     bool toggle_row_expanded(size_t flat_row_idx);
     void update_column_summary(size_t col_idx, std::string summary);
     void set_on_row_expanded(Fn<void(const std::string&, bool)> cb) { m_on_row_expanded = std::move(cb); }
@@ -63,6 +74,13 @@ public:
     }
     void set_context_menu_items(std::vector<MenuFlyoutItem> items) {
         m_context_menu_items = std::move(items);
+    }
+    void set_header_context_menu_builder(
+        Fn<std::vector<MenuFlyoutItem>(const DataGridHeaderContextMenuEvent&)> builder) {
+        m_header_context_menu_builder = std::move(builder);
+    }
+    void set_header_context_menu_items(std::vector<MenuFlyoutItem> items) {
+        m_header_context_menu_items = std::move(items);
     }
     [[nodiscard]] bool has_tree_rows() const noexcept { return !m_tree_rows.empty(); }
     [[nodiscard]] bool has_summary_header() const noexcept {
@@ -82,6 +100,7 @@ public:
     void insert_column(size_t index, DataGridColumn col);
     bool erase_column(size_t index);
     [[nodiscard]] const std::vector<DataGridColumn>& columns() const noexcept { return m_columns; }
+    [[nodiscard]] const std::vector<float>& column_widths() const noexcept { return m_col_widths; }
     [[nodiscard]] const std::vector<std::vector<std::string>>& rows() const noexcept { return m_rows; }
     [[nodiscard]] const std::vector<DataGridRowVisual>& row_visuals() const noexcept { return m_row_visuals; }
     [[nodiscard]] const std::vector<size_t>& row_order() const noexcept { return m_order; }
@@ -207,6 +226,17 @@ public:
     }
     [[nodiscard]] int sorted_column() const noexcept { return m_sort_col; }
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
+    void set_sort_state(int col, DataGridSortDirection dir) {
+        if (col < 0 || static_cast<size_t>(col) >= m_columns.size() || dir == DataGridSortDirection::None) {
+            m_sort_col = -1;
+            m_sort_dir = DataGridSortDirection::None;
+        } else {
+            m_sort_col = col;
+            m_sort_dir = dir;
+        }
+        rebuild_row_order_preserve_sort();
+        mark_needs_paint();
+    }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
     [[nodiscard]] size_t selected_count() const noexcept { return m_selected_count; }
     [[nodiscard]] std::vector<size_t> selected_rows() const {
@@ -302,6 +332,7 @@ private:
     void reorder_column(size_t orig_col, int target_vis_slot);
 
     void show_header_column_menu(PointF global_pos);
+    void show_header_column_menu(Vec2 local_pos, PointF global_pos);
     bool show_body_context_menu(Vec2 local_pos, PointF global_pos);
 
     Rect body_rect() const noexcept {
@@ -375,8 +406,16 @@ private:
     Fn<void(size_t)> m_on_row_selected;
     Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)> m_context_menu_builder{nullptr};
     std::vector<MenuFlyoutItem> m_context_menu_items;
+    Fn<std::vector<MenuFlyoutItem>(const DataGridHeaderContextMenuEvent&)> m_header_context_menu_builder{nullptr};
+    std::vector<MenuFlyoutItem> m_header_context_menu_items;
     PopupHandle m_popup;
     size_t m_selected_count{0};
+    SmoothScrollPhysics m_hscroll;
+    WinUIScrollBar m_hbar;
+    float m_total_col_width{0.0f};
+
+    void update_hscroll_bounds() noexcept;
+    [[nodiscard]] Rect hscroll_viewport() const noexcept;
 };
 
 struct DataGridProps {
@@ -386,6 +425,8 @@ struct DataGridProps {
     Fn<void(const std::string&, bool)> on_row_expanded{nullptr};
     Fn<std::vector<MenuFlyoutItem>(const DataGridContextMenuEvent&)> context_menu_builder{nullptr};
     std::vector<MenuFlyoutItem> context_menu_items;
+    Fn<std::vector<MenuFlyoutItem>(const DataGridHeaderContextMenuEvent&)> header_context_menu_builder{nullptr};
+    std::vector<MenuFlyoutItem> header_context_menu_items;
     float row_height{34.0f};
     float header_height{0.0f};
     float width{0.0f};
@@ -443,6 +484,17 @@ public:
     }
     DataGrid&& context_menu(std::initializer_list<MenuFlyoutItem> items) && {
         m_props.context_menu_items.assign(items.begin(), items.end());
+        return std::move(*this);
+    }
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_context_menu_builder, header_context_menu_builder, Fn<std::vector<MenuFlyoutItem>(const DataGridHeaderContextMenuEvent&)>) ///< 表头右键上下文菜单扩展或完全重写回调（ev.default_items 含默认列显隐与重置项）
+    KTUI_FLUENT_PROP(DataGrid, m_props.header_context_menu_items, header_context_menu, std::vector<MenuFlyoutItem>) ///< 静态表头右键上下文菜单项列表（设置非空时替换默认表头菜单）
+
+    DataGrid& header_context_menu(std::initializer_list<MenuFlyoutItem> items) & {
+        m_props.header_context_menu_items.assign(items.begin(), items.end());
+        return *this;
+    }
+    DataGrid&& header_context_menu(std::initializer_list<MenuFlyoutItem> items) && {
+        m_props.header_context_menu_items.assign(items.begin(), items.end());
         return std::move(*this);
     }
 
@@ -690,6 +742,8 @@ private:
         node->set_header_font_family(m_desc.header_font_family);
         node->set_context_menu_builder(m_desc.context_menu_builder);
         node->set_context_menu_items(m_desc.context_menu_items);
+        node->set_header_context_menu_builder(m_desc.header_context_menu_builder);
+        node->set_header_context_menu_items(m_desc.header_context_menu_items);
         if (m_desc.list_binder) {
             m_desc.list_binder(node);
         }

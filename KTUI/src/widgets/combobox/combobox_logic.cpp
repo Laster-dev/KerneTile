@@ -323,7 +323,16 @@ void RenderComboBox::open_popup() {
         const float popup_w = std::max(size().x, 120.0f);
 
         Vec2 anchor = global_offset();
-        anchor.y += win->titlebar_height();
+        bool in_client_tree = false;
+        for (RenderNode* p = this; p != nullptr; p = p->parent()) {
+            if (p == win->root_render_box()) {
+                in_client_tree = true;
+                break;
+            }
+        }
+        if (in_client_tree) {
+            anchor.y += win->titlebar_height();
+        }
         const bool use_os = win->should_use_os_popup(m_data.popup_mode);
         const Rect bounds = use_os
             ? win->monitor_work_area_in_window_coords()

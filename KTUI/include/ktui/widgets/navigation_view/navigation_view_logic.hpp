@@ -126,6 +126,11 @@ public:
         m_data.on_pane_toggled = std::move(on_toggle);
     }
 
+    void set_settings_icon_painter(Fn<void(PaintContext&, Rect, Color)> painter) {
+        m_data.settings_icon_painter = std::move(painter);
+        m_settings_item.icon_painter(m_data.settings_icon_painter);
+    }
+
     void set_page_builder(Fn<WidgetPtr(const std::string&)> builder) {
         m_page_builder = std::move(builder);
         if (m_page_builder && !m_data.selected_id.empty()) {
@@ -375,6 +380,7 @@ struct NavigationViewProps {
     Fn<void(const std::string&)> on_change{nullptr};
     Fn<void()> on_back_requested{nullptr};
     Fn<void(bool)> on_pane_toggled{nullptr};
+    Fn<void(PaintContext&, Rect, Color)> settings_icon_painter{nullptr};
     std::optional<bool> enable_pointer_reveal{std::nullopt};
     PopupPresentationMode popup_mode{PopupPresentationMode::Auto};
     WidgetPtr child{nullptr};
@@ -416,6 +422,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.is_search_box_visible, is_search_box_visible, bool) ///< 是否在导航栏顶部显示内置菜单搜索框
     KTUI_FLUENT_PROP(NavigationView, m_props.search_placeholder, search_placeholder, std::string) ///< 侧栏内置搜索框占位提示文本
     KTUI_FLUENT_PROP(NavigationView, m_props.settings_label, settings_label, std::string) ///< 内置「设置」导航项显示文案
+    KTUI_FLUENT_PROP(NavigationView, m_props.settings_icon_painter, settings_icon_painter, Fn<void(PaintContext&, Rect, Color)>) ///< 内置「设置」导航项自定义矢量图标绘制回调
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.open_pane_length, open_pane_length, float) ///< 导航侧栏完全展开时的宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_pane_length, compact_pane_length, float) ///< 紧凑折叠态下导航栏宽度
     KTUI_FLUENT_PROP_NOEXCEPT(NavigationView, m_props.compact_mode_threshold_width, compact_mode_threshold_width, float) ///< 自动切换为紧凑图标导航栏的窗口宽度阈值
@@ -603,6 +610,7 @@ private:
         node->set_popup_mode(m_desc.popup_mode);
 
         node->set_callbacks(m_desc.on_change, m_desc.on_back_requested, m_desc.on_pane_toggled);
+        node->set_settings_icon_painter(m_desc.settings_icon_painter);
 
         if (!m_desc.selected_id.empty()) {
             node->set_selected_id(m_desc.selected_id, false, true);

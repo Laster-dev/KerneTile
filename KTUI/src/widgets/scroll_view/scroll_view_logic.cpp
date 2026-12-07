@@ -56,16 +56,19 @@ void RenderScrollView::perform_layout() {
                                     : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 240.0f);
 
     float child_h = 0.0f;
+    float child_w = target_w;
     if (auto* child = (first_child() ? first_child()->as_render_box() : nullptr)) {
         BoxConstraints child_c;
         child_c.min_width = target_w;
-        child_c.max_width = target_w;
+        child_c.max_width = m_horizontal_scroll ? std::numeric_limits<float>::infinity() : target_w;
         child_c.min_height = 0.0f;
         child_c.max_height = std::numeric_limits<float>::infinity();
         child->layout(child_c);
         child->set_offset(Vec2{0.0f, 0.0f});
+        child_w = child->size().x;
         child_h = child->size().y;
     }
+    m_content_width = child_w;
     m_content_height = child_h;
 
     float desired_h = m_height > 0.0f ? m_height : child_h;
@@ -76,9 +79,17 @@ void RenderScrollView::perform_layout() {
     set_size(Vec2{target_w, final_h});
     m_scroll.physics().set_viewport_extent(final_h);
     m_scroll.physics().set_max_scroll(std::max(0.0f, m_content_height - final_h));
+    m_hscroll.set_viewport_extent(target_w);
+    m_hscroll.set_max_scroll(std::max(0.0f, m_content_width - target_w));
     if (m_child_box) {
-        m_child_box->set_offset(Vec2{0.0f, -m_scroll.offset()});
+        m_child_box->set_offset(Vec2{-std::round(m_hscroll.offset()), -std::round(m_scroll.offset())});
     }
+}
+
+Rect RenderScrollView::hscroll_viewport() const noexcept {
+    const bool has_v = (m_scroll.max_scroll() > 0.5f);
+    const float right_reserve = has_v ? (WinUIScrollBar::kTrackWidth + 2.0f) : 0.0f;
+    return Rect::from_xywh(0.0f, 0.0f, std::max(0.0f, size().x - right_reserve), size().y);
 }
 
 bool RenderScrollView::hit_test(HitTestResult& result, PointF local_position) {
@@ -88,14 +99,17 @@ bool RenderScrollView::hit_test(HitTestResult& result, PointF local_position) {
     }
 
     // 若命中滚动条区域，直接由 ScrollView 自身捕获，避免误触底层子控件
-    if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Mouse)) {
+    const auto hm = m_hbar.compute_metrics(hscroll_viewport(), m_content_width, m_hscroll.offset());
+    if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Mouse) ||
+        m_hbar.hit_test(local_position, hm, PointerDeviceKind::Mouse) != WinUIScrollBar::HitPart::None) {
         result.add(this, local_position);
         return true;
     }
 
     // 否则转换到滚动后坐标命中测试子节点（与 paint 使用一致的 std::round 像素对齐偏移）
     if (m_child_box) {
-        PointF child_pos{local_position.x, local_position.y + std::round(m_scroll.offset())};
+        PointF child_pos{local_position.x + std::round(m_hscroll.offset()),
+                         local_position.y + std::round(m_scroll.offset())};
         m_child_box->hit_test(result, child_pos);
     }
     result.add(this, local_position);
@@ -104,12 +118,15 @@ bool RenderScrollView::hit_test(HitTestResult& result, PointF local_position) {
 
 bool RenderScrollView::hit_test_touch(HitTestResult& result, PointF local_position) {
     if (!bounds().contains(local_position)) return false;
-    if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Touch)) {
+    const auto hm = m_hbar.compute_metrics(hscroll_viewport(), m_content_width, m_hscroll.offset());
+    if (m_scroll.hit_test_scrollbar(local_position, PointerDeviceKind::Touch) ||
+        m_hbar.hit_test(local_position, hm, PointerDeviceKind::Touch) != WinUIScrollBar::HitPart::None) {
         result.add(this, local_position);
         return true;
     }
     if (m_child_box) {
-        PointF child_pos{local_position.x, local_position.y + std::round(m_scroll.offset())};
+        PointF child_pos{local_position.x + std::round(m_hscroll.offset()),
+                         local_position.y + std::round(m_scroll.offset())};
         m_child_box->hit_test_touch(result, child_pos);
     }
     result.add(this, local_position);
@@ -118,7 +135,10 @@ bool RenderScrollView::hit_test_touch(HitTestResult& result, PointF local_positi
 
 void RenderScrollView::paint(PaintContext& ctx) {
     const float prev_offset = m_scroll.offset();
-    if (m_scroll.update_frame()) {
+    const bool v_anim = m_scroll.update_frame();
+    const bool h_anim = m_hscroll.update();
+    const bool hbar_anim = m_hbar.update_animations(m_scroll.is_viewport_hovered());
+    if (v_anim || h_anim || hbar_anim) {
         mark_needs_paint();
     }
     if (m_on_scroll && std::abs(m_scroll.offset() - prev_offset) > 0.01f) {
@@ -139,29 +159,100 @@ void RenderScrollView::paint(PaintContext& ctx) {
     st.push_content_clip(ctx, vp, data, m_scroll.physics());
     if (m_child_box) {
         // 像素对齐滚动平移 (std::round)，确保内容与文字随滚动整像素同步移动，杜绝子像素抖动
-        const float snapped_scroll = std::round(m_scroll.offset());
-        m_child_box->set_offset(Vec2{0.0f, -snapped_scroll});
+        const float snapped_x = std::round(m_hscroll.offset());
+        const float snapped_y = std::round(m_scroll.offset());
+        m_child_box->set_offset(Vec2{-snapped_x, -snapped_y});
         PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
         m_child_box->paint(ctx);
     }
     st.pop_content_clip(ctx);
 
-    st.paint_overlay(ctx, vp, data, m_scroll, ThemeContext::current(), *this);
+    const Theme& theme = ThemeContext::current();
+    st.paint_overlay(ctx, vp, data, m_scroll, theme, *this);
+
+    if (m_hscroll.max_scroll() > 0.5f && m_content_width > 1.0f) {
+        m_hbar.paint(ctx, hscroll_viewport(), m_content_width, m_hscroll.offset(), theme);
+    }
 }
 
 void RenderScrollView::setup_behavior() {
+    m_hbar.set_horizontal(true);
     m_scroll.attach(*this, ScrollableController::Config{
         .get_viewport = [this]() { return Rect::from_xywh(0.0f, 0.0f, size().x, size().y); },
         .get_content_height = [this]() { return m_content_height; },
         .on_scroll_changed = [this]() {
             if (auto* content = m_child_box ? m_child_box.get() : (first_child() ? first_child()->as_render_box() : nullptr)) {
-                content->set_offset(Vec2{0.0f, -std::round(m_scroll.offset())});
+                content->set_offset(Vec2{-std::round(m_hscroll.offset()), -std::round(m_scroll.offset())});
             }
         },
         .line_step = 32.0f,
         .enable_touch_drag = true
     });
     m_scroll.bind_standard_handlers(*this, true);
+
+    auto prev_scroll = std::move(on_pointer_scroll);
+    on_pointer_scroll = [this, prev_scroll = std::move(prev_scroll)](PointerEvent& e) {
+        const bool horiz_intent = (std::abs(e.delta.x) > 0.01f) ||
+                                  (e.modifiers.shift && std::abs(e.delta.y) > 0.01f);
+        if (horiz_intent && m_hscroll.max_scroll() > 0.5f) {
+            const float delta = (std::abs(e.delta.x) > 0.01f) ? e.delta.x : e.delta.y;
+            m_hscroll.add_wheel_delta(delta);
+            m_hbar.notify_activity();
+            mark_needs_paint();
+            e.stop_propagation();
+            return;
+        }
+        if (prev_scroll) prev_scroll(e);
+    };
+    auto prev_hover = std::move(on_pointer_hover);
+    on_pointer_hover = [this, prev_hover = std::move(prev_hover)](PointerEvent& e) {
+        bool h_consumed = false;
+        if (m_hbar.handle_pointer_hover(e.local_position, hscroll_viewport(), m_content_width, m_hscroll.offset(), h_consumed)) {
+            mark_needs_paint();
+        }
+        if (h_consumed) return;
+        if (prev_hover) prev_hover(e);
+    };
+    auto prev_down = std::move(on_pointer_down);
+    on_pointer_down = [this, prev_down = std::move(prev_down)](PointerEvent& e) {
+        if (e.button == PointerButton::Primary &&
+            m_hbar.handle_pointer_down(e.local_position, hscroll_viewport(), m_content_width, m_hscroll, 48.0f, e.device_kind)) {
+            mark_needs_paint();
+            e.stop_propagation();
+            return;
+        }
+        if (prev_down) prev_down(e);
+    };
+    auto prev_move = std::move(on_pointer_move);
+    on_pointer_move = [this, prev_move = std::move(prev_move)](PointerEvent& e) {
+        if (m_hbar.is_dragging()) {
+            bool h_consumed = false;
+            if (m_hbar.handle_pointer_move(e.local_position, hscroll_viewport(), m_content_width, m_hscroll, h_consumed)) {
+                mark_needs_paint();
+            }
+            return;
+        }
+        if (prev_move) prev_move(e);
+    };
+    auto prev_up = std::move(on_pointer_up);
+    on_pointer_up = [this, prev_up = std::move(prev_up)](PointerEvent& e) {
+        if (m_hbar.handle_pointer_up()) {
+            mark_needs_paint();
+            return;
+        }
+        if (prev_up) prev_up(e);
+    };
+    auto prev_exit = std::move(on_pointer_exit);
+    on_pointer_exit = [this, prev_exit = std::move(prev_exit)](PointerEvent& e) {
+        m_hbar.handle_pointer_exit();
+        if (prev_exit) prev_exit(e);
+    };
+    auto prev_cancel = std::move(on_pointer_cancel);
+    on_pointer_cancel = [this, prev_cancel = std::move(prev_cancel)](PointerEvent& e) {
+        m_hbar.handle_pointer_up();
+        m_hbar.handle_pointer_exit();
+        if (prev_cancel) prev_cancel(e);
+    };
 }
 
 } // namespace ktui

@@ -2121,6 +2121,138 @@ void test_widget_audit_regressions() {
     }
 }
 
+void test_hyperlink_button_winui3() {
+    std::cout << "[Unit] WinUI 3 HyperlinkButton 令牌、布局、指针/键盘激活与 URI 安全导航..." << std::endl;
+
+    const Theme dark = Theme::dark();
+    const Theme light = Theme::light();
+
+    // 1. WinUI 3 Fluent 2 token parity (Dark & Light)
+    {
+        HyperlinkButtonStyleConfig cfg;
+        HyperlinkButtonInteractiveState idle{};
+        HyperlinkButtonInteractiveState hov{};
+        hov.is_hovered = true;
+        HyperlinkButtonInteractiveState prs{};
+        prs.is_hovered = true;
+        prs.is_pressed = true;
+        HyperlinkButtonInteractiveState dis{};
+        dis.is_disabled = true;
+
+        auto d_idle = HyperlinkButtonStyleResolver::resolve(cfg, idle, dark);
+        auto d_hov  = HyperlinkButtonStyleResolver::resolve(cfg, hov, dark);
+        auto d_prs  = HyperlinkButtonStyleResolver::resolve(cfg, prs, dark);
+        auto d_dis  = HyperlinkButtonStyleResolver::resolve(cfg, dis, dark);
+        check(d_idle.background.a == 0.0f && d_idle.border_width == 0.0f, "WinUI 3 HyperlinkButton idle bg & border transparent");
+        check(d_hov.background.a > 0.04f && d_prs.background.a > 0.02f, "WinUI 3 HyperlinkButton hover/pressed subtle pill fill");
+        check(!d_idle.draw_underline && d_hov.draw_underline && d_prs.draw_underline, "WinUI 3 OnHover underline active on hover/press");
+        check(d_idle.text != d_prs.text && d_dis.text.a < 0.5f, "WinUI 3 AccentTextFillColor transitions across idle/pressed/disabled");
+
+        auto l_idle = HyperlinkButtonStyleResolver::resolve(cfg, idle, light);
+        auto l_hov  = HyperlinkButtonStyleResolver::resolve(cfg, hov, light);
+        check(l_idle.background.a == 0.0f && l_hov.background.a > 0.02f, "WinUI 3 Light HyperlinkButton subtle fill");
+        check(l_idle.text != d_idle.text, "WinUI 3 Light vs Dark AccentTextFillColor");
+
+        cfg.underline = HyperlinkUnderline::Always;
+        check(HyperlinkButtonStyleResolver::resolve(cfg, idle, dark).draw_underline, "Underline Always draws at rest");
+        cfg.underline = HyperlinkUnderline::Never;
+        check(!HyperlinkButtonStyleResolver::resolve(cfg, hov, dark).draw_underline, "Underline Never suppressed on hover");
+    }
+
+    // 2. Semantic role, cursor shape, layout & activation (Click + NavigateUri + Visited + Keyboard)
+    {
+        int clicks = 0;
+        std::string navigated;
+
+        WidgetPtr w = HyperlinkButton("Microsoft Docs", "https://learn.microsoft.com/")
+            .track_visited(true)
+            .on_click([&]() { ++clicks; })
+            .on_navigate([&](const std::string& uri) { navigated = uri; });
+
+        auto node = std::static_pointer_cast<RenderHyperlinkButton>(w->create_render_node());
+        check(node != nullptr, "HyperlinkButton render node created");
+        check(node->cursor_shape == CursorShape::PointingHand, "HyperlinkButton uses PointingHand cursor");
+        check(node->is_focusable && !node->is_focus_disabled(), "HyperlinkButton focusable when enabled");
+
+        SemanticInfo sem;
+        node->describe_semantics(sem);
+        check(sem.role == A11yRole::Link, "HyperlinkButton reports A11yRole::Link");
+        check(sem.name == "Microsoft Docs" && sem.value == "https://learn.microsoft.com/", "HyperlinkButton semantics name/value");
+
+        node->layout(BoxConstraints::loose(Vec2{400.0f, 100.0f}), false);
+        check(node->size().x > 40.0f && node->size().y >= 32.0f, "HyperlinkButton layout size valid");
+
+        // Zero-size & text_wrap constraints
+        node->set_text_wrap(true);
+        node->layout(BoxConstraints::loose(Vec2{70.0f, 200.0f}), false);
+        check(node->size().x <= 70.0f && node->size().y >= 32.0f, "HyperlinkButton text_wrap constrains width cleanly");
+
+        // Keyboard Enter triggers on_click, on_navigate, and visited state
+        KeyEvent enter_ev{};
+        enter_ev.type = PlatformEventType::KeyDown;
+        enter_ev.logical_key = LogicalKey::enter;
+        auto res = node->handle_input_message(InputMessage::make_keyboard(&enter_ev));
+        check(res == InputMessageResult::Handled, "HyperlinkButton handles Enter key");
+        check(clicks == 1 && navigated == "https://learn.microsoft.com/", "Enter triggers on_click and on_navigate");
+        check(node->visited(), "track_visited marks link visited after activation");
+
+        // Disabled blocks activation and switches cursor
+        node->set_disabled(true);
+        check(node->cursor_shape == CursorShape::Forbidden && node->is_focus_disabled(), "Disabled switches cursor and focus");
+        res = node->handle_input_message(InputMessage::make_keyboard(&enter_ev));
+        check(res == InputMessageResult::Ignored && clicks == 1, "Disabled ignores activation");
+    }
+
+    // 3. URI scheme validation
+    {
+        check(RenderHyperlinkButton::is_safe_system_uri("https://example.com"), "Allows https");
+        check(RenderHyperlinkButton::is_safe_system_uri("http://example.com"), "Allows http");
+        check(RenderHyperlinkButton::is_safe_system_uri("mailto:user@example.com"), "Allows mailto");
+        check(RenderHyperlinkButton::is_safe_system_uri("ms-settings:privacy"), "Allows ms-settings");
+        check(!RenderHyperlinkButton::is_safe_system_uri("javascript:alert(1)"), "Rejects javascript scheme");
+        check(!RenderHyperlinkButton::is_safe_system_uri("cmd://calc"), "Rejects unsafe scheme");
+    }
+}
+
+void test_chart_dashed_and_datagrid_state() {
+    std::cout << "[Test] Running Chart Dashed & DataGrid Sort/Width API Tests..." << std::endl;
+
+    ChartSeries solid_s("Reads", {10.0f, 30.0f, 20.0f});
+    ChartSeries dashed_s = ChartSeries("Writes", {5.0f, 15.0f, 25.0f})
+                               .dashed(true)
+                               .dash_length(7.0f)
+                               .dash_gap(4.0f);
+    check(!solid_s.dashed() && dashed_s.dashed(), "ChartSeries dashed flag");
+    check(std::abs(dashed_s.dash_length() - 7.0f) < 0.01f &&
+              std::abs(dashed_s.dash_gap() - 4.0f) < 0.01f,
+          "ChartSeries dash_length and dash_gap getters");
+
+    auto chart = WidgetPtr(Chart(ChartType::Waveform)
+                               .title("Disk Transfer")
+                               .show_legend(true)
+                               .series({solid_s, dashed_s}));
+    auto rch = std::static_pointer_cast<RenderChart>(chart->create_render_node());
+    rch->layout(BoxConstraints::loose(Vec2{360.0f, 200.0f}), false);
+    check(rch->size().x > 0.0f && rch->size().y > 0.0f, "Chart dashed layout valid");
+
+    auto dg = WidgetPtr(DataGrid()
+                            .columns({
+                                DataGridColumn("Name").width(180.0f).sortable(true),
+                                DataGridColumn("PID").width(80.0f).sortable(true).numeric(true),
+                            })
+                            .tree_rows({
+                                DataGridRow({"a.exe", "100"}),
+                                DataGridRow({"b.exe", "20"}),
+                            }));
+    auto rdg = std::static_pointer_cast<RenderDataGrid>(dg->create_render_node());
+    rdg->layout(BoxConstraints::loose(Vec2{400.0f, 200.0f}), false);
+    check(rdg->column_widths().size() == 2 && std::abs(rdg->column_widths()[0] - 180.0f) < 1.0f,
+          "RenderDataGrid::column_widths exposes configured widths");
+    rdg->set_sort_state(1, DataGridSortDirection::Descending);
+    check(rdg->sorted_column() == 1 && rdg->sort_direction() == DataGridSortDirection::Descending,
+          "RenderDataGrid::set_sort_state updates sort column and direction");
+}
+
 } // namespace
 
 int main() {
@@ -2155,6 +2287,8 @@ int main() {
     test_tree_data_grid_summary_header_and_heatmap();
     test_tree_data_grid_group_collapse_and_header_customization();
     test_widget_audit_regressions();
+    test_hyperlink_button_winui3();
+    test_chart_dashed_and_datagrid_state();
 
     if (g_failed > 0) {
         std::cerr << "FAILED: " << g_failed << " assertion(s) failed." << std::endl;

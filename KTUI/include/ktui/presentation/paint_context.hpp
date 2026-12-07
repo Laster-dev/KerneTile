@@ -528,7 +528,18 @@ public:
         Rect abs_rect = to_absolute_rect(dst_rect);
         if (!is_abs_rect_visible(abs_rect, 2.0f)) return;
         if (m_renderer) {
-            m_renderer->draw_alpha_mask(cache_key, to_pixels(abs_rect), mask_w, mask_h, alpha_pixels, tint);
+            Rect px = to_pixels(abs_rect);
+            if (m_pixel_snapping && !m_has_transform) {
+                px.min_x = std::floor(px.min_x + 0.5f);
+                px.min_y = std::floor(px.min_y + 0.5f);
+                px.max_x = (std::abs((px.max_x - px.min_x) - static_cast<float>(mask_w)) <= 1.5f)
+                    ? (px.min_x + static_cast<float>(mask_w))
+                    : std::floor(px.max_x + 0.5f);
+                px.max_y = (std::abs((px.max_y - px.min_y) - static_cast<float>(mask_h)) <= 1.5f)
+                    ? (px.min_y + static_cast<float>(mask_h))
+                    : std::floor(px.max_y + 0.5f);
+            }
+            m_renderer->draw_alpha_mask(cache_key, px, mask_w, mask_h, alpha_pixels, tint);
         }
         m_primitive_count++;
     }
@@ -554,7 +565,18 @@ public:
         Rect abs_rect = to_absolute_rect(dst_rect);
         if (!is_abs_rect_visible(abs_rect, 2.0f)) return;
         if (m_renderer) {
-            m_renderer->draw_image(cache_key, to_pixels(abs_rect), img_w, img_h, rgba8_pixels,
+            Rect px = to_pixels(abs_rect);
+            if (m_pixel_snapping && !m_has_transform) {
+                px.min_x = std::floor(px.min_x + 0.5f);
+                px.min_y = std::floor(px.min_y + 0.5f);
+                px.max_x = (std::abs((px.max_x - px.min_x) - static_cast<float>(img_w)) <= 1.5f)
+                    ? (px.min_x + static_cast<float>(img_w))
+                    : std::floor(px.max_x + 0.5f);
+                px.max_y = (std::abs((px.max_y - px.min_y) - static_cast<float>(img_h)) <= 1.5f)
+                    ? (px.min_y + static_cast<float>(img_h))
+                    : std::floor(px.max_y + 0.5f);
+            }
+            m_renderer->draw_image(cache_key, px, img_w, img_h, rgba8_pixels,
                                    corner_radius * m_render_scale, tint, uv_rect, frame_revision);
         }
         m_primitive_count++;

@@ -138,8 +138,8 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     const float h = size.y;
 
     Rect panel = Rect::from_xywh(0.0f, 0.0f, w, h);
-    ctx.draw_rect(panel, theme.colors.card_surface, 6.0f, 0.0f);
-    ctx.draw_rect(panel, theme.colors.card_stroke, 6.0f, 1.0f);
+    ctx.draw_rect(panel, theme.colors.card_surface, 0.0f, 0.0f);
+    ctx.draw_rect(panel, theme.colors.card_stroke, 0.0f, 1.0f);
 
     Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.94f} : Color{0.0f, 0.0f, 0.0f, 0.90f};
     Color default_head_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.78f} : Color{0.0f, 0.0f, 0.0f, 0.72f};
@@ -156,10 +156,11 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     // 1. 固定表头
     const auto& vis_cols = state.vis_cols;
     const auto& inter = state.interactive;
-    ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), 5.0f);
+    ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), 0.0f);
     ctx.draw_rect(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), head_bg, 0.0f, 0.0f);
 
-    float cx = 1.0f;
+    const float scroll_x = std::round(state.scroll_x);
+    float cx = 1.0f - scroll_x;
     for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
         size_t c = vis_cols[vc];
         float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
@@ -253,7 +254,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     // 表头拖拽重排时的 2px 强调色插入指示线 + 跟随鼠标的浮动幽灵表头
     if (inter.dragging_col >= 0 && inter.dragging_col < static_cast<int>(state.columns.size())) {
         if (inter.drop_vis_slot >= 0 && inter.drop_vis_slot <= static_cast<int>(vis_cols.size())) {
-            float ix = 1.0f;
+            float ix = 1.0f - scroll_x;
             for (int s = 0; s < inter.drop_vis_slot && s < static_cast<int>(vis_cols.size()); ++s) {
                 size_t col_i = vis_cols[static_cast<size_t>(s)];
                 ix += (col_i < state.col_widths.size()) ? state.col_widths[col_i] : 120.0f;
@@ -363,7 +364,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
             continue;
         }
 
-        float cell_x = body_vp.min_x;
+        float cell_x = body_vp.min_x - scroll_x;
         const auto& row_data = state.rows[orig];
         for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
             const size_t c = vis_cols[vc];
@@ -466,6 +467,16 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
             ? state.total_content_height
             : static_cast<float>(state.rows.size()) * row_h;
         state.scroll->paint_scrollbar(ctx, body_vp, total_h, theme);
+        ctx.pop_clip();
+    }
+
+    if (state.hscrollbar && state.max_scroll_x > 0.5f && state.total_content_width > 1.0f) {
+        const bool has_v = (state.scroll && state.scroll->max_scroll() > 0.5f);
+        const float right_reserve = has_v ? (WinUIScrollBar::kTrackWidth + 2.0f) : 0.0f;
+        const Rect hvp = Rect::from_xywh(body_vp.min_x, body_vp.min_y,
+                                         std::max(0.0f, body_vp.width() - right_reserve), body_vp.height());
+        ctx.push_clip(body_vp, 4.0f);
+        state.hscrollbar->paint(ctx, hvp, state.total_content_width, state.scroll_x, theme);
         ctx.pop_clip();
     }
 }

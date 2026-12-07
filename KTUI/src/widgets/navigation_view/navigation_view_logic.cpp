@@ -150,7 +150,13 @@ void RenderNavigationView::activate_item(const NavigationViewItem& item, Navigat
     }
 
     close_submenu_flyout();
-    set_selected_id(item.effective_id(), true, true);
+    if (item.on_click()) {
+        auto cb = item.on_click();
+        cb();
+    }
+    if (item.selects_on_invoked()) {
+        set_selected_id(item.effective_id(), true, true);
+    }
     if (is_overlay_pane(eff) && m_data.is_pane_open) {
         set_pane_open(false, true);
     }
@@ -852,21 +858,35 @@ void RenderNavigationView::set_menu_items(std::vector<NavigationViewItem> items)
 
 void RenderNavigationView::set_selected_id(const std::string& id, bool notify, bool record_history) {
     if (id.empty() || m_data.selected_id == id) return;
-    m_data.selected_id = id;
-    if (record_history) {
-        if (m_history.empty() || m_history.back() != id) {
-            m_history.push_back(id);
-            if (m_history.size() > 32) m_history.erase(m_history.begin());
-        }
-    }
-    if (m_style) m_style->on_selection_changed(*this);
-    m_last_anim_time = std::chrono::steady_clock::now();
 
     if (m_page_builder) {
         auto w = m_page_builder(id);
-        if (w) {
-            set_content_widget(std::move(w));
+        if (!w) {
+            if (notify && m_data.on_selection_changed) {
+                m_data.on_selection_changed(id);
+            }
+            return;
         }
+        m_data.selected_id = id;
+        if (record_history) {
+            if (m_history.empty() || m_history.back() != id) {
+                m_history.push_back(id);
+                if (m_history.size() > 32) m_history.erase(m_history.begin());
+            }
+        }
+        if (m_style) m_style->on_selection_changed(*this);
+        m_last_anim_time = std::chrono::steady_clock::now();
+        set_content_widget(std::move(w));
+    } else {
+        m_data.selected_id = id;
+        if (record_history) {
+            if (m_history.empty() || m_history.back() != id) {
+                m_history.push_back(id);
+                if (m_history.size() > 32) m_history.erase(m_history.begin());
+            }
+        }
+        if (m_style) m_style->on_selection_changed(*this);
+        m_last_anim_time = std::chrono::steady_clock::now();
     }
     if (notify && m_data.on_selection_changed) {
         m_data.on_selection_changed(id);
@@ -1152,7 +1172,8 @@ void RenderNavigationView::rebuild_flat_items() {
     sync_expand_anims();
     m_main_rows.clear();
     m_footer_rows.clear();
-    m_settings_item = NavigationViewItem(m_data.settings_id, m_data.settings_label, NavigationIcon::Settings);
+    m_settings_item = NavigationViewItem(m_data.settings_id, m_data.settings_label, NavigationIcon::Settings)
+        .icon_painter(m_data.settings_icon_painter);
 
     for (const auto& item : m_data.menu_items) {
         float rh = (item.kind() == NavigationItemKind::Separator) ? 13.0f
