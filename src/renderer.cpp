@@ -1055,6 +1055,11 @@ public:
                     m_backdrop_tile_marks[dt.tile_id] = 1u;
                 }
             }
+            struct BackdropTileBox {
+                uint32_t tx0, ty0, tx1, ty1;
+                bool active{false};
+            };
+            std::vector<BackdropTileBox> bd_boxes;
             for (const auto& p : m_primitives) {
                 if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) == 0) continue;
                 const int bx0 = std::clamp(static_cast<int>(std::floor(p.min_x)), 0, static_cast<int>(m_config.width));
@@ -1062,20 +1067,45 @@ public:
                 const int bx1 = std::clamp(static_cast<int>(std::ceil(p.max_x)), 0, static_cast<int>(m_config.width));
                 const int by1 = std::clamp(static_cast<int>(std::ceil(p.max_y)), 0, static_cast<int>(m_config.height));
                 if (bx1 <= bx0 || by1 <= by0) continue;
-                const int pad = std::clamp(static_cast<int>(std::ceil(p.shadow_blur * 1.25f)), 24, 72);
+                const int pad = std::clamp(static_cast<int>(std::ceil(p.shadow_blur * 1.0f)), 24, 56);
                 const uint32_t rx0 = static_cast<uint32_t>(std::max(0, bx0 - pad));
                 const uint32_t ry0 = static_cast<uint32_t>(std::max(0, by0 - pad));
                 const uint32_t rx1 = static_cast<uint32_t>(std::min(static_cast<int>(m_config.width), bx1 + pad));
                 const uint32_t ry1 = static_cast<uint32_t>(std::min(static_cast<int>(m_config.height), by1 + pad));
                 if (rx1 <= rx0 || ry1 <= ry0 || tiles_x == 0 || tiles_y == 0) continue;
-                const uint32_t tx0 = rx0 / 16u;
-                const uint32_t ty0 = ry0 / 16u;
-                const uint32_t tx1 = std::min(tiles_x - 1u, (rx1 - 1u) / 16u);
-                const uint32_t ty1 = std::min(tiles_y - 1u, (ry1 - 1u) / 16u);
-                for (uint32_t ty = ty0; ty <= ty1; ++ty) {
-                    const uint32_t row_base = ty * tiles_x;
-                    for (uint32_t tx = tx0; tx <= tx1; ++tx) {
-                        m_backdrop_tile_marks[row_base + tx] = 1u;
+                bd_boxes.push_back(BackdropTileBox{
+                    rx0 / 16u,
+                    ry0 / 16u,
+                    std::min(tiles_x - 1u, (rx1 - 1u) / 16u),
+                    std::min(tiles_y - 1u, (ry1 - 1u) / 16u),
+                    false
+                });
+            }
+            // 按需不动点扩散：仅当某个 IsBackdropFilter 的采样区域与当前脏瓦片相交时，才将其扩边区域标脏，
+            // 避免屏幕另一角完全静止的 Toast/弹窗被迫全量重绘并拉大 GDI 提交外接矩形
+            bool expanded = true;
+            while (expanded) {
+                expanded = false;
+                for (auto& b : bd_boxes) {
+                    if (b.active) continue;
+                    bool hit_dirty = false;
+                    for (uint32_t ty = b.ty0; ty <= b.ty1 && !hit_dirty; ++ty) {
+                        const uint32_t row_base = ty * tiles_x;
+                        for (uint32_t tx = b.tx0; tx <= b.tx1; ++tx) {
+                            if (m_backdrop_tile_marks[row_base + tx] != 0u) {
+                                hit_dirty = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hit_dirty) continue;
+                    b.active = true;
+                    expanded = true;
+                    for (uint32_t ty = b.ty0; ty <= b.ty1; ++ty) {
+                        const uint32_t row_base = ty * tiles_x;
+                        for (uint32_t tx = b.tx0; tx <= b.tx1; ++tx) {
+                            m_backdrop_tile_marks[row_base + tx] = 1u;
+                        }
                     }
                 }
             }

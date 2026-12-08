@@ -1393,12 +1393,33 @@ void render_tile_range(
     }
 }
 
+inline uint32_t avg2_rgba8(uint32_t a, uint32_t b) noexcept {
+    return (a & b) + (((a ^ b) & 0xFEFEFEFEu) >> 1);
+}
+
+inline uint64_t unpack_rgba64_fast(const uint8_t* p) noexcept {
+    uint32_t v;
+    std::memcpy(&v, p, 4u);
+    uint64_t v64 = static_cast<uint64_t>(v);
+    v64 = (v64 | (v64 << 16)) & 0x0000FFFF0000FFFFULL;
+    return (v64 | (v64 << 8)) & 0x00FF00FF00FF00FFULL;
+}
+
+struct BackdropCompX {
+    int32_t x0;
+    int32_t x1;
+    uint32_t fx;
+    uint32_t inv_fx;
+};
+
 void apply_backdrop_blur_prim(
     const core::UiPrimitive& prim,
     std::span<const core::ClipRect> clip_rects,
     uint32_t width,
     uint32_t height,
-    uint8_t* dst_framebuffer)
+    uint8_t* dst_framebuffer,
+    bool enable_acrylic_grain,
+    uint32_t thread_count)
 {
     const int bx0 = std::clamp(static_cast<int>(std::floor(prim.min_x)), 0, static_cast<int>(width));
     const int by0 = std::clamp(static_cast<int>(std::floor(prim.min_y)), 0, static_cast<int>(height));
@@ -1406,7 +1427,7 @@ void apply_backdrop_blur_prim(
     const int by1 = std::clamp(static_cast<int>(std::ceil(prim.max_y)), 0, static_cast<int>(height));
     if (bx1 <= bx0 || by1 <= by0) return;
 
-    const int pad = std::clamp(static_cast<int>(std::ceil(prim.shadow_blur * 1.25f)), 24, 72);
+    const int pad = std::clamp(static_cast<int>(std::ceil(prim.shadow_blur * 1.0f)), 24, 56);
     const int rx0 = std::max(0, bx0 - pad);
     const int ry0 = std::max(0, by0 - pad);
     const int rx1 = std::min(static_cast<int>(width), bx1 + pad);
@@ -1415,71 +1436,122 @@ void apply_backdrop_blur_prim(
     const uint32_t rh = static_cast<uint32_t>(ry1 - ry0);
     if (rw == 0 || rh == 0) return;
 
+    // 对重度背景毛玻璃 (>=32x32) 直接以 2x2 SWAR 盒滤波降采样到半分辨率进行哈希、缓存与 3 层 Kawase 模糊：
+    // 1. 等效 4 层金字塔扩散半径，视觉无损
+    // 2. 拷贝、哈希、模糊与缓存内存均降至 1/4，彻底消除全分辨率最后一级 8-tap Upsample 瓶颈
+    const bool half_res = (rw >= 32u && rh >= 32u);
+    const uint32_t sw = half_res ? ((rw + 1u) >> 1) : rw;
+    const uint32_t sh = half_res ? ((rh + 1u) >> 1) : rh;
+
     thread_local std::vector<uint8_t> tl_crop;
-    const size_t crop_bytes = static_cast<size_t>(rw) * rh * 4u;
+    const size_t crop_bytes = static_cast<size_t>(sw) * sh * 4u;
     tl_crop.resize(crop_bytes);
 
     uint64_t crop_hash = 0xcbf29ce484222325ULL;
     auto fnv_step = [](uint64_t h, uint64_t v) noexcept -> uint64_t {
         return (h ^ v) * 0x100000001b3ULL;
     };
-    crop_hash = fnv_step(crop_hash, (static_cast<uint64_t>(rw) << 32u) | rh);
+    crop_hash = fnv_step(crop_hash, (static_cast<uint64_t>(sw) << 32u) | sh);
 
-    const size_t row_bytes = static_cast<size_t>(rw) * 4u;
-    const size_t row_qwords = row_bytes / 8u;
-    for (uint32_t y = 0; y < rh; ++y) {
-        const uint8_t* src = dst_framebuffer + (static_cast<size_t>(ry0 + y) * width + rx0) * 4u;
-        uint8_t* dst = tl_crop.data() + static_cast<size_t>(y) * row_bytes;
-        std::memcpy(dst, src, row_bytes);
-        for (size_t q = 0; q < row_qwords; ++q) {
-            uint64_t w;
-            std::memcpy(&w, src + q * 8u, 8u);
-            crop_hash = fnv_step(crop_hash, w);
+    if (half_res) {
+        const size_t fb_stride = static_cast<size_t>(width) * 4u;
+        const size_t dst_stride = static_cast<size_t>(sw) * 4u;
+        for (uint32_t sy = 0; sy < sh; ++sy) {
+            const uint32_t y0 = sy * 2u;
+            const uint32_t y1 = std::min(y0 + 1u, rh - 1u);
+            const uint8_t* src0 = dst_framebuffer + (static_cast<size_t>(ry0 + y0) * width + rx0) * 4u;
+            const uint8_t* src1 = dst_framebuffer + (static_cast<size_t>(ry0 + y1) * width + rx0) * 4u;
+            uint8_t* dst_row = tl_crop.data() + static_cast<size_t>(sy) * dst_stride;
+            (void)fb_stride;
+
+            uint32_t sx = 0;
+            const uint32_t full_pairs = rw >> 1;
+            for (; sx < full_pairs; ++sx) {
+                const size_t off = static_cast<size_t>(sx) * 8u;
+                uint32_t p00, p10, p01, p11;
+                std::memcpy(&p00, src0 + off, 4u);
+                std::memcpy(&p10, src0 + off + 4u, 4u);
+                std::memcpy(&p01, src1 + off, 4u);
+                std::memcpy(&p11, src1 + off + 4u, 4u);
+                const uint32_t avg = avg2_rgba8(avg2_rgba8(p00, p10), avg2_rgba8(p01, p11));
+                std::memcpy(dst_row + static_cast<size_t>(sx) * 4u, &avg, 4u);
+                crop_hash = fnv_step(crop_hash, avg);
+            }
+            if (sx < sw) {
+                const size_t off = static_cast<size_t>(rw - 1u) * 4u;
+                uint32_t p0, p1;
+                std::memcpy(&p0, src0 + off, 4u);
+                std::memcpy(&p1, src1 + off, 4u);
+                const uint32_t avg = avg2_rgba8(p0, p1);
+                std::memcpy(dst_row + static_cast<size_t>(sx) * 4u, &avg, 4u);
+                crop_hash = fnv_step(crop_hash, avg);
+            }
         }
-        if ((row_bytes & 4u) != 0u) {
-            uint32_t tail = 0;
-            std::memcpy(&tail, src + row_qwords * 8u, 4u);
-            crop_hash = fnv_step(crop_hash, tail);
+    } else {
+        const size_t row_bytes = static_cast<size_t>(rw) * 4u;
+        const size_t row_qwords = row_bytes / 8u;
+        for (uint32_t y = 0; y < rh; ++y) {
+            const uint8_t* src = dst_framebuffer + (static_cast<size_t>(ry0 + y) * width + rx0) * 4u;
+            uint8_t* dst = tl_crop.data() + static_cast<size_t>(y) * row_bytes;
+            std::memcpy(dst, src, row_bytes);
+            for (size_t q = 0; q < row_qwords; ++q) {
+                uint64_t w;
+                std::memcpy(&w, src + q * 8u, 8u);
+                crop_hash = fnv_step(crop_hash, w);
+            }
+            if ((row_bytes & 4u) != 0u) {
+                uint32_t tail = 0;
+                std::memcpy(&tail, src + row_qwords * 8u, 4u);
+                crop_hash = fnv_step(crop_hash, tail);
+            }
         }
     }
 
     struct BackdropCacheSlot {
-        uint32_t rw{0};
-        uint32_t rh{0};
+        uint32_t sw{0};
+        uint32_t sh{0};
         float radius{0.0f};
         uint64_t hash{0};
+        uint64_t last_used{0};
         std::vector<uint8_t> blurred;
     };
-    thread_local std::array<BackdropCacheSlot, 4> tl_blur_cache{};
-    thread_local uint32_t tl_cache_next{0};
+    static constexpr size_t kBlurCacheSlots = 16u;
+    thread_local std::array<BackdropCacheSlot, kBlurCacheSlots> tl_blur_cache{};
+    thread_local uint64_t tl_cache_tick{0};
+    const uint64_t now_tick = ++tl_cache_tick;
 
     const float blur_radius = std::max(28.0f, prim.shadow_blur);
     BackdropCacheSlot* hit = nullptr;
+    BackdropCacheSlot* lru_slot = &tl_blur_cache[0];
     for (auto& slot : tl_blur_cache) {
-        if (slot.rw == rw && slot.rh == rh && slot.radius == blur_radius &&
+        if (slot.sw == sw && slot.sh == sh && slot.radius == blur_radius &&
             slot.hash == crop_hash && slot.blurred.size() == crop_bytes) {
             hit = &slot;
+            slot.last_used = now_tick;
             break;
+        }
+        if (slot.last_used < lru_slot->last_used) {
+            lru_slot = &slot;
         }
     }
 
     if (!hit) {
-        hit = &tl_blur_cache[tl_cache_next];
-        tl_cache_next = (tl_cache_next + 1u) & 3u;
-        hit->rw = rw;
-        hit->rh = rh;
+        hit = lru_slot;
+        hit->sw = sw;
+        hit->sh = sh;
         hit->radius = blur_radius;
         hit->hash = crop_hash;
+        hit->last_used = now_tick;
         hit->blurred.resize(crop_bytes);
 
         fx::BlurParams bp{};
         bp.quality = fx::BlurQuality::High;
         bp.radius = blur_radius;
         bp.offset_scale = 1.6f;
-        bp.custom_levels = 4u;
-        fx::DualKawaseBlur::blur_cpu(tl_crop.data(), rw, rh, hit->blurred.data(), bp);
+        bp.custom_levels = half_res ? 3u : 4u;
+        fx::DualKawaseBlur::blur_cpu(tl_crop.data(), sw, sh, hit->blurred.data(), bp);
     }
-    const std::vector<uint8_t>& blurred = hit->blurred;
+    const uint8_t* blurred_data = hit->blurred.data();
 
     const float cx = (prim.min_x + prim.max_x) * 0.5f;
     const float cy = (prim.min_y + prim.max_y) * 0.5f;
@@ -1490,55 +1562,164 @@ void apply_backdrop_blur_prim(
     const float rtr = std::clamp(prim.radius_top_right, 0.0f, cap_r);
     const float rbr = std::clamp(prim.radius_bottom_right, 0.0f, cap_r);
     const float rbl = std::clamp(prim.radius_bottom_left, 0.0f, cap_r);
+    const float max_r = std::max({rtl, rtr, rbr, rbl});
     const float inv_tint_a = 1.0f - prim.color_a;
     const float inv_ta_safe = (prim.color_a > 0.001f) ? (1.0f / prim.color_a) : 0.0f;
     const float tint_luma = (prim.color_r * 0.299f + prim.color_g * 0.587f + prim.color_b * 0.114f) * inv_ta_safe;
     constexpr float kInv255 = 1.0f / 255.0f;
     const bool need_clip = (prim.clip_index != core::INVALID_INDEX_U16 && !clip_rects.empty());
 
-    for (int py = by0; py < by1; ++py) {
+    // 无圆角裁切影响的内区包围盒：内部像素 cov 恒等于 1.0，跳过 squircle SDF 与 dst 读取混合
+    const int ix0 = need_clip ? bx1 : std::clamp(static_cast<int>(std::ceil(prim.min_x + max_r + 1.0f)), bx0, bx1);
+    const int ix1 = need_clip ? bx0 : std::clamp(static_cast<int>(std::floor(prim.max_x - max_r - 1.0f)), bx0, bx1);
+    const int iy0 = need_clip ? by1 : std::clamp(static_cast<int>(std::ceil(prim.min_y + max_r + 1.0f)), by0, by1);
+    const int iy1 = need_clip ? by0 : std::clamp(static_cast<int>(std::floor(prim.max_y - max_r - 1.0f)), by0, by1);
+
+    const uint32_t box_w = static_cast<uint32_t>(bx1 - bx0);
+    const uint32_t box_h = static_cast<uint32_t>(by1 - by0);
+    const int32_t max_sx = static_cast<int32_t>(sw) - 1;
+    const int32_t max_sy = static_cast<int32_t>(sh) - 1;
+
+    thread_local std::vector<BackdropCompX> tl_comp_x;
+    if (half_res) {
+        tl_comp_x.resize(box_w);
+        for (uint32_t i = 0; i < box_w; ++i) {
+            const float sx_f = (static_cast<float>((bx0 + static_cast<int>(i)) - rx0) + 0.5f) * 0.5f - 0.5f;
+            const int32_t sx0 = static_cast<int32_t>(std::floor(sx_f));
+            const uint32_t fx = static_cast<uint32_t>(std::clamp(static_cast<int32_t>((sx_f - static_cast<float>(sx0)) * 256.0f + 0.5f), 0, 256));
+            tl_comp_x[i] = BackdropCompX{
+                std::clamp(sx0, 0, max_sx),
+                std::clamp(sx0 + 1, 0, max_sx),
+                fx,
+                256u - fx
+            };
+        }
+    }
+    const BackdropCompX* comp_x_ptr = half_res ? tl_comp_x.data() : nullptr;
+
+    auto composite_row = [&](uint32_t row_idx) {
+        const int py = by0 + static_cast<int>(row_idx);
         const float py_c = static_cast<float>(py) + 0.5f;
         const float dy = py_c - cy;
         const float ady = std::abs(dy);
         uint8_t* dst_row = dst_framebuffer + (static_cast<size_t>(py) * width + bx0) * 4u;
-        const uint8_t* blur_row = blurred.data() + (static_cast<size_t>(py - ry0) * rw + (bx0 - rx0)) * 4u;
-        for (int px = bx0; px < bx1; ++px) {
-            const float px_c = static_cast<float>(px) + 0.5f;
-            const float dx = px_c - cx;
-            const float raw_r = (dx >= 0.0f) ? ((dy >= 0.0f) ? rbr : rtr) : ((dy >= 0.0f) ? rbl : rtl);
-            float cov = std::clamp(0.5f - eval_squircle_box_distance(std::abs(dx), ady, hw, hh, raw_r), 0.0f, 1.0f);
-            if (need_clip && cov > 0.001f) {
-                cov *= eval_clip_alpha(px_c, py_c, prim.clip_index, clip_rects);
-            }
-            if (cov > 0.001f) {
-                const float br = static_cast<float>(blur_row[0]) * kInv255;
-                const float bg = static_cast<float>(blur_row[1]) * kInv255;
-                const float bb = static_cast<float>(blur_row[2]) * kInv255;
-                const float ba = static_cast<float>(blur_row[3]) * kInv255;
-                const float bg_luma = (ba > 0.001f) ? ((br * 0.299f + bg * 0.587f + bb * 0.114f) / ba) : 0.0f;
-                const float lshift = (tint_luma - bg_luma) * 0.55f * ba;
-                const float lr = std::clamp(br + lshift, 0.0f, ba);
-                const float lg = std::clamp(bg + lshift, 0.0f, ba);
-                const float lb = std::clamp(bb + lshift, 0.0f, ba);
-                const float fa = std::clamp(prim.color_a + ba * inv_tint_a, 0.0f, 1.0f);
-                const float grain = eval_acrylic_grain(px_c, py_c, 1.0f) * 0.015f * fa;
-                const float fr = std::clamp(prim.color_r + lr * inv_tint_a + grain, 0.0f, fa);
-                const float fg = std::clamp(prim.color_g + lg * inv_tint_a + grain, 0.0f, fa);
-                const float fb = std::clamp(prim.color_b + lb * inv_tint_a + grain, 0.0f, fa);
-                const float inv_c = 1.0f - cov;
-                const float dr = static_cast<float>(dst_row[0]) * kInv255;
-                const float dg = static_cast<float>(dst_row[1]) * kInv255;
-                const float db = static_cast<float>(dst_row[2]) * kInv255;
-                const float da = static_cast<float>(dst_row[3]) * kInv255;
-                dst_row[0] = static_cast<uint8_t>(std::clamp(fr * cov + dr * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dst_row[1] = static_cast<uint8_t>(std::clamp(fg * cov + dg * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dst_row[2] = static_cast<uint8_t>(std::clamp(fb * cov + db * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dst_row[3] = static_cast<uint8_t>(std::clamp(fa * cov + da * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
-            }
-            dst_row += 4;
-            blur_row += 4;
+        const bool row_interior_y = (py >= iy0 && py < iy1 && ix0 < ix1);
+
+        const uint8_t* b_row0 = nullptr;
+        const uint8_t* b_row1 = nullptr;
+        uint32_t fy = 0u, inv_fy = 256u;
+        if (half_res) {
+            const float sy_f = (static_cast<float>(py - ry0) + 0.5f) * 0.5f - 0.5f;
+            const int32_t sy0 = static_cast<int32_t>(std::floor(sy_f));
+            fy = static_cast<uint32_t>(std::clamp(static_cast<int32_t>((sy_f - static_cast<float>(sy0)) * 256.0f + 0.5f), 0, 256));
+            inv_fy = 256u - fy;
+            const int32_t csy0 = std::clamp(sy0, 0, max_sy);
+            const int32_t csy1 = std::clamp(sy0 + 1, 0, max_sy);
+            b_row0 = blurred_data + static_cast<size_t>(csy0) * sw * 4u;
+            b_row1 = blurred_data + static_cast<size_t>(csy1) * sw * 4u;
+        } else {
+            b_row0 = blurred_data + (static_cast<size_t>(py - ry0) * sw + (bx0 - rx0)) * 4u;
         }
+
+        auto sample_blurred = [&](uint32_t xi, float& br, float& bg, float& bb, float& ba) noexcept {
+            if (half_res) {
+                constexpr uint64_t kRound8 = 0x0080008000800080ULL;
+                constexpr uint64_t kMask8  = 0x00FF00FF00FF00FFULL;
+                const auto& cx_s = comp_x_ptr[xi];
+                const uint64_t p00 = unpack_rgba64_fast(b_row0 + static_cast<size_t>(cx_s.x0) * 4u);
+                const uint64_t p10 = unpack_rgba64_fast(b_row0 + static_cast<size_t>(cx_s.x1) * 4u);
+                const uint64_t p01 = unpack_rgba64_fast(b_row1 + static_cast<size_t>(cx_s.x0) * 4u);
+                const uint64_t p11 = unpack_rgba64_fast(b_row1 + static_cast<size_t>(cx_s.x1) * 4u);
+                const uint64_t h0 = ((p00 * cx_s.inv_fx + p10 * cx_s.fx + kRound8) >> 8) & kMask8;
+                const uint64_t h1 = ((p01 * cx_s.inv_fx + p11 * cx_s.fx + kRound8) >> 8) & kMask8;
+                const uint64_t b = ((h0 * inv_fy + h1 * fy + kRound8) >> 8) & kMask8;
+                br = static_cast<float>(b & 0xFFu) * kInv255;
+                bg = static_cast<float>((b >> 16) & 0xFFu) * kInv255;
+                bb = static_cast<float>((b >> 32) & 0xFFu) * kInv255;
+                ba = static_cast<float>((b >> 48) & 0xFFu) * kInv255;
+            } else {
+                const uint8_t* p = b_row0 + static_cast<size_t>(xi) * 4u;
+                br = static_cast<float>(p[0]) * kInv255;
+                bg = static_cast<float>(p[1]) * kInv255;
+                bb = static_cast<float>(p[2]) * kInv255;
+                ba = static_cast<float>(p[3]) * kInv255;
+            }
+        };
+
+        auto shade_pixel = [&](uint32_t xi, float px_c, float cov, uint8_t* out_px) noexcept {
+            float br, bg, bb, ba;
+            sample_blurred(xi, br, bg, bb, ba);
+            const float bg_luma = (ba > 0.001f) ? ((br * 0.299f + bg * 0.587f + bb * 0.114f) / ba) : 0.0f;
+            const float lshift = (tint_luma - bg_luma) * 0.55f * ba;
+            const float lr = std::clamp(br + lshift, 0.0f, ba);
+            const float lg = std::clamp(bg + lshift, 0.0f, ba);
+            const float lb = std::clamp(bb + lshift, 0.0f, ba);
+            const float fa = std::clamp(prim.color_a + ba * inv_tint_a, 0.0f, 1.0f);
+            const float grain = enable_acrylic_grain ? (eval_acrylic_grain(px_c, py_c, 1.0f) * 0.015f * fa) : 0.0f;
+            const float fr = std::clamp(prim.color_r + lr * inv_tint_a + grain, 0.0f, fa);
+            const float fg = std::clamp(prim.color_g + lg * inv_tint_a + grain, 0.0f, fa);
+            const float fb = std::clamp(prim.color_b + lb * inv_tint_a + grain, 0.0f, fa);
+            if (cov >= 0.999f) {
+                out_px[0] = static_cast<uint8_t>(fr * 255.0f + 0.5f);
+                out_px[1] = static_cast<uint8_t>(fg * 255.0f + 0.5f);
+                out_px[2] = static_cast<uint8_t>(fb * 255.0f + 0.5f);
+                out_px[3] = static_cast<uint8_t>(fa * 255.0f + 0.5f);
+            } else {
+                const float inv_c = 1.0f - cov;
+                const float dr = static_cast<float>(out_px[0]) * kInv255;
+                const float dg = static_cast<float>(out_px[1]) * kInv255;
+                const float db = static_cast<float>(out_px[2]) * kInv255;
+                const float da = static_cast<float>(out_px[3]) * kInv255;
+                out_px[0] = static_cast<uint8_t>(std::clamp(fr * cov + dr * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
+                out_px[1] = static_cast<uint8_t>(std::clamp(fg * cov + dg * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
+                out_px[2] = static_cast<uint8_t>(std::clamp(fb * cov + db * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
+                out_px[3] = static_cast<uint8_t>(std::clamp(fa * cov + da * inv_c, 0.0f, 1.0f) * 255.0f + 0.5f);
+            }
+        };
+
+        auto run_edge_span = [&](int x_start, int x_end) {
+            uint8_t* p_dst = dst_row + static_cast<size_t>(x_start - bx0) * 4u;
+            for (int px = x_start; px < x_end; ++px, p_dst += 4) {
+                const float px_c = static_cast<float>(px) + 0.5f;
+                const float dx = px_c - cx;
+                const float raw_r = (dx >= 0.0f) ? ((dy >= 0.0f) ? rbr : rtr) : ((dy >= 0.0f) ? rbl : rtl);
+                float cov = std::clamp(0.5f - eval_squircle_box_distance(std::abs(dx), ady, hw, hh, raw_r), 0.0f, 1.0f);
+                if (need_clip && cov > 0.001f) {
+                    cov *= eval_clip_alpha(px_c, py_c, prim.clip_index, clip_rects);
+                }
+                if (cov > 0.001f) {
+                    shade_pixel(static_cast<uint32_t>(px - bx0), px_c, cov, p_dst);
+                }
+            }
+        };
+
+        if (!row_interior_y) {
+            run_edge_span(bx0, bx1);
+        } else {
+            run_edge_span(bx0, ix0);
+            uint8_t* p_dst = dst_row + static_cast<size_t>(ix0 - bx0) * 4u;
+            for (int px = ix0; px < ix1; ++px, p_dst += 4) {
+                shade_pixel(static_cast<uint32_t>(px - bx0), static_cast<float>(px) + 0.5f, 1.0f, p_dst);
+            }
+            run_edge_span(ix1, bx1);
+        }
+    };
+
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    for (uint32_t r = 0; r < box_h; ++r) {
+        composite_row(r);
     }
+#else
+    const uint32_t cpu_cores = std::thread::hardware_concurrency();
+    const uint32_t threads = (thread_count > 0) ? thread_count : std::clamp(cpu_cores, 1u, 8u);
+    if (threads <= 1u || box_h < 32u || static_cast<uint64_t>(box_w) * box_h < 16384u) {
+        for (uint32_t r = 0; r < box_h; ++r) {
+            composite_row(r);
+        }
+    } else {
+        CpuTileThreadPool::instance().parallel_for_tiles(box_h, threads, composite_row);
+    }
+#endif
 }
 } // namespace
 
@@ -1593,9 +1774,11 @@ void CpuTileRasterizer::render(
         }
     }
 
-    auto dispatch_tiles = [&](uint32_t min_p, uint32_t max_p, bool load_dst) {
+    auto dispatch_tile_list = [&](std::span<const uint32_t> tile_list, uint32_t min_p, uint32_t max_p, bool load_dst) {
+        const uint32_t list_count = static_cast<uint32_t>(tile_list.size());
+        if (list_count == 0u) return;
         auto run_tile = [&](uint32_t i) {
-            const uint32_t tile_id = params.dirty_tiles[i];
+            const uint32_t tile_id = tile_list[i];
             const uint32_t tx = tile_id % tiles_x;
             const uint32_t ty = tile_id / tiles_x;
             render_tile_range(tx, ty, tile_id, params.width, params.height,
@@ -1609,46 +1792,99 @@ void CpuTileRasterizer::render(
                               min_p, max_p, load_dst);
         };
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-        for (uint32_t i = 0; i < dirty_count; ++i) {
+        for (uint32_t i = 0; i < list_count; ++i) {
             run_tile(i);
         }
 #else
         const uint32_t cpu_cores = std::thread::hardware_concurrency();
         const uint32_t threads = (params.thread_count > 0)
             ? params.thread_count
-            : calculate_worker_threads(dirty_count, cpu_cores);
-        if (threads <= 1u || dirty_count <= 8u) {
-            for (uint32_t i = 0; i < dirty_count; ++i) {
+            : calculate_worker_threads(list_count, cpu_cores);
+        if (threads <= 1u || list_count <= 8u) {
+            for (uint32_t i = 0; i < list_count; ++i) {
                 run_tile(i);
             }
             return;
         }
-        CpuTileThreadPool::instance().parallel_for_tiles(dirty_count, threads, run_tile);
+        CpuTileThreadPool::instance().parallel_for_tiles(list_count, threads, run_tile);
 #endif
     };
 
     if (first_backdrop_id == UINT32_MAX) {
-        dispatch_tiles(0u, UINT32_MAX, false);
+        dispatch_tile_list(params.dirty_tiles, 0u, UINT32_MAX, false);
         return;
     }
 
-    // 多层背景模糊依次分段合成：在每个 IsBackdropFilter 图元前落盘先序背景，再执行局部模糊并继续后续层
+    // 预筛与当前脏瓦片集合相交的 IsBackdropFilter，未触碰脏区的静止弹窗跳过模糊计算
+    const uint32_t tiles_y = (params.height + 15u) / 16u;
+    const uint32_t total_tiles = tiles_x * tiles_y;
+    thread_local std::vector<uint8_t> tl_dirty_mask;
+    tl_dirty_mask.assign(total_tiles, 0u);
+    for (uint32_t tid : params.dirty_tiles) {
+        if (tid < total_tiles) tl_dirty_mask[tid] = 1u;
+    }
+
+    auto backdrop_touches_dirty = [&](const core::UiPrimitive& prim) noexcept -> bool {
+        const int bx0 = std::clamp(static_cast<int>(std::floor(prim.min_x)), 0, static_cast<int>(params.width));
+        const int by0 = std::clamp(static_cast<int>(std::floor(prim.min_y)), 0, static_cast<int>(params.height));
+        const int bx1 = std::clamp(static_cast<int>(std::ceil(prim.max_x)), 0, static_cast<int>(params.width));
+        const int by1 = std::clamp(static_cast<int>(std::ceil(prim.max_y)), 0, static_cast<int>(params.height));
+        if (bx1 <= bx0 || by1 <= by0 || tiles_x == 0 || tiles_y == 0) return false;
+        const uint32_t tx0 = static_cast<uint32_t>(bx0) / 16u;
+        const uint32_t ty0 = static_cast<uint32_t>(by0) / 16u;
+        const uint32_t tx1 = std::min(tiles_x - 1u, static_cast<uint32_t>(bx1 - 1) / 16u);
+        const uint32_t ty1 = std::min(tiles_y - 1u, static_cast<uint32_t>(by1 - 1) / 16u);
+        for (uint32_t ty = ty0; ty <= ty1; ++ty) {
+            const uint32_t row_base = ty * tiles_x;
+            for (uint32_t tx = tx0; tx <= tx1; ++tx) {
+                if (tl_dirty_mask[row_base + tx] != 0u) return true;
+            }
+        }
+        return false;
+    };
+
+    thread_local std::vector<uint32_t> tl_seg_tiles;
+    auto dispatch_segment = [&](uint32_t min_p, uint32_t max_p, bool load_dst) {
+        if (!load_dst) {
+            dispatch_tile_list(params.dirty_tiles, min_p, max_p, false);
+            return;
+        }
+        // tile_indices 在每个瓦片内按 prim_idx 严格递增，O(1) 边界判断即可滤除该段无图元的瓦片
+        tl_seg_tiles.clear();
+        for (uint32_t tid : params.dirty_tiles) {
+            if (tid >= params.tile_headers.size()) continue;
+            const auto& hdr = params.tile_headers[tid];
+            if (hdr.primitive_count == 0u) continue;
+            const uint32_t first_p = params.tile_indices[hdr.primitive_offset];
+            const uint32_t last_p = params.tile_indices[hdr.primitive_offset + hdr.primitive_count - 1u];
+            if (last_p < min_p || first_p >= max_p) continue;
+            tl_seg_tiles.push_back(tid);
+        }
+        dispatch_tile_list(tl_seg_tiles, min_p, max_p, true);
+    };
+
+    // 多层背景模糊依次分段合成：在每个活跃 IsBackdropFilter 图元前落盘先序背景，再执行局部模糊并继续后续层
     uint32_t seg_start = 0u;
     bool load_dst = false;
     const uint32_t prim_count = static_cast<uint32_t>(params.primitives.size());
     for (uint32_t i = first_backdrop_id; i < prim_count; ++i) {
         if ((params.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+            if (!backdrop_touches_dirty(params.primitives[i])) {
+                continue;
+            }
             if (i > seg_start) {
-                dispatch_tiles(seg_start, i, load_dst);
+                dispatch_segment(seg_start, i, load_dst);
                 load_dst = true;
             }
-            apply_backdrop_blur_prim(params.primitives[i], params.clip_rects, params.width, params.height, dst_framebuffer);
+            apply_backdrop_blur_prim(
+                params.primitives[i], params.clip_rects, params.width, params.height,
+                dst_framebuffer, params.enable_acrylic_grain, params.thread_count);
             load_dst = true;
             seg_start = i + 1u;
         }
     }
     if (seg_start < prim_count) {
-        dispatch_tiles(seg_start, UINT32_MAX, load_dst);
+        dispatch_segment(seg_start, UINT32_MAX, load_dst);
     }
 }
 

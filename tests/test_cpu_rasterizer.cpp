@@ -3,6 +3,7 @@
 #include "kernetile/math/color_space.hpp"
 #include "kernetile/tile/tile_binner.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -605,6 +606,140 @@ void test_many_primitives_per_tile_with_rounded_clip() {
     std::cout << "  -> >64 Primitives Per Tile with Rounded Clip PASSED." << std::endl;
 }
 
+void test_multi_backdrop_blur_stacking_and_perf() {
+    std::cout << "[Test 9] Testing Multi-Backdrop Blur (Stacked Toasts) Correctness & Perf..." << std::endl;
+    const uint32_t width = 1280, height = 800;
+    TileGrid grid(width, height);
+    TileBinner binner;
+
+    auto build_scene = [&](int toast_count, float slide_dx, float progress_w) {
+        std::vector<UiPrimitive> prims;
+        // 复杂背景：底板 + 棋盘格高亮色块
+        UiPrimitive bg{};
+        bg.min_x = 0.0f; bg.min_y = 0.0f; bg.max_x = static_cast<float>(width); bg.max_y = static_cast<float>(height);
+        bg.color_r = 0.12f; bg.color_g = 0.14f; bg.color_b = 0.18f; bg.color_a = 1.0f;
+        prims.push_back(bg);
+
+        for (int i = 0; i < 6; ++i) {
+            UiPrimitive stripe{};
+            stripe.min_x = 850.0f + static_cast<float>(i) * 60.0f;
+            stripe.min_y = 300.0f;
+            stripe.max_x = stripe.min_x + 28.0f;
+            stripe.max_y = 790.0f;
+            stripe.color_r = (i % 2 == 0) ? 0.90f : 0.15f;
+            stripe.color_g = (i % 2 == 0) ? 0.30f : 0.75f;
+            stripe.color_b = (i % 2 == 0) ? 0.25f : 0.95f;
+            stripe.color_a = 1.0f;
+            prims.push_back(stripe);
+        }
+
+        // 右下角堆叠 N 条 340x80 Toast (间距 10px，双层 32dp 阴影 + 44px 毛玻璃 + 底部进度条)
+        for (int t = 0; t < toast_count; ++t) {
+            const float x0 = 1280.0f - 16.0f - 340.0f + (t == toast_count - 1 ? slide_dx : 0.0f);
+            const float y0 = 800.0f - 16.0f - 80.0f - static_cast<float>(t) * 90.0f;
+            const float x1 = x0 + 340.0f;
+            const float y1 = y0 + 80.0f;
+
+            UiPrimitive sh{};
+            sh.min_x = x0 + 1.5f; sh.min_y = y0 + 1.5f; sh.max_x = x1 - 1.5f; sh.max_y = y1 - 1.5f;
+            sh.radius_top_left = sh.radius_top_right = sh.radius_bottom_right = sh.radius_bottom_left = 6.5f;
+            sh.color_a = 0.44f;
+            sh.shadow_blur = 8.96f;
+            sh.shadow_offset_y = 5.76f;
+            prims.push_back(sh);
+
+            UiPrimitive bd{};
+            bd.min_x = x0; bd.min_y = y0; bd.max_x = x1; bd.max_y = y1;
+            bd.radius_top_left = bd.radius_top_right = bd.radius_bottom_right = bd.radius_bottom_left = 8.0f;
+            bd.color_r = (36.0f / 255.0f) * 0.78f;
+            bd.color_g = (38.0f / 255.0f) * 0.78f;
+            bd.color_b = (44.0f / 255.0f) * 0.78f;
+            bd.color_a = 0.78f;
+            bd.shadow_blur = 44.0f;
+            bd.flags = static_cast<uint16_t>(PrimitiveFlags::IsBackdropFilter);
+            prims.push_back(bd);
+
+            UiPrimitive bar{};
+            bar.min_x = x0 + 8.0f; bar.min_y = y1 - 3.0f;
+            bar.max_x = x0 + 8.0f + progress_w; bar.max_y = y1 - 1.0f;
+            bar.color_r = 0.38f; bar.color_g = 0.80f; bar.color_b = 1.0f; bar.color_a = 1.0f;
+            prims.push_back(bar);
+        }
+        return prims;
+    };
+
+    std::vector<uint32_t> dirty_all(grid.get_total_tiles());
+    for (uint32_t ti = 0; ti < dirty_all.size(); ++ti) dirty_all[ti] = ti;
+    std::vector<uint8_t> fb(width * height * 4, 0);
+
+    // 1. 正确性校验：3 条堆叠 Toast 渲染完整且前景进度条清晰可见
+    {
+        auto prims = build_scene(3, 0.0f, 200.0f);
+        auto bin_res = binner.bin_primitives(grid, prims);
+        CpuTileRasterizer::RenderParams p{};
+        p.width = width; p.height = height;
+        p.primitives = prims;
+        p.tile_indices = bin_res.indices;
+        p.tile_headers = bin_res.headers;
+        p.dirty_tiles = dirty_all;
+        p.enable_acrylic_grain = false;
+        CpuTileRasterizer::render(p, fb.data());
+
+        // 校验最底条 Toast 底部进度条像素 (x=960, y=782) 为亮蓝色
+        const size_t bar_px = (782u * width + 960u) * 4u;
+        KT_CHECK(fb[bar_px + 2] > 200 && fb[bar_px + 3] == 255);
+        // 校验第 3 条 Toast 内部毛玻璃区域非零且有平滑色调
+        const size_t t3_px = (560u * width + 1050u) * 4u;
+        KT_CHECK(fb[t3_px + 3] == 255);
+        KT_CHECK(fb[t3_px + 0] > 20 && fb[t3_px + 0] < 160);
+    }
+
+    // 2. 性能基准：模拟 3 条堆叠 Toast 仅重绘右下角脏区（10 帧滑入 cache-miss + 20 帧倒计时 cache-hit）
+    std::vector<uint32_t> toast_dirty;
+    const uint32_t tiles_x = grid.get_num_tiles_x();
+    for (uint32_t ty = 460u / 16u; ty < height / 16u; ++ty) {
+        for (uint32_t tx = 860u / 16u; tx < tiles_x; ++tx) {
+            toast_dirty.push_back(ty * tiles_x + tx);
+        }
+    }
+
+    auto t_miss_start = std::chrono::high_resolution_clock::now();
+    for (int f = 0; f < 10; ++f) {
+        auto prims = build_scene(3, static_cast<float>(20 - f * 2), 200.0f - static_cast<float>(f));
+        auto bin_res = binner.bin_primitives(grid, prims);
+        CpuTileRasterizer::RenderParams p{};
+        p.width = width; p.height = height;
+        p.primitives = prims;
+        p.tile_indices = bin_res.indices;
+        p.tile_headers = bin_res.headers;
+        p.dirty_tiles = toast_dirty;
+        p.enable_acrylic_grain = false;
+        CpuTileRasterizer::render(p, fb.data());
+    }
+    auto t_miss_end = std::chrono::high_resolution_clock::now();
+    const double miss_ms = std::chrono::duration<double, std::milli>(t_miss_end - t_miss_start).count() / 10.0;
+
+    auto t_hit_start = std::chrono::high_resolution_clock::now();
+    for (int f = 0; f < 20; ++f) {
+        auto prims = build_scene(3, 0.0f, 180.0f - static_cast<float>(f) * 2.0f);
+        auto bin_res = binner.bin_primitives(grid, prims);
+        CpuTileRasterizer::RenderParams p{};
+        p.width = width; p.height = height;
+        p.primitives = prims;
+        p.tile_indices = bin_res.indices;
+        p.tile_headers = bin_res.headers;
+        p.dirty_tiles = toast_dirty;
+        p.enable_acrylic_grain = false;
+        CpuTileRasterizer::render(p, fb.data());
+    }
+    auto t_hit_end = std::chrono::high_resolution_clock::now();
+    const double hit_ms = std::chrono::duration<double, std::milli>(t_hit_end - t_hit_start).count() / 20.0;
+
+    std::cout << "  -> 3 Stacked Toasts (1280x800): slide/miss = " << miss_ms
+              << " ms/frame, steady/hit = " << hit_ms << " ms/frame" << std::endl;
+    std::cout << "  -> Multi-Backdrop Blur Stacking & Perf PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 9 CPU Rasterizer Unit Tests ===" << std::endl;
@@ -617,6 +752,7 @@ int main() {
     test_acrylic_grain_and_inset_shadow_cpu();
     test_feathered_clip_cpu();
     test_many_primitives_per_tile_with_rounded_clip();
+    test_multi_backdrop_blur_stacking_and_perf();
 
     std::cout << "=== All CPU Rasterizer Tests PASSED (100%) ===" << std::endl;
     return 0;
