@@ -421,9 +421,9 @@ jobs:
           python scripts/amalgamate.py --core-dir core --out dist/amalgamation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location dist/amalgamation
-          cl /nologo /std:c++20 /O2 /utf-8 /EHsc example_hello.cpp kernetile.cpp /Fe:hello_d3d12.exe
+          cl /nologo /std:c++20 /O2 /utf-8 /EHsc /bigobj example_hello.cpp kernetile.cpp /Fe:hello_d3d12.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /O2 /utf-8 /EHsc /DKERNETILE_PURE_GDI=1 example_hello.cpp kernetile.cpp /Fe:hello_gdi.exe
+          cl /nologo /std:c++20 /O2 /utf-8 /EHsc /bigobj /DKERNETILE_PURE_GDI=1 example_hello.cpp kernetile.cpp /Fe:hello_gdi.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cl /nologo /std:c++20 /O2 /utf-8 /EHsc /bigobj /interface /c kernetile.ixx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
