@@ -216,7 +216,7 @@ jobs:
 
       - name: Smoke-Test Metal Shader Compilation
         run: |
-          METAL_SHADER="build-ci-macos/_deps/kernetile_core_dep-src/shaders/ui_compute.metal"
+          METAL_SHADER="core/shaders/ui_compute.metal"
           if xcrun -f metal >/dev/null 2>&1 && [ -f "$METAL_SHADER" ]; then
             xcrun -sdk macosx metal -c "$METAL_SHADER" -o build-ci-macos/ui_compute.air
             ls -lh build-ci-macos/ui_compute.air
@@ -276,7 +276,7 @@ jobs:
 
       - name: Smoke-Test Metal Shader Compilation
         run: |
-          METAL_SHADER="build-ci-macos/_deps/kernetile_core_dep-src/shaders/ui_compute.metal"
+          METAL_SHADER="core/shaders/ui_compute.metal"
           if xcrun -f metal >/dev/null 2>&1 && [ -f "$METAL_SHADER" ]; then
             xcrun -sdk macosx metal -c "$METAL_SHADER" -o build-ci-macos/ui_compute.air
             ls -lh build-ci-macos/ui_compute.air

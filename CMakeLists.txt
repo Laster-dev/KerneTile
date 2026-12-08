@@ -205,31 +205,18 @@ if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     set(KERNETILE_GPU_COMPUTE OFF CACHE BOOL "Disabled automatically by KERNETILE_WINDOWS_PURE_GDI" FORCE)
 endif()
 
-# ==================== 引入外部绘制内核 (KerneTile-Core) ====================
-include(FetchContent)
-set(KERNETILE_CORE_GIT_REPOSITORY "https://github.com/Laster-dev/KerneTile-Core.git" CACHE STRING "KerneTile-Core Git repository URL")
-set(KERNETILE_CORE_GIT_TAG "v2.1.4" CACHE STRING "KerneTile-Core Git tag or commit")
-set(KERNETILE_CORE_LOCAL_DIR "" CACHE PATH "Optional local KerneTile-Core source directory for offline/co-development")
-
-if (NOT KERNETILE_CORE_LOCAL_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core/CMakeLists.txt")
-    set(KERNETILE_CORE_LOCAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile-Core")
-    message(STATUS "KerneTile: using sibling KerneTile-Core at ${KERNETILE_CORE_LOCAL_DIR}")
+# ==================== 自动化单元测试选项 (提前声明以联动 core/ 与 KTUI 测试) ====================
+option(BUILD_TESTING "Enable KerneTile & KTUI unit test suite" OFF)
+if (BUILD_TESTING)
+    if (EMSCRIPTEN)
+        # WebAssembly 环境下通过 node 驱动跨平台测试
+        set(CMAKE_CROSSCOMPILING_EMULATOR "node")
+    endif()
+    enable_testing()
 endif()
 
-if (KERNETILE_CORE_LOCAL_DIR)
-    FetchContent_Declare(
-        kernetile_core_dep
-        SOURCE_DIR "${KERNETILE_CORE_LOCAL_DIR}"
-    )
-else()
-    FetchContent_Declare(
-        kernetile_core_dep
-        GIT_REPOSITORY "${KERNETILE_CORE_GIT_REPOSITORY}"
-        GIT_TAG        "${KERNETILE_CORE_GIT_TAG}"
-        GIT_SHALLOW    TRUE
-    )
-endif()
-FetchContent_MakeAvailable(kernetile_core_dep)
+# ==================== 内置底层绘制内核 (core/) ====================
+add_subdirectory(core)
 
 # ==================== KTUI 跨平台现代 C++20 声明式 UI 框架 ====================
 option(KERNETILE_BUILD_KTUI "Build KTUI declarative UI framework" ON)
@@ -299,17 +286,8 @@ endif()
 endif() # KERNETILE_BUILD_EXAMPLES
 endif() # KERNETILE_BUILD_KTUI
 
-# ==================== 自动化单元测试套件 (默认关闭，按需开启) ====================
-option(BUILD_TESTING "Enable KTUI unit test suite" OFF)
-
-if (BUILD_TESTING)
-    if (EMSCRIPTEN)
-        # WebAssembly 环境下通过 node 驱动跨平台测试
-        set(CMAKE_CROSSCOMPILING_EMULATOR "node")
-    endif()
-    # 启用自动化测试
-    enable_testing()
-
+# ==================== KTUI 自动化单元测试套件 ====================
+if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
     function(add_ktui_test test_name source_file)
         add_executable(${test_name} ${source_file})
         target_include_directories(${test_name} PRIVATE
@@ -353,11 +331,9 @@ if (KERNETILE_INSTALL AND KERNETILE_BUILD_KTUI)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include/"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     )
-    if (EXISTS "${kernetile_core_dep_SOURCE_DIR}/include")
-        install(DIRECTORY "${kernetile_core_dep_SOURCE_DIR}/include/"
-            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
-        )
-    endif()
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core/include/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
     install(EXPORT KerneTileTargets
         FILE KerneTileTargets.cmake
         NAMESPACE KerneTile::

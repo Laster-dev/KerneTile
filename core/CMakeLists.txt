@@ -328,36 +328,37 @@ target_link_libraries(kernetile_engine PUBLIC
     kernetile_cpu
 )
 
-# 仅作为顶层工程构建时启用内核单元测试
+# 内核单元测试套件（独立构建或父工程开启 BUILD_TESTING 时启用）
+option(KERNETILE_BUILD_CORE_TESTS "Enable KerneTile Core unit test suite when BUILD_TESTING is ON" ON)
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     option(BUILD_TESTING "Enable KerneTile Core unit test suite" OFF)
-    if (BUILD_TESTING)
-        if (EMSCRIPTEN)
-            set(CMAKE_CROSSCOMPILING_EMULATOR "node")
-        endif()
-        enable_testing()
-
-        function(add_kernetile_test test_name source_file)
-            add_executable(${test_name} ${source_file})
-            target_link_libraries(${test_name} PRIVATE kernetile_engine)
-            add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-        endfunction()
-
-        add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
-        add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
-        if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
-            target_include_directories(test_backend_conformance PRIVATE
-                "${CMAKE_CURRENT_BINARY_DIR}/generated"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src"
-            )
-            target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D12=1)
-            if (KT_PRECOMPILED_DXBC)
-                target_compile_definitions(test_backend_conformance PRIVATE KT_PRECOMPILED_DXBC=1)
-                add_dependencies(test_backend_conformance kernetile_dxbc_gen)
-            endif()
-        endif()
-        add_kernetile_test(test_renderer_lifecycle tests/test_renderer_lifecycle.cpp)
-        add_kernetile_test(test_text_pipeline tests/test_text_pipeline.cpp)
-        add_kernetile_test(test_visual_regression tests/test_visual_regression.cpp)
+endif()
+if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
+    if (EMSCRIPTEN)
+        set(CMAKE_CROSSCOMPILING_EMULATOR "node")
     endif()
+    enable_testing()
+
+    function(add_kernetile_test test_name source_file)
+        add_executable(${test_name} ${source_file})
+        target_link_libraries(${test_name} PRIVATE kernetile_engine)
+        add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endfunction()
+
+    add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
+    add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
+    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
+        target_include_directories(test_backend_conformance PRIVATE
+            "${CMAKE_CURRENT_BINARY_DIR}/generated"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        )
+        target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D12=1)
+        if (KT_PRECOMPILED_DXBC)
+            target_compile_definitions(test_backend_conformance PRIVATE KT_PRECOMPILED_DXBC=1)
+            add_dependencies(test_backend_conformance kernetile_dxbc_gen)
+        endif()
+    endif()
+    add_kernetile_test(test_renderer_lifecycle tests/test_renderer_lifecycle.cpp)
+    add_kernetile_test(test_text_pipeline tests/test_text_pipeline.cpp)
+    add_kernetile_test(test_visual_regression tests/test_visual_regression.cpp)
 endif()

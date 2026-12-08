@@ -28,6 +28,7 @@ def resolve_core_root(cli_core_dir: str | None = None) -> Path:
         candidates.append(Path(cli_core_dir).expanduser())
     if env_dir := os.environ.get("KERNETILE_CORE_LOCAL_DIR"):
         candidates.append(Path(env_dir).expanduser())
+    candidates.append(ROOT / "core")
     candidates.append(ROOT)
     candidates.append(ROOT.parent / "KerneTile-Core")
     preferred_dep = ROOT / "build" / "_deps" / "kernetile_core_dep-src"
