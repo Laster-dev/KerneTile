@@ -108,6 +108,60 @@ public:
     void set_pixel_snapping(bool enabled) noexcept { m_pixel_snapping = enabled; }
     [[nodiscard]] bool pixel_snapping() const noexcept { return m_pixel_snapping; }
 
+    // 视口级 Scroll-Blit 增量搬移提示 (供 CPU/GDI 后端在纯垂直滚动时通过 memmove 复用 95%+ 像素)
+    struct ScrollBlitHint {
+        Rect viewport_px{};
+        int32_t dy_px{0};
+        bool valid{false};
+        bool blocked{false};
+    };
+
+    void report_scroll_blit(Rect local_safe_viewport, int32_t dy_px) noexcept {
+        if (m_scroll_blit.blocked || dy_px == 0 || m_has_transform || m_opacity < 0.999f) {
+            m_scroll_blit.blocked = true;
+            m_scroll_blit.valid = false;
+            return;
+        }
+        if (m_scroll_blit.valid) {
+            // 同帧出现多个独立滚动区移动时保守回退全量重绘
+            m_scroll_blit.blocked = true;
+            m_scroll_blit.valid = false;
+            return;
+        }
+        Rect world{
+            local_safe_viewport.min_x + m_current_offset.x,
+            local_safe_viewport.min_y + m_current_offset.y,
+            local_safe_viewport.max_x + m_current_offset.x,
+            local_safe_viewport.max_y + m_current_offset.y
+        };
+        if (!m_clip_stack.empty()) {
+            const Rect& c = m_clip_stack.back();
+            world.min_x = std::max(world.min_x, c.min_x);
+            world.min_y = std::max(world.min_y, c.min_y);
+            world.max_x = std::min(world.max_x, c.max_x);
+            world.max_y = std::min(world.max_y, c.max_y);
+        }
+        if (world.max_x - world.min_x < 64.0f || world.max_y - world.min_y < 64.0f) return;
+        m_scroll_blit.viewport_px = Rect{
+            std::ceil(world.min_x * m_render_scale),
+            std::ceil(world.min_y * m_render_scale),
+            std::floor(world.max_x * m_render_scale),
+            std::floor(world.max_y * m_render_scale)
+        };
+        m_scroll_blit.dy_px = dy_px;
+        m_scroll_blit.valid = (m_scroll_blit.viewport_px.max_x - m_scroll_blit.viewport_px.min_x >= 64.0f &&
+                               m_scroll_blit.viewport_px.max_y - m_scroll_blit.viewport_px.min_y >= 64.0f);
+    }
+
+    void disable_scroll_blit() noexcept {
+        m_scroll_blit.blocked = true;
+        m_scroll_blit.valid = false;
+    }
+
+    [[nodiscard]] const ScrollBlitHint& scroll_blit_hint() const noexcept {
+        return m_scroll_blit;
+    }
+
     // 2D 仿射变换作用域守卫 (支持 Scale / Rotate / Translate 级联)
     class TransformScope {
     public:
@@ -902,6 +956,7 @@ private:
     float m_opacity{1.0f};
     std::vector<Rect> m_clip_stack;
     size_t m_primitive_count{0};
+    ScrollBlitHint m_scroll_blit{};
 };
 
 } // namespace ktui

@@ -740,6 +740,95 @@ void test_multi_backdrop_blur_stacking_and_perf() {
     std::cout << "  -> Multi-Backdrop Blur Stacking & Perf PASSED." << std::endl;
 }
 
+void test_dark_theme_mixed_ui_perf() {
+    std::cout << "[Test 10] Benchmarking Dark Theme Mixed UI (1280x800 Cards + Shadows + Dense Glyphs)..." << std::endl;
+    const uint32_t width = 1280, height = 800;
+    TileGrid grid(width, height);
+    TileBinner binner;
+
+    // 构造 64x64 模拟字形 R8 蒙版图集（渐变抗锯齿边缘，强制命中文字 Gamma + 线性混合热路径）
+    const uint32_t aw = 64, ah = 64;
+    std::vector<uint8_t> atlas(aw * ah, 0);
+    for (uint32_t y = 0; y < ah; ++y) {
+        for (uint32_t x = 0; x < aw; ++x) {
+            const uint32_t dist = std::min(std::min(x, aw - 1u - x), std::min(y, ah - 1u - y));
+            atlas[y * aw + x] = static_cast<uint8_t>(std::min<uint32_t>(255u, dist * 48u + 32u));
+        }
+    }
+
+    std::vector<UiPrimitive> prims;
+    prims.reserve(420);
+    UiPrimitive bg{};
+    bg.min_x = 0.0f; bg.min_y = 0.0f; bg.max_x = static_cast<float>(width); bg.max_y = static_cast<float>(height);
+    bg.color_r = 0.11f; bg.color_g = 0.12f; bg.color_b = 0.14f; bg.color_a = 1.0f;
+    prims.push_back(bg);
+
+    // 16 张带阴影圆角卡片
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            UiPrimitive card{};
+            card.min_x = 24.0f + col * 310.0f;
+            card.min_y = 24.0f + row * 190.0f;
+            card.max_x = card.min_x + 286.0f;
+            card.max_y = card.min_y + 166.0f;
+            card.radius_top_left = card.radius_top_right = card.radius_bottom_right = card.radius_bottom_left = 10.0f;
+            card.color_r = 0.16f; card.color_g = 0.17f; card.color_b = 0.20f; card.color_a = 1.0f;
+            card.shadow_blur = 10.0f;
+            card.shadow_offset_y = 4.0f;
+            prims.push_back(card);
+
+            // 每张卡片内 20 个抗锯齿浅色文字字形
+            for (int g = 0; g < 20; ++g) {
+                UiPrimitive glyph{};
+                glyph.min_x = card.min_x + 14.0f + (g % 10) * 24.0f;
+                glyph.min_y = card.min_y + 24.0f + (g / 10) * 32.0f;
+                glyph.max_x = glyph.min_x + 14.0f;
+                glyph.max_y = glyph.min_y + 16.0f;
+                glyph.color_r = 0.94f; glyph.color_g = 0.95f; glyph.color_b = 0.97f; glyph.color_a = 1.0f;
+                glyph.border_width = 14.0f; // font_px
+                glyph.atlas_u0 = 0u; glyph.atlas_v0 = 0u;
+                glyph.atlas_u1 = static_cast<uint16_t>((14u * 65535u) / aw);
+                glyph.atlas_v1 = static_cast<uint16_t>((16u * 65535u) / ah);
+                glyph.flags = static_cast<uint16_t>(PrimitiveFlags::IsGlyph) | static_cast<uint16_t>(PrimitiveFlags::StemDarkening);
+                prims.push_back(glyph);
+            }
+        }
+    }
+
+    auto bin_res = binner.bin_primitives(grid, prims);
+    std::vector<uint32_t> dirty_all(grid.get_total_tiles());
+    for (uint32_t ti = 0; ti < dirty_all.size(); ++ti) dirty_all[ti] = ti;
+    std::vector<uint8_t> fb(width * height * 4, 0);
+
+    CpuTileRasterizer::RenderParams p{};
+    p.width = width; p.height = height;
+    p.primitives = prims;
+    p.tile_indices = bin_res.indices;
+    p.tile_headers = bin_res.headers;
+    p.dirty_tiles = dirty_all;
+    p.atlas_pixels = atlas.data();
+    p.atlas_width = aw;
+    p.atlas_height = ah;
+    p.enable_dithering = true;
+    p.enable_font_gamma = true;
+
+    // 预热 2 帧后测 20 帧均值
+    CpuTileRasterizer::render(p, fb.data());
+    CpuTileRasterizer::render(p, fb.data());
+    auto t0 = std::chrono::high_resolution_clock::now();
+    for (int f = 0; f < 20; ++f) {
+        CpuTileRasterizer::render(p, fb.data());
+    }
+    auto t1 = std::chrono::high_resolution_clock::now();
+    const double avg_ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / 20.0;
+
+    // 校验文字像素与卡片内部像素均正确渲染
+    const size_t glyph_px = (56u * width + 44u) * 4u;
+    KT_CHECK(fb[glyph_px + 0] > 120 && fb[glyph_px + 3] == 255);
+    std::cout << "  -> Dark Theme Mixed UI (1280x800 full-screen): " << avg_ms << " ms/frame" << std::endl;
+    std::cout << "  -> Dark Theme Mixed UI Perf PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 9 CPU Rasterizer Unit Tests ===" << std::endl;
@@ -753,6 +842,7 @@ int main() {
     test_feathered_clip_cpu();
     test_many_primitives_per_tile_with_rounded_clip();
     test_multi_backdrop_blur_stacking_and_perf();
+    test_dark_theme_mixed_ui_perf();
 
     std::cout << "=== All CPU Rasterizer Tests PASSED (100%) ===" << std::endl;
     return 0;

@@ -158,9 +158,36 @@ void RenderScrollView::paint(PaintContext& ctx) {
     IScrollViewStyle& st = active_style();
     st.push_content_clip(ctx, vp, data, m_scroll.physics());
     if (m_child_box) {
-        // 像素对齐滚动平移 (std::round)，确保内容与文字随滚动整像素同步移动，杜绝子像素抖动
-        const float snapped_x = std::round(m_hscroll.offset());
-        const float snapped_y = std::round(m_scroll.offset());
+        // 物理像素整数对齐滚动平移：确保内容与文字随滚动整物理像素同步移动，杜绝子像素抖动并支持 Scroll-Blit 零误差搬移
+        const float rs = std::max(0.5f, ctx.render_scale());
+        const int32_t phys_x = static_cast<int32_t>(std::lround(m_hscroll.offset() * rs));
+        const int32_t phys_y = static_cast<int32_t>(std::lround(m_scroll.offset() * rs));
+        const float snapped_x = static_cast<float>(phys_x) / rs;
+        const float snapped_y = static_cast<float>(phys_y) / rs;
+
+        if (m_has_last_paint_pos && std::abs(m_last_paint_scale - rs) < 0.001f) {
+            const int32_t dpx = phys_x - m_last_paint_phys_x;
+            const int32_t dpy = phys_y - m_last_paint_phys_y;
+            if (dpx == 0 && dpy != 0 && m_hscroll.max_scroll() <= 0.5f) {
+                const float sb_reserve = (m_scroll.max_scroll() > 0.5f) ? (WinUIScrollBar::kTrackWidth + 6.0f) : 0.0f;
+                const float top_pad = (m_edge_feather && m_scroll.offset() > 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
+                const float bot_pad = (m_edge_feather && m_scroll.offset() < m_scroll.max_scroll() - 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
+                // 仅当起止帧都不处于边缘羽化区域突变时才搬移安全内区
+                Rect safe_vp{
+                    vp.min_x,
+                    vp.min_y + top_pad,
+                    std::max(vp.min_x, vp.max_x - sb_reserve),
+                    std::max(vp.min_y + top_pad, vp.max_y - bot_pad)
+                };
+                // offset 增大 => 内容向上移动 => dy_px = -dpy
+                ctx.report_scroll_blit(safe_vp, -dpy);
+            }
+        }
+        m_last_paint_phys_x = phys_x;
+        m_last_paint_phys_y = phys_y;
+        m_last_paint_scale = rs;
+        m_has_last_paint_pos = true;
+
         m_child_box->set_offset(Vec2{-snapped_x, -snapped_y});
         PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
         m_child_box->paint(ctx);

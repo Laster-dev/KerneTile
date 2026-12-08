@@ -236,6 +236,7 @@ WidgetPtr build_chart_page(GalleryApp& app) {
                 .show_grid(true)
                 .show_legend(true)
                 .show_tooltip(true)
+                .interactive_zoom(true)
                 .live(false)
                 .on_tick([st](RenderChart& chart, float dt) {
                     st->wave_phase_spring.update(dt);

@@ -16,12 +16,14 @@
 #endif
 
 #include <d3d11.h>
+#include <dxgi1_3.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace kernetile::compute {
@@ -37,9 +39,97 @@ bool check_hr(HRESULT hr, const char* msg) noexcept {
     return true;
 }
 
-class ExternalD3D11Backend final : public Backend {
+struct SharedD3D11Device {
+    std::mutex ctx_mutex;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<IDXGIFactory1> factory1;
+    ComPtr<IDXGIFactory2> factory2;
+    ComPtr<ID3D11ComputeShader> shared_cs;
+    bool prefer_warp{false};
+};
+
+std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp) {
+    static std::mutex s_dev_mutex;
+    static std::weak_ptr<SharedD3D11Device> s_cache;
+
+    std::lock_guard<std::mutex> lock(s_dev_mutex);
+    if (auto existing = s_cache.lock()) {
+        if (existing->device && existing->ctx && existing->prefer_warp == prefer_warp &&
+            SUCCEEDED(existing->device->GetDeviceRemovedReason())) {
+            return existing;
+        }
+    }
+
+    HMODULE d3d11_mod = LoadLibraryW(L"d3d11.dll");
+    if (!d3d11_mod) {
+        KT_LOG_ERR("D3D11: d3d11.dll not available");
+        return nullptr;
+    }
+    auto create_fn = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(
+        GetProcAddress(d3d11_mod, "D3D11CreateDevice"));
+    if (!create_fn) return nullptr;
+
+    auto shared = std::make_shared<SharedD3D11Device>();
+    shared->prefer_warp = prefer_warp;
+
+    const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+    const std::array<D3D_DRIVER_TYPE, 2> order = prefer_warp
+        ? std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE}
+        : std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+
+    HRESULT hr = E_FAIL;
+    for (D3D_DRIVER_TYPE dt : order) {
+        D3D_FEATURE_LEVEL out_level{};
+        hr = create_fn(nullptr, dt, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                       levels, 2, D3D11_SDK_VERSION, &shared->device, &out_level, &shared->ctx);
+        if (FAILED(hr)) {
+            hr = create_fn(nullptr, dt, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                           &levels[1], 1, D3D11_SDK_VERSION, &shared->device, &out_level, &shared->ctx);
+        }
+        if (SUCCEEDED(hr) && shared->device && shared->ctx) break;
+        shared->device.Reset();
+        shared->ctx.Reset();
+    }
+    if (FAILED(hr) || !shared->device || !shared->ctx) {
+        KT_LOG_ERR("D3D11: D3D11CreateDevice failed (0x%08lX)", static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+
+    ComPtr<IDXGIDevice> dxgi_dev;
+    ComPtr<IDXGIAdapter> adapter;
+    if (SUCCEEDED(shared->device.As(&dxgi_dev)) && dxgi_dev &&
+        SUCCEEDED(dxgi_dev->GetAdapter(&adapter)) && adapter) {
+        adapter->GetParent(IID_PPV_ARGS(&shared->factory2));
+        if (shared->factory2) {
+            shared->factory1 = shared->factory2;
+        } else {
+            adapter->GetParent(IID_PPV_ARGS(&shared->factory1));
+        }
+    }
+    if (!shared->factory1) {
+        KT_LOG_ERR("D3D11: failed to acquire IDXGIFactory1");
+        return nullptr;
+    }
+
+    s_cache = shared;
+    return shared;
+}
+
+class D3D11Backend final : public Backend {
 public:
-    explicit ExternalD3D11Backend(const ExternalD3D11Target& target) {
+    explicit D3D11Backend(void* window, bool prefer_warp)
+        : m_hwnd(static_cast<HWND>(window)), m_external(false) {
+        if (!m_hwnd || !IsWindow(m_hwnd)) return;
+        m_shared = acquire_shared_d3d11_device(prefer_warp);
+        if (!m_shared) return;
+        m_device = m_shared->device;
+        m_ctx = m_shared->ctx;
+        std::lock_guard<std::mutex> lock(m_shared->ctx_mutex);
+        m_ready = init_pipelines(false);
+    }
+
+    explicit D3D11Backend(const ExternalD3D11Target& target) : m_external(true) {
         if (!target.device) return;
         m_device = static_cast<ID3D11Device*>(target.device);
         if (target.device_context) {
@@ -48,15 +138,68 @@ public:
             m_device->GetImmediateContext(&m_ctx);
         }
         if (!m_ctx) return;
-        m_ready = init_pipelines();
+        m_ready = init_pipelines(true);
     }
 
-    ~ExternalD3D11Backend() override {
+    ~D3D11Backend() override {
         invalidate_device_objects();
+        m_swapchain.Reset();
     }
 
     bool ready() const noexcept override { return m_ready; }
-    bool submit(const Frame&) override { return false; }
+
+    bool submit(const Frame& frame) override {
+        if (m_external || !m_ready || !m_shared || !m_device || !m_ctx || !m_hwnd ||
+            frame.width == 0 || frame.height == 0) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_shared->ctx_mutex);
+        if (FAILED(m_device->GetDeviceRemovedReason())) {
+            m_ready = false;
+            return false;
+        }
+        if (!ensure_swapchain(frame.width, frame.height)) return false;
+        if (!ensure_output_textures(frame)) return false;
+
+        if (!frame.tiles.empty()) {
+            if (!compose(frame)) return false;
+            m_output_needs_clear = false;
+        } else if (m_output_needs_clear && m_output_uav) {
+            const float zeros[4]{0.0f, 0.0f, 0.0f, 0.0f};
+            m_ctx->ClearUnorderedAccessViewFloat(m_output_uav.Get(), zeros);
+            m_output_needs_clear = false;
+        }
+
+        ComPtr<ID3D11Texture2D> back_buffer;
+        if (!check_hr(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)), "SwapChain GetBuffer failed") ||
+            !back_buffer) {
+            return false;
+        }
+
+        if (m_output_w == frame.width && m_output_h == frame.height) {
+            m_ctx->CopyResource(back_buffer.Get(), m_output.Get());
+        } else {
+            D3D11_BOX box{0u, 0u, 0u, frame.width, frame.height, 1u};
+            m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
+        }
+        back_buffer.Reset();
+
+        const HRESULT hr = m_swapchain->Present(0, 0);
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            m_ready = false;
+            return false;
+        }
+
+        // 首帧编译稳定后与纹理收缩后主动调用 IDXGIDevice3::Trim()，把驱动编译堆和闲置池归还 OS
+        if (!m_trimmed_after_init) {
+            m_trimmed_after_init = true;
+            trim_dxgi_memory();
+        } else if (m_pending_trim) {
+            m_pending_trim = false;
+            trim_dxgi_memory();
+        }
+        return SUCCEEDED(hr);
+    }
 
     void invalidate_device_objects() override {
         m_rtv_cache.clear();
@@ -250,37 +393,96 @@ private:
         return cur;
     }
 
-    bool init_pipelines() {
-        const void* cs_ptr = nullptr;
-        size_t cs_len = 0;
-        const void* vs_ptr = nullptr;
-        size_t vs_len = 0;
-        const void* ps_ptr = nullptr;
-        size_t ps_len = 0;
+    void trim_dxgi_memory() noexcept {
+        ComPtr<IDXGIDevice3> dxgi3;
+        if (m_device && SUCCEEDED(m_device.As(&dxgi3)) && dxgi3) {
+            dxgi3->Trim();
+        }
+    }
 
+    bool ensure_swapchain(uint32_t width, uint32_t height) {
+        if (!m_shared || !m_hwnd) return false;
+        if (!m_swapchain) {
+            if (m_shared->factory2) {
+                DXGI_SWAP_CHAIN_DESC1 sd{};
+                sd.Width = width;
+                sd.Height = height;
+                sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                sd.SampleDesc.Count = 1;
+                sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+                sd.BufferCount = 2;
+                sd.Scaling = DXGI_SCALING_NONE;
+                sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+                sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+                ComPtr<IDXGISwapChain1> sc1;
+                HRESULT hr = m_shared->factory2->CreateSwapChainForHwnd(
+                    m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
+                if (FAILED(hr)) {
+                    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+                    sd.Scaling = DXGI_SCALING_STRETCH;
+                    hr = m_shared->factory2->CreateSwapChainForHwnd(
+                        m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
+                }
+                if (SUCCEEDED(hr) && sc1) {
+                    m_swapchain = sc1;
+                }
+            }
+            if (!m_swapchain && m_shared->factory1) {
+                DXGI_SWAP_CHAIN_DESC sd{};
+                sd.BufferCount = 2;
+                sd.BufferDesc.Width = width;
+                sd.BufferDesc.Height = height;
+                sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+                sd.OutputWindow = m_hwnd;
+                sd.SampleDesc.Count = 1;
+                sd.Windowed = TRUE;
+                sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+                if (!check_hr(m_shared->factory1->CreateSwapChain(m_device.Get(), &sd, &m_swapchain),
+                              "CreateSwapChain failed")) {
+                    return false;
+                }
+            }
+            if (!m_swapchain) return false;
+            if (m_shared->factory1) {
+                m_shared->factory1->MakeWindowAssociation(m_hwnd, DXGI_MWA_NO_ALT_ENTER);
+            }
+            m_sc_w = width;
+            m_sc_h = height;
+            return true;
+        }
+        if (m_sc_w != width || m_sc_h != height) {
+            m_ctx->ClearState();
+            m_ctx->Flush();
+            if (!check_hr(m_swapchain->ResizeBuffers(2, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0),
+                          "SwapChain ResizeBuffers failed")) {
+                return false;
+            }
+            m_sc_w = width;
+            m_sc_h = height;
+            m_pending_trim = true;
+        }
+        return true;
+    }
+
+    bool init_pipelines(bool need_overlay) {
+        if (m_shared && m_shared->shared_cs) {
+            m_cs = m_shared->shared_cs;
+        } else {
+            const void* cs_ptr = nullptr;
+            size_t cs_len = 0;
 #if defined(KT_PRECOMPILED_DXBC)
-        cs_ptr = ui_compute_cs50_dxbc; cs_len = sizeof(ui_compute_cs50_dxbc);
-        vs_ptr = ui_overlay_vs_dxbc;   vs_len = sizeof(ui_overlay_vs_dxbc);
-        ps_ptr = ui_overlay_ps_dxbc;   ps_len = sizeof(ui_overlay_ps_dxbc);
+            cs_ptr = ui_compute_cs50_dxbc; cs_len = sizeof(ui_compute_cs50_dxbc);
 #else
-        ComPtr<ID3DBlob> cs_blob, vs_blob, ps_blob, err_blob;
-        if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
-                                 nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                                 &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
-        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
-                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
-                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob), "Compile D3D11 VS failed")) return false;
-        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
-                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
-                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob), "Compile D3D11 PS failed")) return false;
-        cs_ptr = cs_blob->GetBufferPointer(); cs_len = cs_blob->GetBufferSize();
-        vs_ptr = vs_blob->GetBufferPointer(); vs_len = vs_blob->GetBufferSize();
-        ps_ptr = ps_blob->GetBufferPointer(); ps_len = ps_blob->GetBufferSize();
+            ComPtr<ID3DBlob> cs_blob, err_blob;
+            if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                                     nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                                     &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
+            cs_ptr = cs_blob->GetBufferPointer(); cs_len = cs_blob->GetBufferSize();
 #endif
-
-        if (!check_hr(m_device->CreateComputeShader(cs_ptr, cs_len, nullptr, &m_cs), "CreateComputeShader failed")) return false;
-        if (!check_hr(m_device->CreateVertexShader(vs_ptr, vs_len, nullptr, &m_vs), "CreateVertexShader failed")) return false;
-        if (!check_hr(m_device->CreatePixelShader(ps_ptr, ps_len, nullptr, &m_ps), "CreatePixelShader failed")) return false;
+            if (!check_hr(m_device->CreateComputeShader(cs_ptr, cs_len, nullptr, &m_cs), "CreateComputeShader failed")) return false;
+            if (m_shared) m_shared->shared_cs = m_cs;
+        }
 
         auto make_cb = [&](UINT bytes, ComPtr<ID3D11Buffer>& out) {
             D3D11_BUFFER_DESC bd{};
@@ -290,7 +492,7 @@ private:
             bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             return check_hr(m_device->CreateBuffer(&bd, nullptr, &out), "CreateBuffer CB failed");
         };
-        if (!make_cb(96, m_frame_cb) || !make_cb(16, m_overlay_cb)) return false;
+        if (!make_cb(96, m_frame_cb)) return false;
 
         D3D11_SAMPLER_DESC sd{};
         sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
@@ -299,6 +501,30 @@ private:
         sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         sd.MaxLOD = D3D11_FLOAT32_MAX;
         if (!check_hr(m_device->CreateSamplerState(&sd, &m_sampler), "CreateSamplerState failed")) return false;
+
+        if (!need_overlay) return true;
+
+        const void* vs_ptr = nullptr;
+        size_t vs_len = 0;
+        const void* ps_ptr = nullptr;
+        size_t ps_len = 0;
+#if defined(KT_PRECOMPILED_DXBC)
+        vs_ptr = ui_overlay_vs_dxbc;   vs_len = sizeof(ui_overlay_vs_dxbc);
+        ps_ptr = ui_overlay_ps_dxbc;   ps_len = sizeof(ui_overlay_ps_dxbc);
+#else
+        ComPtr<ID3DBlob> vs_blob, ps_blob, err_blob;
+        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "vs_overlay", "vs_5_0",
+                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob), "Compile D3D11 VS failed")) return false;
+        if (!check_hr(dynamic_d3d_compile(overlay_blit_shader_source, sizeof(overlay_blit_shader_source) - 1,
+                                 "ui_overlay_blit_d3d12.hlsl", nullptr, nullptr, "ps_overlay", "ps_5_0",
+                                 D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob), "Compile D3D11 PS failed")) return false;
+        vs_ptr = vs_blob->GetBufferPointer(); vs_len = vs_blob->GetBufferSize();
+        ps_ptr = ps_blob->GetBufferPointer(); ps_len = ps_blob->GetBufferSize();
+#endif
+        if (!check_hr(m_device->CreateVertexShader(vs_ptr, vs_len, nullptr, &m_vs), "CreateVertexShader failed")) return false;
+        if (!check_hr(m_device->CreatePixelShader(ps_ptr, ps_len, nullptr, &m_ps), "CreatePixelShader failed")) return false;
+        if (!make_cb(16, m_overlay_cb)) return false;
 
         D3D11_BLEND_DESC blend{};
         auto& rt0 = blend.RenderTarget[0];
@@ -530,6 +756,7 @@ private:
                     m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
                     m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
                     m_blur_idle_frames = 0u;
+                    m_pending_trim = true;
                 }
             }
             parameters[7] = 0u;
@@ -621,6 +848,14 @@ private:
         m_ctx->Draw(3, 0);
     }
 
+    HWND m_hwnd{nullptr};
+    bool m_external{true};
+    std::shared_ptr<SharedD3D11Device> m_shared;
+    ComPtr<IDXGISwapChain> m_swapchain;
+    uint32_t m_sc_w{0}, m_sc_h{0};
+    bool m_trimmed_after_init{false};
+    bool m_pending_trim{false};
+
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_ctx;
     ComPtr<ID3D11ComputeShader> m_cs;
@@ -650,8 +885,21 @@ private:
 
 std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target) {
     if (!target.device) return nullptr;
-    auto backend = std::make_unique<ExternalD3D11Backend>(target);
+    auto backend = std::make_unique<D3D11Backend>(target);
     return backend->ready() ? std::move(backend) : nullptr;
 }
+
+#if defined(KERNETILE_D3D11)
+void prewarm(void*, bool) {}
+
+std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
+    if (!window) return nullptr;
+    auto backend = std::make_unique<D3D11Backend>(window, prefer_warp);
+    return backend->ready() ? std::move(backend) : nullptr;
+}
+
+std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target&) { return nullptr; }
+std::unique_ptr<Backend> create_external_d3d9(const ExternalD3D9Target&) { return nullptr; }
+#endif
 
 } // namespace kernetile::compute

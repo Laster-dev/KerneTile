@@ -1024,6 +1024,28 @@ public:
     }
 
     void render_to_rgba8(uint8_t* dst_buffer) override {
+        render_cpu_internal(dst_buffer, false);
+    }
+
+    void render_to_bgra8(uint8_t* dst_buffer) override {
+        render_cpu_internal(dst_buffer, true);
+    }
+
+    void set_scroll_blit_skip_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        m_skip_x = x;
+        m_skip_y = y;
+        m_skip_w = w;
+        m_skip_h = h;
+    }
+
+    void render_cpu_internal(uint8_t* dst_buffer, bool output_bgra8) {
+        const uint32_t skip_x0 = m_skip_x;
+        const uint32_t skip_y0 = m_skip_y;
+        const uint32_t skip_x1 = m_skip_x + m_skip_w;
+        const uint32_t skip_y1 = m_skip_y + m_skip_h;
+        const bool has_skip_rect = (m_skip_w > 0u && m_skip_h > 0u);
+        m_skip_x = m_skip_y = m_skip_w = m_skip_h = 0u;
+
         if (!dst_buffer) return;
         if (m_last_dirty_result.dirty_count == 0) return; // 零脏瓦片直接跳过，零开销！
 
@@ -1040,10 +1062,23 @@ public:
                 break;
             }
         }
+        const uint32_t grid_tiles_x = m_grid.get_num_tiles_x();
+        auto is_tile_skipped = [&](uint32_t tid) noexcept -> bool {
+            if (!has_skip_rect || grid_tiles_x == 0u) return false;
+            const uint32_t tx = tid % grid_tiles_x;
+            const uint32_t ty = tid / grid_tiles_x;
+            const uint32_t px0 = tx * 16u;
+            const uint32_t py0 = ty * 16u;
+            const uint32_t px1 = std::min(px0 + 16u, m_config.width);
+            const uint32_t py1 = std::min(py0 + 16u, m_config.height);
+            return (px0 >= skip_x0 && py0 >= skip_y0 && px1 <= skip_x1 && py1 <= skip_y1);
+        };
         if (!has_backdrop_filter) {
             m_dirty_tile_ids.reserve(m_last_dirty_result.dirty_count);
             for (const auto& dt : m_last_dirty_result.dirty_tiles) {
-                m_dirty_tile_ids.push_back(dt.tile_id);
+                if (!is_tile_skipped(dt.tile_id)) {
+                    m_dirty_tile_ids.push_back(dt.tile_id);
+                }
             }
         } else {
             const uint32_t total_tiles = m_grid.get_total_tiles();
@@ -1136,6 +1171,7 @@ public:
         params.enable_dithering = m_config.enable_dithering;
         params.enable_font_gamma = m_config.enable_font_gamma;
         params.enable_acrylic_grain = m_config.enable_acrylic_grain;
+        params.output_bgra8 = output_bgra8;
 
         cpu::CpuTileRasterizer::render(params, dst_buffer);
 
@@ -1305,6 +1341,7 @@ private:
     std::vector<core::UiPrimitive> m_primitives{};
     std::vector<uint32_t> m_dirty_tile_ids{};
     std::vector<uint8_t> m_backdrop_tile_marks{};
+    uint32_t m_skip_x{0}, m_skip_y{0}, m_skip_w{0}, m_skip_h{0};
     tile::BinningResult m_last_binning{};
     tile::DirtyTrackingResult m_last_dirty_result{};
 #if !defined(NDEBUG)

@@ -69,6 +69,9 @@ struct ChartInteractiveState {
     PointF hover_pos{0.0f, 0.0f};
     bool stream_scroll_active{false};
     float stream_scroll_phase{0.0f};
+    uint64_t stream_seq{0};
+    float view_x_min{0.0f};
+    float view_x_max{1.0f};
 };
 
 // =========================================================================
@@ -172,6 +175,14 @@ private:
     uint32_t m_plot_rev{1};
     bool m_plot_dirty{true};
     std::vector<uint8_t> m_plot_rgba;
+    // 实时流式 L1 画布增量滚动状态 (仅 memmove 左移 + 重绘最右侧 Δx 列)
+    bool m_stream_snap_valid{false};
+    int64_t m_stream_prev_px{0};
+    float m_stream_prev_y_lo{0.0f};
+    float m_stream_prev_y_hi{0.0f};
+    size_t m_stream_prev_series_cnt{0};
+    float m_stream_prev_vmin{0.0f};
+    float m_stream_prev_vmax{1.0f};
 
     struct PieSliceCacheEntry {
         float start_ang{0.0f};

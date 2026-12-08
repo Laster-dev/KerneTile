@@ -7,6 +7,12 @@
 #include <imm.h>
 #include <algorithm>
 #include <cmath>
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define KTUI_WIN32_HAS_SSE2 1
+#include <emmintrin.h>
+#else
+#define KTUI_WIN32_HAS_SSE2 0
+#endif
 
 namespace ktui {
 
@@ -671,11 +677,27 @@ void Win32Window::present_rgba8_region(const uint8_t* rgba, uint32_t width, uint
 
     if (m_mem_dc && m_dib_bits) {
         const uint32_t* src_base = reinterpret_cast<const uint32_t*>(rgba);
+#if KTUI_WIN32_HAS_SSE2
+        const __m128i mask_ga = _mm_set1_epi32(static_cast<int>(0xFF00FF00u));
+        const __m128i mask_r  = _mm_set1_epi32(static_cast<int>(0x000000FFu));
+        const __m128i mask_b  = _mm_set1_epi32(static_cast<int>(0x00FF0000u));
+#endif
         for (uint32_t row = 0; row < dirty_h; ++row) {
             const size_t row_off = static_cast<size_t>(dirty_y + row) * width + dirty_x;
             const uint32_t* srow = src_base + row_off;
             uint32_t* drow = m_dib_bits + row_off;
-            for (uint32_t col = 0; col < dirty_w; ++col) {
+            uint32_t col = 0;
+#if KTUI_WIN32_HAS_SSE2
+            for (; col + 4u <= dirty_w; col += 4u) {
+                __m128i px = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srow + col));
+                __m128i ga = _mm_and_si128(px, mask_ga);
+                __m128i r_to_b = _mm_slli_epi32(_mm_and_si128(px, mask_r), 16);
+                __m128i b_to_r = _mm_srli_epi32(_mm_and_si128(px, mask_b), 16);
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(drow + col),
+                                 _mm_or_si128(ga, _mm_or_si128(r_to_b, b_to_r)));
+            }
+#endif
+            for (; col < dirty_w; ++col) {
                 uint32_t px = srow[col];
                 drow[col] = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
             }
@@ -697,6 +719,69 @@ void Win32Window::present_rgba8_region(const uint8_t* rgba, uint32_t width, uint
         }
     }
 
+    ReleaseDC(m_hwnd, hdc);
+}
+
+uint8_t* Win32Window::acquire_native_bgra8_surface(uint32_t width, uint32_t height, bool& out_reallocated) {
+    out_reallocated = false;
+    if (!m_hwnd || width == 0 || height == 0) return nullptr;
+    if (m_mem_dc && m_dib_bits && m_dib_w == width && m_dib_h == height) {
+        return reinterpret_cast<uint8_t*>(m_dib_bits);
+    }
+
+    HDC hdc = GetDC(m_hwnd);
+    if (!hdc) return nullptr;
+    release_gdi_surface();
+    m_mem_dc = CreateCompatibleDC(hdc);
+    if (m_mem_dc) {
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = static_cast<LONG>(width);
+        bmi.bmiHeader.biHeight = -static_cast<LONG>(height); // top-down BGRA8
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        m_dib_bitmap = CreateDIBSection(m_mem_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (m_dib_bitmap && bits) {
+            m_dib_old_obj = SelectObject(m_mem_dc, m_dib_bitmap);
+            m_dib_bits = static_cast<uint32_t*>(bits);
+            m_dib_w = width;
+            m_dib_h = height;
+            out_reallocated = true;
+        } else {
+            release_gdi_surface();
+        }
+    }
+    ReleaseDC(m_hwnd, hdc);
+    return reinterpret_cast<uint8_t*>(m_dib_bits);
+}
+
+void Win32Window::present_native_bgra8_region(uint32_t width, uint32_t height,
+                                              uint32_t dirty_x, uint32_t dirty_y,
+                                              uint32_t dirty_w, uint32_t dirty_h) {
+    if (!m_hwnd || !m_mem_dc || !m_dib_bits || m_dib_w != width || m_dib_h != height) return;
+    if (dirty_w == 0 || dirty_h == 0 || dirty_x >= width || dirty_y >= height) return;
+    dirty_w = std::min(dirty_w, width - dirty_x);
+    dirty_h = std::min(dirty_h, height - dirty_y);
+
+    HDC hdc = GetDC(m_hwnd);
+    if (!hdc) return;
+    if (m_transparent) {
+        SIZE wnd_size{static_cast<LONG>(width), static_cast<LONG>(height)};
+        POINT pt_src{0, 0};
+        BLENDFUNCTION blend{};
+        blend.BlendOp = AC_SRC_OVER;
+        blend.BlendFlags = 0;
+        blend.SourceConstantAlpha = static_cast<BYTE>(std::clamp(
+            static_cast<int>(std::lround(m_opacity * 255.0f)), 0, 255));
+        blend.AlphaFormat = AC_SRC_ALPHA;
+        UpdateLayeredWindow(m_hwnd, hdc, nullptr, &wnd_size, m_mem_dc, &pt_src, 0, &blend, ULW_ALPHA);
+    } else {
+        BitBlt(hdc, static_cast<int>(dirty_x), static_cast<int>(dirty_y),
+               static_cast<int>(dirty_w), static_cast<int>(dirty_h),
+               m_mem_dc, static_cast<int>(dirty_x), static_cast<int>(dirty_y), SRCCOPY);
+    }
     ReleaseDC(m_hwnd, hdc);
 }
 

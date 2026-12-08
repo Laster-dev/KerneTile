@@ -43,7 +43,11 @@ endif()
 
 option(KERNETILE_GPU_COMPUTE "Enable GPU tile composition for the window renderer" ON)
 option(KERNETILE_WINDOWS_PURE_GDI "Build Windows pure CPU + GDI backend without D3D12/DXGI (minimal RAM & binary size)" OFF)
+option(KERNETILE_WINDOWS_D3D11 "Build Windows native D3D11 Compute backend without D3D12 (lower RAM & Win7+ support)" OFF)
 option(KERNETILE_STATIC "Enable full static linking (including libc)" OFF)
+if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_WINDOWS_D3D11)
+    message(FATAL_ERROR "KERNETILE_WINDOWS_PURE_GDI and KERNETILE_WINDOWS_D3D11 are mutually exclusive.")
+endif()
 if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     set(KERNETILE_GPU_COMPUTE OFF CACHE BOOL "Disabled automatically by KERNETILE_WINDOWS_PURE_GDI" FORCE)
 endif()
@@ -67,7 +71,7 @@ target_link_libraries(kernetile_tile PUBLIC kernetile_core)
 
 # 硬件抽象层库 (HAL)
 set(HAL_SOURCES src/hal/null/null_device.cpp)
-if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI)
+if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11)
     list(APPEND HAL_SOURCES src/hal/d3d12/d3d12_device.cpp)
 endif()
 
@@ -76,10 +80,12 @@ target_include_directories(kernetile_hal PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/null
 )
-if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI)
+if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11)
     target_include_directories(kernetile_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/d3d12)
 elseif (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     target_compile_definitions(kernetile_hal PUBLIC KERNETILE_PURE_GDI=1)
+elseif (WIN32 AND KERNETILE_WINDOWS_D3D11)
+    target_compile_definitions(kernetile_hal PUBLIC KERNETILE_D3D11=1)
 elseif (EMSCRIPTEN)
 elseif (ANDROID)
     target_link_libraries(kernetile_hal PUBLIC android log)
@@ -181,11 +187,15 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
     file(GLOB KT_WIN_SDK_BIN_DIRS "C:/Program Files (x86)/Windows Kits/10/bin/*/x64")
     list(SORT KT_WIN_SDK_BIN_DIRS ORDER DESCENDING)
     find_program(KT_FXC fxc HINTS ${KT_WIN_SDK_BIN_DIRS})
-    list(APPEND ENGINE_SOURCES
-        src/compute/ui_compute_d3d12.cpp
-        src/compute/ui_compute_d3d11.cpp
-        src/compute/ui_compute_d3d9.cpp
-    )
+    if (KERNETILE_WINDOWS_D3D11)
+        list(APPEND ENGINE_SOURCES src/compute/ui_compute_d3d11.cpp)
+    else()
+        list(APPEND ENGINE_SOURCES
+            src/compute/ui_compute_d3d12.cpp
+            src/compute/ui_compute_d3d11.cpp
+            src/compute/ui_compute_d3d9.cpp
+        )
+    endif()
     if (KT_FXC)
         set(KT_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute.dxbc")
         set(KT_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_dxbc.hpp")
@@ -347,7 +357,7 @@ if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
 
     add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
     add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
-    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
+    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11 AND KERNETILE_GPU_COMPUTE)
         target_include_directories(test_backend_conformance PRIVATE
             "${CMAKE_CURRENT_BINARY_DIR}/generated"
             "${CMAKE_CURRENT_SOURCE_DIR}/src"

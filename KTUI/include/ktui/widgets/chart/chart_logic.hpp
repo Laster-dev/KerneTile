@@ -104,9 +104,24 @@ public:
     void push_stream_sample(size_t series_idx, float value, size_t max_points = 96);
     void set_stream_scroll_phase(float phase) {
         const float clamped = std::clamp(phase, 0.0f, 1.0f);
-        if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.0002f) {
+        if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.002f) {
             m_stream_scroll_active = true;
             m_stream_scroll_phase = clamped;
+            mark_needs_paint();
+        }
+    }
+    void set_interactive_zoom(bool enabled) {
+        if (m_data.interactive_zoom != enabled) {
+            m_data.interactive_zoom = enabled;
+            if (!enabled) {
+                reset_zoom();
+            }
+        }
+    }
+    void reset_zoom() {
+        if (m_view_x_min != 0.0f || m_view_x_max != 1.0f) {
+            m_view_x_min = 0.0f;
+            m_view_x_max = 1.0f;
             if (m_style) m_style->on_plot_invalidated();
             mark_needs_paint();
         }
@@ -124,6 +139,13 @@ private:
     std::chrono::steady_clock::time_point m_last_live_tick{};
     bool m_stream_scroll_active{false};
     float m_stream_scroll_phase{0.0f};
+    uint64_t m_stream_seq{0};
+    float m_view_x_min{0.0f};
+    float m_view_x_max{1.0f};
+    bool m_panning{false};
+    float m_pan_start_x{0.0f};
+    float m_pan_start_vmin{0.0f};
+    float m_pan_start_vmax{1.0f};
     std::unique_ptr<IChartStyle> m_style;
 };
 
@@ -144,6 +166,7 @@ struct ChartProps {
     float donut_ratio{0.56f};
     bool live{true};
     bool compact{false};
+    bool interactive_zoom{false};
     float corner_radius{-1.0f};
     float title_font_size{-1.0f};
     std::function<void(RenderChart&, float)> on_tick{nullptr};
@@ -174,6 +197,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.donut_ratio, donut_ratio, float) ///< 环形图内径镂空比例（0.0 ~ 1.0）
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.live, live, bool) ///< 是否启用实时波形连续滚动刷新
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.compact, compact, bool) ///< 紧凑缩略图模式（去边距/坐标轴/标题，满框绘制）
+    KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.interactive_zoom, interactive_zoom, bool) ///< 是否启用滚轮缩放与拖拽平移视口
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.corner_radius, corner_radius, float) ///< 显式圆角半径（<0 使用样式默认值）
     KTUI_FLUENT_PROP_NOEXCEPT(Chart, m_props.title_font_size, title_font_size, float) ///< 显式标题字号（<0 使用默认值 13.5）
     KTUI_FLUENT_PROP(Chart, m_props.on_tick, on_tick, std::function<void(RenderChart&, float)>) ///< 实时图表每帧采样更新回调
@@ -319,6 +343,7 @@ private:
         d.donut_ratio = m_desc.donut_ratio;
         d.live = m_desc.live;
         d.compact = m_desc.compact;
+        d.interactive_zoom = m_desc.interactive_zoom;
         d.corner_radius = m_desc.corner_radius;
         d.title_font_size = m_desc.title_font_size;
         d.on_tick = m_desc.on_tick;

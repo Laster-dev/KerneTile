@@ -110,6 +110,16 @@ public:
     virtual void present_rgba8_region(const uint8_t* rgba, uint32_t width, uint32_t height,
                                       uint32_t dirty_x, uint32_t dirty_y,
                                       uint32_t dirty_w, uint32_t dirty_h) = 0;
+    // 可选零拷贝原生 BGRA8 表面接口 (Win32 GDI CreateDIBSection 直写，免除 RGBA->BGRA 转换与双份帧缓冲)
+    virtual uint8_t* acquire_native_bgra8_surface(uint32_t width, uint32_t height, bool& out_reallocated) {
+        (void)width; (void)height; out_reallocated = false;
+        return nullptr;
+    }
+    virtual void present_native_bgra8_region(uint32_t width, uint32_t height,
+                                             uint32_t dirty_x, uint32_t dirty_y,
+                                             uint32_t dirty_w, uint32_t dirty_h) {
+        (void)width; (void)height; (void)dirty_x; (void)dirty_y; (void)dirty_w; (void)dirty_h;
+    }
     virtual void invalidate() = 0;
     virtual void on_paint_requested(Fn<void()> handler) = 0;
 

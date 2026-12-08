@@ -128,6 +128,10 @@ private:
     bool m_edge_feather{true};
     float m_feather_size{20.0f};
     Fn<void(float, float)> m_on_scroll;
+    int32_t m_last_paint_phys_x{0};
+    int32_t m_last_paint_phys_y{0};
+    float m_last_paint_scale{0.0f};
+    bool m_has_last_paint_pos{false};
 
     [[nodiscard]] Rect hscroll_viewport() const noexcept;
 

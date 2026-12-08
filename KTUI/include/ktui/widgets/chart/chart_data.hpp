@@ -17,7 +17,19 @@ enum class ChartType : uint8_t {
     Waveform = 1, ///< 实时波形图
     Bar = 2, ///< 柱状图
     Pie = 3, ///< 饼图
-    Donut = 4 ///< 环形图
+    Donut = 4, ///< 环形图
+    Scatter = 5, ///< 散点图
+    Step = 6 ///< 阶梯图
+};
+
+enum class ChartSeriesKind : uint8_t {
+    Auto = 0, ///< 跟随图表主 ChartType
+    Line = 1, ///< 折线图层
+    Area = 2, ///< 面积折线图层
+    Bar = 3, ///< 柱状图层
+    Scatter = 4, ///< 散点图层
+    Step = 5, ///< 阶梯图层
+    ReferenceLine = 6 ///< 水平参考警戒线
 };
 
 class ChartSeries {
@@ -37,6 +49,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.dashed, dashed, bool) ///< 是否采用虚线绘制（如任务管理器读取/写入、接收/发送区分）
     KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.dash_length, dash_length, float)
     KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.dash_gap, dash_gap, float)
+    KTUI_FLUENT_PROP_NOEXCEPT(ChartSeries, m_props.kind, kind, ChartSeriesKind) ///< 图层类型 (支持单图多图层自由叠加)
 
     ChartSeries& values(std::initializer_list<float> list) & {
         m_props.values.assign(list.begin(), list.end());
@@ -56,6 +69,7 @@ public:
     [[nodiscard]] bool dashed() const noexcept { return m_props.dashed; }
     [[nodiscard]] float dash_length() const noexcept { return m_props.dash_length; }
     [[nodiscard]] float dash_gap() const noexcept { return m_props.dash_gap; }
+    [[nodiscard]] ChartSeriesKind kind() const noexcept { return m_props.kind; }
 
     bool operator==(const ChartSeries&) const = default;
 
@@ -69,6 +83,7 @@ private:
         bool dashed{false};
         float dash_length{5.0f};
         float dash_gap{4.0f};
+        ChartSeriesKind kind{ChartSeriesKind::Auto};
 
         bool operator==(const Props&) const = default;
     } m_props;
@@ -119,6 +134,7 @@ struct ChartData {
     float donut_ratio{0.56f};
     bool live{true};
     bool compact{false};
+    bool interactive_zoom{false};
     float corner_radius{-1.0f};
     float title_font_size{-1.0f};
     std::function<void(RenderChart&, float)> on_tick{nullptr};

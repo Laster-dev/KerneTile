@@ -46,6 +46,7 @@ public:
         bool                               enable_dithering{false};
         bool                               enable_font_gamma{true};
         bool                               enable_acrylic_grain{false};
+        bool                               output_bgra8{false}; // true 时直接按 BGRA8 字节序写回 (Win32 GDI 零拷贝直出)
     };
 
     // 执行纯 CPU 瓦片光栅化渲染，写出至 RGBA8 帧缓冲区

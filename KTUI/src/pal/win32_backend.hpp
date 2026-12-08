@@ -85,6 +85,10 @@ public:
     void present_rgba8_region(const uint8_t* rgba, uint32_t width, uint32_t height,
                               uint32_t dirty_x, uint32_t dirty_y,
                               uint32_t dirty_w, uint32_t dirty_h) override;
+    uint8_t* acquire_native_bgra8_surface(uint32_t width, uint32_t height, bool& out_reallocated) override;
+    void present_native_bgra8_region(uint32_t width, uint32_t height,
+                                     uint32_t dirty_x, uint32_t dirty_y,
+                                     uint32_t dirty_w, uint32_t dirty_h) override;
     void invalidate() override;
     void on_paint_requested(Fn<void()> handler) override { m_on_paint = std::move(handler); }
 

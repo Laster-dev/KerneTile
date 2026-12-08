@@ -300,6 +300,7 @@ private:
         std::unique_ptr<D3D12Buffer> color_atlas_upload;
         std::vector<std::unique_ptr<D3D12Texture>> retired_textures;
         uint64_t fence_value{0};
+        uint32_t upload_low_frames{0};
     };
 
     bool init_common(bool create_allocators) {
@@ -555,6 +556,18 @@ private:
 
     D3D12Buffer& ensure_upload_buf(FrameSlot& slot, size_t total_size) {
         auto& buffer = slot.upload_buf;
+        if (buffer && buffer->get_size_bytes() > 262144u) {
+            if (total_size <= 65536u) {
+                if (++slot.upload_low_frames >= 120u) {
+                    buffer.reset();
+                    slot.upload_low_frames = 0u;
+                }
+            } else {
+                slot.upload_low_frames = 0u;
+            }
+        } else {
+            slot.upload_low_frames = 0u;
+        }
         if (!buffer || buffer->get_size_bytes() < total_size) {
             const size_t alloc_size = std::max<size_t>(65536, (total_size + 4095u) & ~size_t(4095u));
             buffer = std::make_unique<D3D12Buffer>(m_device->get_native_device(),

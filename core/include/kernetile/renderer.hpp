@@ -286,6 +286,16 @@ public:
     // 离屏渲染呈现输出至内存缓冲 (RGBA8 格式)
     virtual void render_to_rgba8(uint8_t* dst_buffer) = 0;
 
+    // 离屏渲染呈现输出至 BGRA8 内存缓冲 (供 Win32 GDI DIBSection 零拷贝直出，默认回退 RGBA8)
+    virtual void render_to_bgra8(uint8_t* dst_buffer) {
+        render_to_rgba8(dst_buffer);
+    }
+
+    // 通知本帧 CPU 光栅化跳过已由 Scroll-Blit 搬移的完整安全矩形 (仅对下一次 render_to_* 生效)
+    virtual void set_scroll_blit_skip_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+        (void)x; (void)y; (void)w; (void)h;
+    }
+
     virtual void set_compute_target(void* window, void* display = nullptr) { (void)window; (void)display; }
     virtual bool compute_ready() const noexcept { return false; }
     virtual bool present_computed_frame(bool force_present = false) { (void)force_present; return false; }

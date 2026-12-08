@@ -11,6 +11,15 @@
 
 #include <string_view>
 #include <vector>
+#if defined(_WIN32) && defined(KERNETILE_D3D11)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #define KT_CHECK(cond)                                                                         \
     do {                                                                                       \
@@ -525,6 +534,66 @@ void test_default_disabled_preservation_and_r2_r5() {
     std::cout << "  -> Default-Disabled Preservation (R1, R2, R3, R5) + 1.5x DPI & Skip Rules PASSED." << std::endl;
 }
 
+#if defined(_WIN32) && defined(KERNETILE_D3D11)
+void test_d3d11_window_backend_runtime_smoke() {
+    std::cout << "[Test 5] Testing Windows Native D3D11 Compute Backend..." << std::endl;
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"KerneTileD3D11TestWnd";
+    RegisterClassExW(&wc);
+
+    HWND hwnd = CreateWindowExW(
+        0, wc.lpszClassName, L"D3D11 Smoke", WS_POPUP,
+        0, 0, 320, 240, nullptr, nullptr, wc.hInstance, nullptr);
+    KT_CHECK(hwnd != nullptr);
+
+    RendererConfig cfg{};
+    cfg.width = 320;
+    cfg.height = 240;
+    cfg.force_cpu_fallback = false;
+    auto renderer = KerneTileRenderer::create(cfg);
+    KT_CHECK(renderer != nullptr);
+    renderer->set_compute_target(hwnd, nullptr);
+
+    renderer->begin_frame();
+    renderer->draw_rect(Rect{0.0f, 0.0f, 320.0f, 240.0f}, Color(0.12f, 0.14f, 0.18f, 1.0f));
+    renderer->draw_shadowed_box(Rect{40.0f, 40.0f, 220.0f, 160.0f}, Color(0.25f, 0.55f, 0.95f, 1.0f), 12.0f, 8.0f, 0.0f, Vec2{0.0f, 3.0f});
+    renderer->draw_text("D3D11 OK", 60.0f, 70.0f, 18.0f, Color::white());
+    renderer->end_frame();
+    KT_CHECK(renderer->present_computed_frame());
+    KT_CHECK(renderer->is_hardware_accelerated());
+
+    // Frame 2: 3-Pass BackdropFilter 模糊通道
+    renderer->begin_frame();
+    renderer->draw_rect(Rect{0.0f, 0.0f, 320.0f, 240.0f}, Color(0.12f, 0.14f, 0.18f, 1.0f));
+    renderer->draw_rect(Rect{20.0f, 20.0f, 280.0f, 200.0f}, Color(0.9f, 0.3f, 0.2f, 1.0f), 16.0f);
+    core::UiPrimitive backdrop{};
+    backdrop.min_x = 60.0f; backdrop.min_y = 60.0f; backdrop.max_x = 260.0f; backdrop.max_y = 180.0f;
+    backdrop.radius_top_left = backdrop.radius_top_right = backdrop.radius_bottom_right = backdrop.radius_bottom_left = 12.0f;
+    backdrop.color_r = 0.2f * 0.6f; backdrop.color_g = 0.2f * 0.6f; backdrop.color_b = 0.25f * 0.6f; backdrop.color_a = 0.6f;
+    backdrop.shadow_blur = 32.0f;
+    backdrop.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter);
+    renderer->push_primitive(backdrop);
+    renderer->end_frame();
+    KT_CHECK(renderer->present_computed_frame());
+
+    // Frame 3: Resize 后重绘
+    renderer->resize(480, 320);
+    renderer->begin_frame();
+    renderer->draw_rect(Rect{0.0f, 0.0f, 480.0f, 320.0f}, Color(0.08f, 0.10f, 0.12f, 1.0f));
+    renderer->end_frame();
+    KT_CHECK(renderer->present_computed_frame());
+
+    renderer.reset();
+    DestroyWindow(hwnd);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    std::cout << "  -> Windows Native D3D11 Compute Backend PASSED (HW Accelerated)." << std::endl;
+}
+#endif
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 10 Renderer Lifecycle Tests ===" << std::endl;
@@ -533,6 +602,9 @@ int main() {
     test_m1_2_opt_in_features();
     test_pointer_reveal_4k_dirty_tile_isolation();
     test_default_disabled_preservation_and_r2_r5();
+#if defined(_WIN32) && defined(KERNETILE_D3D11)
+    test_d3d11_window_backend_runtime_smoke();
+#endif
 
     std::cout << "=== All Renderer Lifecycle Tests PASSED (100%) ===" << std::endl;
     return 0;

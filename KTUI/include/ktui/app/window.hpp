@@ -386,6 +386,13 @@ private:
     bool m_pending_close{false};
     bool m_needs_redraw{true};
     bool m_compute_was_ready{false};
+    std::vector<uint8_t> m_ripple_old_fb;
+    std::vector<uint8_t> m_ripple_new_fb;
+    uint32_t m_ripple_snap_w{0};
+    uint32_t m_ripple_snap_h{0};
+    float m_ripple_prev_radius_px{0.0f};
+    PaintContext::ScrollBlitHint m_last_scroll_blit{};
+    bool m_last_scroll_blit_safe_bg{false};
     bool m_external_d3d12_mode{false};
     bool m_external_frame_recorded{false};
     bool m_transparent_background{false};

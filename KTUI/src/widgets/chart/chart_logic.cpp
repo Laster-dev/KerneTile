@@ -16,10 +16,60 @@ RenderChart::RenderChart() noexcept
     };
     on_pointer_exit = [this](PointerEvent&) {
         m_hovered = false;
+        m_panning = false;
         if (m_style) {
             m_style->on_hover_exit(*this);
         }
         mark_needs_paint();
+    };
+    on_pointer_scroll = [this](PointerEvent& ev) {
+        if (!m_data.interactive_zoom || size().x <= 1.0f) return;
+        const float span = m_view_x_max - m_view_x_min;
+        const float factor = (ev.delta.y > 0.0f) ? 0.82f : 1.22f;
+        const float new_span = std::clamp(span * factor, 0.002f, 1.0f);
+        const float anchor = std::clamp(ev.local_position.x / size().x, 0.0f, 1.0f);
+        const float center = m_view_x_min + anchor * span;
+        float nmin = center - anchor * new_span;
+        float nmax = nmin + new_span;
+        if (nmin < 0.0f) { nmax -= nmin; nmin = 0.0f; }
+        if (nmax > 1.0f) { nmin -= (nmax - 1.0f); nmax = 1.0f; }
+        m_view_x_min = std::clamp(nmin, 0.0f, 1.0f);
+        m_view_x_max = std::clamp(nmax, m_view_x_min + 0.002f, 1.0f);
+        if (m_style) m_style->on_plot_invalidated();
+        mark_needs_paint();
+        ev.stop_propagation();
+    };
+    on_pointer_down = [this](PointerEvent& ev) {
+        if (!m_data.interactive_zoom) return;
+        if (ev.button == PointerButton::Secondary) {
+            reset_zoom();
+            ev.stop_propagation();
+            return;
+        }
+        if (ev.button == PointerButton::Primary && (m_view_x_max - m_view_x_min) < 0.999f) {
+            m_panning = true;
+            m_pan_start_x = ev.local_position.x;
+            m_pan_start_vmin = m_view_x_min;
+            m_pan_start_vmax = m_view_x_max;
+            ev.stop_propagation();
+        }
+    };
+    on_pointer_move = [this](PointerEvent& ev) {
+        if (!m_panning || size().x <= 1.0f) return;
+        const float span = m_pan_start_vmax - m_pan_start_vmin;
+        const float dx_norm = (ev.local_position.x - m_pan_start_x) / size().x;
+        float nmin = m_pan_start_vmin - dx_norm * span;
+        float nmax = nmin + span;
+        if (nmin < 0.0f) { nmax -= nmin; nmin = 0.0f; }
+        if (nmax > 1.0f) { nmin -= (nmax - 1.0f); nmax = 1.0f; }
+        m_view_x_min = std::clamp(nmin, 0.0f, 1.0f);
+        m_view_x_max = std::clamp(nmax, m_view_x_min + 0.002f, 1.0f);
+        if (m_style) m_style->on_plot_invalidated();
+        mark_needs_paint();
+        ev.stop_propagation();
+    };
+    on_pointer_up = [this](PointerEvent&) {
+        m_panning = false;
     };
 }
 
@@ -108,9 +158,18 @@ void RenderChart::perform_layout() {
 void RenderChart::push_stream_sample(size_t series_idx, float value, size_t max_points) {
     if (series_idx >= m_data.series.size()) return;
     auto& vals = m_data.series[series_idx].values();
-    vals.push_back(value);
-    if (max_points >= 2 && vals.size() > max_points) {
-        vals.erase(vals.begin(), vals.begin() + static_cast<std::ptrdiff_t>(vals.size() - max_points));
+    if (max_points >= 2 && vals.size() >= max_points) {
+        const size_t shift = vals.size() - max_points + 1u;
+        if (shift < vals.size()) {
+            std::memmove(vals.data(), vals.data() + shift, (vals.size() - shift) * sizeof(float));
+        }
+        vals.resize(max_points);
+        vals.back() = value;
+    } else {
+        vals.push_back(value);
+    }
+    if (series_idx == 0u) {
+        ++m_stream_seq;
     }
     if (m_style) {
         m_style->on_series_will_change(m_data, false);
@@ -120,6 +179,7 @@ void RenderChart::push_stream_sample(size_t series_idx, float value, size_t max_
 
 void RenderChart::paint(PaintContext& ctx) {
     if (m_data.live && m_data.on_tick && !ctx.is_invisible()) {
+        ctx.disable_scroll_blit(); // 活跃实时图表逐帧变化，避免页面滚动时复用旧帧残影
         const auto now = std::chrono::steady_clock::now();
         float dt = 1.0f / 60.0f;
         if (m_has_live_tick) {
@@ -142,6 +202,9 @@ void RenderChart::paint(PaintContext& ctx) {
     st.hover_pos = m_hover_pos;
     st.stream_scroll_active = m_stream_scroll_active;
     st.stream_scroll_phase = m_stream_scroll_phase;
+    st.stream_seq = m_stream_seq;
+    st.view_x_min = m_view_x_min;
+    st.view_x_max = m_view_x_max;
 
     const Theme& theme = ThemeContext::current();
     m_style->paint(ctx, size(), m_data, st, theme, *this);
