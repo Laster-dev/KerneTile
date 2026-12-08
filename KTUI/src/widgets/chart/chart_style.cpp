@@ -191,13 +191,82 @@ void blend_straight_rgba_px(uint8_t* dst, uint32_t sr, uint32_t sg, uint32_t sb,
     }
 }
 
-void rasterize_series_1d_columns(
-    std::vector<uint8_t>& rgba,
-    uint32_t stride_w,
+inline void blend_opaque_bgra_px(uint8_t* dst, uint32_t sr, uint32_t sg, uint32_t sb, uint32_t sa) noexcept {
+    if (sa == 0u) return;
+    if (sa == 255u) {
+        dst[0] = static_cast<uint8_t>(sb);
+        dst[1] = static_cast<uint8_t>(sg);
+        dst[2] = static_cast<uint8_t>(sr);
+        dst[3] = 255u;
+        return;
+    }
+    const uint32_t inv_sa = 255u - sa;
+    dst[0] = static_cast<uint8_t>(((sb * sa + static_cast<uint32_t>(dst[0]) * inv_sa + 128u) * 257u) >> 16);
+    dst[1] = static_cast<uint8_t>(((sg * sa + static_cast<uint32_t>(dst[1]) * inv_sa + 128u) * 257u) >> 16);
+    dst[2] = static_cast<uint8_t>(((sr * sa + static_cast<uint32_t>(dst[2]) * inv_sa + 128u) * 257u) >> 16);
+    dst[3] = 255u;
+}
+
+// Fritsch-Carlson (PCHIP) 保形单调三次 Hermite 样条切线预计算：
+// 极值点切线平滑归零、C1 连续、单调区间绝不过冲、彻底消除硬 clamp 产生的拐角折痕
+void compute_monotone_slopes(const std::vector<float>& vals, std::vector<float>& slopes) {
+    const size_t n = vals.size();
+    slopes.resize(n);
+    if (n < 2) {
+        if (n == 1) slopes[0] = 0.0f;
+        return;
+    }
+    auto safe_v = [&](size_t idx) noexcept -> float {
+        const float v = vals[idx];
+        return std::isfinite(v) ? v : 0.0f;
+    };
+    if (n == 2) {
+        const float d = safe_v(1) - safe_v(0);
+        slopes[0] = d;
+        slopes[1] = d;
+        return;
+    }
+    float d_prev = safe_v(1) - safe_v(0);
+    slopes[0] = d_prev;
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const float d_next = safe_v(i + 1) - safe_v(i);
+        if (d_prev * d_next <= 0.0f) {
+            slopes[i] = 0.0f;
+        } else {
+            // 调和平均保证单调性与 C1 柔顺过渡
+            slopes[i] = (2.0f * d_prev * d_next) / (d_prev + d_next);
+        }
+        d_prev = d_next;
+    }
+    slopes[n - 1] = d_prev;
+}
+
+inline float eval_hermite(float v1, float v2, float m1, float m2, float t) noexcept {
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f;
+    const float h10 = t3 - 2.0f * t2 + t;
+    const float h01 = -2.0f * t3 + 3.0f * t2;
+    const float h11 = t3 - t2;
+    return h00 * v1 + h10 * m1 + h01 * v2 + h11 * m2;
+}
+
+// 统一高精度混合光栅内核：
+// - 1D 垂直列面积填充 (带 1px 顶部抗锯齿)
+// - 2D Max-Coverage Capsule SDF 描边 (任意斜率/线宽绝对等宽、零断裂、自带完美 Round-Join、零接头双倍叠亮)
+// 同时支持直写 RGBA8 离屏缓冲 (dst_is_bgra=false) 与直写 BGRA8 原生帧缓冲 (dst_is_bgra=true)
+void rasterize_series_hybrid(
+    uint8_t* dst_buf,
+    uint32_t dst_stride_px,
+    int32_t dst_off_x,
+    int32_t dst_off_y,
+    bool dst_is_bgra,
     uint32_t pw,
     uint32_t ph,
-    uint32_t col_begin,
-    uint32_t col_end,
+    uint32_t clip_x0,
+    uint32_t clip_y0,
+    uint32_t clip_x1,
+    uint32_t clip_y1,
     const ChartSeries& s,
     ChartType chart_type,
     bool compact,
@@ -210,12 +279,17 @@ void rasterize_series_1d_columns(
     float y_span,
     float base_px,
     float rs,
-    Color col)
+    Color col,
+    std::vector<uint8_t>& stroke_cov,
+    std::vector<float>& mono_slopes,
+    std::vector<PointF>& poly_pts)
 {
     const auto& vals = s.values();
     const size_t n = vals.size();
-    if (n < 2 || pw == 0 || ph == 0 || col_begin >= col_end) return;
-    col_end = std::min(col_end, pw);
+    if (!dst_buf || n < 2 || pw == 0 || ph == 0) return;
+    clip_x1 = std::min(clip_x1, pw);
+    clip_y1 = std::min(clip_y1, ph);
+    if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1) return;
 
     const ChartSeriesKind resolved_kind = [&]() noexcept -> ChartSeriesKind {
         if (s.kind() != ChartSeriesKind::Auto) return s.kind();
@@ -232,7 +306,18 @@ void rasterize_series_1d_columns(
     const uint32_t sa_fill = static_cast<uint32_t>(std::clamp(std::lround(col.a * fill_alpha * 255.0f), 0L, 255L));
     const float inv_y_span = 1.0f / std::max(1e-4f, y_span);
     const float ph_f = static_cast<float>(ph);
+    const float pw_f = static_cast<float>(pw);
     const float stroke_px = std::max(1.0f, (compact ? 1.15f : std::max(0.85f, s.stroke_width())) * rs);
+
+    auto blend_at = [&](uint32_t lx, uint32_t ly, uint32_t a) noexcept {
+        uint8_t* p = dst_buf + (static_cast<size_t>(static_cast<int32_t>(ly) + dst_off_y) * dst_stride_px +
+                                static_cast<size_t>(static_cast<int32_t>(lx) + dst_off_x)) * 4u;
+        if (dst_is_bgra) {
+            blend_opaque_bgra_px(p, sr, sg, sb, a);
+        } else {
+            blend_straight_rgba_px(p, sr, sg, sb, a);
+        }
+    };
 
     auto map_val_y = [&](float v) noexcept -> float {
         if (!std::isfinite(v)) v = y_lo;
@@ -244,27 +329,29 @@ void rasterize_series_1d_columns(
     if (resolved_kind == ChartSeriesKind::ReferenceLine) {
         const float y_ref = map_val_y(vals[0]);
         const float half_w = 0.5f * stroke_px;
-        const int32_t y0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(y_ref - half_w - 1.0f)), 0, static_cast<int32_t>(ph));
-        const int32_t y1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(y_ref + half_w + 1.0f)), 0, static_cast<int32_t>(ph));
+        const uint32_t y0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(y_ref - half_w - 1.0f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+        const uint32_t y1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(y_ref + half_w + 1.0f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
         const float dash_on = std::max(2.0f, s.dash_length() * rs);
         const float dash_off = std::max(2.0f, s.dash_gap() * rs);
         const float dash_period = dash_on + dash_off;
-        for (uint32_t px = col_begin; px < col_end; ++px) {
+        for (uint32_t px = clip_x0; px < clip_x1; ++px) {
             if (s.dashed() && std::fmod(static_cast<float>(px), dash_period) >= dash_on) continue;
-            for (int32_t py = y0; py < y1; ++py) {
+            for (uint32_t py = y0; py < y1; ++py) {
                 const float d = std::abs((static_cast<float>(py) + 0.5f) - y_ref);
                 const float cov = std::clamp(half_w + 0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.004f) continue;
                 const uint32_t a = (sa_stroke * static_cast<uint32_t>(cov * 256.0f + 0.5f)) >> 8;
-                blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, a);
+                blend_at(px, py, a);
             }
         }
         return;
     }
 
     const float v_span = std::max(0.001f, view_x_max - view_x_min);
-    const float max_fidx = static_cast<float>(streaming_scroll && n >= 3 ? (n - 2) : (n - 1));
-    const float inv_pw = 1.0f / static_cast<float>(pw);
+    // 流式滚动在右边界外多保留 1 个预读采样点 (n-3)，确保滑入屏幕的最右区间 Fritsch-Carlson 切线已完全锁定，绝不因新点压入而抖动
+    const float max_fidx = static_cast<float>(
+        streaming_scroll ? ((n >= 4) ? (n - 3) : ((n >= 3) ? (n - 2) : (n - 1))) : (n - 1));
+    const float inv_pw = 1.0f / pw_f;
 
     // 散点图层：解析圆盘 Stamp 绘制
     if (resolved_kind == ChartSeriesKind::Scatter) {
@@ -277,24 +364,23 @@ void rasterize_series_1d_columns(
                 ? ((static_cast<float>(i) - stream_phase) / std::max(1.0f, max_fidx))
                 : (static_cast<float>(i) / std::max(1.0f, max_fidx));
             const float u = (u_data - view_x_min) / v_span;
-            const float cx = u * static_cast<float>(pw);
-            if (cx + r_px < static_cast<float>(col_begin) || cx - r_px > static_cast<float>(col_end)) continue;
+            const float cx = u * pw_f;
+            if (cx + r_px < static_cast<float>(clip_x0) || cx - r_px > static_cast<float>(clip_x1)) continue;
             const float cy = map_val_y(vals[i]);
-            const int32_t x0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(cx)) - r_ceil, static_cast<int32_t>(col_begin), static_cast<int32_t>(col_end));
-            const int32_t x1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cx)) + r_ceil, static_cast<int32_t>(col_begin), static_cast<int32_t>(col_end));
-            const int32_t y0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(cy)) - r_ceil, 0, static_cast<int32_t>(ph));
-            const int32_t y1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cy)) + r_ceil, 0, static_cast<int32_t>(ph));
-            for (int32_t py = y0; py < y1; ++py) {
+            const uint32_t x0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(cx)) - r_ceil, static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
+            const uint32_t x1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cx)) + r_ceil, static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
+            const uint32_t y0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(cy)) - r_ceil, static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            const uint32_t y1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cy)) + r_ceil, static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            for (uint32_t py = y0; py < y1; ++py) {
                 const float dy = (static_cast<float>(py) + 0.5f) - cy;
                 const float dy2 = dy * dy;
-                uint8_t* row = rgba.data() + static_cast<size_t>(py) * stride_w * 4u;
-                for (int32_t px = x0; px < x1; ++px) {
+                for (uint32_t px = x0; px < x1; ++px) {
                     const float dx = (static_cast<float>(px) + 0.5f) - cx;
                     const float dist = std::sqrt(dx * dx + dy2);
                     const float cov = std::clamp(r_px + 0.5f - dist, 0.0f, 1.0f);
                     if (cov <= 0.004f) continue;
                     const uint32_t a = (sa_stroke * static_cast<uint32_t>(cov * 256.0f + 0.5f)) >> 8;
-                    blend_straight_rgba_px(row + static_cast<size_t>(px) * 4u, sr, sg, sb, a);
+                    blend_at(px, py, a);
                 }
             }
         }
@@ -303,24 +389,23 @@ void rasterize_series_1d_columns(
 
     // 柱状叠加图层 (用于组合图：如柱状+折线)
     if (resolved_kind == ChartSeriesKind::Bar) {
-        const float slot_w = (static_cast<float>(pw) / std::max(1.0f, max_fidx * v_span));
+        const float slot_w = (pw_f / std::max(1.0f, max_fidx * v_span));
         const float bar_w = std::max(2.0f, std::min(24.0f * rs, slot_w * 0.58f));
         const size_t i_start = static_cast<size_t>(std::clamp(std::floor(view_x_min * max_fidx), 0.0f, static_cast<float>(n - 1)));
         const size_t i_end = std::min(n, static_cast<size_t>(std::ceil(view_x_max * max_fidx)) + 1u);
         for (size_t i = i_start; i < i_end; ++i) {
             const float u_data = static_cast<float>(i) / std::max(1.0f, max_fidx);
-            const float cx = ((u_data - view_x_min) / v_span) * static_cast<float>(pw);
-            const int32_t x0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(cx - bar_w * 0.5f)), static_cast<int32_t>(col_begin), static_cast<int32_t>(col_end));
-            const int32_t x1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cx + bar_w * 0.5f)), static_cast<int32_t>(col_begin), static_cast<int32_t>(col_end));
+            const float cx = ((u_data - view_x_min) / v_span) * pw_f;
+            const uint32_t x0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(cx - bar_w * 0.5f)), static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
+            const uint32_t x1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cx + bar_w * 0.5f)), static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
             if (x0 >= x1) continue;
             const float yv = map_val_y(vals[i]);
-            const int32_t y0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(std::min(yv, base_px))), 0, static_cast<int32_t>(ph));
-            const int32_t y1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(std::max(yv, base_px))), 0, static_cast<int32_t>(ph));
+            const uint32_t y0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(std::min(yv, base_px))), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            const uint32_t y1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(std::max(yv, base_px))), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
             const uint32_t bar_a = sa_fill > 0u ? std::min<uint32_t>(255u, sa_fill * 3u) : sa_stroke;
-            for (int32_t py = y0; py < y1; ++py) {
-                uint8_t* row = rgba.data() + static_cast<size_t>(py) * stride_w * 4u;
-                for (int32_t px = x0; px < x1; ++px) {
-                    blend_straight_rgba_px(row + static_cast<size_t>(px) * 4u, sr, sg, sb, bar_a);
+            for (uint32_t py = y0; py < y1; ++py) {
+                for (uint32_t px = x0; px < x1; ++px) {
+                    blend_at(px, py, bar_a);
                 }
             }
         }
@@ -329,13 +414,13 @@ void rasterize_series_1d_columns(
 
     const bool do_fill = (resolved_kind == ChartSeriesKind::Area || s.fill_area() || compact) && sa_fill > 0u;
     const bool is_step = (resolved_kind == ChartSeriesKind::Step);
-    const bool use_smooth = !is_step && !compact;
+    const bool use_smooth = !is_step && !compact && (chart_type == ChartType::Waveform);
     const float samples_per_px = (v_span * max_fidx) * inv_pw;
 
     // 1. 海量大数据自动像素列 Min/Max 归约管线 (10万~100万点恒定 ~0.15 ms)
     if (samples_per_px > 2.0f) {
         const float half_w = 0.5f * stroke_px;
-        for (uint32_t px = col_begin; px < col_end; ++px) {
+        for (uint32_t px = clip_x0; px < clip_x1; ++px) {
             const float u0 = view_x_min + (static_cast<float>(px) * inv_pw) * v_span;
             const float u1 = view_x_min + (static_cast<float>(px + 1u) * inv_pw) * v_span;
             const float f0 = u0 * max_fidx + (streaming_scroll ? stream_phase : 0.0f);
@@ -351,30 +436,31 @@ void rasterize_series_1d_columns(
             const float y_top = map_val_y(vmax);
             const float y_bot = map_val_y(vmin);
             if (do_fill) {
-                const int32_t fy0 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(std::min(y_bot, base_px))), 0, static_cast<int32_t>(ph));
-                const int32_t fy1 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(std::max(y_bot, base_px))), 0, static_cast<int32_t>(ph));
-                for (int32_t py = fy0; py < fy1; ++py) {
-                    blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, sa_fill);
+                const uint32_t fy0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(std::min(y_bot, base_px))), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+                const uint32_t fy1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(std::max(y_bot, base_px))), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+                for (uint32_t py = fy0; py < fy1; ++py) {
+                    blend_at(px, py, sa_fill);
                 }
             }
-            const int32_t sy0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(y_top - half_w - 1.0f)), 0, static_cast<int32_t>(ph));
-            const int32_t sy1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(y_bot + half_w + 1.0f)), 0, static_cast<int32_t>(ph));
-            for (int32_t py = sy0; py < sy1; ++py) {
+            const uint32_t sy0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(y_top - half_w - 1.0f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            const uint32_t sy1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(y_bot + half_w + 1.0f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            for (uint32_t py = sy0; py < sy1; ++py) {
                 const float yc = static_cast<float>(py) + 0.5f;
                 const float d = (yc < y_top) ? (y_top - yc) : ((yc > y_bot) ? (yc - y_bot) : 0.0f);
                 const float cov = std::clamp(half_w + 0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.004f) continue;
                 const uint32_t a = (sa_stroke * static_cast<uint32_t>(cov * 256.0f + 0.5f)) >> 8;
-                blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, a);
+                blend_at(px, py, a);
             }
         }
         return;
     }
 
-    // 2. 高精度单趟解析距离 AA + 面积填充内核 (支持平滑 Catmull-Rom / 折线 / 阶梯 / 虚线)
-    auto eval_y_at_px = [&](float x_px) noexcept -> float {
-        const float u_data = view_x_min + (x_px * inv_pw) * v_span;
-        const float fidx = u_data * max_fidx + (streaming_scroll ? stream_phase : 0.0f);
+    if (use_smooth) {
+        compute_monotone_slopes(vals, mono_slopes);
+    }
+
+    auto eval_y_at_fidx = [&](float fidx) noexcept -> float {
         const float cf = std::clamp(fidx, 0.0f, static_cast<float>(n - 1));
         const size_t i1 = std::min(n - 1, static_cast<size_t>(cf));
         if (is_step) {
@@ -382,89 +468,200 @@ void rasterize_series_1d_columns(
         }
         const size_t i2 = std::min(n - 1, i1 + 1u);
         const float t = cf - static_cast<float>(i1);
-        const float v1 = vals[i1];
-        const float v2 = vals[i2];
+        const float v1 = std::isfinite(vals[i1]) ? vals[i1] : y_lo;
+        const float v2 = std::isfinite(vals[i2]) ? vals[i2] : v1;
         if (!use_smooth) {
             return map_val_y(v1 + (v2 - v1) * t);
         }
-        const size_t i0 = (i1 > 0u) ? (i1 - 1u) : i1;
-        const size_t i3 = std::min(n - 1, i2 + 1u);
-        const float v0 = vals[i0];
-        const float v3 = vals[i3];
-        const float t2 = t * t;
-        const float t3 = t2 * t;
-        const float v = 0.5f * (
-            (2.0f * v1) +
-            (-v0 + v2) * t +
-            (2.0f * v0 - 5.0f * v1 + 4.0f * v2 - v3) * t2 +
-            (-v0 + 3.0f * v1 - 3.0f * v2 + v3) * t3);
-        return map_val_y(std::clamp(v, std::min(v1, v2), std::max(v1, v2)));
+        return map_val_y(eval_hermite(v1, v2, mono_slopes[i1], mono_slopes[i2], t));
+    };
+
+    // 2A. 1D 垂直面积填充 (每列独立区间 + 1px 顶部亚像素抗锯齿)
+    if (do_fill) {
+        const float phase_off = streaming_scroll ? stream_phase : 0.0f;
+        for (uint32_t px = clip_x0; px < clip_x1; ++px) {
+            const float u_data = view_x_min + ((static_cast<float>(px) + 0.5f) * inv_pw) * v_span;
+            const float cur_y = eval_y_at_fidx(u_data * max_fidx + phase_off);
+            const float top_f = std::min(cur_y, base_px);
+            const float bot_f = std::max(cur_y, base_px);
+            const uint32_t y_start = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(top_f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            const uint32_t y_end = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(bot_f)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+            for (uint32_t py = y_start; py < y_end; ++py) {
+                const float py0 = static_cast<float>(py);
+                const float py1 = py0 + 1.0f;
+                const float ov = std::min(bot_f, py1) - std::max(top_f, py0);
+                if (ov <= 0.004f) continue;
+                const uint32_t a = (ov >= 0.996f) ? sa_fill : ((sa_fill * static_cast<uint32_t>(ov * 256.0f + 0.5f)) >> 8);
+                blend_at(px, py, a);
+            }
+        }
+    }
+
+    // 2B. 构建精确 2D 折线顶点链 (单调保形三次样条自适应细分 / 折线 / 阶梯)
+    poly_pts.clear();
+    const float phase_off = streaming_scroll ? stream_phase : 0.0f;
+    const float inv_v_span = 1.0f / v_span;
+    const float inv_max_fidx = 1.0f / std::max(1.0f, max_fidx);
+    auto fidx_to_x = [&](float fidx) noexcept -> float {
+        const float u_data = (fidx - phase_off) * inv_max_fidx;
+        return ((u_data - view_x_min) * inv_v_span) * pw_f;
+    };
+
+    const float f_vis_min = view_x_min * max_fidx + phase_off;
+    const float f_vis_max = view_x_max * max_fidx + phase_off;
+    const size_t idx_begin = (f_vis_min > 1.0f) ? static_cast<size_t>(std::floor(f_vis_min)) : 0u;
+    const size_t idx_end = std::min(n - 1u, static_cast<size_t>(std::ceil(f_vis_max)) + 1u);
+
+    if (idx_begin < idx_end) {
+        if (is_step) {
+            poly_pts.reserve((idx_end - idx_begin + 1u) * 2u);
+            float prev_y_s = map_val_y(vals[idx_begin]);
+            poly_pts.push_back(PointF{fidx_to_x(static_cast<float>(idx_begin)), prev_y_s});
+            for (size_t i = idx_begin + 1u; i <= idx_end; ++i) {
+                const float x = fidx_to_x(static_cast<float>(i));
+                const float y = map_val_y(vals[i]);
+                poly_pts.push_back(PointF{x, prev_y_s});
+                poly_pts.push_back(PointF{x, y});
+                prev_y_s = y;
+            }
+        } else if (!use_smooth) {
+            poly_pts.reserve(idx_end - idx_begin + 1u);
+            for (size_t i = idx_begin; i <= idx_end; ++i) {
+                poly_pts.push_back(PointF{fidx_to_x(static_cast<float>(i)), map_val_y(vals[i])});
+            }
+        } else {
+            const float px_per_sample = pw_f / std::max(1.0f, v_span * max_fidx);
+            const int sub_steps = std::clamp(static_cast<int>(std::ceil(px_per_sample / 2.5f)), 1, 16);
+            poly_pts.reserve((idx_end - idx_begin) * static_cast<size_t>(sub_steps) + 1u);
+            poly_pts.push_back(PointF{fidx_to_x(static_cast<float>(idx_begin)), map_val_y(vals[idx_begin])});
+            const float inv_sub = 1.0f / static_cast<float>(sub_steps);
+            for (size_t i = idx_begin; i < idx_end; ++i) {
+                const float v1 = std::isfinite(vals[i]) ? vals[i] : y_lo;
+                const float v2 = std::isfinite(vals[i + 1u]) ? vals[i + 1u] : v1;
+                const float m1 = mono_slopes[i];
+                const float m2 = mono_slopes[i + 1u];
+                const float fi = static_cast<float>(i);
+                for (int k = 1; k <= sub_steps; ++k) {
+                    const float t = static_cast<float>(k) * inv_sub;
+                    const float x = fidx_to_x(fi + t);
+                    const float y = map_val_y(eval_hermite(v1, v2, m1, m2, t));
+                    poly_pts.push_back(PointF{x, y});
+                }
+            }
+        }
+    }
+
+    if (poly_pts.size() < 2u) return;
+
+    // 2C. 精确 2D Max-Coverage Capsule SDF 描边 (零断裂、全角度恒定线宽、完美 Round-Join)
+    const size_t cov_size = static_cast<size_t>(pw) * ph;
+    if (stroke_cov.size() < cov_size) {
+        stroke_cov.assign(cov_size, 0u);
+    }
+
+    const float half_w = 0.5f * stroke_px;
+    constexpr float kAaHalf = 0.55f; // 1.1px 柔顺对称滤波带，确保水平/斜线等宽且无锯齿
+    constexpr float kInvAa = 1.0f / (2.0f * kAaHalf);
+    const float outer_r = half_w + kAaHalf;
+    const float outer_r_sq = outer_r * outer_r;
+    const float reach = outer_r + 0.5f;
+
+    uint32_t dirty_y0 = clip_y1;
+    uint32_t dirty_y1 = clip_y0;
+
+    auto stamp_capsule = [&](float x0, float y0, float x1, float y1) noexcept {
+        const float seg_min_x = std::min(x0, x1) - reach;
+        const float seg_max_x = std::max(x0, x1) + reach;
+        const float seg_min_y = std::min(y0, y1) - reach;
+        const float seg_max_y = std::max(y0, y1) + reach;
+        if (seg_max_x <= static_cast<float>(clip_x0) || seg_min_x >= static_cast<float>(clip_x1) ||
+            seg_max_y <= static_cast<float>(clip_y0) || seg_min_y >= static_cast<float>(clip_y1)) {
+            return;
+        }
+        const uint32_t bx0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(seg_min_x)), static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
+        const uint32_t bx1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(seg_max_x)), static_cast<int32_t>(clip_x0), static_cast<int32_t>(clip_x1)));
+        const uint32_t by0 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::floor(seg_min_y)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+        const uint32_t by1 = static_cast<uint32_t>(std::clamp<int32_t>(static_cast<int32_t>(std::ceil(seg_max_y)), static_cast<int32_t>(clip_y0), static_cast<int32_t>(clip_y1)));
+        if (bx0 >= bx1 || by0 >= by1) return;
+
+        dirty_y0 = std::min(dirty_y0, by0);
+        dirty_y1 = std::max(dirty_y1, by1);
+
+        const float vx = x1 - x0;
+        const float vy = y1 - y0;
+        const float len_sq = vx * vx + vy * vy;
+        const float inv_len_sq = (len_sq > 1e-6f) ? (1.0f / len_sq) : 0.0f;
+
+        for (uint32_t py = by0; py < by1; ++py) {
+            const float pcy = static_cast<float>(py) + 0.5f - y0;
+            uint8_t* cov_row = stroke_cov.data() + static_cast<size_t>(py) * pw;
+            for (uint32_t px = bx0; px < bx1; ++px) {
+                const float pcx = static_cast<float>(px) + 0.5f - x0;
+                const float t = std::clamp((pcx * vx + pcy * vy) * inv_len_sq, 0.0f, 1.0f);
+                const float dx = pcx - t * vx;
+                const float dy = pcy - t * vy;
+                const float d_sq = dx * dx + dy * dy;
+                if (d_sq >= outer_r_sq) continue;
+                const float d = std::sqrt(d_sq);
+                const float cov = std::clamp((outer_r - d) * kInvAa, 0.0f, 1.0f);
+                const uint8_t c8 = static_cast<uint8_t>(cov * 255.0f + 0.5f);
+                if (c8 > cov_row[px]) {
+                    cov_row[px] = c8;
+                }
+            }
+        }
     };
 
     const bool is_dashed = s.dashed();
     const float dash_on = std::max(2.0f, s.dash_length() * rs);
     const float dash_off = std::max(2.0f, s.dash_gap() * rs);
     const float dash_period = dash_on + dash_off;
-    float prev_y = eval_y_at_px(static_cast<float>(col_begin) - 0.5f);
-    float cur_y = eval_y_at_px(static_cast<float>(col_begin) + 0.5f);
-    float dash_acc = static_cast<float>(col_begin);
+    float dash_phase = 0.0f;
 
-    for (uint32_t px = col_begin; px < col_end; ++px) {
-        const float next_y = eval_y_at_px(static_cast<float>(px) + 1.5f);
-        const float slope = 0.5f * (next_y - prev_y);
-        const float half_w = 0.5f * stroke_px;
-
-        // A. 1D 垂直面积填充 (含 1px 顶部抗锯齿)
-        if (do_fill) {
-            const float top_f = std::min(cur_y, base_px);
-            const float bot_f = std::max(cur_y, base_px);
-            const int32_t y_start = std::clamp<int32_t>(static_cast<int32_t>(std::floor(top_f)), 0, static_cast<int32_t>(ph));
-            const int32_t y_end = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(bot_f)), 0, static_cast<int32_t>(ph));
-            for (int32_t py = y_start; py < y_end; ++py) {
-                const float py0 = static_cast<float>(py);
-                const float py1 = py0 + 1.0f;
-                const float ov = std::min(bot_f, py1) - std::max(top_f, py0);
-                if (ov <= 0.004f) continue;
-                const uint32_t a = (ov >= 0.996f) ? sa_fill : ((sa_fill * static_cast<uint32_t>(ov * 256.0f + 0.5f)) >> 8);
-                blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, a);
-            }
-        }
-
-        // B. 解析垂直距离抗锯齿描边 (仅遍历曲线周围 3~6 个像素)
-        const bool dash_draw = !is_dashed || (std::fmod(dash_acc, dash_period) < dash_on);
-        if (dash_draw) {
-            if (is_step && std::abs(cur_y - prev_y) > 1.0f) {
-                const float y_lo_seg = std::min(prev_y, cur_y);
-                const float y_hi_seg = std::max(prev_y, cur_y);
-                const int32_t sy0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(y_lo_seg - half_w - 1.0f)), 0, static_cast<int32_t>(ph));
-                const int32_t sy1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(y_hi_seg + half_w + 1.0f)), 0, static_cast<int32_t>(ph));
-                for (int32_t py = sy0; py < sy1; ++py) {
-                    const float yc = static_cast<float>(py) + 0.5f;
-                    const float d = (yc < y_lo_seg) ? (y_lo_seg - yc) : ((yc > y_hi_seg) ? (yc - y_hi_seg) : 0.0f);
-                    const float cov = std::clamp(half_w + 0.5f - d, 0.0f, 1.0f);
-                    if (cov <= 0.004f) continue;
-                    const uint32_t a = (sa_stroke * static_cast<uint32_t>(cov * 256.0f + 0.5f)) >> 8;
-                    blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, a);
+    for (size_t i = 0; i + 1u < poly_pts.size(); ++i) {
+        const PointF p0 = poly_pts[i];
+        const PointF p1 = poly_pts[i + 1u];
+        if (!is_dashed) {
+            stamp_capsule(p0.x, p0.y, p1.x, p1.y);
+        } else {
+            const float dx = p1.x - p0.x;
+            const float dy = p1.y - p0.y;
+            const float seg_len = std::hypot(dx, dy);
+            if (seg_len <= 1e-4f) continue;
+            float walked = 0.0f;
+            const float inv_len = 1.0f / seg_len;
+            while (walked < seg_len - 1e-4f) {
+                const bool drawing = (dash_phase < dash_on);
+                const float remain_phase = drawing ? (dash_on - dash_phase) : (dash_period - dash_phase);
+                const float remain_seg = seg_len - walked;
+                const float step = std::min(remain_seg, std::max(remain_phase, 1e-2f));
+                if (drawing && step > 1e-3f) {
+                    const float t0 = walked * inv_len;
+                    const float t1 = std::min(1.0f, (walked + step) * inv_len);
+                    stamp_capsule(p0.x + dx * t0, p0.y + dy * t0, p0.x + dx * t1, p0.y + dy * t1);
                 }
-            } else {
-                const float inv_cos = std::sqrt(1.0f + slope * slope);
-                const float half_wy = half_w * inv_cos;
-                const float inv_cos_rcp = 1.0f / inv_cos;
-                const int32_t sy0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(cur_y - half_wy - 1.5f)), 0, static_cast<int32_t>(ph));
-                const int32_t sy1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cur_y + half_wy + 1.5f)), 0, static_cast<int32_t>(ph));
-                for (int32_t py = sy0; py < sy1; ++py) {
-                    const float perp_d = std::abs((static_cast<float>(py) + 0.5f) - cur_y) * inv_cos_rcp;
-                    const float cov = std::clamp(half_w + 0.5f - perp_d, 0.0f, 1.0f);
-                    if (cov <= 0.004f) continue;
-                    const uint32_t a = (sa_stroke * static_cast<uint32_t>(cov * 256.0f + 0.5f)) >> 8;
-                    blend_straight_rgba_px(rgba.data() + (static_cast<size_t>(py) * stride_w + px) * 4u, sr, sg, sb, a);
+                walked += step;
+                dash_phase += step;
+                if (dash_phase >= dash_period - 1e-3f) {
+                    dash_phase -= dash_period;
+                    if (dash_phase < 0.0f || dash_phase >= dash_period) dash_phase = 0.0f;
                 }
             }
         }
+    }
 
-        dash_acc += std::sqrt(1.0f + slope * slope);
-        prev_y = cur_y;
-        cur_y = next_y;
+    // 一次性将 Coverage Buffer 合成到目标画布，并随手清零供下一条 Series 复用
+    if (dirty_y0 < dirty_y1) {
+        for (uint32_t py = dirty_y0; py < dirty_y1; ++py) {
+            uint8_t* cov_row = stroke_cov.data() + static_cast<size_t>(py) * pw;
+            for (uint32_t px = clip_x0; px < clip_x1; ++px) {
+                const uint8_t c8 = cov_row[px];
+                if (c8 == 0u) continue;
+                cov_row[px] = 0u;
+                const uint32_t a = (sa_stroke == 255u) ? static_cast<uint32_t>(c8) : ((sa_stroke * static_cast<uint32_t>(c8) + 127u) / 255u);
+                blend_at(px, py, a);
+            }
+        }
     }
 }
 
@@ -839,7 +1036,14 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         return plot.max_y - norm * plot.height();
     };
 
-    // L0: 静态网格与坐标轴 (KerneTile 原生图元，尺寸/量程不变时 TileHash 100% 命中)
+    // L0: 静态背景、网格与坐标轴 (实时流式波形使用不透明协调实底，确保常规帧与直通帧 100% 像素级一致)
+    const bool use_opaque_plot_bg = (data.type == ChartType::Waveform && (data.live || state.stream_scroll_active) && !data.compact);
+    if (use_opaque_plot_bg) {
+        const Color plot_bg = theme.is_dark
+            ? Color{0.105f, 0.115f, 0.145f, 1.0f}
+            : Color{0.975f, 0.980f, 0.990f, 1.0f};
+        ctx.draw_rect(plot, plot_bg, 0.0f, 0.0f);
+    }
     if (data.show_grid && !data.compact) {
         constexpr int kTicks = 4;
         const Color gcol = ChartStyle::grid_color(theme.is_dark);
@@ -903,54 +1107,9 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         }
 
         const bool streaming_scroll = (state.stream_scroll_active && max_count >= 3 && view_x_min <= 0.001f && view_x_max >= 0.999f);
-        const float dx_px = streaming_scroll
-            ? (static_cast<float>(pw) / static_cast<float>(max_count - 2))
-            : 0.0f;
-        const int64_t cur_stream_px = streaming_scroll
-            ? static_cast<int64_t>(std::llround((static_cast<double>(state.stream_seq) + static_cast<double>(state.stream_scroll_phase)) * static_cast<double>(dx_px)))
-            : 0;
         const float local_base_px = std::clamp(((y_lo < 0.0f && y_hi > 0.0f) ? map_y(0.0f) : plot.max_y) - plot.min_y, 0.0f, plot.height()) * rs;
 
-        bool can_incremental_scroll = false;
-        int64_t shift_px = 0;
-        if (!full_rebuild && !morphing && streaming_scroll && m_stream_snap_valid &&
-            std::abs(y_lo - m_stream_prev_y_lo) < 1e-4f &&
-            std::abs(y_hi - m_stream_prev_y_hi) < 1e-4f &&
-            active_series.size() == m_stream_prev_series_cnt &&
-            std::abs(view_x_min - m_stream_prev_vmin) < 1e-4f &&
-            std::abs(view_x_max - m_stream_prev_vmax) < 1e-4f) {
-            shift_px = cur_stream_px - m_stream_prev_px;
-            if (shift_px >= 0 && shift_px < static_cast<int64_t>(pw / 2)) {
-                can_incremental_scroll = true;
-            }
-        }
-
-        if (can_incremental_scroll) {
-            if (shift_px > 0) {
-                const uint32_t sh = static_cast<uint32_t>(shift_px);
-                const uint32_t pad = std::min<uint32_t>(pw, static_cast<uint32_t>(std::ceil(4.0f * rs)) + 2u);
-                const uint32_t redraw_begin = (pw > sh + pad) ? (pw - sh - pad) : 0u;
-                const size_t keep_bytes = static_cast<size_t>(pw - sh) * 4u;
-                const size_t clear_bytes = static_cast<size_t>(pw - redraw_begin) * 4u;
-                for (uint32_t y = 0; y < ph; ++y) {
-                    uint8_t* row = m_plot_rgba.data() + static_cast<size_t>(y) * m_plot_buf_cap_w * 4u;
-                    std::memmove(row, row + static_cast<size_t>(sh) * 4u, keep_bytes);
-                    std::memset(row + static_cast<size_t>(redraw_begin) * 4u, 0, clear_bytes);
-                }
-                for (size_t si = 0; si < active_series.size(); ++si) {
-                    const auto& s = active_series[si];
-                    const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
-                    rasterize_series_1d_columns(
-                        m_plot_rgba, m_plot_buf_cap_w, pw, ph, redraw_begin, pw,
-                        s, data.type, data.compact, theme.is_dark,
-                        true, state.stream_scroll_phase, view_x_min, view_x_max,
-                        y_lo, y_span, local_base_px, rs, col);
-                }
-                m_stream_prev_px = cur_stream_px;
-                m_plot_rev++;
-            }
-            m_plot_dirty = false;
-        } else if (full_rebuild || m_plot_dirty || morphing) {
+        if (full_rebuild || m_plot_dirty || morphing || streaming_scroll) {
             const uint32_t clear_w = std::min(m_plot_buf_cap_w, pw + 1u);
             const uint32_t clear_h = std::min(m_plot_buf_cap_h, ph + 1u);
             for (uint32_t y = 0; y < clear_h; ++y) {
@@ -960,16 +1119,17 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
             for (size_t si = 0; si < active_series.size(); ++si) {
                 const auto& s = active_series[si];
                 const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
-                rasterize_series_1d_columns(
-                    m_plot_rgba, m_plot_buf_cap_w, pw, ph, 0u, pw,
+                rasterize_series_hybrid(
+                    m_plot_rgba.data(), m_plot_buf_cap_w, 0, 0, false,
+                    pw, ph, 0u, 0u, pw, ph,
                     s, data.type, data.compact, theme.is_dark,
                     streaming_scroll, state.stream_scroll_phase, view_x_min, view_x_max,
-                    y_lo, y_span, local_base_px, rs, col);
+                    y_lo, y_span, local_base_px, rs, col,
+                    m_stroke_cov, m_mono_slopes, m_poly_pts);
             }
             m_plot_dirty = false;
             m_plot_rev++;
             m_stream_snap_valid = streaming_scroll;
-            m_stream_prev_px = cur_stream_px;
             m_stream_prev_y_lo = y_lo;
             m_stream_prev_y_hi = y_hi;
             m_stream_prev_series_cnt = active_series.size();
@@ -983,8 +1143,10 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
             static_cast<float>(pw) / static_cast<float>(std::max(1u, m_plot_buf_cap_w)),
             static_cast<float>(ph) / static_cast<float>(std::max(1u, m_plot_buf_cap_h))
         };
-        ctx.draw_image(m_plot_cache_key, plot, m_plot_buf_cap_w, m_plot_buf_cap_h, m_plot_rgba.data(), 0.0f,
-                       Color::white(), uv_sub, m_plot_rev);
+        ctx.draw_direct_image(m_plot_cache_key, plot, m_plot_buf_cap_w, m_plot_buf_cap_h, m_plot_rgba.data(), 0.0f,
+                              Color::white(), uv_sub, m_plot_rev);
+        m_last_plot_local = plot;
+        m_last_plot_direct_eligible = (use_opaque_plot_bg && streaming_scroll && !morphing && !state.is_hovered && !data.show_points);
     }
 
     if (data.show_points) {
@@ -994,9 +1156,8 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
             const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
             const size_t n = s.values().size();
             const bool streaming_scroll = (state.stream_scroll_active && n >= 3);
-            const float dx = streaming_scroll
-                ? (plot.width() / static_cast<float>(n - 2))
-                : (plot.width() / static_cast<float>(n - 1));
+            const float denom = static_cast<float>(streaming_scroll ? ((n >= 4) ? (n - 3) : (n - 2)) : (n - 1));
+            const float dx = plot.width() / std::max(1.0f, denom);
             for (size_t i = 0; i < n; ++i) {
                 const float x = plot.min_x + (streaming_scroll
                     ? ((static_cast<float>(i) - state.stream_scroll_phase) * dx)
@@ -1020,9 +1181,10 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
         const float cx = std::clamp(m_crosshair_x.value(), plot.min_x, plot.max_x);
         const float norm_x = (cx - plot.min_x) / std::max(1.0f, plot.width());
         const bool streaming_max = (state.stream_scroll_active && max_count >= 3);
+        const float max_span_idx = static_cast<float>(streaming_max ? ((max_count >= 4) ? (max_count - 3) : (max_count - 2)) : (max_count - 1));
         const float fidx_max = streaming_max
-            ? (norm_x * static_cast<float>(max_count - 2) + state.stream_scroll_phase)
-            : (norm_x * static_cast<float>(max_count - 1));
+            ? (norm_x * max_span_idx + state.stream_scroll_phase)
+            : (norm_x * max_span_idx);
         const size_t idx = std::min(max_count - 1, static_cast<size_t>(std::max<long>(0L, std::lround(fidx_max))));
 
         ctx.draw_line(PointF{cx, plot.min_y}, PointF{cx, plot.max_y}, ChartStyle::axis_color(theme.is_dark), 1.0f);
@@ -1038,9 +1200,10 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
             if (s.values().size() < 2) continue;
             const size_t sn = s.values().size();
             const bool streaming_s = (state.stream_scroll_active && sn >= 3);
+            const float s_span_idx = static_cast<float>(streaming_s ? ((sn >= 4) ? (sn - 3) : (sn - 2)) : (sn - 1));
             const float fidx = std::clamp(
-                streaming_s ? (norm_x * static_cast<float>(sn - 2) + state.stream_scroll_phase)
-                            : (norm_x * static_cast<float>(sn - 1)),
+                streaming_s ? (norm_x * s_span_idx + state.stream_scroll_phase)
+                            : (norm_x * s_span_idx),
                 0.0f, static_cast<float>(sn - 1));
             const size_t i0 = std::min(sn - 1, static_cast<size_t>(std::floor(fidx)));
             const size_t i1 = std::min(sn - 1, i0 + 1);
@@ -1388,8 +1551,8 @@ void FluentChartStyle::paint_pie_or_donut(PaintContext& ctx, const Rect& bounds_
     const float half_log = box_log * 0.5f;
     const Rect pie_dst = Rect::from_xywh(center.x - half_log, center.y - half_log, box_log, box_log);
     const float uv_end = static_cast<float>(box_px) / static_cast<float>(std::max(1u, m_pie_cap_px));
-    ctx.draw_image(m_pie_cache_key, pie_dst, m_pie_cap_px, m_pie_cap_px, m_pie_rgba.data(),
-                   0.0f, Color::white(), Rect{0.0f, 0.0f, uv_end, uv_end}, m_pie_rev);
+    ctx.draw_direct_image(m_pie_cache_key, pie_dst, m_pie_cap_px, m_pie_cap_px, m_pie_rgba.data(),
+                          0.0f, Color::white(), Rect{0.0f, 0.0f, uv_end, uv_end}, m_pie_rev);
 
     if (inner_r > 24.0f) {
         std::string main_txt;
@@ -1444,6 +1607,150 @@ void FluentChartStyle::paint_pie_or_donut(PaintContext& ctx, const Rect& bounds_
         std::snprintf(pbuf, sizeof(pbuf), "%s (%.1f%%)", format_number(sl.value()).c_str(), (sl.value() / total) * 100.0f);
         paint_tooltip_box(ctx, state.hover_pos, bounds_rect, {sl.label(), pbuf}, theme);
     }
+}
+
+bool FluentChartStyle::direct_repaint_plot_bgra8(
+    uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+    float render_scale,
+    const Rect& screen_plot_px,
+    const Rect& clip_px,
+    const ChartData& data,
+    const ChartInteractiveState& state,
+    const Theme& theme,
+    uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+    uint32_t& out_dirty_w, uint32_t& out_dirty_h)
+{
+    out_dirty_x = out_dirty_y = out_dirty_w = out_dirty_h = 0u;
+    if (!dst_bgra || fb_w == 0 || fb_h == 0 || state.is_hovered || data.compact ||
+        data.type != ChartType::Waveform || (!data.live && !state.stream_scroll_active) || !m_series_morph.is_settled()) {
+        return false;
+    }
+    const auto& active_series = data.series;
+    size_t max_count = 0;
+    for (const auto& s : active_series) max_count = std::max(max_count, s.values().size());
+    if (max_count < 3 || !state.stream_scroll_active) return false;
+
+    const float view_x_min = std::clamp(state.view_x_min, 0.0f, 0.998f);
+    const float view_x_max = std::clamp(state.view_x_max, view_x_min + 0.002f, 1.0f);
+    if (view_x_min > 0.001f || view_x_max < 0.999f) return false;
+
+    const bool manual_y = (std::isfinite(data.y_min) && std::isfinite(data.y_max) && data.y_max > data.y_min);
+    if (!manual_y) return false;
+
+    const float y_lo = data.y_min;
+    const float y_hi = data.y_max;
+    const float y_span = std::max(1e-4f, y_hi - y_lo);
+    const float rs = std::clamp(render_scale, 1.0f, 2.5f);
+    const int32_t sx0 = static_cast<int32_t>(std::lround(screen_plot_px.min_x));
+    const int32_t sy0 = static_cast<int32_t>(std::lround(screen_plot_px.min_y));
+    const int32_t sw_scr = static_cast<int32_t>(std::lround(screen_plot_px.max_x - screen_plot_px.min_x));
+    const int32_t sh_scr = static_cast<int32_t>(std::lround(screen_plot_px.max_y - screen_plot_px.min_y));
+    const uint32_t pw = m_plot_buf_w;
+    const uint32_t ph = m_plot_buf_h;
+    if (pw == 0u || ph == 0u ||
+        std::abs(sw_scr - static_cast<int32_t>(pw)) > 2 ||
+        std::abs(sh_scr - static_cast<int32_t>(ph)) > 2 ||
+        m_plot_rgba.empty() || !m_stream_snap_valid ||
+        std::abs(rs - m_plot_buf_scale) > 0.01f || m_plot_buf_dark != theme.is_dark ||
+        std::abs(y_lo - m_stream_prev_y_lo) > 1e-4f || std::abs(y_hi - m_stream_prev_y_hi) > 1e-4f ||
+        active_series.size() != m_stream_prev_series_cnt) {
+        return false;
+    }
+
+    const float local_base_px = (y_lo < 0.0f && y_hi > 0.0f)
+        ? std::clamp(static_cast<float>(ph) - ((0.0f - y_lo) / y_span) * static_cast<float>(ph), 0.0f, static_cast<float>(ph))
+        : static_cast<float>(ph);
+
+    const bool has_zero = (y_lo < 0.0f && y_hi > 0.0f);
+    if (m_direct_bg_w != pw || m_direct_bg_h != ph || m_direct_bg_dark != theme.is_dark ||
+        m_direct_bg_grid != data.show_grid || m_direct_bg_zero_line != has_zero ||
+        std::abs(m_direct_bg_zero_y - local_base_px) > 0.5f) {
+        m_direct_bg_bgra.resize(static_cast<size_t>(pw) * ph);
+        const Color bg_c = theme.is_dark
+            ? Color{0.105f, 0.115f, 0.145f, 1.0f}
+            : Color{0.975f, 0.980f, 0.990f, 1.0f};
+        const uint32_t bg_r = static_cast<uint32_t>(std::lround(bg_c.r * 255.0f));
+        const uint32_t bg_g = static_cast<uint32_t>(std::lround(bg_c.g * 255.0f));
+        const uint32_t bg_b = static_cast<uint32_t>(std::lround(bg_c.b * 255.0f));
+        const uint32_t bg_px = bg_b | (bg_g << 8) | (bg_r << 16) | (255u << 24);
+        std::fill(m_direct_bg_bgra.begin(), m_direct_bg_bgra.end(), bg_px);
+
+        auto draw_hline_bg = [&](float y_f, Color lc) {
+            const int32_t y_i = static_cast<int32_t>(std::lround(y_f));
+            const int32_t thick = std::max<int32_t>(1, static_cast<int32_t>(std::lround(rs)));
+            const uint32_t lr = static_cast<uint32_t>(std::lround(lc.r * 255.0f));
+            const uint32_t lg = static_cast<uint32_t>(std::lround(lc.g * 255.0f));
+            const uint32_t lb = static_cast<uint32_t>(std::lround(lc.b * 255.0f));
+            const uint32_t la = static_cast<uint32_t>(std::lround(lc.a * 255.0f));
+            const uint32_t inv_a = 255u - la;
+            const uint32_t or_ = (lr * la + bg_r * inv_a + 127u) / 255u;
+            const uint32_t og = (lg * la + bg_g * inv_a + 127u) / 255u;
+            const uint32_t ob = (lb * la + bg_b * inv_a + 127u) / 255u;
+            const uint32_t line_px = ob | (og << 8) | (or_ << 16) | (255u << 24);
+            for (int32_t dy = 0; dy < thick; ++dy) {
+                const int32_t py = y_i + dy;
+                if (py >= 0 && py < static_cast<int32_t>(ph)) {
+                    std::fill_n(m_direct_bg_bgra.data() + static_cast<size_t>(py) * pw, pw, line_px);
+                }
+            }
+        };
+        if (data.show_grid) {
+            const Color gcol = ChartStyle::grid_color(theme.is_dark);
+            for (int i = 0; i <= 4; ++i) {
+                const float t = static_cast<float>(i) / 4.0f;
+                draw_hline_bg(static_cast<float>(ph - 1u) - t * static_cast<float>(ph - 1u), gcol);
+            }
+            if (has_zero) {
+                draw_hline_bg(local_base_px, ChartStyle::axis_color(theme.is_dark));
+            }
+        }
+        m_direct_bg_w = pw;
+        m_direct_bg_h = ph;
+        m_direct_bg_dark = theme.is_dark;
+        m_direct_bg_grid = data.show_grid;
+        m_direct_bg_zero_line = has_zero;
+        m_direct_bg_zero_y = local_base_px;
+    }
+
+    const int32_t cx0 = std::max<int32_t>({0, sx0, static_cast<int32_t>(clip_px.min_x)});
+    const int32_t cy0 = std::max<int32_t>({0, sy0, static_cast<int32_t>(clip_px.min_y)});
+    const int32_t cx1 = std::min<int32_t>({static_cast<int32_t>(fb_w), sx0 + static_cast<int32_t>(pw), static_cast<int32_t>(clip_px.max_x)});
+    const int32_t cy1 = std::min<int32_t>({static_cast<int32_t>(fb_h), sy0 + static_cast<int32_t>(ph), static_cast<int32_t>(clip_px.max_y)});
+    if (cx0 >= cx1 || cy0 >= cy1) return true;
+
+    const uint32_t lx0 = static_cast<uint32_t>(cx0 - sx0);
+    const uint32_t ly0 = static_cast<uint32_t>(cy0 - sy0);
+    const uint32_t lx1 = static_cast<uint32_t>(cx1 - sx0);
+    const uint32_t ly1 = static_cast<uint32_t>(cy1 - sy0);
+    const size_t copy_bytes = static_cast<size_t>(lx1 - lx0) * 4u;
+
+    // 1. 预烘焙底图+网格一次性 memcpy 到目标 BGRA8 DIB (仅 ~0.02 ms)
+    for (int32_t py = cy0; py < cy1; ++py) {
+        const uint32_t ly = static_cast<uint32_t>(py - sy0);
+        const uint32_t* bg_row = m_direct_bg_bgra.data() + static_cast<size_t>(ly) * pw + lx0;
+        uint32_t* dst_row = reinterpret_cast<uint32_t*>(dst_bgra) + static_cast<size_t>(py) * fb_w + cx0;
+        std::memcpy(dst_row, bg_row, copy_bytes);
+    }
+
+    // 2. 全亚像素连续直接光栅化到 BGRA8 DIB (零整数 memmove 量子化抖动、零中间缓冲拷贝)
+    for (size_t si = 0; si < active_series.size(); ++si) {
+        const auto& s = active_series[si];
+        const Color col = ChartStyle::resolve_color(s.color(), si, theme.is_dark);
+        rasterize_series_hybrid(
+            dst_bgra, fb_w, sx0, sy0, true,
+            pw, ph, lx0, ly0, lx1, ly1,
+            s, data.type, data.compact, theme.is_dark,
+            true, state.stream_scroll_phase, 0.0f, 1.0f,
+            y_lo, y_span, local_base_px, rs, col,
+            m_stroke_cov, m_mono_slopes, m_poly_pts);
+    }
+    m_plot_dirty = true; // 若后续退回普通全帧，确保 m_plot_rgba 同步最新亚像素相位
+
+    out_dirty_x = static_cast<uint32_t>(cx0);
+    out_dirty_y = static_cast<uint32_t>(cy0);
+    out_dirty_w = static_cast<uint32_t>(cx1 - cx0);
+    out_dirty_h = static_cast<uint32_t>(cy1 - cy0);
+    return true;
 }
 
 

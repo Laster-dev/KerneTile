@@ -104,7 +104,7 @@ public:
     void push_stream_sample(size_t series_idx, float value, size_t max_points = 96);
     void set_stream_scroll_phase(float phase) {
         const float clamped = std::clamp(phase, 0.0f, 1.0f);
-        if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.002f) {
+        if (!m_stream_scroll_active || std::abs(m_stream_scroll_phase - clamped) > 0.0001f) {
             m_stream_scroll_active = true;
             m_stream_scroll_phase = clamped;
             mark_needs_paint();
@@ -129,6 +129,13 @@ public:
 
     void perform_layout() override;
     void paint(PaintContext& ctx) override;
+    bool try_direct_cpu_repaint(
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale,
+        const Rect& screen_plot_px,
+        const Rect& clip_px,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) override;
 
 private:
     ChartData m_data;

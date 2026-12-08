@@ -149,14 +149,16 @@ WidgetPtr build_chart_page(GalleryApp& app) {
                     st->fps_accum_dt += dt;
                     st->fps_accum_frames += 1;
                     st->fps_text_accum += dt;
-                    if (st->fps_accum_dt >= kSamplePeriod) {
+                    int pushed = 0;
+                    while (st->fps_accum_dt >= kSamplePeriod && pushed < 3) {
+                        const float period_dt = std::max(kSamplePeriod, st->fps_accum_dt);
                         const float inst_fps = std::clamp(
-                            static_cast<float>(st->fps_accum_frames) / std::max(0.001f, st->fps_accum_dt),
+                            static_cast<float>(st->fps_accum_frames) / std::max(0.001f, period_dt),
                             1.0f, 500.0f);
                         st->fps_ema = st->fps_ema * 0.86f + inst_fps * 0.14f;
                         chart.push_stream_sample(0, inst_fps, 81);
                         chart.push_stream_sample(1, st->fps_ema, 81);
-                        if (st->fps_text_accum >= 0.16f) {
+                        if (st->fps_text_accum >= 0.25f) {
                             char buf[128];
                             std::snprintf(buf, sizeof(buf),
                                           "输出：实时帧率 %.1f FPS | 帧耗时 %.2f ms | 平滑均值 %.1f FPS",
@@ -164,8 +166,12 @@ WidgetPtr build_chart_page(GalleryApp& app) {
                             st->fps_readout.set(buf);
                             st->fps_text_accum = 0.0f;
                         }
-                        st->fps_accum_dt = std::fmod(st->fps_accum_dt, kSamplePeriod);
+                        st->fps_accum_dt -= kSamplePeriod;
                         st->fps_accum_frames = 0;
+                        ++pushed;
+                    }
+                    if (st->fps_accum_dt >= kSamplePeriod) {
+                        st->fps_accum_dt = std::fmod(st->fps_accum_dt, kSamplePeriod);
                     }
                     chart.set_stream_scroll_phase(st->fps_accum_dt / kSamplePeriod);
                 })

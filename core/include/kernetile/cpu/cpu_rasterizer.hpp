@@ -25,6 +25,14 @@ public:
     // 规避微小局部重绘下的线程同步与上下文切换开销反噬
     static uint32_t calculate_worker_threads(uint32_t dirty_tile_count, uint32_t cpu_cores) noexcept;
 
+    // 外部持久化动态缓冲直通引用 (纯 CPU 模式下免除 DynamicAtlas 二次拷贝)
+    struct DirectImageRef {
+        const uint8_t* rgba8_pixels{nullptr};
+        uint32_t       width{0};
+        uint32_t       height{0};
+        uint32_t       revision{0};
+    };
+
     // 渲染参数描述
     struct RenderParams {
         uint32_t width{0};
@@ -40,6 +48,7 @@ public:
         const uint8_t*                     color_atlas_pixels{nullptr};
         uint32_t                           color_atlas_width{0};
         uint32_t                           color_atlas_height{0};
+        std::span<const DirectImageRef>    direct_images{};
         uint32_t                           thread_count{0}; // 0 代表自适应计算
         bool                               mica_enabled{false};
         std::array<uint32_t, 16>           mica_grid{};

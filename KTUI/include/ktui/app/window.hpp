@@ -334,6 +334,7 @@ public:
     void request_redraw() noexcept { m_needs_redraw = true; }
     [[nodiscard]] bool needs_redraw() const noexcept {
         return m_needs_redraw || m_overlay_manager.needs_redraw() ||
+               (m_root_render_box && m_root_render_box->child_needs_paint()) ||
                (m_titlebar_center_box && (m_titlebar_center_box->needs_paint() ||
                                           m_titlebar_center_box->needs_layout() ||
                                           m_titlebar_center_box->child_needs_layout())) ||
@@ -393,6 +394,12 @@ private:
     float m_ripple_prev_radius_px{0.0f};
     PaintContext::ScrollBlitHint m_last_scroll_blit{};
     bool m_last_scroll_blit_safe_bg{false};
+    RenderBox* m_direct_repaint_box{nullptr};
+    Rect m_direct_repaint_rect_px{};
+    Rect m_direct_repaint_clip_px{};
+    Vec2 m_direct_repaint_origin_log{};
+    bool m_direct_repaint_is_scroll{false};
+    std::vector<kernetile::core::UiPrimitive> m_direct_backdrop_prims{};
     bool m_external_d3d12_mode{false};
     bool m_external_frame_recorded{false};
     bool m_transparent_background{false};

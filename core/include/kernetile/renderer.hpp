@@ -283,12 +283,46 @@ public:
         (void)rgba8_pixels; (void)corner_radius; (void)tint; (void)uv_rect; (void)frame_revision;
     }
 
+    // 持久化动态缓冲直通绘制 (调用方保证 rgba8_pixels 存活至本帧渲染完毕；纯 CPU 模式免图集二次拷贝，GPU 模式自动回退 draw_image)
+    virtual void draw_direct_image(
+        uint64_t cache_key,
+        math::Rect dst_rect_px,
+        uint32_t img_width,
+        uint32_t img_height,
+        const uint8_t* rgba8_pixels,
+        float corner_radius = 0.0f,
+        math::Color tint = {1.0f, 1.0f, 1.0f, 1.0f},
+        math::Rect uv_rect = {0.0f, 0.0f, 1.0f, 1.0f},
+        uint32_t frame_revision = 0) {
+        draw_image(cache_key, dst_rect_px, img_width, img_height, rgba8_pixels,
+                   corner_radius, tint, uv_rect, frame_revision);
+    }
+
     // 离屏渲染呈现输出至内存缓冲 (RGBA8 格式)
     virtual void render_to_rgba8(uint8_t* dst_buffer) = 0;
 
     // 离屏渲染呈现输出至 BGRA8 内存缓冲 (供 Win32 GDI DIBSection 零拷贝直出，默认回退 RGBA8)
     virtual void render_to_bgra8(uint8_t* dst_buffer) {
         render_to_rgba8(dst_buffer);
+    }
+
+    // 路线 3: 局部脏矩形直写 BGRA8 (彻底绕过全屏 TileBinner 与 4000 瓦片 DirtyTracker Hash，不污染全屏哈希状态)
+    virtual void render_region_to_bgra8(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h) {
+        (void)dirty_x; (void)dirty_y; (void)dirty_w; (void)dirty_h;
+        render_to_bgra8(dst_buffer);
+    }
+
+    // 供路线 1-B 局部直通滚动捕获前序背景图元并精确回放 (零色差还原任意多层嵌套容器背景)
+    [[nodiscard]] virtual size_t recorded_primitive_count() const noexcept { return 0; }
+    virtual void capture_backdrop_primitives(
+        math::Rect region_px, size_t max_prim_index, std::vector<core::UiPrimitive>& out) const {
+        (void)region_px; (void)max_prim_index; out.clear();
+    }
+    virtual void push_raw_primitives(std::span<const core::UiPrimitive> prims) {
+        (void)prims;
     }
 
     // 通知本帧 CPU 光栅化跳过已由 Scroll-Blit 搬移的完整安全矩形 (仅对下一次 render_to_* 生效)

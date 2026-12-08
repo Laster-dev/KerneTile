@@ -202,6 +202,7 @@ public:
 
     void clear_needs_layout() noexcept { m_needs_layout = false; }
     void clear_needs_paint() noexcept { m_needs_paint = false; }
+    void clear_child_needs_paint() noexcept { m_child_needs_paint = false; }
 
     void clear_dirty_recursive() noexcept {
         m_needs_layout = false;

@@ -155,8 +155,10 @@ void RenderScrollView::paint(PaintContext& ctx) {
         m_feather_size
     };
 
+    const size_t pre_prim_count = ctx.renderer() ? ctx.renderer()->recorded_primitive_count() : 0u;
     IScrollViewStyle& st = active_style();
     st.push_content_clip(ctx, vp, data, m_scroll.physics());
+    bool eligible_direct_scroll = false;
     if (m_child_box) {
         // 物理像素整数对齐滚动平移：确保内容与文字随滚动整物理像素同步移动，杜绝子像素抖动并支持 Scroll-Blit 零误差搬移
         const float rs = std::max(0.5f, ctx.render_scale());
@@ -172,15 +174,14 @@ void RenderScrollView::paint(PaintContext& ctx) {
                 const float sb_reserve = (m_scroll.max_scroll() > 0.5f) ? (WinUIScrollBar::kTrackWidth + 6.0f) : 0.0f;
                 const float top_pad = (m_edge_feather && m_scroll.offset() > 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
                 const float bot_pad = (m_edge_feather && m_scroll.offset() < m_scroll.max_scroll() - 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
-                // 仅当起止帧都不处于边缘羽化区域突变时才搬移安全内区
                 Rect safe_vp{
                     vp.min_x,
                     vp.min_y + top_pad,
                     std::max(vp.min_x, vp.max_x - sb_reserve),
                     std::max(vp.min_y + top_pad, vp.max_y - bot_pad)
                 };
-                // offset 增大 => 内容向上移动 => dy_px = -dpy
                 ctx.report_scroll_blit(safe_vp, -dpy);
+                eligible_direct_scroll = v_anim && !h_anim;
             }
         }
         m_last_paint_phys_x = phys_x;
@@ -200,9 +201,236 @@ void RenderScrollView::paint(PaintContext& ctx) {
     if (m_hscroll.max_scroll() > 0.5f && m_content_width > 1.0f) {
         m_hbar.paint(ctx, hscroll_viewport(), m_content_width, m_hscroll.offset(), theme);
     }
+
+    if (eligible_direct_scroll && !ctx.scroll_blit_hint().blocked && !ctx.direct_repaint_candidate().valid) {
+        ctx.register_direct_repaint_candidate(this, vp, true, pre_prim_count);
+    }
+}
+
+bool RenderScrollView::try_direct_cpu_scroll_repaint(
+    kernetile::KerneTileRenderer* renderer,
+    uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+    float render_scale, bool pixel_snapping,
+    Vec2 world_origin_logical,
+    const Rect& clip_px,
+    std::span<const kernetile::core::UiPrimitive> backdrop_prims,
+    uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+    uint32_t& out_dirty_w, uint32_t& out_dirty_h)
+{
+    out_dirty_x = out_dirty_y = out_dirty_w = out_dirty_h = 0u;
+    if (!renderer || !dst_bgra || !m_child_box || fb_w == 0 || fb_h == 0) return false;
+    if (m_hscroll.max_scroll() > 0.5f || !m_has_last_paint_pos) return false;
+
+    const float rs = std::max(0.5f, render_scale);
+    if (std::abs(m_last_paint_scale - rs) >= 0.001f) return false;
+
+    const float prev_offset = m_scroll.offset();
+    const bool v_anim = m_scroll.update_frame();
+    const bool h_anim = m_hscroll.update();
+    const bool hbar_anim = m_hbar.update_animations(m_scroll.is_viewport_hovered());
+    if (h_anim || hbar_anim) return false;
+    if (m_on_scroll && std::abs(m_scroll.offset() - prev_offset) > 0.01f) {
+        m_on_scroll(m_scroll.offset(), m_scroll.physics().velocity());
+    }
+
+    const int32_t phys_y = static_cast<int32_t>(std::lround(m_scroll.offset() * rs));
+    const int32_t dpy = phys_y - m_last_paint_phys_y;
+    const float snapped_y = static_cast<float>(phys_y) / rs;
+    const float snapped_x = static_cast<float>(m_last_paint_phys_x) / rs;
+    m_child_box->set_offset(Vec2{-snapped_x, -snapped_y});
+
+    if (dpy == 0) {
+        if (v_anim) mark_needs_paint();
+        return true; // 亚像素尾速未满 1 物理像素：0 光栅、0 BitBlt
+    }
+
+    const Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
+    const float sb_reserve = (m_scroll.max_scroll() > 0.5f) ? (WinUIScrollBar::kTrackWidth + 6.0f) : 0.0f;
+    const float top_pad = m_edge_feather ? (m_feather_size + 2.0f) : 0.0f;
+    const float bot_pad = m_edge_feather ? (m_feather_size + 2.0f) : 0.0f;
+
+    const int32_t vp_x0 = std::max<int32_t>(0, static_cast<int32_t>(std::ceil(std::max(clip_px.min_x, world_origin_logical.x * rs))));
+    const int32_t vp_y0 = std::max<int32_t>(0, static_cast<int32_t>(std::ceil(std::max(clip_px.min_y, world_origin_logical.y * rs))));
+    const int32_t vp_x1 = std::min<int32_t>(static_cast<int32_t>(fb_w), static_cast<int32_t>(std::floor(std::min(clip_px.max_x, (world_origin_logical.x + vp.max_x) * rs))));
+    const int32_t vp_y1 = std::min<int32_t>(static_cast<int32_t>(fb_h), static_cast<int32_t>(std::floor(std::min(clip_px.max_y, (world_origin_logical.y + vp.max_y) * rs))));
+    if (vp_x1 - vp_x0 < 64 || vp_y1 - vp_y0 < 64) return false;
+
+    const int32_t safe_x0 = vp_x0;
+    const int32_t safe_x1 = std::max(safe_x0, vp_x1 - static_cast<int32_t>(std::ceil(sb_reserve * rs)));
+    const int32_t safe_y0 = std::min(vp_y1, vp_y0 + static_cast<int32_t>(std::ceil(top_pad * rs)));
+    const int32_t safe_y1 = std::max(safe_y0, vp_y1 - static_cast<int32_t>(std::ceil(bot_pad * rs)));
+    const int32_t safe_w = safe_x1 - safe_x0;
+    const int32_t safe_h = safe_y1 - safe_y0;
+    const int32_t shift = std::abs(dpy);
+    if (safe_w < 64 || safe_h < 64 || shift >= safe_h / 2) return false;
+
+    // 1. 直接在目标 BGRA8 DIB 上垂直 memcpy 搬移安全视口内容 (耗时 ~0.10 ms)
+    const size_t row_bytes = static_cast<size_t>(safe_w) * 4u;
+    const size_t stride_bytes = static_cast<size_t>(fb_w) * 4u;
+    const size_t x_off_bytes = static_cast<size_t>(safe_x0) * 4u;
+    const int32_t dy = -dpy; // offset 增大 => 内容向上搬移 => dy < 0
+    int32_t dirty_strip_y0 = 0, dirty_strip_y1 = 0;
+    if (dy < 0) {
+        for (int32_t y = safe_y0; y < safe_y1 - shift; ++y) {
+            std::memcpy(dst_bgra + static_cast<size_t>(y) * stride_bytes + x_off_bytes,
+                        dst_bgra + static_cast<size_t>(y + shift) * stride_bytes + x_off_bytes,
+                        row_bytes);
+        }
+        dirty_strip_y0 = std::max(vp_y0, safe_y1 - shift - 2);
+        dirty_strip_y1 = vp_y1;
+    } else {
+        for (int32_t y = safe_y1 - 1; y >= safe_y0 + shift; --y) {
+            std::memcpy(dst_bgra + static_cast<size_t>(y) * stride_bytes + x_off_bytes,
+                        dst_bgra + static_cast<size_t>(y - shift) * stride_bytes + x_off_bytes,
+                        row_bytes);
+        }
+        dirty_strip_y0 = vp_y0;
+        dirty_strip_y1 = std::min(vp_y1, safe_y0 + shift + 2);
+    }
+
+    // 2. 仅录制并光栅化新露出窄条 + 羽化边 + 右侧滚动条
+    // 关键：16x16 瓦片光栅器整块写回 [tx0*16..tx1*16+16) x [ty0*16..ty1*16+16)，
+    // 先把外扩到 16px 瓦片边界的边框像素备份，渲染完毕后再精准还原 [rx0..rx1) x [ry0..ry1) 外的像素，
+    // 确保 0 横向切条、0 侵入左侧导航栏/顶栏！
+    const Theme& theme = ThemeContext::current();
+    IScrollViewStyle& st = active_style();
+    ScrollViewData data{
+        m_content_height, size().y, m_scroll.offset(), m_scroll.max_scroll(), m_edge_feather, m_feather_size
+    };
+
+    thread_local std::vector<uint8_t> tl_guard_top;
+    thread_local std::vector<uint8_t> tl_guard_bot;
+    thread_local std::vector<uint8_t> tl_guard_left;
+    thread_local std::vector<uint8_t> tl_guard_right;
+
+    auto paint_strip_region = [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1, bool include_overlay) {
+        if (rx1 <= rx0 || ry1 <= ry0) return;
+        const int32_t ax0 = rx0 & ~15;
+        const int32_t ay0 = ry0 & ~15;
+        const int32_t ax1 = std::min<int32_t>(static_cast<int32_t>(fb_w), (rx1 + 15) & ~15);
+        const int32_t ay1 = std::min<int32_t>(static_cast<int32_t>(fb_h), (ry1 + 15) & ~15);
+        const int32_t aw = ax1 - ax0;
+        const int32_t top_h = ry0 - ay0;
+        const int32_t bot_h = ay1 - ry1;
+        const int32_t left_w = rx0 - ax0;
+        const int32_t right_w = ax1 - rx1;
+        const int32_t mid_h = ry1 - ry0;
+
+        if (top_h > 0) {
+            tl_guard_top.resize(static_cast<size_t>(top_h) * aw * 4u);
+            for (int32_t y = 0; y < top_h; ++y) {
+                std::memcpy(tl_guard_top.data() + static_cast<size_t>(y) * aw * 4u,
+                            dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
+                            static_cast<size_t>(aw) * 4u);
+            }
+        }
+        if (bot_h > 0) {
+            tl_guard_bot.resize(static_cast<size_t>(bot_h) * aw * 4u);
+            for (int32_t y = 0; y < bot_h; ++y) {
+                std::memcpy(tl_guard_bot.data() + static_cast<size_t>(y) * aw * 4u,
+                            dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
+                            static_cast<size_t>(aw) * 4u);
+            }
+        }
+        if (left_w > 0 && mid_h > 0) {
+            tl_guard_left.resize(static_cast<size_t>(mid_h) * left_w * 4u);
+            for (int32_t y = 0; y < mid_h; ++y) {
+                std::memcpy(tl_guard_left.data() + static_cast<size_t>(y) * left_w * 4u,
+                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
+                            static_cast<size_t>(left_w) * 4u);
+            }
+        }
+        if (right_w > 0 && mid_h > 0) {
+            tl_guard_right.resize(static_cast<size_t>(mid_h) * right_w * 4u);
+            for (int32_t y = 0; y < mid_h; ++y) {
+                std::memcpy(tl_guard_right.data() + static_cast<size_t>(y) * right_w * 4u,
+                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
+                            static_cast<size_t>(right_w) * 4u);
+            }
+        }
+
+        renderer->begin_frame();
+        if (!backdrop_prims.empty()) {
+            renderer->push_raw_primitives(backdrop_prims);
+        }
+        PaintContext ctx(renderer, rs, pixel_snapping);
+        const Rect strip_world_log{
+            static_cast<float>(rx0) / rs, static_cast<float>(ry0) / rs,
+            static_cast<float>(rx1) / rs, static_cast<float>(ry1) / rs
+        };
+        ctx.push_clip(strip_world_log, 0.0f);
+        {
+            PaintContext::OffsetScope origin_scope(ctx, world_origin_logical);
+            st.push_content_clip(ctx, vp, data, m_scroll.physics());
+            {
+                PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
+                m_child_box->paint(ctx);
+            }
+            st.pop_content_clip(ctx);
+            if (include_overlay) {
+                st.paint_overlay(ctx, vp, data, m_scroll, theme, *this);
+            }
+        }
+        ctx.pop_clip();
+        renderer->render_region_to_bgra8(
+            dst_bgra,
+            static_cast<uint32_t>(rx0), static_cast<uint32_t>(ry0),
+            static_cast<uint32_t>(rx1 - rx0), static_cast<uint32_t>(ry1 - ry0));
+
+        // 精准恢复跨 16px 瓦片边界但位于 [rx0..rx1) x [ry0..ry1) 之外的像素
+        if (top_h > 0) {
+            for (int32_t y = 0; y < top_h; ++y) {
+                std::memcpy(dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
+                            tl_guard_top.data() + static_cast<size_t>(y) * aw * 4u,
+                            static_cast<size_t>(aw) * 4u);
+            }
+        }
+        if (bot_h > 0) {
+            for (int32_t y = 0; y < bot_h; ++y) {
+                std::memcpy(dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
+                            tl_guard_bot.data() + static_cast<size_t>(y) * aw * 4u,
+                            static_cast<size_t>(aw) * 4u);
+            }
+        }
+        if (left_w > 0 && mid_h > 0) {
+            for (int32_t y = 0; y < mid_h; ++y) {
+                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
+                            tl_guard_left.data() + static_cast<size_t>(y) * left_w * 4u,
+                            static_cast<size_t>(left_w) * 4u);
+            }
+        }
+        if (right_w > 0 && mid_h > 0) {
+            for (int32_t y = 0; y < mid_h; ++y) {
+                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
+                            tl_guard_right.data() + static_cast<size_t>(y) * right_w * 4u,
+                            static_cast<size_t>(right_w) * 4u);
+            }
+        }
+    };
+
+    paint_strip_region(safe_x0, dirty_strip_y0, safe_x1, dirty_strip_y1, false);
+    if (m_edge_feather) {
+        if (dy < 0 && safe_y0 > vp_y0) {
+            paint_strip_region(safe_x0, vp_y0, safe_x1, safe_y0, false);
+        } else if (dy > 0 && vp_y1 > safe_y1) {
+            paint_strip_region(safe_x0, safe_y1, safe_x1, vp_y1, false);
+        }
+    }
+    if (vp_x1 > safe_x1) {
+        paint_strip_region(safe_x1, vp_y0, vp_x1, vp_y1, true);
+    }
+
+    m_last_paint_phys_y = phys_y;
+    if (v_anim) mark_needs_paint();
+    out_dirty_x = static_cast<uint32_t>(vp_x0);
+    out_dirty_y = static_cast<uint32_t>(vp_y0);
+    out_dirty_w = static_cast<uint32_t>(vp_x1 - vp_x0);
+    out_dirty_h = static_cast<uint32_t>(vp_y1 - vp_y0);
+    return true;
 }
 
 void RenderScrollView::setup_behavior() {
+    set_repaint_boundary(true); // 独立重绘边界：平滑惯性滚动不污染祖先 m_needs_paint，支持路线 1-B 直通窄条滚动
     m_hbar.set_horizontal(true);
     m_scroll.attach(*this, ScrollableController::Config{
         .get_viewport = [this]() { return Rect::from_xywh(0.0f, 0.0f, size().x, size().y); },

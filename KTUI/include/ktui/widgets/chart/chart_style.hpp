@@ -100,6 +100,28 @@ public:
                        const ChartInteractiveState& state,
                        const Theme& theme,
                        StyleHost& host) = 0;
+
+    virtual bool direct_plot_rect(Rect& out) const noexcept {
+        (void)out;
+        return false;
+    }
+
+    // 路线 1-A: 纯 CPU 直通局部刷新 (直接将预烘焙底图+网格与 L1 增量曲线合成写入目标 BGRA8 DIB)
+    virtual bool direct_repaint_plot_bgra8(
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale,
+        const Rect& screen_plot_px,
+        const Rect& clip_px,
+        const ChartData& data,
+        const ChartInteractiveState& state,
+        const Theme& theme,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) {
+        (void)dst_bgra; (void)fb_w; (void)fb_h; (void)render_scale;
+        (void)screen_plot_px; (void)clip_px; (void)data; (void)state; (void)theme;
+        out_dirty_x = out_dirty_y = out_dirty_w = out_dirty_h = 0u;
+        return false;
+    }
 };
 
 // =========================================================================
@@ -132,6 +154,23 @@ public:
                const ChartInteractiveState& state,
                const Theme& theme,
                StyleHost& host) override;
+
+    bool direct_plot_rect(Rect& out) const noexcept override {
+        if (!m_last_plot_direct_eligible) return false;
+        out = m_last_plot_local;
+        return true;
+    }
+
+    bool direct_repaint_plot_bgra8(
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale,
+        const Rect& screen_plot_px,
+        const Rect& clip_px,
+        const ChartData& data,
+        const ChartInteractiveState& state,
+        const Theme& theme,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) override;
 
 private:
     void paint_line_or_waveform(PaintContext& ctx, const Rect& bounds_rect, const Rect& plot,
@@ -175,7 +214,11 @@ private:
     uint32_t m_plot_rev{1};
     bool m_plot_dirty{true};
     std::vector<uint8_t> m_plot_rgba;
-    // 实时流式 L1 画布增量滚动状态 (仅 memmove 左移 + 重绘最右侧 Δx 列)
+    // 复用的 2D Capsule SDF 描边覆盖率缓冲与单调三次样条工作区 (零每帧堆分配)
+    std::vector<uint8_t> m_stroke_cov;
+    std::vector<float> m_mono_slopes;
+    std::vector<PointF> m_poly_pts;
+    // 实时流式 L1 画布状态
     bool m_stream_snap_valid{false};
     int64_t m_stream_prev_px{0};
     float m_stream_prev_y_lo{0.0f};
@@ -183,6 +226,16 @@ private:
     size_t m_stream_prev_series_cnt{0};
     float m_stream_prev_vmin{0.0f};
     float m_stream_prev_vmax{1.0f};
+    // 路线 1-A: 预烘焙实底 + 网格 BGRA8 静态底图 (供直通模式零开销合成)
+    std::vector<uint32_t> m_direct_bg_bgra;
+    uint32_t m_direct_bg_w{0};
+    uint32_t m_direct_bg_h{0};
+    bool m_direct_bg_dark{false};
+    bool m_direct_bg_grid{false};
+    bool m_direct_bg_zero_line{false};
+    float m_direct_bg_zero_y{0.0f};
+    Rect m_last_plot_local{};
+    bool m_last_plot_direct_eligible{false};
 
     struct PieSliceCacheEntry {
         float start_ang{0.0f};

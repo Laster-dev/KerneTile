@@ -219,8 +219,12 @@ int Application::run() {
 
         if (has_pending_render) {
             if (elapsed_since_render + kFrameJitterTolerance >= frame_interval) {
-                // 到达显示器原生刷新周期，准时推进并呈现新帧
-                last_render_time = now;
+                // 到达显示器原生刷新周期，按固定相位步进推进（防止 MsgWait 毫秒截断引入累积帧间隔抖动）
+                if (elapsed_since_render > frame_interval * 2) {
+                    last_render_time = now;
+                } else {
+                    last_render_time += frame_interval;
+                }
                 AnimationManager::instance().tick_all(FrameClock::global().dt());
                 auto wins = m_windows;
                 for (auto& win : wins) {

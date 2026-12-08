@@ -108,6 +108,9 @@ public:
     void set_pixel_snapping(bool enabled) noexcept { m_pixel_snapping = enabled; }
     [[nodiscard]] bool pixel_snapping() const noexcept { return m_pixel_snapping; }
 
+    void set_os_popup_surface(bool enabled) noexcept { m_os_popup_surface = enabled; }
+    [[nodiscard]] bool os_popup_surface() const noexcept { return m_os_popup_surface; }
+
     // 视口级 Scroll-Blit 增量搬移提示 (供 CPU/GDI 后端在纯垂直滚动时通过 memmove 复用 95%+ 像素)
     struct ScrollBlitHint {
         Rect viewport_px{};
@@ -160,6 +163,66 @@ public:
 
     [[nodiscard]] const ScrollBlitHint& scroll_blit_hint() const noexcept {
         return m_scroll_blit;
+    }
+
+    // 路线 1-A / 1-B: 高频控件或滚动视图直通刷新候选登记 (仅纯 CPU/GDI 模式下供 Window 绕过整树直写 DIB)
+    struct DirectRepaintCandidate {
+        void* box_ptr{nullptr};
+        Rect screen_rect_px{};
+        Rect clip_rect_px{};
+        Vec2 world_origin_logical{};
+        size_t pre_prim_count{0};
+        bool is_scroll_view{false};
+        bool valid{false};
+        bool multiple{false};
+    };
+
+    void register_direct_repaint_candidate(void* box_ptr, Rect local_rect,
+                                           bool is_scroll_view = false,
+                                           size_t pre_prim_count = 0) noexcept {
+        if (!box_ptr || m_has_transform || m_opacity < 0.999f || m_direct_repaint.multiple) {
+            m_direct_repaint.multiple = true;
+            m_direct_repaint.valid = false;
+            return;
+        }
+        if (m_direct_repaint.valid) {
+            m_direct_repaint.multiple = true;
+            m_direct_repaint.valid = false;
+            return;
+        }
+        Rect world{
+            local_rect.min_x + m_current_offset.x,
+            local_rect.min_y + m_current_offset.y,
+            local_rect.max_x + m_current_offset.x,
+            local_rect.max_y + m_current_offset.y
+        };
+        Rect clip_w = world;
+        if (!m_clip_stack.empty()) {
+            clip_w = world.intersection(m_clip_stack.back());
+        }
+        if (clip_w.is_empty()) return;
+        m_direct_repaint.box_ptr = box_ptr;
+        m_direct_repaint.world_origin_logical = m_current_offset;
+        m_direct_repaint.pre_prim_count = pre_prim_count;
+        m_direct_repaint.is_scroll_view = is_scroll_view;
+        m_direct_repaint.screen_rect_px = Rect{
+            std::floor(world.min_x * m_render_scale + 0.5f),
+            std::floor(world.min_y * m_render_scale + 0.5f),
+            std::floor(world.max_x * m_render_scale + 0.5f),
+            std::floor(world.max_y * m_render_scale + 0.5f)
+        };
+        m_direct_repaint.clip_rect_px = Rect{
+            std::ceil(clip_w.min_x * m_render_scale),
+            std::ceil(clip_w.min_y * m_render_scale),
+            std::floor(clip_w.max_x * m_render_scale),
+            std::floor(clip_w.max_y * m_render_scale)
+        };
+        m_direct_repaint.valid = (m_direct_repaint.clip_rect_px.max_x > m_direct_repaint.clip_rect_px.min_x &&
+                                  m_direct_repaint.clip_rect_px.max_y > m_direct_repaint.clip_rect_px.min_y);
+    }
+
+    [[nodiscard]] const DirectRepaintCandidate& direct_repaint_candidate() const noexcept {
+        return m_direct_repaint;
     }
 
     // 2D 仿射变换作用域守卫 (支持 Scale / Rotate / Translate 级联)
@@ -400,6 +463,13 @@ public:
                                           float corner_radius = 8.0f,
                                           float blur_radius = 36.0f) {
         if (rect.is_empty() || tint.a <= 0.0005f) return;
+        if (m_os_popup_surface) {
+            // 系统级独立弹出浮窗无宿主底图可供背景模糊，直接以不透明纯色底板绘制（保留淡入动画）
+            Color opaque_tint = tint;
+            opaque_tint.a = std::clamp(tint.a / 0.74f, 0.0f, 1.0f);
+            draw_rect(rect, opaque_tint, corner_radius, 0.0f);
+            return;
+        }
         Rect abs_rect = to_absolute_rect(rect);
         if (m_renderer) {
             Rect px = to_pixels(abs_rect);
@@ -621,17 +691,49 @@ public:
         if (m_renderer) {
             Rect px = to_pixels(abs_rect);
             if (m_pixel_snapping && !m_has_transform) {
+                const float src_sub_w = std::max(1.0f, std::round(static_cast<float>(img_w) * (uv_rect.max_x - uv_rect.min_x)));
+                const float src_sub_h = std::max(1.0f, std::round(static_cast<float>(img_h) * (uv_rect.max_y - uv_rect.min_y)));
                 px.min_x = std::floor(px.min_x + 0.5f);
                 px.min_y = std::floor(px.min_y + 0.5f);
-                px.max_x = (std::abs((px.max_x - px.min_x) - static_cast<float>(img_w)) <= 1.5f)
-                    ? (px.min_x + static_cast<float>(img_w))
+                px.max_x = (std::abs((px.max_x - px.min_x) - src_sub_w) <= 1.5f)
+                    ? (px.min_x + src_sub_w)
                     : std::floor(px.max_x + 0.5f);
-                px.max_y = (std::abs((px.max_y - px.min_y) - static_cast<float>(img_h)) <= 1.5f)
-                    ? (px.min_y + static_cast<float>(img_h))
+                px.max_y = (std::abs((px.max_y - px.min_y) - src_sub_h) <= 1.5f)
+                    ? (px.min_y + src_sub_h)
                     : std::floor(px.max_y + 0.5f);
             }
             m_renderer->draw_image(cache_key, px, img_w, img_h, rgba8_pixels,
                                    corner_radius * m_render_scale, tint, uv_rect, frame_revision);
+        }
+        m_primitive_count++;
+    }
+
+    // 持久化动态画布直通绘制 (CPU 模式下绕过 color_atlas 整图拷贝，直接读取调用方持久缓冲；GPU 模式自动回退 draw_image)
+    KTUI_NOINLINE void draw_direct_image(uint64_t cache_key, Rect dst_rect, uint32_t img_w, uint32_t img_h,
+                    const uint8_t* rgba8_pixels, float corner_radius = 0.0f,
+                    Color tint = Color{1.0f, 1.0f, 1.0f, 1.0f},
+                    Rect uv_rect = Rect{0.0f, 0.0f, 1.0f, 1.0f},
+                    uint32_t frame_revision = 0) {
+        if (m_opacity <= 0.0005f) return;
+        tint.a *= m_opacity;
+        Rect abs_rect = to_absolute_rect(dst_rect);
+        if (!is_abs_rect_visible(abs_rect, 2.0f)) return;
+        if (m_renderer) {
+            Rect px = to_pixels(abs_rect);
+            if (m_pixel_snapping && !m_has_transform) {
+                const float src_sub_w = std::max(1.0f, std::round(static_cast<float>(img_w) * (uv_rect.max_x - uv_rect.min_x)));
+                const float src_sub_h = std::max(1.0f, std::round(static_cast<float>(img_h) * (uv_rect.max_y - uv_rect.min_y)));
+                px.min_x = std::floor(px.min_x + 0.5f);
+                px.min_y = std::floor(px.min_y + 0.5f);
+                px.max_x = (std::abs((px.max_x - px.min_x) - src_sub_w) <= 1.5f)
+                    ? (px.min_x + src_sub_w)
+                    : std::floor(px.max_x + 0.5f);
+                px.max_y = (std::abs((px.max_y - px.min_y) - src_sub_h) <= 1.5f)
+                    ? (px.min_y + src_sub_h)
+                    : std::floor(px.max_y + 0.5f);
+            }
+            m_renderer->draw_direct_image(cache_key, px, img_w, img_h, rgba8_pixels,
+                                          corner_radius * m_render_scale, tint, uv_rect, frame_revision);
         }
         m_primitive_count++;
     }
@@ -950,6 +1052,7 @@ private:
     kernetile::KerneTileRenderer* m_renderer{nullptr};
     float m_render_scale{1.0f};
     bool m_pixel_snapping{true};
+    bool m_os_popup_surface{false};
     Vec2 m_current_offset{0.0f, 0.0f};
     Mat2D m_transform{};
     bool m_has_transform{false};
@@ -957,6 +1060,7 @@ private:
     std::vector<Rect> m_clip_stack;
     size_t m_primitive_count{0};
     ScrollBlitHint m_scroll_blit{};
+    DirectRepaintCandidate m_direct_repaint{};
 };
 
 } // namespace ktui

@@ -499,6 +499,9 @@ void Window::on_render_box_destroyed(RenderBox* box) noexcept {
             w->m_overlay_manager.forget_node(box);
             w->m_a11y_tree.forget_node(box);
             w->m_a11y_dirty = true;
+            if (w->m_direct_repaint_box == box) {
+                w->m_direct_repaint_box = nullptr;
+            }
 #if KTUI_INSPECTOR_ACTIVE
             UiInspector::forget_node(w->m_inspector, box);
 #endif
@@ -729,6 +732,9 @@ void Window::trigger_haptic_global(HapticFeedbackKind kind) noexcept {
 }
 
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
+    if (m_owner_window != nullptr && m_transparent_background) {
+        ctx.set_os_popup_surface(true);
+    }
     if (!mica_flag && !m_transparent_background) {
         const Theme& t = ThemeContext::current();
         const Color base_bg = m_owner_window
@@ -884,6 +890,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const Rect monitor_uv = m_platform_window->monitor_uv_rect();
     m_last_scroll_blit = {};
     m_last_scroll_blit_safe_bg = false;
+    m_direct_repaint_box = nullptr;
 
     if (m_transition_ctrl.is_ripple_active() && !m_transparent_background) {
         const float radius = m_transition_ctrl.ripple_radius();
@@ -977,12 +984,30 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
                 for (int col = 0; col < 4; ++col) {
                     const uint32_t top_c = mica_grid[static_cast<size_t>(col)];
                     const uint32_t bot_c = mica_grid[static_cast<size_t>(12 + col)];
-                    const int dr = std::abs(static_cast<int>(top_c & 255u) - static_cast<int>(bot_c & 255u));
-                    const int dg = std::abs(static_cast<int>((top_c >> 8u) & 255u) - static_cast<int>((bot_c >> 8u) & 255u));
-                    const int db = std::abs(static_cast<int>((top_c >> 16u) & 255u) - static_cast<int>((bot_c >> 16u) & 255u));
-                    max_v_diff = std::max({max_v_diff, dr, dg, db});
+                    const int d_r = std::abs(static_cast<int>(top_c & 255u) - static_cast<int>(bot_c & 255u));
+                    const int d_g = std::abs(static_cast<int>((top_c >> 8u) & 255u) - static_cast<int>((bot_c >> 8u) & 255u));
+                    const int d_b = std::abs(static_cast<int>((top_c >> 16u) & 255u) - static_cast<int>((bot_c >> 16u) & 255u));
+                    max_v_diff = std::max({max_v_diff, d_r, d_g, d_b});
                 }
                 m_last_scroll_blit_safe_bg = (max_v_diff <= 12);
+            }
+        }
+        const auto& dr = ctx.direct_repaint_candidate();
+        if (dr.valid && !dr.multiple && dr.box_ptr) {
+            if (!dr.is_scroll_view || m_last_scroll_blit_safe_bg) {
+                m_direct_repaint_box = static_cast<RenderBox*>(dr.box_ptr);
+                m_direct_repaint_rect_px = dr.screen_rect_px;
+                m_direct_repaint_clip_px = dr.clip_rect_px;
+                m_direct_repaint_origin_log = dr.world_origin_logical;
+                m_direct_repaint_is_scroll = dr.is_scroll_view;
+                if (dr.is_scroll_view) {
+                    m_renderer->capture_backdrop_primitives(
+                        kernetile::math::Rect{dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
+                                              dr.clip_rect_px.max_x, dr.clip_rect_px.max_y},
+                        dr.pre_prim_count, m_direct_backdrop_prims);
+                } else {
+                    m_direct_backdrop_prims.clear();
+                }
             }
         }
     }
@@ -1153,7 +1178,74 @@ void Window::render_frame(bool force_full_present) {
         m_renderer->resize(w, h);
         m_renderer_w = w;
         m_renderer_h = h;
+        m_direct_repaint_box = nullptr;
         force_full_present = true;
+    }
+
+    // 路线 1-A / 1-B: 高频控件或滚动视图纯 CPU/GDI 直通局部刷新 (彻底绕过全树 paint_scene / TileBinner / DirtyTracker!)
+    // 同时强制校验 target 仍挂载于当前存活的渲染树中，杜绝页面切换销毁旧节点后的悬空指针解引用
+    auto is_only_dirty_repaint_boundary = [](RenderBox* root, const RenderBox* target) noexcept -> bool {
+        if (!root || !target) return false;
+        bool found_target = false;
+        auto dfs = [&](auto&& self, RenderBox* node) noexcept -> bool {
+            if (node == target) found_target = true;
+            if (node->needs_paint() && node != target) return false;
+            if (!node->child_needs_paint()) return true;
+            for (RenderNode* ch = node->first_child(); ch != nullptr; ch = ch->next_sibling()) {
+                if (auto* cb = ch->as_render_box()) {
+                    if (!self(self, cb)) return false;
+                }
+            }
+            return true;
+        };
+        return dfs(dfs, root) && found_target;
+    };
+
+    if (!m_compute_was_ready && !force_full_present && !m_transparent_background &&
+        m_direct_repaint_box != nullptr &&
+        !m_needs_redraw && !m_overlay_manager.needs_redraw() && !m_overlay_manager.has_active_overlay() &&
+        !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
+        (!m_titlebar_center_box || (!m_titlebar_center_box->needs_paint() && !m_titlebar_center_box->needs_layout())) &&
+        !m_root_render_box->needs_paint() && !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
+        m_root_render_box->child_needs_paint() &&
+        is_only_dirty_repaint_boundary(m_root_render_box.get(), m_direct_repaint_box)) {
+        bool dib_realloc = false;
+        if (uint8_t* native_bgra = m_platform_window->acquire_native_bgra8_surface(w, h, dib_realloc)) {
+            if (!dib_realloc) {
+                uint32_t dx = 0, dy = 0, dw = 0, dh = 0;
+                const bool handled = m_direct_repaint_is_scroll
+                    ? m_direct_repaint_box->try_direct_cpu_scroll_repaint(
+                        m_renderer.get(), native_bgra, w, h, scale, m_pixel_snapping_enabled,
+                        m_direct_repaint_origin_log, m_direct_repaint_clip_px,
+                        m_direct_backdrop_prims, dx, dy, dw, dh)
+                    : m_direct_repaint_box->try_direct_cpu_repaint(
+                        native_bgra, w, h, scale,
+                        m_direct_repaint_rect_px, m_direct_repaint_clip_px,
+                        dx, dy, dw, dh);
+                // 若直通期间未触发外部其他控件标脏（如文本读数更新或页面滚动），直接局部 BitBlt 早退！
+                if (handled && !m_needs_redraw && !m_root_render_box->needs_paint() &&
+                    !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
+                    is_only_dirty_repaint_boundary(m_root_render_box.get(), m_direct_repaint_box)) {
+                    if (!m_direct_repaint_box->needs_paint() && !m_direct_repaint_box->child_needs_paint()) {
+                        for (RenderNode* p = m_direct_repaint_box->parent(); p != nullptr; p = p->parent()) {
+                            bool any_dirty = false;
+                            for (RenderNode* ch = p->first_child(); ch != nullptr; ch = ch->next_sibling()) {
+                                if (ch->needs_paint() || ch->child_needs_paint()) {
+                                    any_dirty = true;
+                                    break;
+                                }
+                            }
+                            if (any_dirty) break;
+                            p->clear_child_needs_paint();
+                        }
+                    }
+                    if (dw > 0u && dh > 0u) {
+                        m_platform_window->present_native_bgra8_region(w, h, dx, dy, dw, dh);
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     // CPU/GDI 模式下主题全屏涟漪极速离屏快照路径：

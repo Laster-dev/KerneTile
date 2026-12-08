@@ -107,6 +107,16 @@ public:
 
     void paint(PaintContext& ctx) override;
 
+    bool try_direct_cpu_scroll_repaint(
+        kernetile::KerneTileRenderer* renderer,
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale, bool pixel_snapping,
+        Vec2 world_origin_logical,
+        const Rect& clip_px,
+        std::span<const kernetile::core::UiPrimitive> backdrop_prims,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) override;
+
     void set_on_scroll(Fn<void(float, float)> cb) {
         m_on_scroll = std::move(cb);
     }

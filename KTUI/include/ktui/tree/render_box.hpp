@@ -13,6 +13,14 @@
 #include <ktui/event/touch_metrics.hpp>
 #include <algorithm>
 #include <atomic>
+#include <span>
+
+namespace kernetile {
+class KerneTileRenderer;
+namespace core {
+struct UiPrimitive;
+}
+} // namespace kernetile
 
 namespace ktui {
 
@@ -151,6 +159,37 @@ public:
 
     // ==================== 绘制管线 (Painting Pipeline) ====================
     virtual void paint(PaintContext& context);
+
+    // 路线 1-A: 高频控件纯 CPU/GDI 直通局部刷新 (彻底绕过全树遍历、TileBinner 与 DirtyTracker)
+    virtual bool try_direct_cpu_repaint(
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale,
+        const Rect& screen_plot_px,
+        const Rect& clip_px,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) {
+        (void)dst_bgra; (void)fb_w; (void)fb_h; (void)render_scale;
+        (void)screen_plot_px; (void)clip_px;
+        out_dirty_x = out_dirty_y = out_dirty_w = out_dirty_h = 0u;
+        return false;
+    }
+
+    // 路线 1-B: 滚动容器纯 CPU/GDI 直通窄条滚动 (memcpy 搬移安全视口 + 仅录制/光栅新露出窄条与滚动条，绕过全树与全屏 4000 瓦片分箱)
+    virtual bool try_direct_cpu_scroll_repaint(
+        kernetile::KerneTileRenderer* renderer,
+        uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+        float render_scale, bool pixel_snapping,
+        Vec2 world_origin_logical,
+        const Rect& clip_px,
+        std::span<const kernetile::core::UiPrimitive> backdrop_prims,
+        uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+        uint32_t& out_dirty_w, uint32_t& out_dirty_h) {
+        (void)renderer; (void)dst_bgra; (void)fb_w; (void)fb_h;
+        (void)render_scale; (void)pixel_snapping; (void)world_origin_logical;
+        (void)clip_px; (void)backdrop_prims;
+        out_dirty_x = out_dirty_y = out_dirty_w = out_dirty_h = 0u;
+        return false;
+    }
 
     // ==================== 几何信息 ====================
     [[nodiscard]] const BoxConstraints& constraints() const noexcept { return m_constraints; }

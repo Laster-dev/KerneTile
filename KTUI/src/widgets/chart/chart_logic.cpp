@@ -4,6 +4,7 @@ namespace ktui {
 
 RenderChart::RenderChart() noexcept
     : m_style(StyleRegistry::create<IChartStyle, FluentChartStyle>()) {
+    set_repaint_boundary(true); // 独立重绘边界：实时图表刷新不污染祖先 m_needs_paint，支持路线 1-A 直通刷新
     on_pointer_enter = [this](PointerEvent& ev) {
         m_hovered = true;
         m_hover_pos = ev.local_position;
@@ -179,15 +180,17 @@ void RenderChart::push_stream_sample(size_t series_idx, float value, size_t max_
 
 void RenderChart::paint(PaintContext& ctx) {
     if (m_data.live && m_data.on_tick && !ctx.is_invisible()) {
-        ctx.disable_scroll_blit(); // 活跃实时图表逐帧变化，避免页面滚动时复用旧帧残影
         const auto now = std::chrono::steady_clock::now();
-        float dt = 1.0f / 60.0f;
-        if (m_has_live_tick) {
-            dt = std::clamp(std::chrono::duration<float>(now - m_last_live_tick).count(), 0.0005f, 0.25f);
+        // 若本帧已先由 try_direct_cpu_repaint 推进过 on_tick（例如文本读数标脏回退全帧），跳过重复推进避免双 tick 抖动
+        const float elapsed = m_has_live_tick
+            ? std::chrono::duration<float>(now - m_last_live_tick).count()
+            : (1.0f / 60.0f);
+        if (!m_has_live_tick || elapsed >= 0.0005f) {
+            const float dt = std::clamp(elapsed, 0.0005f, 0.25f);
+            m_last_live_tick = now;
+            m_has_live_tick = true;
+            m_data.on_tick(*this, dt);
         }
-        m_last_live_tick = now;
-        m_has_live_tick = true;
-        m_data.on_tick(*this, dt);
         mark_needs_paint();
     } else {
         m_has_live_tick = false;
@@ -208,6 +211,57 @@ void RenderChart::paint(PaintContext& ctx) {
 
     const Theme& theme = ThemeContext::current();
     m_style->paint(ctx, size(), m_data, st, theme, *this);
+
+    Rect direct_rect{};
+    const bool direct_streaming = (m_data.live && m_data.on_tick) || m_stream_scroll_active;
+    if (direct_streaming && !m_hovered && m_style->direct_plot_rect(direct_rect)) {
+        ctx.register_direct_repaint_candidate(this, direct_rect);
+    }
+}
+
+bool RenderChart::try_direct_cpu_repaint(
+    uint8_t* dst_bgra, uint32_t fb_w, uint32_t fb_h,
+    float render_scale,
+    const Rect& screen_plot_px,
+    const Rect& clip_px,
+    uint32_t& out_dirty_x, uint32_t& out_dirty_y,
+    uint32_t& out_dirty_w, uint32_t& out_dirty_h)
+{
+    const bool live_tick = (m_data.live && m_data.on_tick);
+    const bool external_stream = m_stream_scroll_active;
+    if (!m_style || (!live_tick && !external_stream) || m_hovered) return false;
+    if (live_tick) {
+        const auto now = std::chrono::steady_clock::now();
+        float dt = 1.0f / 60.0f;
+        if (m_has_live_tick) {
+            dt = std::clamp(std::chrono::duration<float>(now - m_last_live_tick).count(), 0.0005f, 0.25f);
+        }
+        m_last_live_tick = now;
+        m_has_live_tick = true;
+        m_data.on_tick(*this, dt);
+    }
+
+    ChartInteractiveState st{};
+    st.is_hovered = m_hovered;
+    st.hover_pos = m_hover_pos;
+    st.stream_scroll_active = m_stream_scroll_active;
+    st.stream_scroll_phase = m_stream_scroll_phase;
+    st.stream_seq = m_stream_seq;
+    st.view_x_min = m_view_x_min;
+    st.view_x_max = m_view_x_max;
+
+    const Theme& theme = ThemeContext::current();
+    const bool ok = m_style->direct_repaint_plot_bgra8(
+        dst_bgra, fb_w, fb_h, render_scale, screen_plot_px, clip_px,
+        m_data, st, theme, out_dirty_x, out_dirty_y, out_dirty_w, out_dirty_h);
+    if (ok) {
+        if (live_tick) {
+            mark_needs_paint(); // 预约下一帧继续直通推进
+        } else {
+            clear_needs_paint(); // 外部节拍驱动：消费本次脏标，等待下一次 phase 更新
+        }
+    }
+    return ok;
 }
 
 } // namespace ktui

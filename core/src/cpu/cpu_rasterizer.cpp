@@ -398,6 +398,9 @@ struct FramePrim {
     bool has_border{false};
     float inv_pw{0.0f}, inv_ph{0.0f};
     float ax0{0.0f}, ay0{0.0f}, dax{0.0f}, day{0.0f};
+    const uint8_t* icon_pixels{nullptr};
+    uint32_t icon_w{0};
+    uint32_t icon_h{0};
     float font_px{13.0f};
     float fg_luma{0.0f};
     math::OkLab lab0{};
@@ -413,7 +416,8 @@ inline void prepare_frame_prim(
     const uint8_t* color_atlas_pixels,
     uint32_t color_atlas_width,
     uint32_t color_atlas_height,
-    bool enable_font_gamma) noexcept
+    bool enable_font_gamma,
+    std::span<const CpuTileRasterizer::DirectImageRef> direct_images = {}) noexcept
 {
     p = FramePrim{};
     p.prim = &prim;
@@ -498,8 +502,24 @@ inline void prepare_frame_prim(
         const float pw = prim.max_x - prim.min_x;
         const float ph = prim.max_y - prim.min_y;
         const uint8_t* src_atlas = is_icon ? color_atlas_pixels : atlas_pixels;
-        const uint32_t src_w = is_icon ? color_atlas_width : atlas_width;
-        const uint32_t src_h = is_icon ? color_atlas_height : atlas_height;
+        uint32_t src_w = is_icon ? color_atlas_width : atlas_width;
+        uint32_t src_h = is_icon ? color_atlas_height : atlas_height;
+        if (is_icon && prim.shadow_spread == -2.0f) {
+            const uint32_t dir_idx = static_cast<uint32_t>(std::max(0, static_cast<int>(prim.shadow_offset_x + 0.5f)));
+            if (dir_idx < direct_images.size() && direct_images[dir_idx].rgba8_pixels) {
+                src_atlas = direct_images[dir_idx].rgba8_pixels;
+                src_w = direct_images[dir_idx].width;
+                src_h = direct_images[dir_idx].height;
+            } else {
+                src_atlas = nullptr;
+                src_w = src_h = 0u;
+            }
+        }
+        if (is_icon) {
+            p.icon_pixels = src_atlas;
+            p.icon_w = src_w;
+            p.icon_h = src_h;
+        }
         if (pw > 0.001f && ph > 0.001f && src_atlas && src_w > 0 && src_h > 0) {
             p.inv_pw = 1.0f / pw;
             p.inv_ph = 1.0f / ph;
@@ -794,21 +814,36 @@ void render_tile_range(
     }
 
     // 1.8 Fast-8bit 整数 SIMD 瓦片快速通道 (1 KB uint32_t[256] 驻留 L1，零浮点混合、零打包，直接 memcpy 写回 BGRA8)
-    // 覆盖常规实色/半透明矩形、全覆盖层与 1:1 彩色图集(图表/图片/图标)，大幅降低全屏刷新与低配 CPU 占用
-    if (output_bgra8 && !load_from_dst && !use_mica) {
+    // 全面覆盖 Mica 背景、常规实色/半透明矩形、全覆盖层、1:1 清晰文字与 1:1 彩色图集/直通图表，大幅降低 CPU 占用
+    if (output_bgra8 && !load_from_dst && (!use_mica || !enable_acrylic_grain)) {
         const uint32_t fast_start = (last_opaque_cover >= 0) ? static_cast<uint32_t>(last_opaque_cover + 1) : 0u;
         bool can_fast8 = true;
         for (uint32_t i = fast_start; i < active_prim_count; ++i) {
             const auto& ref = tile_refs[i];
             const auto& fp = *ref.fp;
+            constexpr uint16_t kFast8AllowedFlags =
+                static_cast<uint16_t>(core::PrimitiveFlags::IsIcon) |
+                static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
+                static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening);
             if (ref.clip_mode != 0 || fp.is_gradient || fp.is_reveal || fp.is_rim ||
                 fp.is_acrylic || fp.is_inset || fp.has_shadow || fp.has_border ||
-                fp.is_glyph || (fp.prim->flags & ~static_cast<uint16_t>(core::PrimitiveFlags::IsIcon)) != 0u) {
+                (fp.prim->flags & ~kFast8AllowedFlags) != 0u) {
                 can_fast8 = false;
                 break;
             }
-            if (fp.is_icon) {
-                if (!color_atlas_pixels || color_atlas_width == 0 || color_atlas_height == 0 ||
+            if (fp.is_glyph) {
+                if (!atlas_pixels || atlas_width == 0 || atlas_height == 0 || fp.inv_pw <= 0.0f) {
+                    can_fast8 = false;
+                    break;
+                }
+                const float step_x = fp.inv_pw * fp.dax;
+                const float step_y = fp.inv_ph * fp.day;
+                if (std::abs(step_x - 1.0f) >= 0.002f || std::abs(step_y - 1.0f) >= 0.002f) {
+                    can_fast8 = false;
+                    break;
+                }
+            } else if (fp.is_icon) {
+                if (!fp.icon_pixels || fp.icon_w == 0 || fp.icon_h == 0 ||
                     fp.max_r > 0.001f || fp.inv_pw <= 0.0f) {
                     can_fast8 = false;
                     break;
@@ -863,9 +898,62 @@ void render_tile_range(
 #else
                 std::fill_n(tile_px, total_px, base_px);
 #endif
+            } else if (use_mica) {
+                // 16.16 定点整数双线性 Mica 初始化 (BGRA8，免除 4KB 浮点缓冲与写回打包)
+                const float inv_w = 1.0f / std::max(1.0f, static_cast<float>(width));
+                const float inv_h = 1.0f / std::max(1.0f, static_cast<float>(height));
+                float r00, g00, b00, a00, r10, g10, b10, a10, r01, g01, b01, a01, r11, g11, b11, a11;
+                sample_mica_corner(tile_f_start_x + 0.5f, tile_f_start_y + 0.5f, inv_w, inv_h, *mica_grid, r00, g00, b00, a00);
+                sample_mica_corner(tile_f_end_x - 0.5f,   tile_f_start_y + 0.5f, inv_w, inv_h, *mica_grid, r10, g10, b10, a10);
+                sample_mica_corner(tile_f_start_x + 0.5f, tile_f_end_y - 0.5f,   inv_w, inv_h, *mica_grid, r01, g01, b01, a01);
+                sample_mica_corner(tile_f_end_x - 0.5f,   tile_f_end_y - 0.5f,   inv_w, inv_h, *mica_grid, r11, g11, b11, a11);
+                const float inv_tw = (tile_w > 1) ? (1.0f / static_cast<float>(tile_w - 1)) : 0.0f;
+                const float inv_th = (tile_h > 1) ? (1.0f / static_cast<float>(tile_h - 1)) : 0.0f;
+                for (uint32_t ly = 0; ly < tile_h; ++ly) {
+                    const float ty = static_cast<float>(ly) * inv_th;
+                    const float rl = (r00 + (r01 - r00) * ty) * 255.0f;
+                    const float rr = (r10 + (r11 - r10) * ty) * 255.0f;
+                    const float gl = (g00 + (g01 - g00) * ty) * 255.0f;
+                    const float gr = (g10 + (g11 - g10) * ty) * 255.0f;
+                    const float bl = (b00 + (b01 - b00) * ty) * 255.0f;
+                    const float br = (b10 + (b11 - b10) * ty) * 255.0f;
+                    const float al = (a00 + (a01 - a00) * ty) * 255.0f;
+                    const float ar = (a10 + (a11 - a10) * ty) * 255.0f;
+                    int32_t cr = static_cast<int32_t>(rl * 65536.0f + 32768.0f);
+                    int32_t cg = static_cast<int32_t>(gl * 65536.0f + 32768.0f);
+                    int32_t cb = static_cast<int32_t>(bl * 65536.0f + 32768.0f);
+                    int32_t ca = static_cast<int32_t>(al * 65536.0f + 32768.0f);
+                    const int32_t dr = static_cast<int32_t>((rr - rl) * inv_tw * 65536.0f);
+                    const int32_t dg = static_cast<int32_t>((gr - gl) * inv_tw * 65536.0f);
+                    const int32_t db = static_cast<int32_t>((br - bl) * inv_tw * 65536.0f);
+                    const int32_t da = static_cast<int32_t>((ar - al) * inv_tw * 65536.0f);
+                    uint32_t* row = tile_px + ly * 16u;
+                    for (uint32_t lx = 0; lx < tile_w; ++lx) {
+                        const uint32_t ub = static_cast<uint32_t>(std::clamp(cb >> 16, 0, 255));
+                        const uint32_t ug = static_cast<uint32_t>(std::clamp(cg >> 16, 0, 255));
+                        const uint32_t ur = static_cast<uint32_t>(std::clamp(cr >> 16, 0, 255));
+                        const uint32_t ua = static_cast<uint32_t>(std::clamp(ca >> 16, 0, 255));
+                        row[lx] = ub | (ug << 8) | (ur << 16) | (ua << 24);
+                        cr += dr; cg += dg; cb += db; ca += da;
+                    }
+                }
             } else {
                 std::memset(tile_px, 0, static_cast<size_t>(total_px) * 4u);
             }
+
+            // 预计算 256 项深/浅色字形 StemDarkening 整数 Gamma LUT (零 pow、零 sRGB/Linear 互转)
+            struct FastGlyphLuts {
+                uint8_t dark_on_light[256]{};
+                uint8_t light_on_dark[256]{};
+                FastGlyphLuts() {
+                    for (int i = 0; i < 256; ++i) {
+                        const float c = static_cast<float>(i) / 255.0f;
+                        dark_on_light[i] = static_cast<uint8_t>(std::clamp(std::pow(c, 0.78f) * 255.0f + 0.5f, 0.0f, 255.0f));
+                        light_on_dark[i] = static_cast<uint8_t>(std::clamp(std::pow(c, 1.08f) * 255.0f + 0.5f, 0.0f, 255.0f));
+                    }
+                }
+            };
+            static const FastGlyphLuts kFastGlyphLuts{};
 
 #if KT_CPU_HAS_SSE2
             const __m128i v_zero_i = _mm_setzero_si128();
@@ -935,14 +1023,53 @@ void render_tile_range(
                 const int32_t iy1 = std::min<int32_t>(static_cast<int32_t>(tile_h), static_cast<int32_t>(std::ceil(prim.max_y - tile_f_start_y)));
                 if (ix0 >= ix1 || iy0 >= iy1) continue;
 
+                if (fp.is_glyph) {
+                    const int32_t aw_m1 = static_cast<int32_t>(atlas_width) - 1;
+                    const int32_t ah_m1 = static_cast<int32_t>(atlas_height) - 1;
+                    const int32_t base_sx = static_cast<int32_t>(std::lround(fp.ax0 + (tile_f_start_x + static_cast<float>(ix0) + 0.5f - prim.min_x) - 0.5f));
+                    const int32_t base_sy = static_cast<int32_t>(std::lround(fp.ay0 + (tile_f_start_y + static_cast<float>(iy0) + 0.5f - prim.min_y) - 0.5f));
+                    const uint32_t fg_r = static_cast<uint32_t>(std::clamp(prim.color_r * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_g = static_cast<uint32_t>(std::clamp(prim.color_g * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_b = static_cast<uint32_t>(std::clamp(prim.color_b * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_a = static_cast<uint32_t>(std::clamp(prim.color_a * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t solid_bgra = fg_b | (fg_g << 8) | (fg_r << 16) | (255u << 24);
+                    const uint8_t* gamma_lut = fp.apply_font_gamma
+                        ? ((fp.fg_luma >= 0.5f) ? kFastGlyphLuts.light_on_dark : kFastGlyphLuts.dark_on_light)
+                        : nullptr;
+                    for (int32_t ly = iy0; ly < iy1; ++ly) {
+                        const int32_t sy = std::clamp(base_sy + (ly - iy0), 0, ah_m1);
+                        const uint8_t* arow = atlas_pixels + static_cast<size_t>(sy) * atlas_width;
+                        uint32_t* drow = tile_px + static_cast<uint32_t>(ly) * 16u;
+                        for (int32_t lx = ix0; lx < ix1; ++lx) {
+                            const int32_t sx = std::clamp(base_sx + (lx - ix0), 0, aw_m1);
+                            uint32_t ma = arow[sx];
+                            if (ma == 0u) continue;
+                            if (ma == 255u && fg_a == 255u) {
+                                drow[lx] = solid_bgra;
+                                continue;
+                            }
+                            if (gamma_lut) ma = gamma_lut[ma];
+                            const uint32_t pr = (fg_r * ma + 128u) * 257u >> 16;
+                            const uint32_t pg = (fg_g * ma + 128u) * 257u >> 16;
+                            const uint32_t pb = (fg_b * ma + 128u) * 257u >> 16;
+                            const uint32_t pa = (fg_a * ma + 128u) * 257u >> 16;
+                            drow[lx] = blend_u32_premul(drow[lx], pr, pg, pb, pa);
+                        }
+                    }
+                    continue;
+                }
+
                 if (fp.is_icon) {
-                    const int32_t aw_m1 = static_cast<int32_t>(color_atlas_width) - 1;
-                    const int32_t ah_m1 = static_cast<int32_t>(color_atlas_height) - 1;
+                    const uint8_t* ipix = fp.icon_pixels;
+                    const uint32_t iw = fp.icon_w;
+                    const uint32_t ih = fp.icon_h;
+                    const int32_t aw_m1 = static_cast<int32_t>(iw) - 1;
+                    const int32_t ah_m1 = static_cast<int32_t>(ih) - 1;
                     const int32_t base_sx = static_cast<int32_t>(std::lround(fp.ax0 + (tile_f_start_x + static_cast<float>(ix0) + 0.5f - prim.min_x) - 0.5f));
                     const int32_t base_sy = static_cast<int32_t>(std::lround(fp.ay0 + (tile_f_start_y + static_cast<float>(iy0) + 0.5f - prim.min_y) - 0.5f));
                     for (int32_t ly = iy0; ly < iy1; ++ly) {
                         const int32_t sy = std::clamp(base_sy + (ly - iy0), 0, ah_m1);
-                        const uint8_t* arow = color_atlas_pixels + static_cast<size_t>(sy) * color_atlas_width * 4u;
+                        const uint8_t* arow = ipix + static_cast<size_t>(sy) * iw * 4u;
                         uint32_t* drow = tile_px + static_cast<uint32_t>(ly) * 16u;
                         for (int32_t lx = ix0; lx < ix1; ++lx) {
                             const int32_t sx = std::clamp(base_sx + (lx - ix0), 0, aw_m1);
@@ -955,7 +1082,7 @@ void render_tile_range(
                                            (static_cast<uint32_t>(sp[0]) << 16) |
                                            (255u << 24);
                             } else {
-                                // color_atlas 为直通 RGBA8，转换为预乘后混合
+                                // 直通 RGBA8 转换为预乘后整数混合
                                 const uint32_t pr = (static_cast<uint32_t>(sp[0]) * sa + 128u) * 257u >> 16;
                                 const uint32_t pg = (static_cast<uint32_t>(sp[1]) * sa + 128u) * 257u >> 16;
                                 const uint32_t pb = (static_cast<uint32_t>(sp[2]) * sa + 128u) * 257u >> 16;
@@ -1373,13 +1500,16 @@ void render_tile_range(
             continue;
         }
 
-        // 通道 C: 彩色 RGBA8 位图采样 (1:1 整数对齐直读快路径 + 透明像素早出 + 仅存在圆角时才计算 SDF)
+        // 通道 C: 彩色 RGBA8 位图采样 (支持直通外部图像与 color_atlas，1:1 整数对齐直读 + 透明像素早出)
         if (prep.is_icon) {
-            if (prep.inv_pw <= 0.0f || !color_atlas_pixels || color_atlas_width == 0 || color_atlas_height == 0) continue;
+            const uint8_t* icon_src = prep.icon_pixels ? prep.icon_pixels : color_atlas_pixels;
+            const uint32_t icon_src_w = prep.icon_pixels ? prep.icon_w : color_atlas_width;
+            const uint32_t icon_src_h = prep.icon_pixels ? prep.icon_h : color_atlas_height;
+            if (prep.inv_pw <= 0.0f || !icon_src || icon_src_w == 0 || icon_src_h == 0) continue;
             const float step_x = prep.inv_pw * prep.dax;
             const float step_y = prep.inv_ph * prep.day;
-            const int32_t aw_m1 = static_cast<int32_t>(color_atlas_width) - 1;
-            const int32_t ah_m1 = static_cast<int32_t>(color_atlas_height) - 1;
+            const int32_t aw_m1 = static_cast<int32_t>(icon_src_w) - 1;
+            const int32_t ah_m1 = static_cast<int32_t>(icon_src_h) - 1;
             const bool has_radius = (prep.max_r > 0.0f);
             const float first_px = tile_f_start_x + static_cast<float>(lx0) + 0.5f;
             const float first_py = tile_f_start_y + static_cast<float>(ly0) + 0.5f;
@@ -1397,7 +1527,7 @@ void render_tile_range(
 
                 if (is_1to1) {
                     const int32_t sy = std::clamp(static_cast<int32_t>(std::lround(prep.ay0 + (p_y - prim.min_y) * step_y - 0.5f)), 0, ah_m1);
-                    const uint8_t* crow = color_atlas_pixels + static_cast<size_t>(sy) * color_atlas_width * 4u;
+                    const uint8_t* crow = icon_src + static_cast<size_t>(sy) * icon_src_w * 4u;
                     const int32_t sx_base = static_cast<int32_t>(std::lround(prep.ax0 + (tile_f_start_x + 0.5f - prim.min_x) * step_x - 0.5f));
                     for (uint32_t lx = lx0; lx < lx1; ++lx) {
                         const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
@@ -1440,8 +1570,8 @@ void render_tile_range(
                 const float omt = 1.0f - ty;
                 const int32_t sy0 = std::clamp(ay0_i, 0, ah_m1);
                 const int32_t sy1 = std::clamp(ay0_i + 1, 0, ah_m1);
-                const uint8_t* crow0 = color_atlas_pixels + static_cast<size_t>(sy0) * color_atlas_width * 4u;
-                const uint8_t* crow1 = color_atlas_pixels + static_cast<size_t>(sy1) * color_atlas_width * 4u;
+                const uint8_t* crow0 = icon_src + static_cast<size_t>(sy0) * icon_src_w * 4u;
+                const uint8_t* crow1 = icon_src + static_cast<size_t>(sy1) * icon_src_w * 4u;
                 float fx = prep.ax0 + (tile_f_start_x + static_cast<float>(lx0) + 0.5f - prim.min_x) * step_x - 0.5f;
 
                 for (uint32_t lx = lx0; lx < lx1; ++lx, fx += step_x) {
@@ -2474,7 +2604,7 @@ void CpuTileRasterizer::render(
         prepare_frame_prim(tl_frame_prims[i], prim,
                            params.atlas_pixels, params.atlas_width, params.atlas_height,
                            params.color_atlas_pixels, params.color_atlas_width, params.color_atlas_height,
-                           params.enable_font_gamma);
+                           params.enable_font_gamma, params.direct_images);
     }
     const FramePrim* frame_prims_ptr = (total_prim_count > 0u) ? tl_frame_prims.data() : nullptr;
 
