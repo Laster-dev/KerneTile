@@ -145,6 +145,7 @@ private:
     bool m_resizable = true;
     bool m_decorated = true;
     bool m_is_popup = false;
+    bool m_transparent = false;
     float m_opacity = 1.0f;
     float m_dpi_scale = 1.0f;
     uint32_t m_refresh_rate = 60;

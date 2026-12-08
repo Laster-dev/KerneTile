@@ -270,13 +270,15 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     auto& backend = Application::instance().backend();
     if (!backend.supports_os_popup()) return nullptr;
 
+    // 逐像素透明 OS 浮窗向四周扩展 24dp 透明留白，使 32dp 高斯软阴影完整投射到桌面且不被窗口边界裁切
+    const float pad = transparent ? 24.0f : 0.0f;
     const Vec2 screen_origin = m_platform_window->client_to_screen_pos(
-        Vec2{local_rect.min_x * m_ui_scale, local_rect.min_y * m_ui_scale});
+        Vec2{(local_rect.min_x - pad) * m_ui_scale, (local_rect.min_y - pad) * m_ui_scale});
     const Rect screen_rect = Rect::from_xywh(
         screen_origin.x,
         screen_origin.y,
-        std::max(1.0f, local_rect.width() * m_ui_scale),
-        std::max(1.0f, local_rect.height() * m_ui_scale));
+        std::max(1.0f, (local_rect.width() + pad * 2.0f) * m_ui_scale),
+        std::max(1.0f, (local_rect.height() + pad * 2.0f) * m_ui_scale));
 
     auto plat_popup = backend.create_popup_window(owner_handle, screen_rect, transparent);
     if (!plat_popup) return nullptr;
@@ -286,6 +288,8 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     popup->m_owner_window = this;
     popup->m_ui_scale = m_ui_scale;
     popup->m_backdrop = WindowBackdrop::None;
+    popup->m_transparent_background = transparent;
+    popup->m_popup_content_pad = pad;
     popup->set_dithering_enabled(m_dithering_enabled);
     popup->set_pixel_snapping_enabled(m_pixel_snapping_enabled);
     popup->set_font_gamma_enabled(m_font_gamma_enabled);
@@ -310,7 +314,12 @@ uint64_t Window::show_overlay(OverlayEntry entry) {
 
     if (want_os_popup) {
         const Rect local_rect = Rect::from_xywh(entry.global_pos.x, entry.global_pos.y, entry.size.x, entry.size.y);
-        if (auto popup = open_os_popup(local_rect, entry.content, false)) {
+#if defined(_WIN32)
+        constexpr bool kUseTransparentOsPopup = true;
+#else
+        constexpr bool kUseTransparentOsPopup = false;
+#endif
+        if (auto popup = open_os_popup(local_rect, entry.content, kUseTransparentOsPopup)) {
             const uint64_t id = (entry.id != 0) ? entry.id : m_next_os_popup_id++;
             m_os_popups.push_back(ManagedOsPopup{
                 id,
@@ -349,8 +358,9 @@ void Window::set_overlay_position(uint64_t id, Vec2 global_pos) {
     for (auto& p : m_os_popups) {
         if (p.id == id && p.popup_window && !p.popup_window->m_pending_close && m_platform_window) {
             p.host_local_pos = global_pos;
+            const float pad = p.popup_window->m_popup_content_pad;
             const Vec2 screen_origin = m_platform_window->client_to_screen_pos(
-                Vec2{global_pos.x * m_ui_scale, global_pos.y * m_ui_scale});
+                Vec2{(global_pos.x - pad) * m_ui_scale, (global_pos.y - pad) * m_ui_scale});
             p.popup_window->set_position(screen_origin);
             return;
         }
@@ -363,7 +373,8 @@ void Window::set_overlay_size(uint64_t id, Vec2 new_size) {
     Vec2 clamped{std::max(1.0f, std::round(new_size.x)), std::max(1.0f, std::round(new_size.y))};
     for (auto& p : m_os_popups) {
         if (p.id == id && p.popup_window && !p.popup_window->m_pending_close) {
-            p.popup_window->set_size(clamped);
+            const float pad = p.popup_window->m_popup_content_pad;
+            p.popup_window->set_size(Vec2{clamped.x + pad * 2.0f, clamped.y + pad * 2.0f});
             p.popup_window->request_redraw();
             if (p.popup_window->platform_window()) {
                 p.popup_window->platform_window()->invalidate();
@@ -623,11 +634,18 @@ void Window::ensure_renderer() {
     cfg.enable_pixel_snapping = m_pixel_snapping_enabled;
     cfg.enable_font_gamma = m_font_gamma_enabled;
     cfg.enable_acrylic_grain = m_acrylic_grain_enabled;
+    const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
+    if (is_transparent_os_popup) {
+        // 逐像素透明 OS 浮窗统一走轻量 CPU 路径 + UpdateLayeredWindow，既兼容 D3D12 又免除每浮窗独立交换链显存开销
+        cfg.force_cpu_fallback = true;
+    }
     m_renderer = kernetile::KerneTileRenderer::create(cfg);
-    if (!m_external_d3d12_mode) {
+    if (!m_external_d3d12_mode && !is_transparent_os_popup) {
         m_last_native_handle = m_platform_window->get_native_handle();
         m_renderer->set_compute_target(m_last_native_handle,
                                        m_platform_window->get_compute_display());
+    } else if (is_transparent_os_popup) {
+        m_last_native_handle = m_platform_window->get_native_handle();
     }
     m_renderer_w = w;
     m_renderer_h = h;
@@ -739,6 +757,9 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
                 m_titlebar_center_box->paint(ctx);
             }
         }
+    } else if (m_popup_content_pad > 0.0f) {
+        PaintContext::OffsetScope popup_pad_scope(ctx, Vec2{m_popup_content_pad, m_popup_content_pad});
+        m_root_render_box->paint(ctx);
     } else {
         m_root_render_box->paint(ctx);
     }
@@ -806,13 +827,18 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const auto t_frame_start = std::chrono::steady_clock::now();
     // 1. 布局
     const float tb_h = titlebar_height();
-    const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
+    const float pad = m_popup_content_pad;
+    const Vec2 client_sz{
+        std::max(1.0f, sz.x - pad * 2.0f),
+        std::max(1.0f, sz.y - tb_h - pad * 2.0f)
+    };
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
     if (m_owner_window && m_platform_window && !m_pending_close && !m_is_closed) {
         const Vec2 content_sz = m_root_render_box->size();
+        const Vec2 target_win_sz{content_sz.x + pad * 2.0f, content_sz.y + pad * 2.0f};
         if (content_sz.x >= 1.0f && content_sz.y >= 1.0f &&
-            (std::abs(content_sz.x - sz.x) > 0.5f || std::abs(content_sz.y - sz.y) > 0.5f)) {
-            m_platform_window->set_size(content_sz);
+            (std::abs(target_win_sz.x - sz.x) > 0.5f || std::abs(target_win_sz.y - sz.y) > 0.5f)) {
+            m_platform_window->set_size(target_win_sz);
             request_redraw();
         }
     }
@@ -1063,8 +1089,9 @@ void Window::render_frame(bool force_full_present) {
 
     ensure_renderer();
     if (!m_renderer) return;
+    const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
     void* cur_native_handle = m_platform_window->get_native_handle();
-    if (!m_external_d3d12_mode && cur_native_handle != m_last_native_handle) {
+    if (!m_external_d3d12_mode && !is_transparent_os_popup && cur_native_handle != m_last_native_handle) {
         m_last_native_handle = cur_native_handle;
         m_renderer->set_compute_target(cur_native_handle, m_platform_window->get_compute_display());
         force_full_present = true;
@@ -1305,7 +1332,7 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
         if (route_titlebar_event(pe, tb_h)) return;
     }
 
-    const Vec2 client_pos{pe.position.x, pe.position.y - tb_h};
+    const Vec2 client_pos{pe.position.x - m_popup_content_pad, pe.position.y - tb_h - m_popup_content_pad};
 
     auto make_pointer_ev = [&](PlatformEventType t) {
         PointerEvent ev(t, client_pos, pe.button, pe.modifiers, pe.delta);

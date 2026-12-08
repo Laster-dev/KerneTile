@@ -441,6 +441,7 @@ private:
     uint64_t m_next_os_popup_id{1000000ULL};
     PopupPresentationMode m_popup_mode{PopupPresentationMode::InWindow};
     Window* m_owner_window{nullptr};
+    float m_popup_content_pad{0.0f};
     A11yTree m_a11y_tree;
     EdgeInsets m_view_insets{};
     bool m_ime_active{false};

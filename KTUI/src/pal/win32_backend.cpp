@@ -158,7 +158,8 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
       m_always_on_top(desc.always_on_top),
       m_resizable(desc.resizable),
       m_decorated(desc.decorated),
-      m_is_popup(desc.type == WindowType::Popup) {
+      m_is_popup(desc.type == WindowType::Popup),
+      m_transparent(desc.transparent) {
 
     // 对齐 CUI.Core 窗口原理：保留 WS_OVERLAPPEDWINDOW (含 WS_CAPTION)，让 DWM 识别为标准顶层应用窗口，
     // 从而原生拥有系统最小化/最大化/还原过渡动画与 Win11 Snap Layout；非客户区由 WM_NCCALCSIZE 返回 0 接管。
@@ -176,6 +177,9 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
     } else if (desc.type == WindowType::Popup) {
         style = WS_POPUP;
         ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+        if (m_transparent) {
+            ex_style |= WS_EX_LAYERED;
+        }
     }
 
     const bool auto_center = !m_is_popup && (m_position.x < 0.0f && m_position.y < 0.0f);
@@ -235,7 +239,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
         const UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
             (!m_decorated ? SWP_FRAMECHANGED : 0);
         SetWindowPos(m_hwnd, nullptr, pos_x, pos_y, phys_w, phys_h, swp_flags);
-        if (!m_decorated) {
+        if (!m_decorated && !m_transparent) {
             update_dwm_chrome();
         }
 
@@ -576,6 +580,10 @@ void Win32Window::set_opacity(float opacity) {
     const float clamped = std::clamp(opacity, 0.0f, 1.0f);
     if (std::abs(m_opacity - clamped) < 0.002f) return;
     m_opacity = clamped;
+    if (m_transparent) {
+        // 逐像素透明分层窗口由 UpdateLayeredWindow 的 SourceConstantAlpha 统一控制透明度，不可混用 SetLayeredWindowAttributes
+        return;
+    }
     DWORD ex_style = GetWindowLongW(m_hwnd, GWL_EXSTYLE);
     if (m_opacity < 1.0f) {
         if ((ex_style & WS_EX_LAYERED) == 0) {
@@ -595,7 +603,7 @@ void Win32Window::set_decorated(bool decorated) {
 }
 
 void Win32Window::update_dwm_chrome() {
-    if (!m_hwnd || m_decorated) return;
+    if (!m_hwnd || m_decorated || m_transparent) return;
     const bool maximized = IsZoomed(m_hwnd) != FALSE;
     m_last_maximized = maximized;
     apply_frameless_dwm_chrome(m_hwnd, maximized, true);
@@ -672,9 +680,21 @@ void Win32Window::present_rgba8_region(const uint8_t* rgba, uint32_t width, uint
                 drow[col] = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
             }
         }
-        BitBlt(hdc, static_cast<int>(dirty_x), static_cast<int>(dirty_y),
-               static_cast<int>(dirty_w), static_cast<int>(dirty_h),
-               m_mem_dc, static_cast<int>(dirty_x), static_cast<int>(dirty_y), SRCCOPY);
+        if (m_transparent) {
+            SIZE wnd_size{static_cast<LONG>(width), static_cast<LONG>(height)};
+            POINT pt_src{0, 0};
+            BLENDFUNCTION blend{};
+            blend.BlendOp = AC_SRC_OVER;
+            blend.BlendFlags = 0;
+            blend.SourceConstantAlpha = static_cast<BYTE>(std::clamp(
+                static_cast<int>(std::lround(m_opacity * 255.0f)), 0, 255));
+            blend.AlphaFormat = AC_SRC_ALPHA;
+            UpdateLayeredWindow(m_hwnd, hdc, nullptr, &wnd_size, m_mem_dc, &pt_src, 0, &blend, ULW_ALPHA);
+        } else {
+            BitBlt(hdc, static_cast<int>(dirty_x), static_cast<int>(dirty_y),
+                   static_cast<int>(dirty_w), static_cast<int>(dirty_h),
+                   m_mem_dc, static_cast<int>(dirty_x), static_cast<int>(dirty_y), SRCCOPY);
+        }
     }
 
     ReleaseDC(m_hwnd, hdc);
