@@ -360,9 +360,7 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         '#  pragma comment(lib, "imm32.lib")\n',
         '#  pragma comment(lib, "ole32.lib")\n',
         '#  pragma comment(lib, "oleaut32.lib")\n',
-        "#  if defined(KTUI_ENABLE_SYSTEM_TRAY) || defined(KTUI_ENABLE_RICH_CLIPBOARD)\n",
-        '#    pragma comment(lib, "shell32.lib")\n',
-        "#  endif\n",
+        '#  pragma comment(lib, "shell32.lib")\n',
         "#endif\n\n",
     ]
 
