@@ -81,6 +81,11 @@ FileDialogResult show_win32_dialog(const FileDialogOptions& opt) {
         } else if (opt.kind == FileDialogKind::OpenMultipleFiles) {
             flags |= FOS_ALLOWMULTISELECT;
         }
+        if (opt.allow_in_use_files && !is_save) {
+            // 绕过系统打开文件对话框的独占锁/共享冲突校验，允许选择 hiberfil.sys 等正被占用的文件
+            flags |= FOS_NOVALIDATE | FOS_NOTESTFILECREATE | FOS_SHAREAWARE | FOS_NODEREFERENCELINKS;
+            flags &= ~FOS_FILEMUSTEXIST;
+        }
         dialog->SetOptions(flags);
     }
 

@@ -2,6 +2,7 @@
 
 #include "animation_controller.hpp"
 #include "motion.hpp"
+#include "motion_settings.hpp"
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/theme/theme.hpp>
 #include <algorithm>
@@ -19,6 +20,13 @@ public:
 
     void start_theme_ripple(const Theme& old_theme, const Theme& new_theme,
                             Vec2 origin, Vec2 win_size) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_ripple_active = false;
+            m_crossfade_active = false;
+            m_ripple_ctrl.stop();
+            m_crossfade_ctrl.stop();
+            return;
+        }
         if (win_size.x <= 1.0f || win_size.y <= 1.0f) return;
         const float ox = std::clamp(origin.x, 0.0f, win_size.x);
         const float oy = std::clamp(origin.y, 0.0f, win_size.y);
@@ -43,6 +51,13 @@ public:
 
     void start_theme_crossfade(const Theme& old_theme, const Theme& new_theme,
                                float duration_sec = 0.32f) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_ripple_active = false;
+            m_crossfade_active = false;
+            m_ripple_ctrl.stop();
+            m_crossfade_ctrl.stop();
+            return;
+        }
         m_crossfade_old_theme = old_theme;
         m_crossfade_new_theme = new_theme;
         m_crossfade_ctrl.set_duration(std::max(0.05f, duration_sec));
@@ -62,6 +77,19 @@ public:
     // 推进一帧场景级动画；若下一帧仍需重绘则返回 true
     bool tick(bool window_focused) noexcept {
         const auto now = std::chrono::steady_clock::now();
+        if (!MotionSettings::animations_enabled()) {
+            m_last_time = now;
+            m_mica_focus_progress = window_focused ? 1.0f : 0.0f;
+            if (m_ripple_active) {
+                m_ripple_active = false;
+                m_ripple_ctrl.stop();
+            }
+            if (m_crossfade_active) {
+                m_crossfade_active = false;
+                m_crossfade_ctrl.stop();
+            }
+            return false;
+        }
         const float dt = (m_last_time.time_since_epoch().count() == 0)
             ? 0.016f
             : std::clamp(std::chrono::duration<float>(now - m_last_time).count(), 0.0f, 0.05f);

@@ -142,23 +142,29 @@ void FluentTextBoxStyle::on_focus_changed(bool focused, StyleHost& host) {
         m_focus_line_tween.start(m_focus_line_tween.current_value(), 1.0f, kAfterDurationSec, Easing::EaseOutCubic);
         m_before_from = m_before_progress;
         m_before_to = 1.0f;
-        m_before_elapsed = 0.0f;
         m_after_from = m_after_scale;
         m_after_to = 1.0f;
-        m_after_elapsed = 0.0f;
         m_placeholder_from = m_placeholder_opacity;
         m_placeholder_to = 0.0f;
-        m_placeholder_elapsed = 0.0f;
     } else {
         m_focus_line_tween.start(m_focus_line_tween.current_value(), 0.0f, kBeforeDurationSec, Easing::EaseOutCubic);
         m_before_from = m_before_progress;
         m_before_to = 0.0f;
-        m_before_elapsed = 0.0f;
         m_after_from = m_after_scale;
         m_after_to = 0.0f;
-        m_after_elapsed = 0.0f;
         m_placeholder_from = m_placeholder_opacity;
         m_placeholder_to = 1.0f;
+    }
+    if (!MotionSettings::animations_enabled()) {
+        m_before_progress = m_before_to;
+        m_before_elapsed = kBeforeDurationSec;
+        m_after_scale = m_after_to;
+        m_after_elapsed = kAfterDurationSec;
+        m_placeholder_opacity = m_placeholder_to;
+        m_placeholder_elapsed = kPlaceholderDurationSec;
+    } else {
+        m_before_elapsed = 0.0f;
+        m_after_elapsed = 0.0f;
         m_placeholder_elapsed = 0.0f;
     }
     m_last_tick_time = std::chrono::steady_clock::now();
@@ -188,7 +194,7 @@ void FluentTextBoxStyle::paint(PaintContext& context,
     }
     m_last_tick_time = now;
 
-    if (!m_bg_initialized) {
+    if (!m_bg_initialized || !MotionSettings::animations_enabled()) {
         m_bg_initialized = true;
         m_bg_from = style.background;
         m_bg_to = style.background;
@@ -202,45 +208,56 @@ void FluentTextBoxStyle::paint(PaintContext& context,
     }
 
     bool any_anim_active = false;
-    if (m_bg_elapsed < kBgDurationSec) {
-        m_bg_elapsed = std::min(kBgDurationSec, m_bg_elapsed + dt);
-        float t = kCurveBg.evaluate(m_bg_elapsed / kBgDurationSec);
-        m_bg_current = lerp_color(m_bg_from, m_bg_to, t);
-        if (m_bg_elapsed < kBgDurationSec) any_anim_active = true;
-    } else {
+    if (!MotionSettings::animations_enabled()) {
         m_bg_current = m_bg_to;
-    }
-
-    if (m_focus_line_tween.is_active()) {
-        if (dt > 0.0f) m_focus_line_tween.tick(dt);
-        if (m_focus_line_tween.is_active()) any_anim_active = true;
-    }
-
-    if (m_before_elapsed < kBeforeDurationSec) {
-        m_before_elapsed = std::min(kBeforeDurationSec, m_before_elapsed + dt);
-        float t = kCurveBefore.evaluate(m_before_elapsed / kBeforeDurationSec);
-        m_before_progress = m_before_from + (m_before_to - m_before_from) * t;
-        if (m_before_elapsed < kBeforeDurationSec) any_anim_active = true;
-    } else {
+        m_bg_elapsed = kBgDurationSec;
         m_before_progress = m_before_to;
-    }
-
-    if (m_after_elapsed < kAfterDurationSec) {
-        m_after_elapsed = std::min(kAfterDurationSec, m_after_elapsed + dt);
-        float t = kCurveAfter.evaluate(m_after_elapsed / kAfterDurationSec);
-        m_after_scale = m_after_from + (m_after_to - m_after_from) * t;
-        if (m_after_elapsed < kAfterDurationSec) any_anim_active = true;
-    } else {
+        m_before_elapsed = kBeforeDurationSec;
         m_after_scale = m_after_to;
-    }
-
-    if (m_placeholder_elapsed < kPlaceholderDurationSec) {
-        m_placeholder_elapsed = std::min(kPlaceholderDurationSec, m_placeholder_elapsed + dt);
-        float t = kCurveAfter.evaluate(m_placeholder_elapsed / kPlaceholderDurationSec);
-        m_placeholder_opacity = m_placeholder_from + (m_placeholder_to - m_placeholder_from) * t;
-        if (m_placeholder_elapsed < kPlaceholderDurationSec) any_anim_active = true;
-    } else {
+        m_after_elapsed = kAfterDurationSec;
         m_placeholder_opacity = m_placeholder_to;
+        m_placeholder_elapsed = kPlaceholderDurationSec;
+    } else {
+        if (m_bg_elapsed < kBgDurationSec) {
+            m_bg_elapsed = std::min(kBgDurationSec, m_bg_elapsed + dt);
+            float t = kCurveBg.evaluate(m_bg_elapsed / kBgDurationSec);
+            m_bg_current = lerp_color(m_bg_from, m_bg_to, t);
+            if (m_bg_elapsed < kBgDurationSec) any_anim_active = true;
+        } else {
+            m_bg_current = m_bg_to;
+        }
+
+        if (m_focus_line_tween.is_active()) {
+            if (dt > 0.0f) m_focus_line_tween.tick(dt);
+            if (m_focus_line_tween.is_active()) any_anim_active = true;
+        }
+
+        if (m_before_elapsed < kBeforeDurationSec) {
+            m_before_elapsed = std::min(kBeforeDurationSec, m_before_elapsed + dt);
+            float t = kCurveBefore.evaluate(m_before_elapsed / kBeforeDurationSec);
+            m_before_progress = m_before_from + (m_before_to - m_before_from) * t;
+            if (m_before_elapsed < kBeforeDurationSec) any_anim_active = true;
+        } else {
+            m_before_progress = m_before_to;
+        }
+
+        if (m_after_elapsed < kAfterDurationSec) {
+            m_after_elapsed = std::min(kAfterDurationSec, m_after_elapsed + dt);
+            float t = kCurveAfter.evaluate(m_after_elapsed / kAfterDurationSec);
+            m_after_scale = m_after_from + (m_after_to - m_after_from) * t;
+            if (m_after_elapsed < kAfterDurationSec) any_anim_active = true;
+        } else {
+            m_after_scale = m_after_to;
+        }
+
+        if (m_placeholder_elapsed < kPlaceholderDurationSec) {
+            m_placeholder_elapsed = std::min(kPlaceholderDurationSec, m_placeholder_elapsed + dt);
+            float t = kCurveAfter.evaluate(m_placeholder_elapsed / kPlaceholderDurationSec);
+            m_placeholder_opacity = m_placeholder_from + (m_placeholder_to - m_placeholder_from) * t;
+            if (m_placeholder_elapsed < kPlaceholderDurationSec) any_anim_active = true;
+        } else {
+            m_placeholder_opacity = m_placeholder_to;
+        }
     }
 
     if (any_anim_active) {

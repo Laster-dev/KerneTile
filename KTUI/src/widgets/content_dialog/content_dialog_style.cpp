@@ -100,6 +100,14 @@ bool FluentContentDialogStyle::paint(PaintContext& ctx,
     float smoke_alpha = 1.0f;
 
     if (m_closing || state.is_closing) {
+        if (!MotionSettings::animations_enabled()) {
+            m_closing = true;
+            if (!m_close_finished) {
+                m_close_finished = true;
+                return true;
+            }
+            return false;
+        }
         if (!m_closing) {
             m_closing = true;
             m_close_start = now;
@@ -116,6 +124,11 @@ bool FluentContentDialogStyle::paint(PaintContext& ctx,
             m_close_finished = true;
             return true;
         }
+    } else if (!MotionSettings::animations_enabled()) {
+        scale_factor = 1.0f;
+        alpha = 1.0f;
+        smoke_alpha = 1.0f;
+        m_open_progress = 1.0f;
     } else {
         const float elapsed = std::chrono::duration<float>(now - m_open_start).count();
         const float t_scale = std::clamp(elapsed / 0.25f, 0.0f, 1.0f);

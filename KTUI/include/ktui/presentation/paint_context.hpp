@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/animation/frame_clock.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/core/light_mutex.hpp>
 #include <ktui/pal/font_resolver.hpp>
 #include <ktui/pal/platform_types.hpp>
@@ -559,6 +560,7 @@ public:
                                                    Color color,
                                                    float r_tl, float r_tr, float r_br, float r_bl,
                                                    float border_width = 0.0f, float edge_intensity = 1.0f) {
+        if (!MotionSettings::animations_enabled()) return;
         if (radius <= 0.001f || color.a <= 0.0005f || widget_bounds.is_empty()) return;
         Rect abs_bounds = to_absolute_rect(widget_bounds);
         PointF abs_cursor = cursor_pos + m_current_offset;
@@ -965,9 +967,10 @@ public:
         m_clip_stack.push_back(eff);
     }
 
-    // 推入带上下边缘渐隐羽化的裁剪矩形 (Scroll Edge Alpha Feathering)
+    // 推入带上下/左右边缘渐隐羽化的裁剪矩形 (Scroll Edge Alpha Feathering)
     KTUI_NOINLINE void push_feathered_clip(Rect rect, float corner_radius = 0.0f,
-                                           float top_feather = 0.0f, float bottom_feather = 0.0f) {
+                                           float top_feather = 0.0f, float bottom_feather = 0.0f,
+                                           float left_feather = 0.0f, float right_feather = 0.0f) {
         Rect abs_rect = to_absolute_rect(rect);
         if (m_renderer) {
             Rect px = to_pixels(abs_rect);
@@ -981,7 +984,9 @@ public:
             }
             m_renderer->push_feathered_clip(px, corner_radius * m_render_scale,
                                             top_feather * m_render_scale,
-                                            bottom_feather * m_render_scale);
+                                            bottom_feather * m_render_scale,
+                                            left_feather * m_render_scale,
+                                            right_feather * m_render_scale);
         }
         Rect eff = m_clip_stack.empty() ? abs_rect : abs_rect.intersection(m_clip_stack.back());
         m_clip_stack.push_back(eff);

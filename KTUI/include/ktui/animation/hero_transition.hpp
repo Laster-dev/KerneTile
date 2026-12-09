@@ -69,6 +69,7 @@ public:
     bool try_claim_flight(const std::string& tag,
                           const HeroSnapshot& target,
                           HeroSnapshot& out_from) {
+        if (!MotionSettings::animations_enabled()) return false;
         if (tag.empty() || target.abs_bounds.is_empty()) return false;
         const auto now = std::chrono::steady_clock::now();
         prune_expired(now);

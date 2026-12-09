@@ -72,7 +72,7 @@ Vec2 FluentProgressBarStyle::measure(const ProgressBarData& data,
 
 void FluentProgressBarStyle::on_value_changed(float new_value, bool animate, StyleHost& host) {
     float clamped = std::clamp(new_value, 0.0f, 1.0f);
-    if (!animate) {
+    if (!animate || !MotionSettings::animations_enabled()) {
         m_displayed_val = clamped;
     } else {
         m_last_anim_time = std::chrono::steady_clock::now();
@@ -96,6 +96,13 @@ void FluentProgressBarStyle::on_disabled_changed(bool disabled, StyleHost& host)
 void FluentProgressBarStyle::update_animations(const ProgressBarData& data,
                                                const ProgressBarInteractiveState& state,
                                                StyleHost& host) {
+    if (!MotionSettings::animations_enabled()) {
+        m_last_anim_time = {};
+        if (!data.indeterminate) {
+            m_displayed_val = data.value;
+        }
+        return;
+    }
     auto now = std::chrono::steady_clock::now();
     if (m_last_anim_time.time_since_epoch().count() == 0) {
         m_last_anim_time = now;

@@ -114,6 +114,34 @@ public:
         theme.set(t);
     }
 
+    // ==================== 全局硬件加速开关 ====================
+    static void set_hardware_acceleration_enabled(bool enabled) noexcept {
+        Window::set_hardware_acceleration_enabled(enabled);
+    }
+    [[nodiscard]] static bool hardware_acceleration_enabled() noexcept {
+        return Window::hardware_acceleration_enabled();
+    }
+
+    // ==================== 全局动效与鼠标光晕开关 ====================
+    [[nodiscard]] static bool animations_enabled() noexcept {
+        return MotionSettings::animations_enabled();
+    }
+    static void set_animations_enabled(bool enabled) noexcept {
+        MotionSettings::set_animations_enabled(enabled);
+    }
+    static void reset_animations_to_system() noexcept {
+        MotionSettings::reset_to_system_animations();
+    }
+    [[nodiscard]] static bool pointer_reveal_enabled() noexcept {
+        return MotionSettings::pointer_reveal_enabled();
+    }
+    static void set_pointer_reveal_enabled(bool enabled) noexcept {
+        MotionSettings::set_pointer_reveal_enabled(enabled);
+    }
+    [[nodiscard]] static bool effective_pointer_reveal_enabled() noexcept {
+        return MotionSettings::effective_pointer_reveal_enabled();
+    }
+
     // ==================== 核心子系统访问 ====================
     [[nodiscard]] Dispatcher& dispatcher() noexcept { return m_dispatcher; }
     [[nodiscard]] IPlatformBackend& backend() noexcept { return *m_backend; }

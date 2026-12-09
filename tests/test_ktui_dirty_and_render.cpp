@@ -1950,6 +1950,118 @@ void test_cpu_theme_ripple_live_updates_and_rapid_switch() {
     std::cout << "  -> CPU/GDI 主题涟漪期间控件实时更新、菜单立即消失与快速连切无残留全部通过！" << std::endl;
 }
 
+void test_global_animations_switch_and_pointer_reveal_coupling() {
+    std::cout << "[Test 20] 全局动画总开关、系统无障碍联动与鼠标光晕强制关闭测试..." << std::endl;
+
+    MotionSettings::reset_to_system_animations();
+    MotionSettings::set_system_animations_enabled(true);
+    Theme::set_global_pointer_reveal(true);
+
+    KTUI_CHECK(MotionSettings::animations_enabled() == true);
+    KTUI_CHECK(Theme::global_pointer_reveal() == true);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == true);
+    KTUI_CHECK(Theme::is_pointer_reveal_forced_off() == false);
+
+    // 1. 开启动画时，可独立关闭鼠标光晕
+    Theme::set_global_pointer_reveal(false);
+    KTUI_CHECK(MotionSettings::animations_enabled() == true);
+    KTUI_CHECK(Theme::global_pointer_reveal() == false);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == false);
+    KTUI_CHECK(Theme::dark().resolve_pointer_reveal(std::nullopt) == false);
+    Theme::set_global_pointer_reveal(true);
+    KTUI_CHECK(Theme::dark().resolve_pointer_reveal(std::nullopt) == true);
+
+    // 2. 一键关闭全局动画：鼠标光晕强制关闭（即使控件显式传 true），全部动画原语瞬切收敛
+    MotionSettings::set_animations_enabled(false);
+    KTUI_CHECK(MotionSettings::animations_enabled() == false);
+    KTUI_CHECK(MotionSettings::reduced_motion() == true);
+    KTUI_CHECK(Theme::is_pointer_reveal_forced_off() == true);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == false);
+    KTUI_CHECK(Theme::dark().resolve_pointer_reveal(std::nullopt) == false);
+    KTUI_CHECK(Theme::dark().resolve_pointer_reveal(true) == false);
+
+    // AnimationController 立即完成
+    AnimationController ctrl(0.5f);
+    ctrl.forward(0.0f);
+    KTUI_CHECK(!ctrl.is_animating());
+    KTUI_CHECK(ctrl.status() == AnimationStatus::Completed);
+    KTUI_CHECK(std::abs(ctrl.value() - 1.0f) < 1e-4f);
+    ctrl.reverse(1.0f);
+    KTUI_CHECK(!ctrl.is_animating());
+    KTUI_CHECK(ctrl.status() == AnimationStatus::Dismissed);
+    KTUI_CHECK(std::abs(ctrl.value()) < 1e-4f);
+
+    // MotionTween 立即到位
+    MotionTween<float> tween;
+    tween.start(0.0f, 100.0f, 0.4f);
+    KTUI_CHECK(!tween.is_active());
+    KTUI_CHECK(std::abs(tween.current_value() - 100.0f) < 1e-3f);
+
+    // AnimatedValue / SpringSolver 立即瞬移收敛
+    AnimatedValue<float> anim_val(0.0f);
+    anim_val.set_target(42.0f);
+    KTUI_CHECK(anim_val.is_settled());
+    KTUI_CHECK(std::abs(anim_val.get() - 42.0f) < 1e-3f);
+
+    SpringSolver spring(0.0f);
+    spring.rebind(0.0f, 10.0f, 88.0f);
+    KTUI_CHECK(spring.is_settled());
+    KTUI_CHECK(std::abs(spring.value() - 88.0f) < 1e-3f);
+
+    // TactilePressPhysics 禁用缩放与倾斜
+    TactilePressPhysics tactile;
+    tactile.set_enabled(true);
+    KTUI_CHECK(!tactile.enabled());
+    tactile.on_down(PointF{10.0f, 10.0f}, Vec2{100.0f, 40.0f});
+    KTUI_CHECK(!tactile.is_active());
+    KTUI_CHECK(std::abs(tactile.current_scale() - 1.0f) < 1e-4f);
+
+    // SpringCaretSolver 静态常亮无动画
+    SpringCaretSolver caret;
+    auto cf = caret.evaluate(50.0f, 12.0f, 2.0f, 18.0f, true, false);
+    KTUI_CHECK(cf.visible == true);
+    KTUI_CHECK(cf.animating == false);
+    KTUI_CHECK(std::abs(cf.opacity - 1.0f) < 1e-4f);
+    KTUI_CHECK(std::abs(cf.rect.min_x - 50.0f) < 1e-3f);
+
+    // SmoothScrollPhysics 滚轮/编程跳转立即到位
+    SmoothScrollPhysics scroll;
+    scroll.set_max_scroll(1000.0f);
+    scroll.scroll_to(320.0f);
+    KTUI_CHECK(!scroll.is_animating());
+    KTUI_CHECK(std::abs(scroll.offset() - 320.0f) < 1e-3f);
+
+    // SceneTransitionController 主题切换不启动水波纹/交叉淡入淡出
+    SceneTransitionController scene_tr;
+    scene_tr.start_theme_ripple(Theme::dark(), Theme::light(), Vec2{100.0f, 100.0f}, Vec2{800.0f, 600.0f});
+    KTUI_CHECK(!scene_tr.is_ripple_active());
+    scene_tr.start_theme_crossfade(Theme::dark(), Theme::light(), 0.32f);
+    KTUI_CHECK(!scene_tr.is_crossfade_active());
+
+    // 3. 重新开启动画后，还原用户独立的鼠标光晕偏好
+    Theme::set_global_pointer_reveal(false);
+    MotionSettings::set_animations_enabled(true);
+    KTUI_CHECK(Theme::global_pointer_reveal() == false);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == false);
+    Theme::set_global_pointer_reveal(true);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == true);
+
+    // 4. 跟随系统无障碍设置 (Windows 动画效果关闭等)
+    MotionSettings::reset_to_system_animations();
+    MotionSettings::set_system_animations_enabled(false);
+    KTUI_CHECK(MotionSettings::animations_enabled() == false);
+    KTUI_CHECK(Theme::effective_global_pointer_reveal() == false);
+    // 显式覆盖可强行开启
+    MotionSettings::set_animations_enabled(true);
+    KTUI_CHECK(MotionSettings::animations_enabled() == true);
+    // 恢复默认
+    MotionSettings::set_system_animations_enabled(true);
+    MotionSettings::reset_to_system_animations();
+    Theme::set_global_pointer_reveal(true);
+
+    std::cout << "  -> PASSED!" << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "==================================================" << std::endl;
@@ -1975,6 +2087,7 @@ int main() {
     test_tactile_polish_tier789_widgets();
     test_dark_mica_overlay_repro();
     test_cpu_theme_ripple_live_updates_and_rapid_switch();
+    test_global_animations_switch_and_pointer_reveal_coupling();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 6 双级脏区与渲染闭环 100% 测试通过!  " << std::endl;

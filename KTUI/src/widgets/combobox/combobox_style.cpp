@@ -130,6 +130,13 @@ void FluentComboBoxStyle::update_animations(const ComboBoxInteractiveState& stat
     const float target_open = state.is_open ? 1.0f : 0.0f;
     const float target_chevron = state.is_pressed ? 1.5f : 0.0f;
 
+    if (!MotionSettings::animations_enabled()) {
+        m_open_anim = target_open;
+        m_chevron_offset = target_chevron;
+        m_last_anim_time = now;
+        return;
+    }
+
     if (m_last_anim_time.time_since_epoch().count() == 0) {
         m_last_anim_time = now;
         if (std::abs(m_open_anim - target_open) > 0.005f ||

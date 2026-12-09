@@ -1,4 +1,5 @@
 #include <ktui/widgets/radio/radio_style.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/presentation/text_measure.hpp>
 
 #include <algorithm>
@@ -119,7 +120,7 @@ void FluentRadioButtonStyle::update_animations(const RadioButtonData& data,
     const float target_press = state.is_pressed ? 1.0f : 0.0f;
     const float target_check = data.checked ? 1.0f : 0.0f;
 
-    if (!m_initialized) {
+    if (!m_initialized || !MotionSettings::animations_enabled()) {
         m_initialized = true;
         m_check_progress = target_check;
         m_hover_progress = target_hover;
@@ -381,23 +382,25 @@ void FluentRadioCardStyle::paint(PaintContext& ctx,
                                  StyleHost& host) {
     const auto style = RadioStyleResolver::resolve(cfg, state, theme);
 
-    if (!m_initialized) {
+    if (!m_initialized || !MotionSettings::animations_enabled()) {
         m_initialized = true;
         sync_targets_immediate(data, state);
     }
 
-    const auto now = std::chrono::steady_clock::now();
-    float dt = 0.0f;
-    if (m_last_tick_time.time_since_epoch().count() != 0) {
-        dt = std::clamp(std::chrono::duration<float>(now - m_last_tick_time).count(), 0.0f, 0.1f);
-    }
-    m_last_tick_time = now;
+    if (MotionSettings::animations_enabled()) {
+        const auto now = std::chrono::steady_clock::now();
+        float dt = 0.0f;
+        if (m_last_tick_time.time_since_epoch().count() != 0) {
+            dt = std::clamp(std::chrono::duration<float>(now - m_last_tick_time).count(), 0.0f, 0.1f);
+        }
+        m_last_tick_time = now;
 
-    bool active = false;
-    active |= step_track(m_border_from, m_border_to, m_border_val, m_border_elapsed, kBorderDurSec, dt);
-    active |= step_track(m_dot_from, m_dot_to, m_dot_val, m_dot_elapsed, kDotDurSec, dt);
-    active |= step_track(m_checked_from, m_checked_to, m_checked_val, m_checked_elapsed, kLabelDurSec, dt);
-    if (active) host.request_paint();
+        bool active = false;
+        active |= step_track(m_border_from, m_border_to, m_border_val, m_border_elapsed, kBorderDurSec, dt);
+        active |= step_track(m_dot_from, m_dot_to, m_dot_val, m_dot_elapsed, kDotDurSec, dt);
+        active |= step_track(m_checked_from, m_checked_to, m_checked_val, m_checked_elapsed, kLabelDurSec, dt);
+        if (active) host.request_paint();
+    }
 
     ctx.draw_rect(bounds, style.background, style.corner_radius, 0.0f);
     const Color border_col = lerp_color(style.border_idle, style.accent, m_border_val);

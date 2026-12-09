@@ -37,6 +37,12 @@ private:
     } m_props;
 };
 
+// Pivot 标题栏宽度不足时的溢出策略
+enum class PivotOverflowMode : uint8_t {
+    Scroll = 0, // 单行横向滚动（支持滚轮/左右翻页箭头，自动滚入选中项）
+    Wrap   = 1  // 宽度不足时自动折行显示
+};
+
 // Pivot 指示条锚点跨度
 struct PivotIndSpan {
     float x{0.0f};
@@ -49,11 +55,12 @@ struct PivotData {
     std::vector<PivotItem> items;
     float width{0.0f};
     float height{0.0f};
-    float font_size{14.0f};
-    float item_spacing{6.0f};
+    float font_size{18.0f};
+    float item_spacing{4.0f};
     bool equal_width{false};
     bool show_divider{false};
     bool has_content{false};
+    PivotOverflowMode overflow_mode{PivotOverflowMode::Scroll};
 };
 
 // Pivot 交互状态快照
@@ -61,6 +68,7 @@ struct PivotInteractiveState {
     int selected_index{0};
     int hovered_index{-1};
     int pressed_index{-1};
+    float scroll_x{0.0f};
 };
 
 } // namespace ktui

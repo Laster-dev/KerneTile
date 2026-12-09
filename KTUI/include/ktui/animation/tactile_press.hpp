@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/animation/spring_curve.hpp>
 #include <ktui/pal/platform_types.hpp>
 #include <algorithm>
@@ -33,7 +34,7 @@ public:
             }
         }
     }
-    [[nodiscard]] bool enabled() const noexcept { return m_enabled; }
+    [[nodiscard]] bool enabled() const noexcept { return m_enabled && MotionSettings::animations_enabled(); }
 
     void set_hover_weight(bool enabled) noexcept {
         if (m_hover_weight != enabled) {
@@ -62,14 +63,14 @@ public:
 
     void on_enter() noexcept {
         m_hovered = true;
-        if (m_enabled && m_hover_weight) {
+        if (enabled() && m_hover_weight) {
             m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
             wake();
         }
     }
 
     bool on_move(PointF local_pos, Vec2 size) noexcept {
-        if (!m_enabled) return false;
+        if (!enabled()) return false;
         m_hovered = true;
         if (m_hover_weight) {
             m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
@@ -89,7 +90,7 @@ public:
     }
 
     void on_down(PointF local_pos, Vec2 size) noexcept {
-        if (!m_enabled) return;
+        if (!enabled()) return;
         m_pressed = true;
         const auto lever = compute_lever(local_pos, size);
         m_press_spring.rebind(m_press_spring.value(), m_press_spring.velocity(), 1.0f);
@@ -99,7 +100,7 @@ public:
     }
 
     void on_up() noexcept {
-        if (!m_enabled) return;
+        if (!enabled()) return;
         m_pressed = false;
         m_press_spring.rebind(m_press_spring.value(), m_press_spring.velocity(), 0.0f);
         if (!m_hovered) {
@@ -112,7 +113,7 @@ public:
     void on_exit() noexcept {
         m_hovered = false;
         m_pressed = false;
-        if (!m_enabled) return;
+        if (!enabled()) return;
         m_press_spring.rebind(m_press_spring.value(), m_press_spring.velocity(), 0.0f);
         m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
         m_nx_spring.rebind(m_nx_spring.value(), m_nx_spring.velocity(), 0.0f);
@@ -121,7 +122,15 @@ public:
     }
 
     bool update() noexcept {
-        if (!m_enabled) return false;
+        if (!enabled()) {
+            if (m_has_tick || std::abs(m_press_spring.value()) > 0.001f ||
+                std::abs(m_hover_spring.value()) > 0.001f ||
+                std::abs(m_nx_spring.value()) > 0.001f ||
+                std::abs(m_ny_spring.value()) > 0.001f) {
+                reset();
+            }
+            return false;
+        }
         const auto now = std::chrono::steady_clock::now();
         float dt = 1.0f / 60.0f;
         if (m_has_tick) {
@@ -159,7 +168,7 @@ public:
     }
 
     [[nodiscard]] bool is_active() const noexcept {
-        return m_enabled && (
+        return enabled() && (
             m_pressed ||
             (m_hover_weight && m_hovered) ||
             std::abs(m_press_spring.value()) > 0.001f ||
@@ -168,15 +177,15 @@ public:
             std::abs(m_ny_spring.value()) > 0.001f);
     }
 
-    [[nodiscard]] float press_amount() const noexcept { return m_press_spring.value(); }
-    [[nodiscard]] float hover_amount() const noexcept { return std::max(0.0f, m_hover_spring.value()); }
+    [[nodiscard]] float press_amount() const noexcept { return enabled() ? m_press_spring.value() : 0.0f; }
+    [[nodiscard]] float hover_amount() const noexcept { return enabled() ? std::max(0.0f, m_hover_spring.value()) : 0.0f; }
     [[nodiscard]] bool is_hovered() const noexcept { return m_hovered; }
     [[nodiscard]] bool is_pressed() const noexcept { return m_pressed; }
-    [[nodiscard]] float lever_x() const noexcept { return m_nx_spring.value(); }
-    [[nodiscard]] float lever_y() const noexcept { return m_ny_spring.value(); }
+    [[nodiscard]] float lever_x() const noexcept { return enabled() ? m_nx_spring.value() : 0.0f; }
+    [[nodiscard]] float lever_y() const noexcept { return enabled() ? m_ny_spring.value() : 0.0f; }
 
     [[nodiscard]] float current_scale() const noexcept {
-        if (!m_enabled) return 1.0f;
+        if (!enabled()) return 1.0f;
         const float p = std::clamp(m_press_spring.value(), 0.0f, 1.2f);
         const float h = m_hover_weight ? std::clamp(m_hover_spring.value(), 0.0f, 1.0f) : 0.0f;
         const float depth = std::clamp(p + h * 0.42f * (1.0f - std::min(p, 1.0f)), 0.0f, 1.15f);
@@ -184,7 +193,7 @@ public:
     }
 
     [[nodiscard]] Vec2 current_shift() const noexcept {
-        if (!m_enabled) return Vec2{0.0f, 0.0f};
+        if (!enabled()) return Vec2{0.0f, 0.0f};
         const float p = std::max(0.0f, m_press_spring.value());
         const float h = m_hover_weight ? std::max(0.0f, m_hover_spring.value()) : 0.0f;
         if (p <= 0.0005f && h <= 0.0005f) return Vec2{0.0f, 0.0f};
@@ -199,7 +208,7 @@ public:
 
     // 绕正中心 X 轴俯仰角 (弧度): 压上边 ny<0 -> rx<0 (上边下沉 +Z, 下边翘起 -Z)
     [[nodiscard]] float pitch_rad() const noexcept {
-        if (!m_enabled) return 0.0f;
+        if (!enabled()) return 0.0f;
         const float p = std::max(0.0f, m_press_spring.value());
         const float h = m_hover_weight ? std::max(0.0f, m_hover_spring.value()) : 0.0f;
         const float w = std::clamp(h * 0.80f + p * 0.35f, 0.0f, 1.15f);
@@ -208,7 +217,7 @@ public:
 
     // 绕正中心 Y 轴翻滚角 (弧度): 压右边 nx>0 -> ry>0 (右边下沉 +Z, 左边翘起 -Z)
     [[nodiscard]] float roll_rad() const noexcept {
-        if (!m_enabled) return 0.0f;
+        if (!enabled()) return 0.0f;
         const float p = std::max(0.0f, m_press_spring.value());
         const float h = m_hover_weight ? std::max(0.0f, m_hover_spring.value()) : 0.0f;
         const float w = std::clamp(h * 0.80f + p * 0.35f, 0.0f, 1.15f);
@@ -234,7 +243,7 @@ public:
 
     // 3D 旋转带来的透视前缩比例 (X 轴按 cos(roll), Y 轴按 cos(pitch))
     [[nodiscard]] Vec2 foreshorten_scale() const noexcept {
-        if (!m_enabled) return Vec2{1.0f, 1.0f};
+        if (!enabled()) return Vec2{1.0f, 1.0f};
         const float s = current_scale();
         const float rx = pitch_rad();
         const float ry = roll_rad();
@@ -245,7 +254,7 @@ public:
     }
 
     [[nodiscard]] Rect transform_rect(const Rect& r) const noexcept {
-        if (!m_enabled) return r;
+        if (!enabled()) return r;
         const Vec2 sc = foreshorten_scale();
         const Vec2 sh = current_shift();
         const float cx = (r.min_x + r.max_x) * 0.5f + sh.x;

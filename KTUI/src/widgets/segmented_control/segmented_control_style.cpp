@@ -200,12 +200,13 @@ void FluentSegmentedControlStyle::paint(PaintContext& ctx,
     m_has_last_frame = true;
 
     const Rect target = segment_rect(data.selected_index, sz, data);
-    if (!m_pill_init) {
+    if (!m_pill_init || !MotionSettings::animations_enabled()) {
         m_pill_x = target.min_x;
         m_pill_y = target.min_y;
         m_pill_w = target.width();
         m_pill_h = target.height();
         m_pill_init = true;
+        if (!MotionSettings::animations_enabled()) m_has_last_frame = false;
     } else if (std::abs(m_pill_x - target.min_x) > 0.15f || std::abs(m_pill_y - target.min_y) > 0.15f ||
                std::abs(m_pill_w - target.width()) > 0.15f || std::abs(m_pill_h - target.height()) > 0.15f) {
         const float k = 1.0f - std::exp(-dt * 24.0f);

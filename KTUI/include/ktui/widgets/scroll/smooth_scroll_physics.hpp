@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktui/animation/frame_clock.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/animation/spring_curve.hpp>
 
 #include <algorithm>
@@ -226,6 +227,23 @@ public:
 
     // 每帧推进物理状态，返回 true 表示仍在动画中
     bool update() noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            if (m_animating || m_bouncing || m_flinging || m_wheel_overscroll_active ||
+                m_current < 0.0 || m_current > m_max_scroll) {
+                m_current = std::clamp(m_target, 0.0, m_max_scroll);
+                m_start = m_current;
+                m_target = m_current;
+                m_raw_drag_pos = m_current;
+                m_raw_wheel_pos = m_current;
+                m_animating = false;
+                m_bouncing = false;
+                m_flinging = false;
+                m_wheel_overscroll_active = false;
+                m_velocity = 0.0;
+                m_spring.reset(static_cast<float>(m_current));
+            }
+            return false;
+        }
         if (!rubber_band_overscroll && (m_bouncing || m_wheel_overscroll_active || m_current < 0.0 || m_current > m_max_scroll)) {
             m_current = std::clamp(m_current, 0.0, m_max_scroll);
             m_start = m_current;
@@ -350,6 +368,21 @@ private:
     }
 
     void scroll_to_internal(double target_pos, bool allow_overscroll) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            double clamped = std::clamp(target_pos, 0.0, m_max_scroll);
+            m_current = clamped;
+            m_start = clamped;
+            m_target = clamped;
+            m_raw_drag_pos = clamped;
+            m_raw_wheel_pos = clamped;
+            m_velocity = 0.0;
+            m_animating = false;
+            m_bouncing = false;
+            m_flinging = false;
+            m_wheel_overscroll_active = false;
+            m_spring.reset(static_cast<float>(clamped));
+            return;
+        }
         double now = current_time_sec();
         if (m_animating) {
             step_internal(now);
@@ -526,7 +559,7 @@ private:
 
         // 手指向上滑 (finger_delta_y < 0) -> 滚动偏移量增大
         m_raw_drag_pos -= static_cast<double>(finger_delta_y);
-        if (!rubber_band_overscroll) {
+        if (!rubber_band_overscroll || !MotionSettings::animations_enabled()) {
             m_raw_drag_pos = std::clamp(m_raw_drag_pos, 0.0, m_max_scroll);
             m_current = m_raw_drag_pos;
         } else if (m_raw_drag_pos < 0.0) {
@@ -566,6 +599,20 @@ private:
 
     void end_touch_drag_internal(double lift_t_sec, double now_sec) noexcept {
         m_touch_dragging = false;
+        if (!MotionSettings::animations_enabled()) {
+            m_current = std::clamp(m_current, 0.0, m_max_scroll);
+            m_start = m_current;
+            m_target = m_current;
+            m_raw_drag_pos = m_current;
+            m_raw_wheel_pos = m_current;
+            m_velocity = 0.0;
+            m_animating = false;
+            m_flinging = false;
+            m_bouncing = false;
+            m_wheel_overscroll_active = false;
+            m_spring.reset(static_cast<float>(m_current));
+            return;
+        }
         double v = estimate_release_velocity(lift_t_sec);
         m_fling_last_time_sec = now_sec;
 

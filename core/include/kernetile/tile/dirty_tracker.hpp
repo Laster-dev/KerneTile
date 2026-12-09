@@ -50,14 +50,17 @@ public:
         m_force_all_dirty = true;
     }
 
+    static constexpr uint64_t kInvalidSignature = 0x5A5A5A5A5A5A5A5AULL;
+
     // 仅使局部瓦片区域的缓存签名失效（供纯 CPU 局部直通重绘后保持后续全帧 DirtyTracker 一致）
+    // 必须使用幂等哨兵赋值而非 ^= 异或，防止偶数次局部重绘后签名自我抵消还原导致残影
     void invalidate_region(uint32_t tiles_x, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1) noexcept {
         for (uint32_t ty = ty0; ty <= ty1; ++ty) {
             const size_t row = static_cast<size_t>(ty) * tiles_x;
             for (uint32_t tx = tx0; tx <= tx1; ++tx) {
                 const size_t tid = row + tx;
                 if (tid < m_prev_signatures.size()) {
-                    m_prev_signatures[tid] ^= 0x9E3779B97F4A7C15ULL;
+                    m_prev_signatures[tid] = kInvalidSignature;
                 }
             }
         }

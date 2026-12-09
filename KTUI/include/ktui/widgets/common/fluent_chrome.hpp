@@ -17,8 +17,12 @@ namespace ktui {
 // WinUI 3 / Fluent 2 输入框外框复用绘制器 (基于 SurfaceMaterial + MaterialPainter + Motion)
 struct FluentInputChrome {
     static bool step_focus_anim(float& focus_anim, bool focused) noexcept {
-        const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
         const float target = focused ? 1.0f : 0.0f;
+        if (!MotionSettings::animations_enabled()) {
+            focus_anim = target;
+            return false;
+        }
+        const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
         const float step = std::min(1.0f, 11.0f * dt); // ~90ms 完成中心展开
         if (std::abs(focus_anim - target) <= 0.001f) {
             focus_anim = target;
@@ -90,11 +94,12 @@ public:
         m_anim_started = false;
     }
 
-    FrameState tick(float duration_sec = 0.16f) noexcept {
+    FrameState tick(float duration_sec = 0.095f) noexcept {
         m_ctrl.set_duration(std::max(0.01f, duration_sec));
         if (!m_anim_started) {
             m_ctrl.reset();
-            m_ctrl.forward(0.0f);
+            // 首帧从 0.35 起步，消除首帧全透明导致的体感弹出延迟
+            m_ctrl.forward(0.35f);
             m_anim_started = true;
         } else if (m_ctrl.is_animating()) {
             const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.05f);
@@ -102,7 +107,7 @@ public:
         }
         const float ease = Motion::evaluate(Easing::EaseOutCubic, m_ctrl.value());
         const float alpha = std::clamp(ease * 1.18f, 0.0f, 1.0f);
-        const float slide_y = Motion::lerp(-8.0f, 0.0f, ease);
+        const float slide_y = Motion::lerp(-6.0f, 0.0f, ease);
         return FrameState{ease, alpha, slide_y, m_ctrl.is_animating()};
     }
 

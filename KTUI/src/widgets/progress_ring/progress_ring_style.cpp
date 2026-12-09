@@ -54,7 +54,7 @@ Vec2 FluentProgressRingStyle::measure(const ProgressRingData& data,
 
 void FluentProgressRingStyle::on_value_changed(float new_value, bool animate, StyleHost& host) {
     float clamped = std::clamp(new_value, 0.0f, 1.0f);
-    if (!animate) {
+    if (!animate || !MotionSettings::animations_enabled()) {
         m_displayed_val = clamped;
     } else {
         m_last_anim_time = std::chrono::steady_clock::now();
@@ -79,8 +79,11 @@ void FluentProgressRingStyle::on_disabled_changed(bool disabled, StyleHost& host
 void FluentProgressRingStyle::update_animations(const ProgressRingData& data,
                                                 const ProgressRingInteractiveState& state,
                                                 StyleHost& host) {
-    if (state.is_disabled) {
+    if (state.is_disabled || !MotionSettings::animations_enabled()) {
         m_last_anim_time = {};
+        if (!data.indeterminate) {
+            m_displayed_val = data.value;
+        }
         return;
     }
     auto now = std::chrono::steady_clock::now();

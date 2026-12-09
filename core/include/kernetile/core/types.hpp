@@ -37,8 +37,12 @@ enum class PrimitiveFlags : uint16_t {
 
 // ClipRect::flags 位掩码定义
 inline constexpr uint32_t kClipFlagRevealBounds  = 0x0001u; // 标记该裁剪节点为 PointerReveal 控件外边界
-inline constexpr uint32_t kClipFlagFeatherTop    = 0x0002u; // 顶部边缘渐隐羽化 (reserved 低 16 位为 px*16 定点数)
-inline constexpr uint32_t kClipFlagFeatherBottom = 0x0004u; // 底部边缘渐隐羽化 (reserved 高 16 位为 px*16 定点数)
+inline constexpr uint32_t kClipFlagFeatherTop    = 0x0002u; // 顶部边缘渐隐羽化 (仅上下时 reserved 低 16 位 px*16；含左右时为 4x8bit px*2)
+inline constexpr uint32_t kClipFlagFeatherBottom = 0x0004u; // 底部边缘渐隐羽化
+inline constexpr uint32_t kClipFlagFeatherLeft   = 0x0008u; // 左侧边缘渐隐羽化 (4x8bit: bits 16..23, px*2)
+inline constexpr uint32_t kClipFlagFeatherRight  = 0x0010u; // 右侧边缘渐隐羽化 (4x8bit: bits 24..31, px*2)
+inline constexpr uint32_t kClipFlagFeatherMask   =
+    kClipFlagFeatherTop | kClipFlagFeatherBottom | kClipFlagFeatherLeft | kClipFlagFeatherRight;
 
 inline constexpr PrimitiveFlags operator|(PrimitiveFlags a, PrimitiveFlags b) noexcept {
     return static_cast<PrimitiveFlags>(static_cast<uint16_t>(a) | static_cast<uint16_t>(b));

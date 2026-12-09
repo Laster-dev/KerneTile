@@ -1,6 +1,7 @@
 #include "web_backend.hpp"
 
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/event/keyboard_keys.hpp>
 #include <algorithm>
 #include <chrono>
@@ -993,6 +994,12 @@ public:
 
     bool init() override {
         if (m_initialized) return true;
+
+        int reduced = EM_ASM_INT({
+            return (typeof window !== 'undefined' && window.matchMedia &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
+        });
+        MotionSettings::set_system_animations_enabled(reduced == 0);
 
         ktui_js_init_stage();
 

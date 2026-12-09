@@ -208,8 +208,8 @@ bool RenderTreeView::step_expand_recursive(const std::vector<TreeViewNode>& list
             const float target = n.is_expanded() ? 1.0f : 0.0f;
             const float cur = get_expand_anim(n.id(), n.is_expanded());
             if (std::abs(cur - target) > 0.008f) {
-                set_expand_anim(n.id(), cur + (target - cur) * k);
-                moving = true;
+                set_expand_anim(n.id(), (k >= 0.999f) ? target : (cur + (target - cur) * k));
+                if (k < 0.999f) moving = true;
                 changed = true;
             } else if (cur != target) {
                 set_expand_anim(n.id(), target);
@@ -226,7 +226,7 @@ bool RenderTreeView::step_expand_animations() {
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::clamp(std::chrono::duration<float>(now - m_last_expand_time).count(), 0.001f, 0.05f);
     m_last_expand_time = now;
-    const float k = 1.0f - std::exp(-dt * 18.0f);
+    const float k = MotionSettings::animations_enabled() ? (1.0f - std::exp(-dt * 18.0f)) : 1.0f;
     bool changed = false;
     const bool moving = step_expand_recursive(m_nodes, k, changed);
     m_expand_anim_active = moving;

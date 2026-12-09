@@ -1,4 +1,5 @@
 #include <ktui/widgets/slider/slider_style.hpp>
+#include <ktui/animation/motion_settings.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -107,6 +108,13 @@ void FluentSliderStyle::update_animations(const SliderInteractiveState& state, S
     const auto now = std::chrono::steady_clock::now();
     const float target_hover = (state.is_hovered || state.is_dragging) ? 1.0f : 0.0f;
     const float target_press = (state.is_pressed || state.is_dragging) ? 1.0f : 0.0f;
+
+    if (!MotionSettings::animations_enabled()) {
+        m_hover_progress = target_hover;
+        m_press_progress = target_press;
+        m_last_anim_time = now;
+        return;
+    }
 
     if (m_last_anim_time.time_since_epoch().count() == 0) {
         m_last_anim_time = now;

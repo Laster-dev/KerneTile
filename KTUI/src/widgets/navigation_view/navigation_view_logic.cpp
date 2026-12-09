@@ -800,7 +800,17 @@ void RenderNavigationView::update_animations() {
 
     // 1. 面板展开/收起动画 (200ms)
     float target_open = m_data.is_pane_open ? 1.0f : 0.0f;
-    if (std::abs(m_pane_open_anim - target_open) > 0.004f) {
+    if (!MotionSettings::animations_enabled()) {
+        if (m_pane_open_anim != target_open) {
+            m_pane_open_anim = target_open;
+            NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+            if (eff == NavigationPaneDisplayMode::Left && m_content_box) {
+                Rect body = compute_content_body_rect(size().x, size().y, eff);
+                m_content_box->layout(BoxConstraints::tight(Vec2{std::max(0.0f, body.width()), std::max(0.0f, body.height())}));
+                m_content_box->set_offset(Vec2{body.min_x, body.min_y});
+            }
+        }
+    } else if (std::abs(m_pane_open_anim - target_open) > 0.004f) {
         m_pane_open_anim += (target_open - m_pane_open_anim) * std::min(1.0f, dt * 18.0f);
         if (std::abs(m_pane_open_anim - target_open) <= 0.004f) {
             m_pane_open_anim = target_open;
@@ -839,7 +849,9 @@ void RenderNavigationView::update_animations() {
         for (auto& kv : m_expand_anims) {
             if (kv.first == id) {
                 found = true;
-                if (std::abs(kv.second - target) > 0.004f) {
+                if (!MotionSettings::animations_enabled()) {
+                    kv.second = target;
+                } else if (std::abs(kv.second - target) > 0.004f) {
                     kv.second += (target - kv.second) * (1.0f - std::exp(-dt * 18.0f));
                     if (std::abs(kv.second - target) <= 0.004f) kv.second = target;
                     animating = true;

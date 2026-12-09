@@ -88,6 +88,9 @@ const DirtyTrackingResult& DirtyTracker::update(
                 uint32_t prim_id = indices[offset + i];
                 current_hash = fnv1a_64_step(current_hash, m_prim_signatures[prim_id]);
             }
+            if (current_hash == kInvalidSignature) {
+                current_hash ^= 1ULL;
+            }
         }
 
         // 与上一帧签名比对 (若触发了 reset/全量失效，空背景瓦片 count==0 也必须标脏重绘以清除残影)

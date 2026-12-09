@@ -52,10 +52,14 @@ public:
 
     void paint(PaintContext& ctx) override {
         if (m_open_progress < 1.0f) {
-            auto now = std::chrono::steady_clock::now();
-            float elapsed = std::chrono::duration<float>(now - m_open_start).count();
-            m_open_progress = std::clamp(elapsed / 0.13f, 0.0f, 1.0f);
-            if (m_open_progress < 1.0f) mark_needs_paint();
+            if (!MotionSettings::animations_enabled()) {
+                m_open_progress = 1.0f;
+            } else {
+                auto now = std::chrono::steady_clock::now();
+                float elapsed = std::chrono::duration<float>(now - m_open_start).count();
+                m_open_progress = std::clamp(elapsed / 0.13f, 0.0f, 1.0f);
+                if (m_open_progress < 1.0f) mark_needs_paint();
+            }
         }
 
         const Theme& theme = ThemeContext::current();

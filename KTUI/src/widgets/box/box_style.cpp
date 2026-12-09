@@ -1,4 +1,5 @@
 #include <ktui/widgets/box/box_style.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -35,7 +36,8 @@ void FluentBoxStyle::set_tactile_press(bool enabled, float press_scale, float ti
 }
 
 void FluentBoxStyle::on_pointer_enter(const BoxData& data, StyleHost& host) {
-    if (data.pointer_reveal || (data.theme_card && data.has_on_click)) {
+    const bool reveal_on = data.pointer_reveal && MotionSettings::effective_pointer_reveal_enabled();
+    if (reveal_on || (data.theme_card && data.has_on_click)) {
         m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
         m_has_hover_tick = false;
         host.request_paint();
@@ -48,7 +50,7 @@ void FluentBoxStyle::on_pointer_enter(const BoxData& data, StyleHost& host) {
 
 void FluentBoxStyle::on_pointer_hover(PointF local_pos, Vec2 box_size, const BoxData& data, StyleHost& host) {
     bool dirty = false;
-    if (data.pointer_reveal) {
+    if (data.pointer_reveal && MotionSettings::effective_pointer_reveal_enabled()) {
         if (m_hover_spring.target() < 0.5f) {
             m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
             m_has_hover_tick = false;
@@ -216,7 +218,7 @@ BoxPaintResult FluentBoxStyle::paint_background(
     }
 
     // Fluent 2 原生指针跟随柔光 Reveal（仅在悬停时柔和点亮表面与边框，零抖动）
-    if (data.pointer_reveal && hover_k > 0.005f) {
+    if (data.pointer_reveal && theme.resolve_pointer_reveal(std::nullopt) && hover_k > 0.005f) {
         const float radius = std::clamp(std::max(paint_rect.width(), paint_rect.height()) * 0.55f, 90.0f, 180.0f);
         const Color surf_glow = theme.is_dark
             ? Color{1.0f, 1.0f, 1.0f, 0.045f * hover_k}

@@ -214,6 +214,16 @@ void FluentNavigationViewStyle::reset_pill() noexcept {
 }
 
 bool FluentNavigationViewStyle::tick_visual_animations(float dt, bool settings_hovered) noexcept {
+    if (!MotionSettings::animations_enabled()) {
+        if (m_pill_initialized) {
+            m_pill_head = m_pill_target_pos;
+            m_pill_tail = m_pill_target_pos;
+            m_pill_size = m_pill_target_size;
+        }
+        m_settings_gear_angle = m_settings_spin_base + (settings_hovered ? 0.314f : 0.0f);
+        m_page_enter_progress = 1.0f;
+        return false;
+    }
     bool animating = false;
 
     if (m_pill_initialized) {

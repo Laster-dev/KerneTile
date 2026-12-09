@@ -281,19 +281,51 @@ inline float eval_clip_alpha(float p_x, float p_y, uint16_t first_clip,
             }
             alpha *= std::clamp(0.5f - cd, 0.0f, 1.0f);
         }
-        if ((clip.flags & 6u) != 0u) {
-            if ((clip.flags & core::kClipFlagFeatherTop) != 0u) {
-                const float top_f = static_cast<float>(clip.reserved & 0xFFFFu) * (1.0f / 16.0f);
-                if (top_f > 0.05f) {
-                    const float u = std::clamp((p_y - clip.min_y) / top_f, 0.0f, 1.0f);
-                    alpha *= u * u * (3.0f - 2.0f * u);
+        if ((clip.flags & core::kClipFlagFeatherMask) != 0u) {
+            const bool has_h = (clip.flags & (core::kClipFlagFeatherLeft | core::kClipFlagFeatherRight)) != 0u;
+            if (!has_h) {
+                if ((clip.flags & core::kClipFlagFeatherTop) != 0u) {
+                    const float top_f = static_cast<float>(clip.reserved & 0xFFFFu) * (1.0f / 16.0f);
+                    if (top_f > 0.05f) {
+                        const float u = std::clamp((p_y - clip.min_y) / top_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
                 }
-            }
-            if ((clip.flags & core::kClipFlagFeatherBottom) != 0u) {
-                const float bot_f = static_cast<float>((clip.reserved >> 16u) & 0xFFFFu) * (1.0f / 16.0f);
-                if (bot_f > 0.05f) {
-                    const float u = std::clamp((clip.max_y - p_y) / bot_f, 0.0f, 1.0f);
-                    alpha *= u * u * (3.0f - 2.0f * u);
+                if ((clip.flags & core::kClipFlagFeatherBottom) != 0u) {
+                    const float bot_f = static_cast<float>((clip.reserved >> 16u) & 0xFFFFu) * (1.0f / 16.0f);
+                    if (bot_f > 0.05f) {
+                        const float u = std::clamp((clip.max_y - p_y) / bot_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+            } else {
+                if ((clip.flags & core::kClipFlagFeatherTop) != 0u) {
+                    const float top_f = static_cast<float>(clip.reserved & 0xFFu) * 0.5f;
+                    if (top_f > 0.05f) {
+                        const float u = std::clamp((p_y - clip.min_y) / top_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & core::kClipFlagFeatherBottom) != 0u) {
+                    const float bot_f = static_cast<float>((clip.reserved >> 8u) & 0xFFu) * 0.5f;
+                    if (bot_f > 0.05f) {
+                        const float u = std::clamp((clip.max_y - p_y) / bot_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & core::kClipFlagFeatherLeft) != 0u) {
+                    const float left_f = static_cast<float>((clip.reserved >> 16u) & 0xFFu) * 0.5f;
+                    if (left_f > 0.05f) {
+                        const float u = std::clamp((p_x - clip.min_x) / left_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & core::kClipFlagFeatherRight) != 0u) {
+                    const float right_f = static_cast<float>((clip.reserved >> 24u) & 0xFFu) * 0.5f;
+                    if (right_f > 0.05f) {
+                        const float u = std::clamp((clip.max_x - p_x) / right_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
                 }
             }
         }
@@ -1571,10 +1603,6 @@ void render_tile_range(
                                   std::abs(fx0_test - std::round(fx0_test)) < 0.03f &&
                                   std::abs(fy0_test - std::round(fy0_test)) < 0.03f);
 
-            const float inv_ca = (ca > 1e-4f) ? (1.0f / ca) : 0.0f;
-            const float fg_lr = prep.apply_font_gamma ? srgb_to_linear_fast(cr * inv_ca) : 0.0f;
-            const float fg_lg = prep.apply_font_gamma ? srgb_to_linear_fast(cg * inv_ca) : 0.0f;
-            const float fg_lb = prep.apply_font_gamma ? srgb_to_linear_fast(cb * inv_ca) : 0.0f;
             const float size_w = prep.apply_font_gamma ? std::clamp((28.0f - prep.font_px) * (1.0f / 16.0f), 0.0f, 1.0f) : 0.0f;
 
             const auto blend_glyph_px = [&](uint32_t idx, float raw_cov, float clip_a) noexcept {
@@ -1612,29 +1640,11 @@ void render_tile_range(
                         tile_a[idx] = 0.0f;
                         return;
                     }
-                    const float srgb_r = cr * cov + tile_r[idx] * one_minus_sa;
-                    const float srgb_g = cg * cov + tile_g[idx] * one_minus_sa;
-                    const float srgb_b = cb * cov + tile_b[idx] * one_minus_sa;
-                    // 亮底深字 (polarity < 0) 采用 sRGB 混合以保持 Windows 原生笔画字重；深底浅字采用线性混合消除暗边光渗
-                    const float lin_w = std::clamp((polarity + 0.25f) * 4.0f, 0.0f, 1.0f);
-                    if (lin_w <= 0.001f) {
-                        tile_r[idx] = srgb_r;
-                        tile_g[idx] = srgb_g;
-                        tile_b[idx] = srgb_b;
-                        tile_a[idx] = out_a;
-                        return;
-                    }
-                    const float bg_lr = srgb_to_linear_fast(tile_r[idx] * inv_da);
-                    const float bg_lg = srgb_to_linear_fast(tile_g[idx] * inv_da);
-                    const float bg_lb = srgb_to_linear_fast(tile_b[idx] * inv_da);
-                    const float inv_oa = 1.0f / out_a;
-                    const float dst_w = dst_a * one_minus_sa;
-                    const float lin_r = linear_to_srgb_fast((fg_lr * sa + bg_lr * dst_w) * inv_oa) * out_a;
-                    const float lin_g = linear_to_srgb_fast((fg_lg * sa + bg_lg * dst_w) * inv_oa) * out_a;
-                    const float lin_b = linear_to_srgb_fast((fg_lb * sa + bg_lb * dst_w) * inv_oa) * out_a;
-                    tile_r[idx] = srgb_r + (lin_r - srgb_r) * lin_w;
-                    tile_g[idx] = srgb_g + (lin_g - srgb_g) * lin_w;
-                    tile_b[idx] = srgb_b + (lin_b - srgb_b) * lin_w;
+                    // 统一采用 sRGB 预乘混合（与 Fast-8bit 路径、Direct2D/WinUI 3 严格一致），
+                    // 避免半透明禁用/次级文字 (如 alpha=0.36) 在跨越 16x16 瓦片边界时因 linear_to_srgb 产生亮度跳变与接缝
+                    tile_r[idx] = cr * cov + tile_r[idx] * one_minus_sa;
+                    tile_g[idx] = cg * cov + tile_g[idx] * one_minus_sa;
+                    tile_b[idx] = cb * cov + tile_b[idx] * one_minus_sa;
                     tile_a[idx] = out_a;
                     return;
                 }

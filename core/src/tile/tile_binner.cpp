@@ -25,7 +25,7 @@ const BinningResult& TileBinner::bin_primitives(
 
     // 0. O(1) 增量预计算所有裁剪链的有效交集包围盒与圆角标志 (免除每个图元重复沿父链回溯)
     m_resolved_clips.resize(clip_count);
-    constexpr uint32_t kFeatherMask = core::kClipFlagFeatherTop | core::kClipFlagFeatherBottom;
+    constexpr uint32_t kFeatherMask = core::kClipFlagFeatherMask;
     for (uint32_t c = 0; c < clip_count; ++c) {
         const auto& cl = clips[c];
         const bool non_solid_clip = (cl.corner_radius > 0.0f) || ((cl.flags & kFeatherMask) != 0);

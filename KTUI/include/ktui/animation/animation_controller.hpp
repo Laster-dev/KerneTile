@@ -4,6 +4,7 @@
 
 #include "spring_curve.hpp"
 #include "animated_value.hpp"
+#include "motion_settings.hpp"
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -33,6 +34,14 @@ public:
 
     // 正向播放至 upper_bound
     void forward(float from = -1.0f) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_value = m_upper_bound;
+            m_status = AnimationStatus::Completed;
+            m_is_repeating = false;
+            notify_value();
+            notify_status();
+            return;
+        }
         if (from >= 0.0f) {
             m_value = std::clamp(from, m_lower_bound, m_upper_bound);
         }
@@ -43,6 +52,14 @@ public:
 
     // 反向倒退至 lower_bound
     void reverse(float from = -1.0f) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_value = m_lower_bound;
+            m_status = AnimationStatus::Dismissed;
+            m_is_repeating = false;
+            notify_value();
+            notify_status();
+            return;
+        }
         if (from >= 0.0f) {
             m_value = std::clamp(from, m_lower_bound, m_upper_bound);
         }
@@ -53,6 +70,12 @@ public:
 
     // 循环播放 (reverse_cycle 为 true 时进行往返 ping-pong)
     void repeat(bool reverse_cycle = false) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_is_repeating = false;
+            m_status = AnimationStatus::Completed;
+            notify_status();
+            return;
+        }
         m_is_repeating = true;
         m_reverse_cycle = reverse_cycle;
         if (m_status != AnimationStatus::Reverse) {
@@ -82,6 +105,19 @@ public:
     // 步进更新
     void update_animation(float dt) override {
         if (m_status != AnimationStatus::Forward && m_status != AnimationStatus::Reverse) {
+            return;
+        }
+        if (!MotionSettings::animations_enabled()) {
+            m_is_repeating = false;
+            if (m_status == AnimationStatus::Forward) {
+                m_value = m_upper_bound;
+                m_status = AnimationStatus::Completed;
+            } else {
+                m_value = m_lower_bound;
+                m_status = AnimationStatus::Dismissed;
+            }
+            notify_value();
+            notify_status();
             return;
         }
 

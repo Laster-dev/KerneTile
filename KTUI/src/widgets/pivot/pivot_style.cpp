@@ -26,7 +26,7 @@ ResolvedPivotStyle PivotStyleResolver::resolve(const Theme& theme) noexcept {
 
 float FluentPivotStyle::item_content_width(const PivotItem& it, float font_size) {
     float w = TextMeasure::measure_width(it.header(), font_size);
-    if (!it.svg_path().empty()) w += 19.0f;
+    if (!it.svg_path().empty()) w += std::round(font_size) + 6.0f;
     return w;
 }
 
@@ -35,11 +35,13 @@ PivotStripLayout FluentPivotStyle::layout_strip(
     const BoxConstraints& constraints,
     const Theme& /*theme*/) const {
     PivotStripLayout out;
-    const float row_h = std::max(32.0f, std::ceil(data.font_size + 18.0f));
+    // WinUI 3 PivotHeaderItem 规范：行高 >= 40dp，左右各 12dp 内边距，大气通透
+    const float row_h = std::max(40.0f, std::ceil(data.font_size + 22.0f));
+    const float item_hpad = 24.0f;
 
     float natural_w = 0.0f;
     for (size_t i = 0; i < data.items.size(); ++i) {
-        natural_w += std::ceil(item_content_width(data.items[i], data.font_size)) + 16.0f;
+        natural_w += std::ceil(item_content_width(data.items[i], data.font_size)) + item_hpad;
         if (i + 1 < data.items.size()) natural_w += data.item_spacing;
     }
 
@@ -72,6 +74,7 @@ PivotStripLayout FluentPivotStyle::layout_strip(
                 out.ind_spans.push_back({r.min_x + (r.width() - cw) * 0.5f, r.max_y, cw});
                 x += iw + data.item_spacing;
             }
+            out.content_width = w;
             out.strip_total_h = row_h;
             return out;
         }
@@ -89,7 +92,24 @@ PivotStripLayout FluentPivotStyle::layout_strip(
             out.ind_spans.push_back({r.min_x + (r.width() - cw) * 0.5f, r.max_y, cw});
             y = ry + row_h;
         }
+        out.content_width = w;
         out.strip_total_h = y;
+        return out;
+    }
+
+    if (data.overflow_mode == PivotOverflowMode::Scroll) {
+        float x = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            float cw = item_content_width(data.items[i], data.font_size);
+            float iw = std::max(40.0f, std::ceil(cw) + item_hpad);
+            Rect r = Rect::from_xywh(x, 0.0f, iw, row_h);
+            out.item_rects.push_back(r);
+            float span_w = std::max(16.0f, std::min(iw - 8.0f, cw));
+            out.ind_spans.push_back({r.min_x + (r.width() - span_w) * 0.5f, r.max_y, span_w});
+            x += iw + data.item_spacing;
+        }
+        out.content_width = std::max(0.0f, x - data.item_spacing);
+        out.strip_total_h = row_h;
         return out;
     }
 
@@ -97,23 +117,30 @@ PivotStripLayout FluentPivotStyle::layout_strip(
     float y = 0.0f;
     for (size_t i = 0; i < n; ++i) {
         float cw = item_content_width(data.items[i], data.font_size);
-        float iw = std::min(std::ceil(cw) + 16.0f, std::max(48.0f, w));
+        float iw = std::min(std::ceil(cw) + item_hpad, std::max(48.0f, w));
         if (x > 0.0f && x + iw > w + 0.5f) {
             x = 0.0f;
             y += row_h + 2.0f;
         }
         Rect r = Rect::from_xywh(x, y, iw, row_h);
         out.item_rects.push_back(r);
-        float span_w = std::max(14.0f, std::min(iw - 8.0f, cw));
+        float span_w = std::max(16.0f, std::min(iw - 8.0f, cw));
         out.ind_spans.push_back({r.min_x + (r.width() - span_w) * 0.5f, r.max_y, span_w});
         x += iw + data.item_spacing;
     }
+    out.content_width = w;
     out.strip_total_h = y + row_h;
     return out;
 }
 
 void FluentPivotStyle::on_selection_changed(int old_idx, int new_idx, bool has_content, StyleHost& host) {
     if (old_idx >= 0 && new_idx >= 0 && old_idx != new_idx) {
+        if (!MotionSettings::animations_enabled()) {
+            m_content_slide_x = 0.0f;
+            m_has_last_frame = false;
+            host.request_paint();
+            return;
+        }
         if (has_content) {
             m_content_slide_x = (new_idx > old_idx ? 1.0f : -1.0f) * 14.0f;
         }
@@ -145,7 +172,7 @@ void FluentPivotStyle::paint_strip(PaintContext& ctx,
     bool animating = false;
     if (state.selected_index >= 0 && state.selected_index < static_cast<int>(strip_layout.ind_spans.size())) {
         const auto& target = strip_layout.ind_spans[static_cast<size_t>(state.selected_index)];
-        if (!m_ind_init) {
+        if (!m_ind_init || !MotionSettings::animations_enabled()) {
             m_ind_x = target.x;
             m_ind_y = target.y;
             m_ind_w = target.w;
@@ -163,7 +190,9 @@ void FluentPivotStyle::paint_strip(PaintContext& ctx,
             m_ind_w = target.w;
         }
     }
-    if (std::abs(m_content_slide_x) > 0.2f) {
+    if (!MotionSettings::animations_enabled()) {
+        m_content_slide_x = 0.0f;
+    } else if (std::abs(m_content_slide_x) > 0.2f) {
         m_content_slide_x *= std::exp(-dt * 20.0f);
         animating = true;
     } else {
@@ -172,52 +201,86 @@ void FluentPivotStyle::paint_strip(PaintContext& ctx,
     if (animating) host.request_paint();
     else m_has_last_frame = false;
 
-    // 2. 可选底部分割细线
-    if (data.show_divider || data.has_content) {
-        Color div_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.07f} : Color{0.0f, 0.0f, 0.0f, 0.07f};
+    // 2. 可选底部分割细线 (WinUI 3 极细 1px 淡线)
+    if (data.show_divider) {
+        Color div_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.06f} : Color{0.0f, 0.0f, 0.0f, 0.06f};
         ctx.draw_rect(Rect::from_xywh(0.0f, strip_layout.strip_total_h - 1.0f, w, 1.0f), div_c, 0.0f, 0.0f);
     }
 
-    // 3. 页签文字与 Hover 柔和衬底
-    Color active_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.96f} : Color{0.0f, 0.0f, 0.0f, 0.92f};
-    Color hover_c    = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.88f} : Color{0.0f, 0.0f, 0.0f, 0.84f};
-    Color idle_c     = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.60f} : Color{0.0f, 0.0f, 0.0f, 0.58f};
+    // 3. WinUI 3 PivotHeaderItem：纯透明无底块，仅通过清晰的文字对比度与字重表达状态
+    Color active_c   = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.98f} : Color{0.0f, 0.0f, 0.0f, 0.95f};
+    Color hover_c    = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.86f} : Color{0.0f, 0.0f, 0.0f, 0.84f};
+    Color pressed_c  = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.50f} : Color{0.0f, 0.0f, 0.0f, 0.48f};
+    Color idle_c     = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.56f} : Color{0.0f, 0.0f, 0.0f, 0.54f};
     Color disabled_c = theme.colors.text_disabled;
 
-    for (size_t i = 0; i < data.items.size() && i < strip_layout.item_rects.size(); ++i) {
-        int idx = static_cast<int>(i);
-        const auto& it = data.items[i];
-        const Rect& ir = strip_layout.item_rects[i];
-        bool is_sel = (idx == state.selected_index);
-        bool is_hov = (!it.disabled() && idx == state.hovered_index);
-        bool is_prs = (!it.disabled() && idx == state.pressed_index);
+    const bool is_scrollable = (data.overflow_mode == PivotOverflowMode::Scroll) &&
+                               (strip_layout.content_width > w + 0.5f);
+    const float max_scroll = is_scrollable ? std::max(0.0f, strip_layout.content_width - w) : 0.0f;
+    const float scroll_x = is_scrollable ? std::clamp(state.scroll_x, 0.0f, max_scroll) : 0.0f;
 
-        if (is_hov || is_prs) {
-            Color hbg = is_prs ? theme.colors.subtle_fill_tertiary : theme.colors.subtle_fill_secondary;
-            ctx.draw_rect(Rect::from_xywh(ir.min_x, ir.min_y + 2.0f, ir.width(), std::max(0.0f, ir.height() - 6.0f)),
-                          hbg, 4.0f, 0.0f);
-        }
-
-        Color fg = it.disabled() ? disabled_c : (is_sel ? active_c : (is_hov ? hover_c : idle_c));
-        FontWeight fw = is_sel ? FontWeight::SemiBold : FontWeight::Regular;
-
-        Vec2 ts = TextMeasure::measure(it.header(), data.font_size);
-        float content_w = ts.x + (it.svg_path().empty() ? 0.0f : 19.0f);
-        float sx = std::round(ir.min_x + (ir.width() - content_w) * 0.5f);
-        float cy = std::round(ir.min_y + (ir.height() - 3.0f - ts.y) * 0.5f);
-
-        if (!it.svg_path().empty()) {
-            Rect icr = Rect::from_xywh(sx, std::round(ir.min_y + (ir.height() - 17.0f) * 0.5f), 14.0f, 14.0f);
-            SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icr, fg);
-            sx += 19.0f;
-        }
-        ctx.draw_text(it.header(), PointF{sx, cy}, data.font_size, fg, fw);
+    if (is_scrollable) {
+        ctx.push_clip(Rect::from_xywh(0.0f, 0.0f, w, strip_layout.strip_total_h), 0.0f);
     }
+    {
+        PaintContext::OffsetScope scroll_scope(ctx, Vec2{-scroll_x, 0.0f});
+        for (size_t i = 0; i < data.items.size() && i < strip_layout.item_rects.size(); ++i) {
+            int idx = static_cast<int>(i);
+            const auto& it = data.items[i];
+            const Rect& ir = strip_layout.item_rects[i];
+            if (is_scrollable && (ir.max_x < scroll_x - 4.0f || ir.min_x > scroll_x + w + 4.0f)) {
+                continue;
+            }
+            bool is_sel = (idx == state.selected_index);
+            bool is_hov = (!it.disabled() && idx == state.hovered_index);
+            bool is_prs = (!it.disabled() && idx == state.pressed_index);
 
-    // 4. WinUI 3 Pivot 滑动主题色下划线指示条
-    if (m_ind_init && m_ind_w > 0.5f) {
-        const Rect lead = Rect::from_xywh(m_ind_x, m_ind_y - 3.0f, m_ind_w, 2.5f);
-        ctx.draw_rect(lead, resolved_style.accent, 1.25f, 0.0f);
+            Color fg = it.disabled()
+                ? disabled_c
+                : (is_prs ? pressed_c : (is_sel ? active_c : (is_hov ? hover_c : idle_c)));
+            FontWeight fw = is_sel ? FontWeight::SemiBold : FontWeight::Regular;
+
+            const float icon_sz = std::round(std::clamp(data.font_size - 2.0f, 13.0f, 18.0f));
+            const float icon_adv = it.svg_path().empty() ? 0.0f : (icon_sz + 6.0f);
+            Vec2 ts = TextMeasure::measure(it.header(), data.font_size);
+            float content_w = ts.x + icon_adv;
+            float sx = std::round(ir.min_x + (ir.width() - content_w) * 0.5f);
+            float cy = std::round(ir.min_y + (ir.height() - 3.0f - ts.y) * 0.5f);
+
+            if (!it.svg_path().empty()) {
+                Rect icr = Rect::from_xywh(sx, std::round(ir.min_y + (ir.height() - 3.0f - icon_sz) * 0.5f), icon_sz, icon_sz);
+                SvgEngine::draw_svg_path(ctx, it.svg_path(), 24.0f, 24.0f, icr, fg);
+                sx += icon_adv;
+            }
+            ctx.draw_text(it.header(), PointF{sx, cy}, data.font_size, fg, fw);
+        }
+
+        // 4. WinUI 3 PivotHeaderItemSelectedPipe：3px 圆角主题色滑动指示条
+        if (m_ind_init && m_ind_w > 0.5f) {
+            const Rect lead = Rect::from_xywh(m_ind_x, m_ind_y - 3.0f, m_ind_w, 3.0f);
+            ctx.draw_rect(lead, resolved_style.accent, 1.5f, 0.0f);
+        }
+    }
+    if (is_scrollable) {
+        ctx.pop_clip();
+        // 左右溢出滚动按钮提示
+        const float btn_w = 24.0f;
+        const float btn_h = std::max(24.0f, strip_layout.strip_total_h - 6.0f);
+        const float btn_y = (strip_layout.strip_total_h - btn_h) * 0.5f;
+        Color pill_bg = theme.is_dark ? Color{0.14f, 0.15f, 0.18f, 0.90f} : Color{0.96f, 0.96f, 0.97f, 0.92f};
+        Color chev_c  = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.85f} : Color{0.0f, 0.0f, 0.0f, 0.78f};
+        if (scroll_x > 1.0f) {
+            Rect lb = Rect::from_xywh(0.0f, btn_y, btn_w, btn_h);
+            ctx.draw_rect(lb, pill_bg, 4.0f, 0.0f);
+            Rect ic = Rect::from_xywh(lb.min_x + 5.0f, lb.min_y + (btn_h - 14.0f) * 0.5f, 14.0f, 14.0f);
+            SvgEngine::draw_svg_path(ctx, "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z", 24.0f, 24.0f, ic, chev_c);
+        }
+        if (scroll_x < max_scroll - 1.0f) {
+            Rect rb = Rect::from_xywh(w - btn_w, btn_y, btn_w, btn_h);
+            ctx.draw_rect(rb, pill_bg, 4.0f, 0.0f);
+            Rect ic = Rect::from_xywh(rb.min_x + 5.0f, rb.min_y + (btn_h - 14.0f) * 0.5f, 14.0f, 14.0f);
+            SvgEngine::draw_svg_path(ctx, "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z", 24.0f, 24.0f, ic, chev_c);
+        }
     }
 }
 

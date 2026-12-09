@@ -41,7 +41,7 @@ public:
                                  mat.glass_rim_intensity,
                                  0.35f,
                                  mat.border_width > 0.0f ? mat.border_width : 1.0f);
-        } else if (mat.backdrop_blur_radius > 0.0f && mat.fill.a > 0.001f) {
+        } else if (mat.backdrop_blur_radius > 0.0f && !ctx.os_popup_surface() && mat.fill.a > 0.001f) {
             ctx.draw_backdrop_blur(rect, mat.fill, max_r, mat.backdrop_blur_radius);
         } else if (mat.acrylic_grain > 0.0f && mat.fill.a > 0.001f) {
             ctx.draw_acrylic_panel(rect, mat.fill, max_r, mat.acrylic_grain);

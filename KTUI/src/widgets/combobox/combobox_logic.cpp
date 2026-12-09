@@ -215,6 +215,17 @@ void RenderComboBoxPopup::setup_behavior() {
 }
 
 void RenderComboBoxPopup::update_open_animation() {
+    if (!MotionSettings::animations_enabled()) {
+        if (m_closing) {
+            m_open_progress = 0.0f;
+            if (auto cb = std::move(m_on_close_finished)) {
+                cb();
+            }
+        } else {
+            m_open_progress = 1.0f;
+        }
+        return;
+    }
     const auto now = std::chrono::steady_clock::now();
     if (m_closing) {
         const float elapsed = std::chrono::duration<float>(now - m_close_start).count();

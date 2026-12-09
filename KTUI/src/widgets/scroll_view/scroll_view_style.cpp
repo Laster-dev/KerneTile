@@ -24,8 +24,9 @@ void FluentScrollViewStyle::push_content_clip(
     const Rect& viewport,
     const ScrollViewData& data,
     const SmoothScrollPhysics& physics) const {
-    ScrollableController::push_feathered_clip(
-        ctx, viewport, 0.0f, physics, data.edge_feather, data.feather_size);
+    ScrollableController::push_feathered_clip_2d(
+        ctx, viewport, 0.0f, physics, data.h_scroll_offset, data.h_max_scroll,
+        data.edge_feather, data.feather_size);
 }
 
 void FluentScrollViewStyle::pop_content_clip(PaintContext& ctx) const {

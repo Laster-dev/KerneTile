@@ -65,7 +65,7 @@ void FluentToggleSwitchStyle::on_event(const ToggleSwitchStyleEvent& ev,
     switch (ev.kind) {
         case ToggleSwitchStyleEvent::Kind::CheckedChanged: {
             const float target = ev.checked ? 1.0f : 0.0f;
-            if (!ev.animate || !m_anim_initialized) {
+            if (!ev.animate || !m_anim_initialized || !MotionSettings::animations_enabled()) {
                 m_anim_initialized = true;
                 m_from = target;
                 m_to = target;
@@ -178,7 +178,11 @@ void FluentToggleSwitchStyle::paint(PaintContext& ctx,
     m_last_tick_time = now;
 
     if (!state.is_dragging) {
-        if (m_elapsed < kDurationSec) {
+        if (!MotionSettings::animations_enabled()) {
+            m_elapsed = kDurationSec;
+            m_bounce_val = m_to;
+            m_effect_val = m_to;
+        } else if (m_elapsed < kDurationSec) {
             m_elapsed = std::min(kDurationSec, m_elapsed + dt);
             const float norm = m_elapsed / kDurationSec;
             const float b_t = kBounceCurve.evaluate(norm);

@@ -13,6 +13,7 @@ ktui::WidgetPtr build_about_page(GalleryApp& app);
 
 // ==================== 基础输入 (Basic Input) ====================
 ktui::WidgetPtr build_button_page(GalleryApp& app);
+ktui::WidgetPtr build_hyperlink_button_page(GalleryApp& app);
 ktui::WidgetPtr build_toggle_button_page(GalleryApp& app);
 ktui::WidgetPtr build_segmented_control_page(GalleryApp& app);
 ktui::WidgetPtr build_dropdown_button_page(GalleryApp& app);
@@ -40,6 +41,7 @@ ktui::WidgetPtr build_number_box_page(GalleryApp& app);
 // ==================== 导航与容器 (Navigation & Containers) ====================
 ktui::WidgetPtr build_navigation_view_page(GalleryApp& app);
 ktui::WidgetPtr build_tab_view_page(GalleryApp& app);
+ktui::WidgetPtr build_pivot_page(GalleryApp& app);
 ktui::WidgetPtr build_breadcrumb_bar_page(GalleryApp& app);
 ktui::WidgetPtr build_expander_page(GalleryApp& app);
 ktui::WidgetPtr build_tree_view_page(GalleryApp& app);
@@ -50,6 +52,7 @@ ktui::WidgetPtr build_pips_pager_page(GalleryApp& app);
 
 // ==================== 菜单与工具栏 (Menus & Toolbars) ====================
 ktui::WidgetPtr build_command_bar_page(GalleryApp& app);
+ktui::WidgetPtr build_menu_bar_page(GalleryApp& app);
 ktui::WidgetPtr build_menu_flyout_page(GalleryApp& app);
 
 // ==================== 弹窗与状态 (Dialogs & Status) ====================
@@ -81,6 +84,7 @@ ktui::WidgetPtr build_layout_responsive_grid_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_zstack_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_align_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_split_view_page(GalleryApp& app);
+ktui::WidgetPtr build_scroll_view_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_dock_panel_page(GalleryApp& app);
 ktui::WidgetPtr build_layout_visibility_page(GalleryApp& app);
 

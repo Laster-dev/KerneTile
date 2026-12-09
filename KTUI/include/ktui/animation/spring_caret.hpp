@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/animation/spring_curve.hpp>
 #include <ktui/pal/platform_types.hpp>
 
@@ -94,6 +95,21 @@ private:
     void step_internal(float target_x, float target_y, float dt,
                        std::chrono::steady_clock::time_point now,
                        FrameState& out, float width, float height) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_initialized = true;
+            m_has_tick = false;
+            m_target_x = target_x;
+            m_target_y = target_y;
+            m_x_lead.reset(target_x);
+            m_x_tail.reset(target_x);
+            m_y_spring.reset(target_y);
+            m_last_activity = now;
+            out.visible = true;
+            out.animating = false;
+            out.opacity = 1.0f;
+            out.rect = Rect::from_xywh(target_x, target_y, std::max(1.5f, width), std::max(4.0f, height));
+            return;
+        }
         if (!m_initialized) {
             m_initialized = true;
             m_x_lead.reset(target_x);

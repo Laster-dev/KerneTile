@@ -85,6 +85,12 @@ TabViewStripLayout FluentTabViewStyle::layout_strip(
 
 void FluentTabViewStyle::on_tab_switched(int old_idx, int new_idx, StyleHost& host) {
     if (old_idx >= 0 && new_idx >= 0 && old_idx != new_idx) {
+        if (!MotionSettings::animations_enabled()) {
+            m_content_slide_x = 0.0f;
+            m_has_anim_time = false;
+            host.request_paint();
+            return;
+        }
         m_content_slide_x = (new_idx > old_idx ? 1.0f : -1.0f) * 18.0f;
         m_last_anim_time = std::chrono::steady_clock::now();
         m_has_anim_time = true;
@@ -116,7 +122,7 @@ void FluentTabViewStyle::paint(PaintContext& ctx,
     bool animating = false;
     if (selected_index >= 0 && selected_index < static_cast<int>(strip.tab_rects.size())) {
         const Rect& target = strip.tab_rects[static_cast<size_t>(selected_index)];
-        if (!m_ind_init) {
+        if (!m_ind_init || !MotionSettings::animations_enabled()) {
             m_ind_x = target.min_x;
             m_ind_y = target.min_y;
             m_ind_w = target.width();
@@ -137,7 +143,9 @@ void FluentTabViewStyle::paint(PaintContext& ctx,
             m_ind_h = target.height();
         }
     }
-    if (std::abs(m_content_slide_x) > 0.2f) {
+    if (!MotionSettings::animations_enabled()) {
+        m_content_slide_x = 0.0f;
+    } else if (std::abs(m_content_slide_x) > 0.2f) {
         m_content_slide_x *= std::exp(-dt * 20.0f);
         animating = true;
     } else {

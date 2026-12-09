@@ -12,6 +12,12 @@
 
 namespace ktui {
 
+// 滚动条布局模式：悬浮于内容之上（WinUI 3 默认）或占用独立布局空间（不遮挡内容）
+enum class ScrollBarLayoutMode : uint8_t {
+    Overlay = 0,
+    ReserveSpace = 1
+};
+
 // WinUI 3 (Windows 11 Fluent 2) 像素级对齐垂直滚动条
 // 规范度量:
 // - 槽位宽度: 12px (ScrollBarSize = 12px), 圆角 6px
@@ -376,6 +382,11 @@ public:
         m_last_anim_time = now;
 
         const float target_expand = (m_bar_hovered || m_dragging) ? 1.0f : 0.0f;
+        if (!MotionSettings::animations_enabled()) {
+            m_expand_progress = target_expand;
+            m_visible_alpha = (m_bar_hovered || m_dragging || viewport_hovered) ? 1.0f : 0.35f;
+            return false;
+        }
         bool animating = false;
 
         if (std::abs(m_expand_progress - target_expand) > 0.004f) {

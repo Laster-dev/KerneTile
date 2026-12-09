@@ -410,8 +410,10 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"layout_zstack",        pages::build_layout_zstack_page},
             {"layout_align",         pages::build_layout_align_page},
             {"layout_split_view",    pages::build_layout_split_view_page},
+            {"scroll_view",          pages::build_scroll_view_page},
             {"layout_visibility",    pages::build_layout_visibility_page},
             {"button",               pages::build_button_page},
+            {"hyperlink_button",     pages::build_hyperlink_button_page},
             {"toggle_button",        pages::build_toggle_button_page},
             {"segmented_control",    pages::build_segmented_control_page},
             {"dropdown_button",      pages::build_dropdown_button_page},
@@ -430,6 +432,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"number_box",           pages::build_number_box_page},
             {"navigation_view",      pages::build_navigation_view_page},
             {"tab_view",             pages::build_tab_view_page},
+            {"pivot",                pages::build_pivot_page},
             {"breadcrumb_bar",       pages::build_breadcrumb_bar_page},
             {"expander",             pages::build_expander_page},
             {"settings_card",        pages::build_settings_card_page},
@@ -437,6 +440,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             {"virtual_list",         pages::build_virtual_list_page},
             {"data_grid",            pages::build_data_grid_page},
             {"command_bar",          pages::build_command_bar_page},
+            {"menu_bar",             pages::build_menu_bar_page},
             {"menu_flyout",          pages::build_menu_flyout_page},
             {"content_dialog",       pages::build_content_dialog_page},
             {"tooltip",              pages::build_tooltip_page},
@@ -481,6 +485,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             NavigationViewItem::header("控件"),
             make_cat("cat_basic_input", "基本输入", NavigationIcon::BasicInput, true, {
                 {"button",               "Button",                nullptr},
+                {"hyperlink_button",     "HyperlinkButton",       nullptr},
                 {"toggle_button",        "ToggleButton",          nullptr},
                 {"dropdown_button",      "DropDownButton",        nullptr},
                 {"segmented_control",    "SegmentedControl",      nullptr},
@@ -507,6 +512,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
                 {"layout_zstack",     "ZStack & Positioned",  nullptr},
                 {"layout_align",      "Align & AspectRatio",  nullptr},
                 {"layout_split_view", "SplitView 可拖拽分隔", nullptr},
+                {"scroll_view",       "ScrollView 滚动视图",  nullptr},
                 {"layout_visibility", "Visibility 显隐控制",  nullptr},
                 {"expander",          "Expander",             nullptr},
                 {"settings_card",     "SettingsCard",         "New"}
@@ -520,11 +526,13 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             }),
             make_cat("cat_menus", "菜单和工具栏", NavigationIcon::MenusToolbars, false, {
                 {"command_bar",     "CommandBar", nullptr},
+                {"menu_bar",        "MenuBar",    nullptr},
                 {"menu_flyout",     "MenuFlyout", nullptr}
             }),
             make_cat("cat_nav", "导航", NavigationIcon::Navigation, false, {
                 {"navigation_view", "NavigationView", nullptr},
                 {"tab_view",        "TabView",        nullptr},
+                {"pivot",           "Pivot",          nullptr},
                 {"breadcrumb_bar",  "BreadcrumbBar",  nullptr}
             }),
             make_cat("cat_status", "状态和信息", NavigationIcon::Info, false, {

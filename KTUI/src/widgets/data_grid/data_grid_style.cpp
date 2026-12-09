@@ -113,7 +113,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     if (state.primary_vis_row >= 0) {
         const size_t p_idx = static_cast<size_t>(state.primary_vis_row);
         float target_y = has_row_tops ? (*state.row_tops)[p_idx] : static_cast<float>(p_idx) * row_h;
-        if (!m_sel_anim_init || state.expand_anim_active) {
+        if (!m_sel_anim_init || state.expand_anim_active || !MotionSettings::animations_enabled()) {
             m_sel_anim_y = target_y;
             m_sel_anim_init = true;
             m_has_sel_time = false;
@@ -284,12 +284,18 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
 
     // 2. O(1)/O(log N) 视口虚拟化数据行绘制
     Rect body_vp = state.body_rect;
+    Rect content_vp = Rect::from_xywh(
+        body_vp.min_x,
+        body_vp.min_y,
+        std::max(0.0f, body_vp.width() - state.reserved_right),
+        std::max(0.0f, body_vp.height() - state.reserved_bottom));
     float scroll_y = state.scroll ? std::round(state.scroll->offset()) : 0.0f;
     if (state.scroll) {
-        ScrollableController::push_feathered_clip(
-            ctx, body_vp, 4.0f, state.scroll->physics(), config.edge_feather, config.feather_size);
+        ScrollableController::push_feathered_clip_2d(
+            ctx, content_vp, 4.0f, state.scroll->physics(), state.scroll_x, state.max_scroll_x,
+            config.edge_feather, config.feather_size);
     } else {
-        ctx.push_clip(body_vp, 4.0f);
+        ctx.push_clip(content_vp, 4.0f);
     }
 
     size_t first = 0;
@@ -462,11 +468,16 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     ctx.pop_clip();
 
     if (state.scroll) {
+        const Rect vbar_vp = Rect::from_xywh(
+            body_vp.min_x,
+            body_vp.min_y,
+            body_vp.width(),
+            std::max(0.0f, body_vp.height() - state.reserved_bottom));
         ctx.push_clip(body_vp, 4.0f);
         float total_h = (state.total_content_height > 0.0f)
             ? state.total_content_height
             : static_cast<float>(state.rows.size()) * row_h;
-        state.scroll->paint_scrollbar(ctx, body_vp, total_h, theme);
+        state.scroll->paint_scrollbar(ctx, vbar_vp, total_h, theme);
         ctx.pop_clip();
     }
 

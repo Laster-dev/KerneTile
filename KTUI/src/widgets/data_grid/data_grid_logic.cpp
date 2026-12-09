@@ -200,9 +200,7 @@ void RenderDataGrid::rebuild_row_order_preserve_sort() {
             return asc ? (sa < sb) : (sa > sb);
         });
     }
-    const float body_h = std::max(0.0f, size().y - header_height());
-    const float total_h = static_cast<float>(m_rows.size()) * m_style_config.row_height;
-    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
+    update_reserved_scroll_gutters();
     mark_needs_paint();
 }
 
@@ -333,8 +331,8 @@ bool RenderDataGrid::step_expand_recursive(const std::vector<DataGridRow>& list,
             const std::string key = row_anim_key(r, path);
             const float cur = get_expand_anim(key, r.is_expanded());
             if (std::abs(cur - target) > 0.008f) {
-                set_expand_anim(key, cur + (target - cur) * k);
-                moving = true;
+                set_expand_anim(key, (k >= 0.999f) ? target : (cur + (target - cur) * k));
+                if (k < 0.999f) moving = true;
                 changed = true;
             } else if (cur != target) {
                 set_expand_anim(key, target);
@@ -352,7 +350,7 @@ bool RenderDataGrid::step_expand_animations() {
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::clamp(std::chrono::duration<float>(now - m_last_expand_time).count(), 0.001f, 0.05f);
     m_last_expand_time = now;
-    const float k = 1.0f - std::exp(-dt * 18.0f);
+    const float k = MotionSettings::animations_enabled() ? (1.0f - std::exp(-dt * 18.0f)) : 1.0f;
     bool changed = false;
     std::vector<size_t> path;
     const bool moving = step_expand_recursive(m_tree_rows, path, k, changed);
@@ -477,8 +475,7 @@ void RenderDataGrid::flatten_tree_rows(bool preserve_selection) {
         m_row_tops.clear();
     }
 
-    const float body_h = std::max(0.0f, size().y - header_height());
-    m_scroll.physics().set_max_scroll(std::max(0.0f, total_content_height() - body_h));
+    update_reserved_scroll_gutters();
     mark_needs_paint();
 }
 
@@ -675,11 +672,43 @@ void RenderDataGrid::perform_layout() {
     }
     set_size(m_style->measure(m_style_config, m_constraints));
     if (!m_user_resized) compute_column_widths();
-    float body_h = std::max(0.0f, size().y - header_height());
-    float total_h = total_content_height();
-    m_scroll.physics().set_viewport_extent(body_h);
-    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - body_h));
-    update_hscroll_bounds();
+    update_reserved_scroll_gutters();
+}
+
+void RenderDataGrid::update_reserved_scroll_gutters() noexcept {
+    const float full_body_w = std::max(1.0f, size().x - 2.0f);
+    const float full_body_h = std::max(0.0f, size().y - header_height() - 2.0f);
+    const float total_h = total_content_height();
+
+    auto vis_cols = visible_col_indices();
+    float total_w = 0.0f;
+    for (size_t c : vis_cols) {
+        total_w += (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
+    }
+    m_total_col_width = total_w;
+
+    m_reserved_right = 0.0f;
+    m_reserved_bottom = 0.0f;
+    if (m_style_config.scrollbar_mode == ScrollBarLayoutMode::ReserveSpace) {
+        constexpr float kGutter = WinUIScrollBar::kTrackWidth + WinUIScrollBar::kRightMargin + 2.0f;
+        bool need_v = (total_h > full_body_h + 0.5f);
+        bool need_h = (total_w > full_body_w + 0.5f);
+        if (need_v && !need_h && (total_w > std::max(1.0f, full_body_w - kGutter) + 0.5f)) {
+            need_h = true;
+        }
+        if (need_h && !need_v && (total_h > std::max(0.0f, full_body_h - kGutter) + 0.5f)) {
+            need_v = true;
+        }
+        m_reserved_right = need_v ? kGutter : 0.0f;
+        m_reserved_bottom = need_h ? kGutter : 0.0f;
+    }
+
+    const float eff_w = std::max(1.0f, full_body_w - m_reserved_right);
+    const float eff_h = std::max(0.0f, full_body_h - m_reserved_bottom);
+    m_scroll.physics().set_viewport_extent(eff_h);
+    m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - eff_h));
+    m_hscroll.set_viewport_extent(eff_w);
+    m_hscroll.set_max_scroll(std::max(0.0f, total_w - eff_w));
 }
 
 void RenderDataGrid::paint(PaintContext& ctx) {
@@ -777,7 +806,9 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         .scroll_x = m_hscroll.offset(),
         .max_scroll_x = m_hscroll.max_scroll(),
         .total_content_width = m_total_col_width,
-        .hscrollbar = &m_hbar
+        .hscrollbar = &m_hbar,
+        .reserved_right = m_reserved_right,
+        .reserved_bottom = m_reserved_bottom
     };
 
     m_style->paint(ctx, size(), m_style_config, state, ThemeContext::current(), *this);
@@ -907,15 +938,7 @@ void RenderDataGrid::compute_column_widths() {
 }
 
 void RenderDataGrid::update_hscroll_bounds() noexcept {
-    auto vis_cols = visible_col_indices();
-    float total_w = 0.0f;
-    for (size_t c : vis_cols) {
-        total_w += (c < m_col_widths.size()) ? m_col_widths[c] : 120.0f;
-    }
-    m_total_col_width = total_w;
-    const float avail_w = std::max(1.0f, size().x - 2.0f);
-    m_hscroll.set_viewport_extent(avail_w);
-    m_hscroll.set_max_scroll(std::max(0.0f, total_w - avail_w));
+    update_reserved_scroll_gutters();
 }
 
 Rect RenderDataGrid::hscroll_viewport() const noexcept {
@@ -1119,14 +1142,14 @@ void RenderDataGrid::setup_behavior() {
     auto select_body_row = [this](int hr, const KeyModifiers& mods) {
         if (hr < 0 || hr >= static_cast<int>(m_order.size())) return;
         size_t orig = m_order[static_cast<size_t>(hr)];
-        if (mods.primary_shortcut()) {
+        if (m_multi_select && mods.primary_shortcut()) {
             if (orig < m_selected_mask.size()) {
                 bool next = !m_selected_mask[orig];
                 m_selected_mask[orig] = next;
                 m_selected_count += next ? 1 : (m_selected_count > 0 ? -1 : 0);
             }
             m_selected_orig_row = static_cast<int>(orig);
-        } else if (mods.shift && m_anchor_vis_row >= 0) {
+        } else if (m_multi_select && mods.shift && m_anchor_vis_row >= 0) {
             int lo = std::min(m_anchor_vis_row, hr);
             int hi = std::max(m_anchor_vis_row, hr);
             std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
@@ -1405,7 +1428,7 @@ void RenderDataGrid::setup_behavior() {
             m_drag_start_x = m_drag_cur_x = e.local_position.x;
             return;
         }
-        if (e.local_position.y > hh) {
+        if (m_multi_select && e.local_position.y > hh) {
             m_marquee_tracking = true;
             m_marquee_active = false;
             m_marquee_has_tick = false;
@@ -1475,6 +1498,216 @@ void RenderDataGrid::setup_behavior() {
         m_hbar.handle_pointer_exit();
         m_scroll.handle_pointer_cancel();
     };
+
+    on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
+        if (!e.is_down() || m_order.empty()) return KeyEventResult::Ignored;
+
+        auto is_selectable = [this](size_t vi) -> bool {
+            if (vi >= m_order.size()) return false;
+            size_t orig = m_order[vi];
+            if (!m_row_visuals.empty() && orig < m_row_visuals.size() &&
+                (m_row_visuals[orig].is_group_header || m_row_visuals[orig].collapsing)) {
+                return false;
+            }
+            return true;
+        };
+
+        auto current_vis_row = [this]() -> int {
+            if (m_selected_orig_row < 0) return -1;
+            for (size_t v = 0; v < m_order.size(); ++v) {
+                if (static_cast<int>(m_order[v]) == m_selected_orig_row) return static_cast<int>(v);
+            }
+            return -1;
+        };
+
+        auto move_to_vis = [this, &is_selectable](int target_vi, int step_dir) -> bool {
+            const int n = static_cast<int>(m_order.size());
+            if (n <= 0) return false;
+            int vi = std::clamp(target_vi, 0, n - 1);
+            while (vi >= 0 && vi < n && !is_selectable(static_cast<size_t>(vi))) {
+                vi += (step_dir >= 0) ? 1 : -1;
+            }
+            if (vi < 0 || vi >= n) return false;
+            select_vis_row_single(static_cast<size_t>(vi));
+            scroll_vis_row_into_view(static_cast<size_t>(vi), false);
+            return true;
+        };
+
+        // 1. 方向键 / Home / End / PageUp / PageDown 导航
+        if (e.logical_key == LogicalKey::arrow_down) {
+            int cur = current_vis_row();
+            return move_to_vis(cur < 0 ? 0 : cur + 1, 1) ? KeyEventResult::Handled : KeyEventResult::Ignored;
+        }
+        if (e.logical_key == LogicalKey::arrow_up) {
+            int cur = current_vis_row();
+            return move_to_vis(cur < 0 ? static_cast<int>(m_order.size()) - 1 : cur - 1, -1)
+                ? KeyEventResult::Handled : KeyEventResult::Ignored;
+        }
+        if (e.logical_key == LogicalKey::home) {
+            return move_to_vis(0, 1) ? KeyEventResult::Handled : KeyEventResult::Ignored;
+        }
+        if (e.logical_key == LogicalKey::end) {
+            return move_to_vis(static_cast<int>(m_order.size()) - 1, -1)
+                ? KeyEventResult::Handled : KeyEventResult::Ignored;
+        }
+        if (e.logical_key == LogicalKey::page_down || e.logical_key == LogicalKey::page_up) {
+            const float body_h = std::max(1.0f, body_rect().height() - m_reserved_bottom);
+            const int page_rows = std::max(1, static_cast<int>(body_h / std::max(16.0f, m_style_config.row_height)));
+            int cur = current_vis_row();
+            int dir = (e.logical_key == LogicalKey::page_down) ? 1 : -1;
+            int target = (cur < 0) ? 0 : (cur + dir * page_rows);
+            return move_to_vis(target, dir) ? KeyEventResult::Handled : KeyEventResult::Ignored;
+        }
+
+        // 2. Type-Ahead 字母/数字快速首字母跳转（对齐 Windows 原生任务管理器）
+        if (!e.modifiers.ctrl && !e.modifiers.alt) {
+            char ch = 0;
+            if (e.character.size() == 1) {
+                unsigned char uc = static_cast<unsigned char>(e.character[0]);
+                if (uc >= 0x21 && uc <= 0x7E) {
+                    ch = static_cast<char>(uc);
+                }
+            }
+            if (ch == 0) {
+                uint64_t kid = e.logical_key.key_id;
+                if ((kid >= 'a' && kid <= 'z') || (kid >= 'A' && kid <= 'Z') || (kid >= '0' && kid <= '9')) {
+                    ch = static_cast<char>(kid);
+                }
+            }
+            if (ch != 0) {
+                if (jump_to_typeahead_char(ch)) {
+                    return KeyEventResult::Handled;
+                }
+            }
+        }
+        return KeyEventResult::Ignored;
+    };
+}
+
+void RenderDataGrid::select_vis_row_single(size_t vis_row) {
+    if (vis_row >= m_order.size()) return;
+    const size_t orig = m_order[vis_row];
+    if (orig >= m_selected_mask.size()) return;
+    if (!m_row_visuals.empty() && orig < m_row_visuals.size() &&
+        (m_row_visuals[orig].is_group_header || m_row_visuals[orig].collapsing)) {
+        return;
+    }
+    std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+    m_selected_mask[orig] = true;
+    m_selected_count = 1;
+    m_selected_orig_row = static_cast<int>(orig);
+    if (m_style) m_style->on_selection_changed(*this);
+    mark_needs_paint();
+    if (m_on_row_selected) m_on_row_selected(orig);
+}
+
+void RenderDataGrid::scroll_vis_row_into_view(size_t vis_row, bool center_if_far) noexcept {
+    if (vis_row >= m_order.size()) return;
+    const float body_h = std::max(0.0f, body_rect().height() - m_reserved_bottom);
+    if (body_h <= 1.0f) return;
+    const float top = row_top_y(vis_row);
+    const float bot = row_bottom_y(vis_row);
+    const float cur = m_scroll.offset();
+    const float max_s = std::max(0.0f, total_content_height() - body_h);
+    if (top >= cur && bot <= cur + body_h) return;
+
+    float target = cur;
+    if (center_if_far) {
+        target = std::max(0.0f, top - body_h * 0.25f);
+    } else if (top < cur) {
+        target = top;
+    } else {
+        target = bot - body_h;
+    }
+    m_scroll.physics().jump_to(std::clamp(target, 0.0f, max_s));
+    mark_needs_paint();
+}
+
+bool RenderDataGrid::jump_to_typeahead_char(char ch) {
+    if (m_order.empty()) return false;
+    auto to_lower_ch = [](char c) noexcept -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    };
+    const char low_ch = to_lower_ch(ch);
+    const auto now = std::chrono::steady_clock::now();
+    const bool expired = m_typeahead_buf.empty() ||
+                         std::chrono::duration_cast<std::chrono::milliseconds>(now - m_typeahead_time).count() > 750;
+    m_typeahead_time = now;
+
+    bool cycle_same_single = false;
+    if (expired) {
+        m_typeahead_buf.assign(1, low_ch);
+    } else if (m_typeahead_buf.size() == 1 && m_typeahead_buf[0] == low_ch) {
+        // 连续按同一个字母（例如连续按 k），循环跳到下一个 k 开头的行
+        cycle_same_single = true;
+    } else {
+        m_typeahead_buf.push_back(low_ch);
+    }
+
+    // 确定用于匹配的列（优先第 0 个可见列）
+    auto vis_cols = visible_col_indices();
+    const size_t match_col = vis_cols.empty() ? 0u : vis_cols[0];
+
+    int cur_vis = -1;
+    if (m_selected_orig_row >= 0) {
+        for (size_t v = 0; v < m_order.size(); ++v) {
+            if (static_cast<int>(m_order[v]) == m_selected_orig_row) {
+                cur_vis = static_cast<int>(v);
+                break;
+            }
+        }
+    }
+
+    auto row_matches = [&](size_t vi, const std::string& prefix) -> bool {
+        if (vi >= m_order.size()) return false;
+        size_t orig = m_order[vi];
+        if (!m_row_visuals.empty() && orig < m_row_visuals.size() &&
+            (m_row_visuals[orig].is_group_header || m_row_visuals[orig].collapsing)) {
+            return false;
+        }
+        if (orig >= m_rows.size() || match_col >= m_rows[orig].size()) return false;
+        const std::string& cell = m_rows[orig][match_col];
+        // 跳过前导空格
+        size_t start = 0;
+        while (start < cell.size() && (cell[start] == ' ' || cell[start] == '\t')) ++start;
+        if (cell.size() - start < prefix.size()) return false;
+        for (size_t i = 0; i < prefix.size(); ++i) {
+            if (to_lower_ch(cell[start + i]) != prefix[i]) return false;
+        }
+        return true;
+    };
+
+    const size_t n = m_order.size();
+    // 循环查找：同字母连按从 cur_vis + 1 开始；新前缀从 cur_vis（或 0）开始
+    size_t start_vi = 0;
+    if (cycle_same_single && cur_vis >= 0) {
+        start_vi = (static_cast<size_t>(cur_vis) + 1) % n;
+    } else if (!cycle_same_single && m_typeahead_buf.size() == 1 && cur_vis >= 0 && row_matches(static_cast<size_t>(cur_vis), m_typeahead_buf)) {
+        start_vi = (static_cast<size_t>(cur_vis) + 1) % n;
+    }
+
+    auto find_from = [&](const std::string& prefix, size_t from) -> int {
+        for (size_t step = 0; step < n; ++step) {
+            size_t vi = (from + step) % n;
+            if (row_matches(vi, prefix)) return static_cast<int>(vi);
+        }
+        return -1;
+    };
+
+    int hit = find_from(m_typeahead_buf, start_vi);
+    if (hit < 0 && m_typeahead_buf.size() > 1) {
+        // 多字符前缀未命中时回退到单字符匹配（类似 Explorer 行为）
+        m_typeahead_buf.assign(1, low_ch);
+        size_t fb_start = (cur_vis >= 0) ? ((static_cast<size_t>(cur_vis) + 1) % n) : 0;
+        hit = find_from(m_typeahead_buf, fb_start);
+    }
+
+    if (hit >= 0) {
+        select_vis_row_single(static_cast<size_t>(hit));
+        scroll_vis_row_into_view(static_cast<size_t>(hit), true);
+        return true;
+    }
+    return false;
 }
 
 } // namespace ktui

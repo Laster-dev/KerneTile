@@ -235,17 +235,59 @@ public:
                                     float corner_radius,
                                     const SmoothScrollPhysics& physics,
                                     bool enabled,
-                                    float feather_size) {
+                                    float feather_size,
+                                    const SmoothScrollPhysics* h_physics = nullptr) {
         float top_f = 0.0f;
         float bot_f = 0.0f;
-        if (enabled && feather_size > 0.5f && vp.height() > 8.0f) {
-            const float cap = std::min(feather_size, vp.height() * 0.35f);
-            const float off = physics.offset();
-            top_f = std::clamp(off, 0.0f, cap);
-            const float rem = std::max(0.0f, physics.max_scroll() - off);
-            bot_f = std::clamp(rem, 0.0f, cap);
+        float left_f = 0.0f;
+        float right_f = 0.0f;
+        if (enabled && feather_size > 0.5f) {
+            if (vp.height() > 8.0f) {
+                const float cap = std::min(feather_size, vp.height() * 0.35f);
+                const float off = physics.offset();
+                top_f = std::clamp(off, 0.0f, cap);
+                const float rem = std::max(0.0f, physics.max_scroll() - off);
+                bot_f = std::clamp(rem, 0.0f, cap);
+            }
+            if (h_physics && h_physics->max_scroll() > 0.5f && vp.width() > 8.0f) {
+                const float hcap = std::min(feather_size, vp.width() * 0.25f);
+                const float hoff = h_physics->offset();
+                left_f = std::clamp(hoff, 0.0f, hcap);
+                const float hrem = std::max(0.0f, h_physics->max_scroll() - hoff);
+                right_f = std::clamp(hrem, 0.0f, hcap);
+            }
         }
-        ctx.push_feathered_clip(vp, corner_radius, top_f, bot_f);
+        ctx.push_feathered_clip(vp, corner_radius, top_f, bot_f, left_f, right_f);
+    }
+
+    static void push_feathered_clip_2d(PaintContext& ctx,
+                                       Rect vp,
+                                       float corner_radius,
+                                       const SmoothScrollPhysics& v_physics,
+                                       float h_offset,
+                                       float h_max_scroll,
+                                       bool enabled,
+                                       float feather_size) {
+        float top_f = 0.0f;
+        float bot_f = 0.0f;
+        float left_f = 0.0f;
+        float right_f = 0.0f;
+        if (enabled && feather_size > 0.5f) {
+            if (vp.height() > 8.0f) {
+                const float cap = std::min(feather_size, vp.height() * 0.35f);
+                const float off = v_physics.offset();
+                top_f = std::clamp(off, 0.0f, cap);
+                const float rem = std::max(0.0f, v_physics.max_scroll() - off);
+                bot_f = std::clamp(rem, 0.0f, cap);
+            }
+            if (h_max_scroll > 0.5f && vp.width() > 8.0f) {
+                const float hcap = std::min(feather_size, vp.width() * 0.25f);
+                left_f = std::clamp(h_offset, 0.0f, hcap);
+                const float hrem = std::max(0.0f, h_max_scroll - h_offset);
+                right_f = std::clamp(hrem, 0.0f, hcap);
+            }
+        }
+        ctx.push_feathered_clip(vp, corner_radius, top_f, bot_f, left_f, right_f);
     }
 
     bool handle_pointer_wheel(PointerEvent& e) {

@@ -4,6 +4,7 @@
 
 #include <kernetile/core/log.hpp>
 #include <ktui/pal/platform_backend.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/event/keyboard_keys.hpp>
 #include <mutex>
 #include <vector>
@@ -1123,6 +1124,11 @@ public:
     }
 
     bool init() override {
+        if (const char* gtk_anim = std::getenv("GTK_ENABLE_ANIMATIONS")) {
+            if (std::string_view(gtk_anim) == "0" || std::string_view(gtk_anim) == "false") {
+                MotionSettings::set_system_animations_enabled(false);
+            }
+        }
         if (m_wake_pipe[0] < 0 && ::pipe(m_wake_pipe) == 0) {
             for (int fd : m_wake_pipe) {
                 int fl = ::fcntl(fd, F_GETFL, 0);

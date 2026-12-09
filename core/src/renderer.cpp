@@ -126,20 +126,36 @@ public:
         math::Rect rect,
         float corner_radius,
         float top_feather_px,
-        float bottom_feather_px) override
+        float bottom_feather_px,
+        float left_feather_px = 0.0f,
+        float right_feather_px = 0.0f) override
     {
         uint32_t flags = 0u;
-        uint32_t top_q = 0u;
-        uint32_t bot_q = 0u;
-        if (top_feather_px > 0.1f) {
-            flags |= core::kClipFlagFeatherTop;
-            top_q = static_cast<uint32_t>(std::lround(std::clamp(top_feather_px, 0.0f, 4095.0f) * 16.0f)) & 0xFFFFu;
+        const bool has_h = (left_feather_px > 0.1f) || (right_feather_px > 0.1f);
+        uint32_t reserved = 0u;
+        if (!has_h) {
+            uint32_t top_q = 0u;
+            uint32_t bot_q = 0u;
+            if (top_feather_px > 0.1f) {
+                flags |= core::kClipFlagFeatherTop;
+                top_q = static_cast<uint32_t>(std::lround(std::clamp(top_feather_px, 0.0f, 4095.0f) * 16.0f)) & 0xFFFFu;
+            }
+            if (bottom_feather_px > 0.1f) {
+                flags |= core::kClipFlagFeatherBottom;
+                bot_q = static_cast<uint32_t>(std::lround(std::clamp(bottom_feather_px, 0.0f, 4095.0f) * 16.0f)) & 0xFFFFu;
+            }
+            reserved = top_q | (bot_q << 16u);
+        } else {
+            auto pack8 = [](float px) -> uint32_t {
+                return static_cast<uint32_t>(std::lround(std::clamp(px, 0.0f, 127.5f) * 2.0f)) & 0xFFu;
+            };
+            uint32_t t8 = 0u, b8 = 0u, l8 = 0u, r8 = 0u;
+            if (top_feather_px > 0.1f)    { flags |= core::kClipFlagFeatherTop;    t8 = pack8(top_feather_px); }
+            if (bottom_feather_px > 0.1f) { flags |= core::kClipFlagFeatherBottom; b8 = pack8(bottom_feather_px); }
+            if (left_feather_px > 0.1f)   { flags |= core::kClipFlagFeatherLeft;   l8 = pack8(left_feather_px); }
+            if (right_feather_px > 0.1f)  { flags |= core::kClipFlagFeatherRight;  r8 = pack8(right_feather_px); }
+            reserved = t8 | (b8 << 8u) | (l8 << 16u) | (r8 << 24u);
         }
-        if (bottom_feather_px > 0.1f) {
-            flags |= core::kClipFlagFeatherBottom;
-            bot_q = static_cast<uint32_t>(std::lround(std::clamp(bottom_feather_px, 0.0f, 4095.0f) * 16.0f)) & 0xFFFFu;
-        }
-        const uint32_t reserved = top_q | (bot_q << 16u);
         return m_clip_stack.push_clip(rect, corner_radius, flags, reserved);
     }
 

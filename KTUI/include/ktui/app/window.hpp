@@ -30,8 +30,18 @@ class PaintContext;
 // 声明与实现分离至 KTUI/src/app/window.cpp，按子模块划分输入路由、标题栏、浮层与帧渲染职责
 class Window : public IA11yBridge {
 public:
-    Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar = true);
+    Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar = true, bool is_popup = false);
     ~Window() override;
+
+    [[nodiscard]] bool is_hardware_accelerated() const noexcept {
+        return m_renderer && m_renderer->is_hardware_accelerated();
+    }
+    static void set_hardware_acceleration_enabled(bool enabled) noexcept {
+        s_hardware_acceleration_enabled = enabled;
+    }
+    [[nodiscard]] static bool hardware_acceleration_enabled() noexcept {
+        return s_hardware_acceleration_enabled;
+    }
 
     // 公开扩展 API：供外部多窗口控件（如 KTUI-Extras DockPanel）在子树迁移前安全清理输入/焦点/无障碍引用
     void forget_subtree(RenderNode* root) noexcept;
@@ -445,6 +455,7 @@ private:
     EventDispatcher m_event_dispatcher;
     FocusManager m_focus_manager;
     DragDropManager m_drag_drop;
+    inline static bool s_hardware_acceleration_enabled{true};
     OverlayManager m_overlay_manager;
     struct ManagedOsPopup {
         uint64_t id{0};

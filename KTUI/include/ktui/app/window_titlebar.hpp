@@ -28,8 +28,9 @@ public:
     static constexpr float kHeight = 32.0f;
     static constexpr float kButtonWidth = 46.0f;
     static constexpr float kIconSize = 16.0f;
-    static constexpr float kResizeBorder = 8.0f;
-    static constexpr float kRightResizeBorder = 3.0f;
+    static constexpr float kResizeBorder = 4.0f;
+    static constexpr float kTopResizeBorder = 7.0f;
+    static constexpr float kRightResizeBorder = 2.0f;
 
     Fn<void()> on_minimize;
     Fn<void()> on_maximize_toggle;
@@ -143,7 +144,7 @@ public:
             return TitlebarHitTest::Client;
         }
 
-        // 1. 优先测试标题栏右侧所有按钮 (必须在顶部/右侧缩放边界之前，确保 Win11 Snap Layout 准确命中 HTMAXBUTTON!)
+        // 1. 优先测试标题栏右侧所有按钮 (必须在缩放边界之前，确保 Win11 Snap Layout 准确命中 HTMAXBUTTON!)
         if (local_pos.y >= 0.0f && local_pos.y < m_height &&
             local_pos.x >= 0.0f && local_pos.x <= win_size.x) {
             if (m_show_close && close_rect(win_size).contains(local_pos)) {
@@ -160,12 +161,12 @@ public:
             }
         }
 
-        // 2. 八向边缘拉伸命中测试 (非最大化且允许缩放时生效)
+        // 2. 八向边缘拉伸命中测试 (非最大化且允许缩放时生效；外延主热区由 Win32 DWM 透明边框承担，不向内覆盖滚动条)
         if (resizable && !maximized) {
-            const bool left   = local_pos.x >= 0.0f && local_pos.x < kResizeBorder;
-            const bool right  = local_pos.x <= win_size.x && local_pos.x > win_size.x - kRightResizeBorder;
-            const bool top    = local_pos.y >= 0.0f && local_pos.y < kResizeBorder;
-            const bool bottom = local_pos.y <= win_size.y && local_pos.y > win_size.y - kResizeBorder;
+            const bool left   = local_pos.x < kResizeBorder;
+            const bool right  = local_pos.x > win_size.x - kRightResizeBorder;
+            const bool top    = local_pos.y < kTopResizeBorder;
+            const bool bottom = local_pos.y > win_size.y - kResizeBorder;
 
             if (top && left)     return TitlebarHitTest::BorderTopLeft;
             if (top && right)    return TitlebarHitTest::BorderTopRight;

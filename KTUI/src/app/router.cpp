@@ -434,7 +434,7 @@ void RenderRouterView::rebuild_page(RouteDirection dir, bool animate) {
     m_active_transition = tr;
     m_active_direction = dir;
 
-    if (animate && tr != RouteTransition::None && m_transition_duration > 0.005f) {
+    if (animate && MotionSettings::animations_enabled() && tr != RouteTransition::None && m_transition_duration > 0.005f) {
         m_anim.set_duration(m_transition_duration);
         m_anim.reset();
         m_anim.forward(0.0f);

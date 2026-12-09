@@ -16,6 +16,8 @@ struct ScrollViewData {
     float max_scroll{0.0f};
     bool edge_feather{true};
     float feather_size{20.0f};
+    float h_scroll_offset{0.0f};
+    float h_max_scroll{0.0f};
 };
 
 // ScrollView 交互状态模型 (Data Layer)

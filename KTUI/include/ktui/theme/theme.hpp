@@ -2,6 +2,7 @@
 
 #include "design_tokens.hpp"
 #include "color_palette.hpp"
+#include <ktui/animation/motion_settings.hpp>
 #include <optional>
 
 namespace ktui {
@@ -16,19 +17,40 @@ struct Theme {
     CornerRadiusTokens radii;
     ShadowTokens shadows;
 
-    // 全局指针高光开关：框架默认 true，宿主可调用 Theme::set_global_pointer_reveal(false) 实时全局关闭
-    [[nodiscard]] static bool global_pointer_reveal() noexcept {
-        return global_pointer_reveal_storage();
+    // 全局动画开关便捷入口（转发至 MotionSettings，关闭动画时同步强制关闭鼠标光晕）
+    [[nodiscard]] static bool global_animations_enabled() noexcept {
+        return MotionSettings::animations_enabled();
     }
-    static void set_global_pointer_reveal(bool enabled) noexcept {
-        global_pointer_reveal_storage() = enabled;
+    static void set_global_animations_enabled(bool enabled) noexcept {
+        MotionSettings::set_animations_enabled(enabled);
+    }
+    static void reset_global_animations_to_system() noexcept {
+        MotionSettings::reset_to_system_animations();
+    }
+    [[nodiscard]] static bool system_animations_enabled() noexcept {
+        return MotionSettings::system_animations_enabled();
     }
 
-    // 统一三层优先级解析：控件级显式设置 (最高) > 主题级显式设置 > 框架全局开关 (默认 true)
+    // 全局指针高光独立开关：开启动画时可独立关闭；关闭动画时此项强制关闭
+    [[nodiscard]] static bool global_pointer_reveal() noexcept {
+        return MotionSettings::pointer_reveal_enabled();
+    }
+    static void set_global_pointer_reveal(bool enabled) noexcept {
+        MotionSettings::set_pointer_reveal_enabled(enabled);
+    }
+    [[nodiscard]] static bool effective_global_pointer_reveal() noexcept {
+        return MotionSettings::effective_pointer_reveal_enabled();
+    }
+    [[nodiscard]] static bool is_pointer_reveal_forced_off() noexcept {
+        return MotionSettings::is_pointer_reveal_forced_off();
+    }
+
+    // 统一优先级解析：全局动画关闭 -> 强制 false；否则 控件级显式设置 > 主题级显式设置 > 框架全局光晕开关
     [[nodiscard]] bool resolve_pointer_reveal(std::optional<bool> widget_override) const noexcept {
+        if (!MotionSettings::animations_enabled()) return false;
         if (widget_override.has_value()) return *widget_override;
         if (enable_pointer_reveal.has_value()) return *enable_pointer_reveal;
-        return global_pointer_reveal_storage();
+        return MotionSettings::pointer_reveal_enabled();
     }
 
     // Windows 11 Fluent 2 / WinUI 3 官方深色主题 (Dark Theme)
@@ -162,12 +184,6 @@ struct Theme {
     }
 
     bool operator==(const Theme&) const noexcept = default;
-
-private:
-    static bool& global_pointer_reveal_storage() noexcept {
-        static bool s_enabled = true;
-        return s_enabled;
-    }
 };
 
 } // namespace ktui

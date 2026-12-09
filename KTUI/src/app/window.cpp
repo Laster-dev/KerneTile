@@ -42,7 +42,7 @@ void Window::set_global_ui_scale(float scale) {
     }
 }
 
-Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar)
+Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bool show_titlebar, bool is_popup)
     : m_id(id),
       m_platform_window(std::move(platform_window)),
       m_show_titlebar(show_titlebar) {
@@ -87,8 +87,10 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
     });
     if (m_platform_window) {
         m_platform_window->set_a11y_bridge(this);
-        if (void* native = m_platform_window->get_native_handle()) {
-            kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
+        if (!is_popup && s_hardware_acceleration_enabled) {
+            if (void* native = m_platform_window->get_native_handle()) {
+                kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
+            }
         }
     }
     m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
@@ -284,7 +286,7 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     if (!plat_popup) return nullptr;
 
     static uint32_t s_popup_window_id = 0x80000000u;
-    auto popup = std::make_unique<Window>(s_popup_window_id++, std::move(plat_popup), false);
+    auto popup = std::make_unique<Window>(s_popup_window_id++, std::move(plat_popup), false, true);
     popup->m_owner_window = this;
     popup->m_ui_scale = m_ui_scale;
     popup->m_backdrop = WindowBackdrop::None;
@@ -637,21 +639,26 @@ void Window::ensure_renderer() {
     kernetile::RendererConfig cfg;
     cfg.width = w;
     cfg.height = h;
-    // 仅多窗口场景的辅助/浮动子窗采用紧凑图集；主窗口按 DPI 自适应（Android / 高 DPI 屏默认 2048x2048，避免 CJK 高倍率单帧溢出）
+    // 仅多窗口场景的辅助/浮动子窗采用紧凑图集；透明 OS 浮窗（右键菜单/下拉/Tooltip）无需大彩色图集，大幅降低首帧分配耗时
+    const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
     const bool is_aux_window = (s_live_windows.size() > 1);
-    cfg.atlas_size = is_aux_window
-        ? (m_render_scale >= 2.0f ? 1024u : 512u)
-        : (m_render_scale >= 2.0f ? 2048u : 1024u);
-    cfg.color_atlas_size = is_aux_window
-        ? (m_render_scale >= 2.0f ? 1024u : 512u)
-        : (m_render_scale >= 2.0f ? 2048u : 1024u);
+    if (is_transparent_os_popup) {
+        cfg.atlas_size = (m_render_scale >= 2.0f) ? 512u : 256u;
+        cfg.color_atlas_size = 64u;
+    } else {
+        cfg.atlas_size = is_aux_window
+            ? (m_render_scale >= 2.0f ? 1024u : 512u)
+            : (m_render_scale >= 2.0f ? 2048u : 1024u);
+        cfg.color_atlas_size = is_aux_window
+            ? (m_render_scale >= 2.0f ? 1024u : 512u)
+            : (m_render_scale >= 2.0f ? 2048u : 1024u);
+    }
     cfg.enable_dithering = m_dithering_enabled;
     cfg.enable_pixel_snapping = m_pixel_snapping_enabled;
     cfg.enable_font_gamma = m_font_gamma_enabled;
     cfg.enable_acrylic_grain = m_acrylic_grain_enabled;
-    const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
-    if (is_transparent_os_popup) {
-        // 逐像素透明 OS 浮窗统一走轻量 CPU 路径 + UpdateLayeredWindow，既兼容 D3D12 又免除每浮窗独立交换链显存开销
+    if (is_transparent_os_popup || !s_hardware_acceleration_enabled) {
+        // 逐像素透明 OS 浮窗或关闭硬件加速时统一走轻量 CPU 瓦片光栅器
         cfg.force_cpu_fallback = true;
     }
     m_renderer = kernetile::KerneTileRenderer::create(cfg);
@@ -2079,7 +2086,15 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
 
     const float tb_h = titlebar_height();
     if (!m_overlay_manager.has_modal_overlay()) {
-        if (route_titlebar_event(pe, tb_h)) return;
+        if (route_titlebar_event(pe, tb_h)) {
+            // 点击标题栏空白处或窗口按钮（非居中标题栏控件区）时，文本编辑框立即失焦
+            if (pe.type == PlatformEventType::PointerDown) {
+                if (RenderBox* cur = m_focus_manager.focused_node(); cur && cur->as_text_input_client()) {
+                    m_focus_manager.clear_focus();
+                }
+            }
+            return;
+        }
     }
 
     const Vec2 client_pos{pe.position.x - m_popup_content_pad, pe.position.y - tb_h - m_popup_content_pad};
@@ -2137,16 +2152,36 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
         }
         case PlatformEventType::PointerDown: {
             // 独立 OS 浮窗外部点击自动关闭（点击宿主窗口任意位置均视为浮窗外部）
+            // 左键关闭浮窗后吞掉事件防误触；右键关闭旧浮窗后继续向下派发，使表格/列表右键切行可一步弹出新菜单
+            bool dismissed_popup = false;
             if (dismiss_auto_os_popups()) {
-                return;
+                dismissed_popup = true;
             }
             // 浮层外部点击自动关闭与模态遮罩判定
-            if (m_overlay_manager.has_active_overlay()) {
+            if (!dismissed_popup && m_overlay_manager.has_active_overlay()) {
                 if (m_overlay_manager.process_outside_clicks_on_down(pe.position)) {
                     request_redraw();
                     if (m_platform_window) m_platform_window->invalidate();
-                    return;
+                    dismissed_popup = true;
                 }
+            }
+            if (dismissed_popup && pe.button != PointerButton::Secondary) {
+                // 关闭浮窗的同时，如果点击位置不在当前聚焦的文本编辑框内，则让编辑框立即失焦
+                if (RenderBox* cur = m_focus_manager.focused_node(); cur && cur->as_text_input_client()) {
+                    HitTestResult blur_hit = m_event_dispatcher.perform_hit_test(
+                        m_root_render_box.get(), client_pos, pe.device_kind);
+                    bool hit_cur = false;
+                    for (const auto& entry : blur_hit.path()) {
+                        if (entry.target == cur) {
+                            hit_cur = true;
+                            break;
+                        }
+                    }
+                    if (!hit_cur) {
+                        m_focus_manager.clear_focus();
+                    }
+                }
+                return;
             }
 
             // 按下节点焦点转移 (兼容 Overlay 与主树同一 HitTest 路径；命中不可聚焦浮层控件如选区水滴手柄时不清除现有焦点)

@@ -34,6 +34,13 @@ void RenderToast::paint(PaintContext& ctx) {
     const float h = size().y;
 
     if (m_closing) {
+        if (!MotionSettings::animations_enabled()) {
+            if (!m_close_dispatched) {
+                m_close_dispatched = true;
+                if (m_on_finish_close) m_on_finish_close();
+            }
+            return;
+        }
         float t = std::clamp(std::chrono::duration<float>(now - m_close_start).count() / 0.18f, 0.0f, 1.0f);
         float accel = t * t;
         alpha = 1.0f - t;
@@ -52,17 +59,23 @@ void RenderToast::paint(PaintContext& ctx) {
             return;
         }
     } else {
-        float t = std::clamp(std::chrono::duration<float>(now - m_open_start).count() / 0.22f, 0.0f, 1.0f);
-        float ease = 1.0f - std::pow(1.0f - t, 3.0f);
-        alpha = std::clamp(t * 1.4f, 0.0f, 1.0f);
-        if (m_is_os_popup) {
-            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * (h + 24.0f);
-            else slide_x = (1.0f - ease) * (w + 24.0f);
+        if (!MotionSettings::animations_enabled()) {
+            alpha = 1.0f;
+            slide_x = 0.0f;
+            slide_y = 0.0f;
         } else {
-            if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * 18.0f;
-            else slide_x = (1.0f - ease) * 32.0f;
+            float t = std::clamp(std::chrono::duration<float>(now - m_open_start).count() / 0.22f, 0.0f, 1.0f);
+            float ease = 1.0f - std::pow(1.0f - t, 3.0f);
+            alpha = std::clamp(t * 1.4f, 0.0f, 1.0f);
+            if (m_is_os_popup) {
+                if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * (h + 24.0f);
+                else slide_x = (1.0f - ease) * (w + 24.0f);
+            } else {
+                if (m_desc.placement == ToastPlacement::BottomCenter) slide_y = (1.0f - ease) * 18.0f;
+                else slide_x = (1.0f - ease) * 32.0f;
+            }
+            if (t < 1.0f) mark_needs_paint();
         }
-        if (t < 1.0f) mark_needs_paint();
 
         // 自动倒计时 (悬停时暂停，鼠标离开继续，悬停态不空转重绘)
         if (m_desc.duration_sec > 0.0f && !m_hovered) {
@@ -76,7 +89,7 @@ void RenderToast::paint(PaintContext& ctx) {
 
     if (m_pos_animating) {
         float diff = m_target_y - m_current_y;
-        if (std::abs(diff) < 0.35f) {
+        if (!MotionSettings::animations_enabled() || std::abs(diff) < 0.35f) {
             m_current_y = m_target_y;
             m_pos_animating = false;
         } else {

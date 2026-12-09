@@ -55,6 +55,16 @@ public:
             mark_needs_layout();
         }
     }
+    [[nodiscard]] ScrollBarLayoutMode scrollbar_layout_mode() const noexcept { return m_scrollbar_mode; }
+    void set_scrollbar_layout_mode(ScrollBarLayoutMode mode) noexcept {
+        if (m_scrollbar_mode != mode) {
+            m_scrollbar_mode = mode;
+            mark_needs_layout();
+        }
+    }
+    [[nodiscard]] bool reserves_scrollbar_space() const noexcept {
+        return m_scrollbar_mode == ScrollBarLayoutMode::ReserveSpace;
+    }
     [[nodiscard]] const WinUIScrollBar& scrollbar() const noexcept { return m_scroll.scrollbar(); }
 
     void set_rubber_band_enabled(bool enabled) noexcept {
@@ -131,6 +141,9 @@ private:
     float m_content_height{0.0f};
     float m_content_width{0.0f};
     bool m_horizontal_scroll{false};
+    ScrollBarLayoutMode m_scrollbar_mode{ScrollBarLayoutMode::Overlay};
+    float m_reserved_right{0.0f};
+    float m_reserved_bottom{0.0f};
     std::shared_ptr<RenderBox> m_child_box;
     ScrollableController m_scroll;
     SmoothScrollPhysics m_hscroll;
@@ -153,6 +166,7 @@ struct ScrollViewProps {
     float height{0.0f};
     float max_height{0.0f};
     bool horizontal_scroll{false};
+    ScrollBarLayoutMode scrollbar_mode{ScrollBarLayoutMode::Overlay};
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
@@ -175,6 +189,23 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.height, height, float) ///< 显式高度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.max_height, max_height, float) ///< 最大高度约束（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.horizontal_scroll, horizontal_scroll, bool) ///< 是否启用平滑横向滚动
+    KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.scrollbar_mode, scrollbar_layout_mode, ScrollBarLayoutMode) ///< 滚动条布局模式（Overlay 悬浮 / ReserveSpace 占用独立空间）
+    ScrollView& overlay_scrollbar(bool overlay) & noexcept { ///< 设置滚动条是否悬浮于内容之上（false 表示占用独立空间）
+        m_props.scrollbar_mode = overlay ? ScrollBarLayoutMode::Overlay : ScrollBarLayoutMode::ReserveSpace;
+        return *this;
+    }
+    ScrollView&& overlay_scrollbar(bool overlay) && noexcept {
+        m_props.scrollbar_mode = overlay ? ScrollBarLayoutMode::Overlay : ScrollBarLayoutMode::ReserveSpace;
+        return std::move(*this);
+    }
+    ScrollView& reserve_scrollbar_space(bool reserve) & noexcept { ///< 设置滚动条是否占用独立空间（true 占位不遮挡内容，false 悬浮）
+        m_props.scrollbar_mode = reserve ? ScrollBarLayoutMode::ReserveSpace : ScrollBarLayoutMode::Overlay;
+        return *this;
+    }
+    ScrollView&& reserve_scrollbar_space(bool reserve) && noexcept {
+        m_props.scrollbar_mode = reserve ? ScrollBarLayoutMode::ReserveSpace : ScrollBarLayoutMode::Overlay;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP(ScrollView, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
     KTUI_FLUENT_PROP_NOEXCEPT(ScrollView, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
@@ -252,6 +283,7 @@ public:
         auto node = make_render_node<RenderScrollView>();
         node->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
         node->set_horizontal_scroll(m_desc.horizontal_scroll);
+        node->set_scrollbar_layout_mode(m_desc.scrollbar_mode);
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
         node->set_on_scroll(m_desc.on_scroll);
@@ -272,6 +304,7 @@ public:
         if (auto sv = std::static_pointer_cast<RenderScrollView>(node)) {
             sv->set_dimensions(m_desc.width, m_desc.height, m_desc.max_height);
             sv->set_horizontal_scroll(m_desc.horizontal_scroll);
+            sv->set_scrollbar_layout_mode(m_desc.scrollbar_mode);
             sv->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
             sv->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
             sv->set_on_scroll(m_desc.on_scroll);

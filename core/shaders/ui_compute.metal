@@ -67,19 +67,50 @@ inline float clip_coverage(float2 p, uint first_clip, constant Clip* clips, uint
             }
             alpha *= clamp(0.5f - cd, 0.0f, 1.0f);
         }
-        if ((clip.flags & 6u) != 0u) {
-            if ((clip.flags & 2u) != 0u) {
-                float top_f = float(clip.reserved & 65535u) / 16.0f;
-                if (top_f > 0.05f) {
-                    float u = clamp((p.y - clip.bounds.y) / top_f, 0.0f, 1.0f);
-                    alpha *= u * u * (3.0f - 2.0f * u);
+        if ((clip.flags & 30u) != 0u) {
+            if ((clip.flags & 24u) == 0u) {
+                if ((clip.flags & 2u) != 0u) {
+                    float top_f = float(clip.reserved & 65535u) / 16.0f;
+                    if (top_f > 0.05f) {
+                        float u = clamp((p.y - clip.bounds.y) / top_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
                 }
-            }
-            if ((clip.flags & 4u) != 0u) {
-                float bot_f = float(clip.reserved >> 16u) / 16.0f;
-                if (bot_f > 0.05f) {
-                    float u = clamp((clip.bounds.w - p.y) / bot_f, 0.0f, 1.0f);
-                    alpha *= u * u * (3.0f - 2.0f * u);
+                if ((clip.flags & 4u) != 0u) {
+                    float bot_f = float(clip.reserved >> 16u) / 16.0f;
+                    if (bot_f > 0.05f) {
+                        float u = clamp((clip.bounds.w - p.y) / bot_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+            } else {
+                if ((clip.flags & 2u) != 0u) {
+                    float top_f = float(clip.reserved & 255u) * 0.5f;
+                    if (top_f > 0.05f) {
+                        float u = clamp((p.y - clip.bounds.y) / top_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & 4u) != 0u) {
+                    float bot_f = float((clip.reserved >> 8u) & 255u) * 0.5f;
+                    if (bot_f > 0.05f) {
+                        float u = clamp((clip.bounds.w - p.y) / bot_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & 8u) != 0u) {
+                    float left_f = float((clip.reserved >> 16u) & 255u) * 0.5f;
+                    if (left_f > 0.05f) {
+                        float u = clamp((p.x - clip.bounds.x) / left_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
+                }
+                if ((clip.flags & 16u) != 0u) {
+                    float right_f = float((clip.reserved >> 24u) & 255u) * 0.5f;
+                    if (right_f > 0.05f) {
+                        float u = clamp((clip.bounds.z - p.x) / right_f, 0.0f, 1.0f);
+                        alpha *= u * u * (3.0f - 2.0f * u);
+                    }
                 }
             }
         }

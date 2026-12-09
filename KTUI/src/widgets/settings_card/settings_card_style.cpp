@@ -293,6 +293,13 @@ void FluentSettingsExpanderStyle::sync_expanded(bool expanded, bool immediate, S
 
 void FluentSettingsExpanderStyle::update_animation(StyleHost& host) {
     float target = m_target_expanded ? 1.0f : 0.0f;
+    if (!MotionSettings::animations_enabled()) {
+        if (m_expand_anim != target) {
+            m_expand_anim = target;
+            host.request_layout();
+        }
+        return;
+    }
     if (std::abs(m_expand_anim - target) < 0.004f) {
         m_expand_anim = target;
         return;

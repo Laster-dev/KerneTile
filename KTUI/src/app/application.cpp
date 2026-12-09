@@ -95,9 +95,26 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
             }
         }
     });
+
+    // 全局动画 / 鼠标光晕开关变更时实时刷新全部窗口
+    MotionSettings::set_on_change_callback([]() {
+        if (Application* app = Application::current()) {
+            auto wins = app->m_windows;
+            for (auto& win : wins) {
+                if (win && !win->is_closed()) {
+                    win->request_redraw();
+                    if (win->platform_window()) {
+                        win->platform_window()->invalidate();
+                    }
+                    win->request_redraw_os_popups();
+                }
+            }
+        }
+    });
 }
 
 Application::~Application() {
+    MotionSettings::set_on_change_callback(nullptr);
     {
         LightLock lock(*m_wake_mutex);
         if (m_backend_alive) *m_backend_alive = false;

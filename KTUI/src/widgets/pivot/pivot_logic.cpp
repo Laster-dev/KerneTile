@@ -23,6 +23,7 @@ void RenderPivot::set_properties(std::vector<PivotItem> items,
                         float item_spacing,
                         bool equal_width,
                         bool show_divider,
+                        PivotOverflowMode overflow_mode,
                         Fn<WidgetPtr(int)> content_builder,
                         Fn<void(int)> on_selection_changed) {
     bool items_changed = (m_items.size() != items.size());
@@ -44,6 +45,7 @@ void RenderPivot::set_properties(std::vector<PivotItem> items,
     m_item_spacing = std::max(0.0f, item_spacing);
     m_equal_width = equal_width;
     m_show_divider = show_divider;
+    m_overflow_mode = overflow_mode;
     m_content_builder = std::move(content_builder);
     m_on_selected = std::move(on_selection_changed);
 
@@ -78,6 +80,7 @@ void RenderPivot::set_selected_index(int idx) {
     if (m_selected != clamped) {
         trigger_slide_anim(m_selected, clamped);
         m_selected = clamped;
+        ensure_selected_visible();
         if (m_content_builder) rebuild_active_content();
         mark_needs_layout();
     }
@@ -91,6 +94,7 @@ void RenderPivot::select(int idx) {
     if (clamped != m_selected) {
         trigger_slide_anim(m_selected, clamped);
         m_selected = clamped;
+        ensure_selected_visible();
         if (m_content_builder) rebuild_active_content();
         mark_needs_layout();
         if (m_on_selected) m_on_selected(m_selected);
@@ -100,14 +104,17 @@ void RenderPivot::select(int idx) {
 void RenderPivot::perform_layout() {
     const Theme& theme = ThemeContext::current();
     PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
-                static_cast<bool>(m_content_builder) || static_cast<bool>(m_active_content_box)};
+                static_cast<bool>(m_content_builder) || static_cast<bool>(m_active_content_box),
+                m_overflow_mode};
     if (m_style) {
         m_strip_layout = m_style->layout_strip(d, m_constraints, theme);
     } else {
         m_strip_layout = PivotStripLayout{};
         m_strip_layout.width = m_constraints.constrain_width(m_width > 0.0f ? m_width : 64.0f);
+        m_strip_layout.content_width = m_strip_layout.width;
         m_strip_layout.strip_total_h = 40.0f;
     }
+    clamp_scroll();
     const float w = m_strip_layout.width;
 
     if (m_active_content_box) {
@@ -120,18 +127,18 @@ void RenderPivot::perform_layout() {
         if (eff_m_h > 0.0f) {
             avail_h = std::max(0.0f, eff_m_h - content_top);
         }
+        const bool fill_h = (eff_m_h > 0.0f) ||
+            (std::isfinite(m_constraints.max_height) && m_constraints.min_height >= m_constraints.max_height - 0.5f);
         BoxConstraints cc{
-            0.0f, w,
-            0.0f, avail_h
+            w, w,
+            fill_h ? avail_h : 0.0f, avail_h
         };
         m_active_content_box->layout(cc, true);
         m_active_content_box->set_offset(Vec2{0.0f, content_top});
 
         float h = (eff_m_h > 0.0f)
             ? eff_m_h
-            : ((std::isfinite(m_constraints.max_height) && m_constraints.min_height >= m_constraints.max_height - 0.5f)
-                   ? m_constraints.max_height
-                   : (content_top + m_active_content_box->size().y));
+            : (fill_h ? m_constraints.max_height : (content_top + m_active_content_box->size().y));
         set_size(m_constraints.constrain(Vec2{w, h}));
     } else {
         float h = (m_height > 0.0f) ? std::max(m_height, m_strip_layout.strip_total_h) : m_strip_layout.strip_total_h;
@@ -178,8 +185,8 @@ void RenderPivot::paint(PaintContext& ctx) {
 
     if (m_style) {
         PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
-                    static_cast<bool>(m_active_content_box)};
-        PivotInteractiveState st{m_selected, m_hovered, m_pressed};
+                    static_cast<bool>(m_active_content_box), m_overflow_mode};
+        PivotInteractiveState st{m_selected, m_hovered, m_pressed, m_scroll_x};
         m_style->paint_strip(ctx, size(), d, st, m_strip_layout, theme, *this);
     }
 
@@ -222,6 +229,7 @@ void RenderPivot::trigger_slide_anim(int old_idx, int new_idx) noexcept {
 void RenderPivot::setup_behavior() {
     m_header_tap.allow_pointer_predicate = [this](const PointerEvent& e) {
         if (e.button != PointerButton::Primary) return false;
+        if (hit_scroll_arrow(e.local_position) != 0) return true;
         int idx = hit_item(e.local_position);
         return idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled();
     };
@@ -234,6 +242,13 @@ void RenderPivot::setup_behavior() {
         m_arena_tap_active = false;
         m_pressed = -1;
         if (e.is_touch()) m_hovered = -1;
+        int arrow = hit_scroll_arrow(e.local_position);
+        if (arrow != 0) {
+            float step = std::max(120.0f, m_strip_layout.width * 0.45f);
+            m_scroll_x = std::clamp(m_scroll_x + static_cast<float>(arrow) * step, 0.0f, max_scroll_x());
+            mark_needs_paint();
+            return;
+        }
         int idx = hit_item(e.local_position);
         if (idx >= 0 && idx < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(idx)].disabled()) {
             select(idx);
@@ -279,13 +294,27 @@ void RenderPivot::setup_behavior() {
     add_recognizer(&m_swipe_drag);
 
     on_pointer_hover = [this](PointerEvent& e) {
-        int h = hit_item(e.local_position);
+        int arrow = hit_scroll_arrow(e.local_position);
+        int h = (arrow != 0) ? -1 : hit_item(e.local_position);
+        bool en = (arrow != 0) ||
+                  (h >= 0 && h < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(h)].disabled());
+        cursor_shape = en ? CursorShape::PointingHand : CursorShape::Defer;
         if (h != m_hovered) {
             m_hovered = h;
-            bool en = (h >= 0 && h < static_cast<int>(m_items.size()) && !m_items[static_cast<size_t>(h)].disabled());
-            cursor_shape = en ? CursorShape::PointingHand : CursorShape::Defer;
             mark_needs_paint();
         }
+    };
+    on_pointer_scroll = [this](PointerEvent& e) {
+        if (!is_strip_scrollable()) return;
+        if (e.local_position.y < 0.0f || e.local_position.y > m_strip_layout.strip_total_h) return;
+        float delta = (std::abs(e.delta.x) > 0.01f) ? -e.delta.x : -e.delta.y;
+        if (std::abs(delta) < 0.01f) return;
+        float next = std::clamp(m_scroll_x + delta * 48.0f, 0.0f, max_scroll_x());
+        if (std::abs(next - m_scroll_x) > 0.1f) {
+            m_scroll_x = next;
+            mark_needs_paint();
+        }
+        e.stop_propagation();
     };
     on_pointer_exit = [this](PointerEvent&) {
         if (m_hovered != -1 || m_pressed != -1) {

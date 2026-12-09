@@ -281,6 +281,33 @@ public:
     }
     [[nodiscard]] bool edge_feather_enabled() const noexcept { return m_style_config.edge_feather; }
 
+    void set_multi_select(bool enabled) noexcept {
+        if (m_multi_select != enabled) {
+            m_multi_select = enabled;
+            if (!m_multi_select && m_selected_count > 1) {
+                std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
+                m_selected_count = 0;
+                if (m_selected_orig_row >= 0 && static_cast<size_t>(m_selected_orig_row) < m_selected_mask.size()) {
+                    m_selected_mask[static_cast<size_t>(m_selected_orig_row)] = true;
+                    m_selected_count = 1;
+                }
+                mark_needs_paint();
+            }
+        }
+    }
+    [[nodiscard]] bool multi_select_enabled() const noexcept { return m_multi_select; }
+
+    void set_scrollbar_layout_mode(ScrollBarLayoutMode mode) noexcept {
+        if (m_style_config.scrollbar_mode != mode) {
+            m_style_config.scrollbar_mode = mode;
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] ScrollBarLayoutMode scrollbar_layout_mode() const noexcept {
+        return m_style_config.scrollbar_mode;
+    }
+
     void set_tabular_nums(bool enabled) noexcept {
         if (m_style_config.tabular_nums != enabled) {
             m_style_config.tabular_nums = enabled;
@@ -395,6 +422,10 @@ private:
     bool m_has_hover_only_dirty{false};
     int m_selected_orig_row{-1};
     int m_anchor_vis_row{-1};
+    bool m_multi_select{true};
+    float m_reserved_right{0.0f};
+    float m_reserved_bottom{0.0f};
+    void update_reserved_scroll_gutters() noexcept;
     bool m_marquee_tracking{false};
     bool m_marquee_active{false};
     float m_marquee_start_x{0.0f};
@@ -423,6 +454,13 @@ private:
 
     void update_hscroll_bounds() noexcept;
     [[nodiscard]] Rect hscroll_viewport() const noexcept;
+
+    // Type-Ahead 键盘首字母/前缀快速跳转 (Windows 任务管理器 / Explorer ListView 体验)
+    std::string m_typeahead_buf;
+    std::chrono::steady_clock::time_point m_typeahead_time{};
+    void select_vis_row_single(size_t vis_row);
+    void scroll_vis_row_into_view(size_t vis_row, bool center_if_far = false) noexcept;
+    bool jump_to_typeahead_char(char ch);
 };
 
 struct DataGridProps {
@@ -443,6 +481,8 @@ struct DataGridProps {
     bool rubber_band_overscroll{true};
     bool edge_feather{true};
     float feather_size{20.0f};
+    bool multi_select{true};
+    ScrollBarLayoutMode scrollbar_mode{ScrollBarLayoutMode::Overlay};
     bool tabular_nums{false};
     std::optional<Color> header_background{};
     std::optional<Color> header_text_color{};
@@ -476,6 +516,24 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.rubber_band_overscroll, rubber_band_overscroll, bool) ///< 滚动越界时是否启用物理橡皮筋回弹
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.multi_select, multi_select, bool) ///< 是否允许多行选择（Ctrl/Shift/拖拽框选），默认 true
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.scrollbar_mode, scrollbar_layout_mode, ScrollBarLayoutMode) ///< 滚动条布局模式（Overlay 悬浮 / ReserveSpace 占用独立空间）
+    DataGrid& overlay_scrollbar(bool overlay) & noexcept {
+        m_props.scrollbar_mode = overlay ? ScrollBarLayoutMode::Overlay : ScrollBarLayoutMode::ReserveSpace;
+        return *this;
+    }
+    DataGrid&& overlay_scrollbar(bool overlay) && noexcept {
+        m_props.scrollbar_mode = overlay ? ScrollBarLayoutMode::Overlay : ScrollBarLayoutMode::ReserveSpace;
+        return std::move(*this);
+    }
+    DataGrid& reserve_scrollbar_space(bool reserve) & noexcept {
+        m_props.scrollbar_mode = reserve ? ScrollBarLayoutMode::ReserveSpace : ScrollBarLayoutMode::Overlay;
+        return *this;
+    }
+    DataGrid&& reserve_scrollbar_space(bool reserve) && noexcept {
+        m_props.scrollbar_mode = reserve ? ScrollBarLayoutMode::ReserveSpace : ScrollBarLayoutMode::Overlay;
+        return std::move(*this);
+    }
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.tabular_nums, tabular_nums, bool) ///< 是否启用等宽数字（防止实时刷新数字左右抖动）
     KTUI_FLUENT_PROP(DataGrid, m_props.header_background, header_background, std::optional<Color>) ///< 自定义表头背景色
     KTUI_FLUENT_PROP(DataGrid, m_props.header_text_color, header_text_color, std::optional<Color>) ///< 自定义表头文字颜色
@@ -740,6 +798,8 @@ private:
         }
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+        node->set_multi_select(m_desc.multi_select);
+        node->set_scrollbar_layout_mode(m_desc.scrollbar_mode);
         node->set_tabular_nums(m_desc.tabular_nums);
         node->set_header_height(m_desc.header_height);
         node->set_header_background(m_desc.header_background);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "motion_settings.hpp"
 #include "easing.hpp"
 #include "cubic_bezier.hpp"
 #include "spring_curve.hpp"

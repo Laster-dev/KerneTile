@@ -1,5 +1,6 @@
 #pragma once
 
+#include "motion_settings.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -66,6 +67,15 @@ public:
 
     // 以当前瞬时状态为初值，平滑打断并重定向到新目标
     void rebind(float current_val, float current_vel, float new_target) noexcept {
+        if (!MotionSettings::animations_enabled()) {
+            m_target = new_target;
+            m_current_value = new_target;
+            m_current_velocity = 0.0f;
+            m_v0 = 0.0f;
+            m_settled = true;
+            m_elapsed_time = 0.0f;
+            return;
+        }
         float y0 = current_val - new_target;
         if (std::abs(y0) <= m_config.rest_threshold && std::abs(current_vel) <= m_config.velocity_threshold) {
             m_target = new_target;
@@ -132,6 +142,13 @@ public:
     // 物理步进
     void update(float dt) noexcept {
         if (m_settled) return;
+        if (!MotionSettings::animations_enabled()) {
+            m_current_value = m_target;
+            m_current_velocity = 0.0f;
+            m_v0 = 0.0f;
+            m_settled = true;
+            return;
+        }
 
         m_elapsed_time += dt;
         float t = m_elapsed_time;

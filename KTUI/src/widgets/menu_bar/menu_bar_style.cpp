@@ -77,13 +77,14 @@ void FluentMenuBarStyle::paint(PaintContext& ctx,
         m_last_anim_time = now;
         m_has_anim_time = true;
 
-        if (!m_pill_init) {
+        if (!m_pill_init || !MotionSettings::animations_enabled()) {
             m_pill_x = tr.min_x;
             m_pill_y = tr.min_y;
             m_pill_w = tr.width();
             m_pill_h = tr.height();
             m_pill_alpha = 1.0f;
             m_pill_init = true;
+            if (!MotionSettings::animations_enabled()) m_has_anim_time = false;
         } else {
             float k = 1.0f - std::exp(-dt * 26.0f);
             if (std::abs(m_pill_x - tr.min_x) > 0.15f || std::abs(m_pill_y - tr.min_y) > 0.15f ||
@@ -107,18 +108,24 @@ void FluentMenuBarStyle::paint(PaintContext& ctx,
             }
         }
     } else if (m_pill_alpha > 0.01f) {
-        auto now = std::chrono::steady_clock::now();
-        float dt = m_has_anim_time
-            ? std::clamp(std::chrono::duration<float>(now - m_last_anim_time).count(), 0.001f, 0.05f)
-            : (1.0f / 60.0f);
-        m_last_anim_time = now;
-        m_has_anim_time = true;
-        m_pill_alpha *= std::exp(-dt * 22.0f);
-        if (m_pill_alpha < 0.01f) {
+        if (!MotionSettings::animations_enabled()) {
             m_pill_alpha = 0.0f;
             m_pill_init = false;
+            m_has_anim_time = false;
         } else {
-            animating = true;
+            auto now = std::chrono::steady_clock::now();
+            float dt = m_has_anim_time
+                ? std::clamp(std::chrono::duration<float>(now - m_last_anim_time).count(), 0.001f, 0.05f)
+                : (1.0f / 60.0f);
+            m_last_anim_time = now;
+            m_has_anim_time = true;
+            m_pill_alpha *= std::exp(-dt * 22.0f);
+            if (m_pill_alpha < 0.01f) {
+                m_pill_alpha = 0.0f;
+                m_pill_init = false;
+            } else {
+                animating = true;
+            }
         }
     } else {
         m_has_anim_time = false;

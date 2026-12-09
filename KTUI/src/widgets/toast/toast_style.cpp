@@ -6,6 +6,83 @@
 
 namespace ktui {
 
+namespace {
+
+struct ToastTextLayout {
+    float width{340.0f};
+    float height{52.0f};
+    float text_x{42.0f};
+    float text_w{260.0f};
+    float title_line_h{19.0f};
+    float msg_line_h{18.0f};
+    std::vector<std::string> title_lines;
+    std::vector<std::string> msg_lines;
+};
+
+ToastTextLayout compute_toast_layout(const ToastDesc& data) {
+    constexpr float kLeftPad = 42.0f;
+    constexpr float kRightPad = 38.0f;
+    constexpr float kTopPad = 13.0f;
+    constexpr float kBottomPad = 14.0f;
+    constexpr float kTitleFont = 13.5f;
+    constexpr float kMsgFont = 12.5f;
+    constexpr float kTitleLineH = 19.0f;
+    constexpr float kMsgLineH = 18.0f;
+    constexpr float kTitleMsgGap = 4.0f;
+    constexpr float kActionTopGap = 8.0f;
+    constexpr float kActionH = 24.0f;
+
+    ToastTextLayout out;
+    out.text_x = kLeftPad;
+    out.title_line_h = kTitleLineH;
+    out.msg_line_h = kMsgLineH;
+
+    // 测量单行自然宽度，允许在合理区间内自适应加宽，超长文本再自动折行
+    float natural_text_w = 0.0f;
+    if (!data.title.empty()) {
+        natural_text_w = std::max(natural_text_w, TextMeasure::measure_width(data.title, kTitleFont));
+    }
+    if (!data.message.empty()) {
+        natural_text_w = std::max(natural_text_w, TextMeasure::measure_width(data.message, kMsgFont));
+    }
+    if (!data.action_text.empty()) {
+        natural_text_w = std::max(natural_text_w, TextMeasure::measure_width(data.action_text, 12.0f) + 18.0f);
+    }
+
+    const float base_w = (data.width > 0.0f) ? data.width : 340.0f;
+    const float min_w = std::clamp(std::min(base_w, 280.0f), 220.0f, 340.0f);
+    const float max_w = std::clamp(std::max(base_w, 440.0f), min_w, 560.0f);
+    const float needed_w = std::ceil(natural_text_w + kLeftPad + kRightPad + 4.0f);
+    out.width = std::clamp(needed_w, min_w, max_w);
+    out.text_w = std::max(80.0f, out.width - kLeftPad - kRightPad);
+
+    if (!data.title.empty()) {
+        out.title_lines = TextMeasure::wrap_lines(data.title, kTitleFont, out.text_w);
+    }
+    if (!data.message.empty()) {
+        out.msg_lines = TextMeasure::wrap_lines(data.message, kMsgFont, out.text_w);
+    }
+
+    float cur_h = kTopPad;
+    if (!out.title_lines.empty()) {
+        cur_h += static_cast<float>(out.title_lines.size()) * kTitleLineH;
+    }
+    if (!out.title_lines.empty() && !out.msg_lines.empty()) {
+        cur_h += kTitleMsgGap;
+    }
+    if (!out.msg_lines.empty()) {
+        cur_h += static_cast<float>(out.msg_lines.size()) * kMsgLineH;
+    }
+    if (!data.action_text.empty()) {
+        cur_h += kActionTopGap + kActionH;
+    }
+    cur_h += kBottomPad;
+    out.height = std::max(52.0f, std::ceil(cur_h));
+    return out;
+}
+
+} // namespace
+
 ResolvedToastStyle ToastStyleResolver::resolve(const Theme& theme) noexcept {
     ResolvedToastStyle style;
     style.background = theme.colors.background;
@@ -24,11 +101,8 @@ ResolvedToastStyle ToastStyleResolver::resolve(const Theme& theme) noexcept {
 }
 
 Vec2 FluentToastStyle::measure(const ToastDesc& data, const Theme& /*theme*/) const {
-    float w = std::clamp(data.width > 0.0f ? data.width : 340.0f, 260.0f, 460.0f);
-    bool has_both = !data.title.empty() && !data.message.empty();
-    float h = has_both ? 70.0f : 52.0f;
-    if (!data.action_text.empty()) h += 30.0f;
-    return Vec2{w, h};
+    const ToastTextLayout layout = compute_toast_layout(data);
+    return Vec2{layout.width, layout.height};
 }
 
 ToastHitRegions FluentToastStyle::compute_hit_regions(
@@ -121,7 +195,14 @@ void FluentToastStyle::paint(PaintContext& ctx,
     ctx.draw_elevation_shadow(panel, 8.0f, theme.is_dark, 32.0f, alpha);
 
     // 2. WinUI 3 标准重度模糊亚克力卡片底板 + 极细 1px 描边
-    ctx.draw_backdrop_blur(panel, bg, 8.0f, 44.0f);
+    if (ctx.os_popup_surface()) {
+        Color solid_bg = theme.is_dark
+            ? Color{38.0f / 255.0f, 40.0f / 255.0f, 46.0f / 255.0f, 0.96f * alpha}
+            : Color{249.0f / 255.0f, 250.0f / 255.0f, 252.0f / 255.0f, 0.97f * alpha};
+        ctx.draw_rect(panel, solid_bg, 8.0f, 0.0f);
+    } else {
+        ctx.draw_backdrop_blur(panel, bg, 8.0f, 44.0f);
+    }
     ctx.draw_rect(panel, border, 8.0f, 1.0f);
 
     // 3. 左侧语义徽标圆点 + 图标
@@ -130,18 +211,26 @@ void FluentToastStyle::paint(PaintContext& ctx,
     Color glyph_fg = theme.is_dark ? Color{0.06f, 0.08f, 0.12f, alpha} : Color{1.0f, 1.0f, 1.0f, alpha};
     paint_severity_glyph(ctx, data.severity, badge_r, glyph_fg);
 
-    // 4. 标题与正文
-    float text_x = panel.min_x + 42.0f;
-    float text_w = std::max(40.0f, w - 42.0f - 36.0f);
-    ctx.push_clip(Rect::from_xywh(text_x, panel.min_y + 8.0f, text_w, h - 16.0f), 0.0f);
+    // 4. 标题与正文（自适应多行自动折行）
+    const ToastTextLayout layout = compute_toast_layout(data);
+    float text_x = panel.min_x + layout.text_x;
+    float text_w = std::max(40.0f, w - layout.text_x - 38.0f);
+    ctx.push_clip(Rect::from_xywh(text_x, panel.min_y + 8.0f, text_w, std::max(0.0f, h - 16.0f)), 0.0f);
     float cur_y = panel.min_y + 13.0f;
-    if (!data.title.empty()) {
-        ctx.draw_text(data.title, PointF{std::round(text_x), std::round(cur_y)}, 13.5f, title_col);
-        cur_y += 20.0f;
+    for (const auto& line : layout.title_lines) {
+        if (!line.empty()) {
+            ctx.draw_text(line, PointF{std::round(text_x), std::round(cur_y)}, 13.5f, title_col);
+        }
+        cur_y += layout.title_line_h;
     }
-    if (!data.message.empty()) {
-        ctx.draw_text(data.message, PointF{std::round(text_x), std::round(cur_y)}, 12.5f, msg_col);
-        cur_y += 20.0f;
+    if (!layout.title_lines.empty() && !layout.msg_lines.empty()) {
+        cur_y += 4.0f;
+    }
+    for (const auto& line : layout.msg_lines) {
+        if (!line.empty()) {
+            ctx.draw_text(line, PointF{std::round(text_x), std::round(cur_y)}, 12.5f, msg_col);
+        }
+        cur_y += layout.msg_line_h;
     }
     ctx.pop_clip();
 

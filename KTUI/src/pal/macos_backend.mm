@@ -8,6 +8,7 @@
 
 #include "macos_backend.hpp"
 #include "headless_backend.hpp"
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/event/keyboard_keys.hpp>
 
 #include <algorithm>
@@ -707,6 +708,10 @@ public:
 
     bool init() override {
         @autoreleasepool {
+            if (@available(macOS 10.12, *)) {
+                BOOL reduce = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+                MotionSettings::set_system_animations_enabled(!reduce);
+            }
             [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 

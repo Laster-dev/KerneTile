@@ -38,6 +38,7 @@ public:
 // Pivot 页签栏排版输出
 struct PivotStripLayout {
     float width{0.0f};
+    float content_width{0.0f};
     float strip_total_h{40.0f};
     std::vector<Rect> item_rects;
     std::vector<PivotIndSpan> ind_spans;

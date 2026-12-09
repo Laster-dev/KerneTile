@@ -264,6 +264,9 @@ public:
 
     void perform_layout() override;
 
+    // Align 是纯排版对齐容器，空白区域绝不吞噬命中事件，避免在 ZStack 中遮挡底层兄弟控件
+    [[nodiscard]] bool hit_test_self(PointF) const noexcept override { return false; }
+
 private:
     Alignment m_alignment{Alignment::center()};
     float m_width_factor{-1.0f};
@@ -396,6 +399,9 @@ public:
 
     void perform_layout() override;
 
+    // Align 是纯排版对齐容器，空白区域绝不吞噬命中事件，避免在 ZStack 中遮挡底层兄弟控件
+    [[nodiscard]] bool hit_test_self(PointF) const noexcept override { return false; }
+
 private:
     EdgeInsets m_insets{EdgeInsets::zero()};
     std::shared_ptr<RenderBox> m_child;
@@ -506,6 +512,9 @@ public:
 
     void perform_layout() override;
 
+    // Align 是纯排版对齐容器，空白区域绝不吞噬命中事件，避免在 ZStack 中遮挡底层兄弟控件
+    [[nodiscard]] bool hit_test_self(PointF) const noexcept override { return false; }
+
 private:
     float m_ratio{16.0f / 9.0f};
     std::shared_ptr<RenderBox> m_child;
@@ -597,6 +606,9 @@ public:
     }
 
     void perform_layout() override;
+
+    // Align 是纯排版对齐容器，空白区域绝不吞噬命中事件，避免在 ZStack 中遮挡底层兄弟控件
+    [[nodiscard]] bool hit_test_self(PointF) const noexcept override { return false; }
 
     void paint(PaintContext& context) override;
 

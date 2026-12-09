@@ -73,19 +73,50 @@ fn clip_coverage(p: vec2f, first_clip: u32) -> f32 {
             }
             alpha *= clamp(0.5 - cd, 0.0, 1.0);
         }
-        if ((clip.flags & 6u) != 0u) {
-            if ((clip.flags & 2u) != 0u) {
-                let top_f = f32(clip.reserved & 65535u) / 16.0;
-                if (top_f > 0.05) {
-                    let u = clamp((p.y - clip.bounds.y) / top_f, 0.0, 1.0);
-                    alpha *= u * u * (3.0 - 2.0 * u);
+        if ((clip.flags & 30u) != 0u) {
+            if ((clip.flags & 24u) == 0u) {
+                if ((clip.flags & 2u) != 0u) {
+                    let top_f = f32(clip.reserved & 65535u) / 16.0;
+                    if (top_f > 0.05) {
+                        let u = clamp((p.y - clip.bounds.y) / top_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
                 }
-            }
-            if ((clip.flags & 4u) != 0u) {
-                let bot_f = f32(clip.reserved >> 16u) / 16.0;
-                if (bot_f > 0.05) {
-                    let u = clamp((clip.bounds.w - p.y) / bot_f, 0.0, 1.0);
-                    alpha *= u * u * (3.0 - 2.0 * u);
+                if ((clip.flags & 4u) != 0u) {
+                    let bot_f = f32(clip.reserved >> 16u) / 16.0;
+                    if (bot_f > 0.05) {
+                        let u = clamp((clip.bounds.w - p.y) / bot_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
+                }
+            } else {
+                if ((clip.flags & 2u) != 0u) {
+                    let top_f = f32(clip.reserved & 255u) * 0.5;
+                    if (top_f > 0.05) {
+                        let u = clamp((p.y - clip.bounds.y) / top_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
+                }
+                if ((clip.flags & 4u) != 0u) {
+                    let bot_f = f32((clip.reserved >> 8u) & 255u) * 0.5;
+                    if (bot_f > 0.05) {
+                        let u = clamp((clip.bounds.w - p.y) / bot_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
+                }
+                if ((clip.flags & 8u) != 0u) {
+                    let left_f = f32((clip.reserved >> 16u) & 255u) * 0.5;
+                    if (left_f > 0.05) {
+                        let u = clamp((p.x - clip.bounds.x) / left_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
+                }
+                if ((clip.flags & 16u) != 0u) {
+                    let right_f = f32((clip.reserved >> 24u) & 255u) * 0.5;
+                    if (right_f > 0.05) {
+                        let u = clamp((clip.bounds.z - p.x) / right_f, 0.0, 1.0);
+                        alpha *= u * u * (3.0 - 2.0 * u);
+                    }
                 }
             }
         }

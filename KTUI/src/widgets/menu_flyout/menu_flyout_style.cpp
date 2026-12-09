@@ -31,9 +31,9 @@ Vec2 FluentMenuFlyoutStyle::measure_ideal_size(
     bool has_leading_col,
     const std::vector<std::shared_ptr<RenderBox>>& custom_boxes,
     const std::vector<std::shared_ptr<RenderBox>>& trailing_boxes) const {
-    float max_w = 172.0f;
+    float max_w = 164.0f;
     float total_h = 8.0f;
-    const float leading = has_leading_col ? 26.0f : 0.0f;
+    const float leading = has_leading_col ? 24.0f : 0.0f;
 
     for (size_t i = 0; i < items.size(); ++i) {
         const auto& it = items[i];
@@ -42,11 +42,11 @@ Vec2 FluentMenuFlyoutStyle::measure_ideal_size(
             continue;
         }
         if (i < custom_boxes.size() && custom_boxes[i]) {
-            custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, 260.0f}), true);
-            float cw = custom_boxes[i]->size().x + 20.0f;
-            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + 8.0f);
+            custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, 240.0f}), true);
+            float cw = custom_boxes[i]->size().x + 14.0f;
+            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + 6.0f);
             max_w = std::max(max_w, cw);
-            total_h += std::max(28.0f, ch);
+            total_h += std::max(26.0f, ch);
             continue;
         }
         float row_h = kItemH;
@@ -54,17 +54,17 @@ Vec2 FluentMenuFlyoutStyle::measure_ideal_size(
         float trail_w = 0.0f;
         if (i < trailing_boxes.size() && trailing_boxes[i]) {
             trailing_boxes[i]->layout(BoxConstraints::loose(Vec2{200.0f, 60.0f}), true);
-            trail_w = trailing_boxes[i]->size().x + 20.0f;
-            row_h = std::max(kItemH, trailing_boxes[i]->size().y + 8.0f);
+            trail_w = trailing_boxes[i]->size().x + 16.0f;
+            row_h = std::max(kItemH, trailing_boxes[i]->size().y + 6.0f);
         } else if (!it.sub_items().empty()) {
-            trail_w = 24.0f;
+            trail_w = 22.0f;
         } else if (!it.shortcut().empty()) {
-            trail_w = TextMeasure::measure_width(it.shortcut(), 11.5f) + 28.0f;
+            trail_w = TextMeasure::measure_width(it.shortcut(), 11.5f) + 22.0f;
         }
-        max_w = std::max(max_w, 24.0f + leading + lw + trail_w + 16.0f);
+        max_w = std::max(max_w, 16.0f + leading + lw + trail_w + 16.0f);
         total_h += row_h;
     }
-    return Vec2{std::ceil(std::min(max_w, 360.0f)), std::ceil(total_h)};
+    return Vec2{std::ceil(std::min(max_w, 350.0f)), std::ceil(total_h)};
 }
 
 MenuFlyoutLayoutResult FluentMenuFlyoutStyle::layout(
@@ -85,12 +85,12 @@ MenuFlyoutLayoutResult FluentMenuFlyoutStyle::layout(
             continue;
         }
         if (i < custom_boxes.size() && custom_boxes[i]) {
-            float avail_w = std::max(40.0f, out.size.x - 20.0f);
-            custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, 260.0f}, true);
-            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + 8.0f);
-            ch = std::max(28.0f, ch);
+            float avail_w = std::max(40.0f, out.size.x - 14.0f);
+            custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, 240.0f}, true);
+            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + 6.0f);
+            ch = std::max(26.0f, ch);
             float wy = y + std::max(0.0f, (ch - custom_boxes[i]->size().y) * 0.5f);
-            custom_boxes[i]->set_offset(Vec2{10.0f, std::round(wy)});
+            custom_boxes[i]->set_offset(Vec2{7.0f, std::round(wy)});
             out.row_rects[i] = Rect::from_xywh(4.0f, y, std::max(0.0f, out.size.x - 8.0f), ch);
             y += ch;
             continue;
@@ -98,8 +98,8 @@ MenuFlyoutLayoutResult FluentMenuFlyoutStyle::layout(
         float row_h = kItemH;
         if (i < trailing_boxes.size() && trailing_boxes[i]) {
             trailing_boxes[i]->layout(BoxConstraints::loose(Vec2{200.0f, 60.0f}), true);
-            row_h = std::max(kItemH, trailing_boxes[i]->size().y + 8.0f);
-            float tx = out.size.x - 12.0f - trailing_boxes[i]->size().x;
+            row_h = std::max(kItemH, trailing_boxes[i]->size().y + 4.0f);
+            float tx = out.size.x - 10.0f - trailing_boxes[i]->size().x;
             float ty = y + (row_h - trailing_boxes[i]->size().y) * 0.5f;
             trailing_boxes[i]->set_offset(Vec2{std::round(tx), std::round(ty)});
         }
@@ -150,7 +150,7 @@ void FluentMenuFlyoutStyle::paint(PaintContext& ctx,
     FluentPopupSurface::paint_panel(ctx, theme, Rect::from_xywh(0.0f, 0.0f, size.x, anim_h), alpha);
 
     ctx.push_clip(Rect::from_xywh(4.0f, 4.0f, std::max(0.0f, size.x - 8.0f), std::max(0.0f, anim_h - 8.0f)), 4.0f);
-    const float leading = has_leading_col ? 26.0f : 0.0f;
+    const float leading = has_leading_col ? 24.0f : 0.0f;
 
     for (int i = 0; i < static_cast<int>(items.size()); ++i) {
         const size_t ui = static_cast<size_t>(i);
@@ -180,11 +180,11 @@ void FluentMenuFlyoutStyle::paint(PaintContext& ctx,
 
         Color tc = it.disabled() ? dis_col : text_col;
         if (has_leading_col) {
-            Rect icon_r = Rect::from_xywh(14.0f, std::round(y + (rh - 15.0f) * 0.5f), 15.0f, 15.0f);
+            Rect icon_r = Rect::from_xywh(12.0f, std::round(y + (rh - 15.0f) * 0.5f), 15.0f, 15.0f);
             if (it.is_radio()) {
                 if (it.checked()) {
-                    ctx.draw_rect(Rect::from_xywh(18.5f, std::round(y + (rh - 6.0f) * 0.5f), 6.0f, 6.0f),
-                                  accent, 3.0f, 0.0f);
+                    ctx.draw_rect(Rect::from_xywh(16.5f, std::round(y + (rh - 5.5f) * 0.5f), 5.5f, 5.5f),
+                                  accent, 2.75f, 0.0f);
                 }
             } else if (it.is_checkable() && it.checked()) {
                 static constexpr const char* kCheckSvg =
@@ -197,11 +197,11 @@ void FluentMenuFlyoutStyle::paint(PaintContext& ctx,
 
         Vec2 lsz = TextMeasure::measure(it.label(), 13.0f);
         ctx.draw_text(it.label(),
-                      PointF{std::round(12.0f + leading), std::round(y + (rh - lsz.y) * 0.5f)},
+                      PointF{std::round(11.0f + leading), std::round(y + (rh - lsz.y) * 0.5f)},
                       13.0f, tc);
 
         if (!it.sub_items().empty()) {
-            Rect cr = Rect::from_xywh(size.x - 24.0f, y, 16.0f, rh);
+            Rect cr = Rect::from_xywh(size.x - 22.0f, y, 15.0f, rh);
             fluent_icons::draw_centered(ctx, fluent_icons::kChevronRight, cr, 10.0f, it.disabled() ? dis_col : muted_col);
         } else if (ui < trailing_boxes.size() && trailing_boxes[ui]) {
             PaintContext::OffsetScope scope(ctx, trailing_boxes[ui]->offset());
@@ -209,7 +209,7 @@ void FluentMenuFlyoutStyle::paint(PaintContext& ctx,
         } else if (!it.shortcut().empty()) {
             Vec2 ssz = TextMeasure::measure(it.shortcut(), 11.5f);
             ctx.draw_text(it.shortcut(),
-                          PointF{std::round(size.x - 14.0f - ssz.x), std::round(y + (rh - ssz.y) * 0.5f)},
+                          PointF{std::round(size.x - 13.0f - ssz.x), std::round(y + (rh - ssz.y) * 0.5f)},
                           11.5f, it.disabled() ? dis_col : muted_col);
         }
     }

@@ -73,8 +73,8 @@ public:
 // 默认内置 Fluent 2 / WinUI 3 MenuFlyout 样式
 class FluentMenuFlyoutStyle : public IMenuFlyoutStyle {
 public:
-    static constexpr float kItemH = 32.0f;
-    static constexpr float kSepH = 9.0f;
+    static constexpr float kItemH = 29.0f;
+    static constexpr float kSepH = 8.0f;
 
     [[nodiscard]] Vec2 measure_ideal_size(
         const std::vector<MenuFlyoutItem>& items,

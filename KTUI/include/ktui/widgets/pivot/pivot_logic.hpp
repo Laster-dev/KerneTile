@@ -60,6 +60,7 @@ public:
                         float item_spacing,
                         bool equal_width,
                         bool show_divider,
+                        PivotOverflowMode overflow_mode,
                         Fn<WidgetPtr(int)> content_builder,
                         Fn<void(int)> on_selection_changed);
 
@@ -93,10 +94,54 @@ private:
 
     void trigger_slide_anim(int old_idx, int new_idx) noexcept;
 
+    [[nodiscard]] bool is_strip_scrollable() const noexcept {
+        return m_overflow_mode == PivotOverflowMode::Scroll &&
+               m_strip_layout.content_width > m_strip_layout.width + 0.5f;
+    }
+
+    [[nodiscard]] float max_scroll_x() const noexcept {
+        return is_strip_scrollable()
+            ? std::max(0.0f, m_strip_layout.content_width - m_strip_layout.width)
+            : 0.0f;
+    }
+
+    void clamp_scroll() noexcept {
+        m_scroll_x = std::clamp(m_scroll_x, 0.0f, max_scroll_x());
+    }
+
+    void ensure_selected_visible() noexcept {
+        if (!is_strip_scrollable()) {
+            m_scroll_x = 0.0f;
+            return;
+        }
+        if (m_selected < 0 || static_cast<size_t>(m_selected) >= m_strip_layout.item_rects.size()) return;
+        const Rect& r = m_strip_layout.item_rects[static_cast<size_t>(m_selected)];
+        const float margin = 28.0f;
+        if (r.min_x < m_scroll_x + margin) {
+            m_scroll_x = std::max(0.0f, r.min_x - margin);
+        } else if (r.max_x > m_scroll_x + m_strip_layout.width - margin) {
+            m_scroll_x = std::min(max_scroll_x(), r.max_x - m_strip_layout.width + margin);
+        }
+        clamp_scroll();
+    }
+
+    // 返回 -1 表示左侧翻页箭头，+1 表示右侧翻页箭头，0 表示非箭头区域
+    [[nodiscard]] int hit_scroll_arrow(Vec2 local) const noexcept {
+        if (!is_strip_scrollable() || local.y < 0.0f || local.y > m_strip_layout.strip_total_h) return 0;
+        const float btn_w = 24.0f;
+        const float ms = max_scroll_x();
+        if (m_scroll_x > 1.0f && local.x >= 0.0f && local.x <= btn_w) return -1;
+        if (m_scroll_x < ms - 1.0f && local.x >= m_strip_layout.width - btn_w && local.x <= m_strip_layout.width) return 1;
+        return 0;
+    }
+
     [[nodiscard]] int hit_item(Vec2 local) const noexcept {
         if (local.y < 0.0f || local.y > m_strip_layout.strip_total_h) return -1;
+        if (hit_scroll_arrow(local) != 0) return -1;
+        Vec2 pt = local;
+        if (is_strip_scrollable()) pt.x += m_scroll_x;
         for (size_t i = 0; i < m_strip_layout.item_rects.size(); ++i) {
-            if (m_strip_layout.item_rects[i].contains(local)) return static_cast<int>(i);
+            if (m_strip_layout.item_rects[i].contains(pt)) return static_cast<int>(i);
         }
         return -1;
     }
@@ -115,10 +160,12 @@ private:
     float m_touch_start_y{0.0f};
     float m_width{0.0f};
     float m_height{0.0f};
-    float m_font_size{14.0f};
-    float m_item_spacing{6.0f};
+    float m_font_size{18.0f};
+    float m_item_spacing{4.0f};
     bool m_equal_width{false};
     bool m_show_divider{false};
+    PivotOverflowMode m_overflow_mode{PivotOverflowMode::Scroll};
+    float m_scroll_x{0.0f};
     Fn<WidgetPtr(int)> m_content_builder;
     Fn<void(int)> m_on_selected;
 
@@ -143,10 +190,11 @@ struct PivotProps {
     int selected_index{0};
     float width{0.0f};
     float height{0.0f};
-    float font_size{14.0f};
-    float item_spacing{6.0f};
+    float font_size{18.0f};
+    float item_spacing{4.0f};
     bool equal_width{false};
     bool show_divider{false};
+    PivotOverflowMode overflow_mode{PivotOverflowMode::Scroll};
     Fn<WidgetPtr(int)> content_builder{nullptr};
     Fn<void(int)> on_change{nullptr};
     std::function<std::unique_ptr<IPivotStyle>()> style_factory;
@@ -172,8 +220,18 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.item_spacing, item_spacing, float) ///< 子项之间的间距（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.equal_width, equal_width, bool) ///< 各页签是否采用等宽分布
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.show_divider, show_divider, bool) ///< 是否在页签栏底部显示细分割线
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.overflow_mode, overflow_mode, PivotOverflowMode) ///< 标题栏宽度不足时的溢出模式（Scroll 横向滚动 / Wrap 自动换行）
     KTUI_FLUENT_PROP(Pivot, m_props.content_builder, content_builder, Fn<WidgetPtr(int)>) ///< 按选中索引动态构建页签/内容视图的回调
     KTUI_FLUENT_PROP(Pivot, m_props.on_change, on_change, Fn<void(int)>) ///< 值或选中状态发生变化时触发的回调
+
+    Pivot& scrollable(bool enable) & noexcept {
+        m_props.overflow_mode = enable ? PivotOverflowMode::Scroll : PivotOverflowMode::Wrap;
+        return *this;
+    }
+    Pivot&& scrollable(bool enable) && noexcept {
+        m_props.overflow_mode = enable ? PivotOverflowMode::Scroll : PivotOverflowMode::Wrap;
+        return std::move(*this);
+    }
 
     Pivot& items(std::initializer_list<PivotItem> list) & { ///< 设置子项/下拉选项/菜单项列表
         m_props.items.assign(list.begin(), list.end());
@@ -298,6 +356,7 @@ private:
             m_desc.item_spacing,
             m_desc.equal_width,
             m_desc.show_divider,
+            m_desc.overflow_mode,
             m_desc.content_builder,
             m_desc.on_change
         );

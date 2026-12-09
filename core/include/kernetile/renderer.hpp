@@ -110,8 +110,11 @@ public:
         math::Rect rect,
         float corner_radius = 0.0f,
         float top_feather_px = 0.0f,
-        float bottom_feather_px = 0.0f) {
+        float bottom_feather_px = 0.0f,
+        float left_feather_px = 0.0f,
+        float right_feather_px = 0.0f) {
         (void)top_feather_px; (void)bottom_feather_px;
+        (void)left_feather_px; (void)right_feather_px;
         return push_clip(rect, corner_radius);
     }
     virtual void pop_clip() = 0;

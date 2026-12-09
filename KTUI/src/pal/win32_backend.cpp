@@ -1,6 +1,7 @@
 #if defined(_WIN32)
 
 #include "win32_backend.hpp"
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/event/keyboard_keys.hpp>
 #include <ktui/presentation/image_buffer.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
@@ -102,6 +103,22 @@ bool call_dwm_def_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
         }
     }
     return false;
+}
+
+void query_frameless_resize_insets(float dpi_scale, int& out_x, int& out_y) noexcept {
+    using GetSystemMetricsForDpiFn = int(WINAPI*)(int, UINT);
+    static auto fn = reinterpret_cast<GetSystemMetricsForDpiFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi"));
+    const UINT dpi = static_cast<UINT>(std::lround(std::max(0.5f, dpi_scale) * 96.0f));
+    if (fn) {
+        const int pad = fn(SM_CXPADDEDBORDER, dpi);
+        out_x = fn(SM_CXSIZEFRAME, dpi) + pad;
+        out_y = fn(SM_CYSIZEFRAME, dpi) + pad;
+    } else {
+        const int pad = GetSystemMetrics(SM_CXPADDEDBORDER);
+        out_x = GetSystemMetrics(SM_CXSIZEFRAME) + pad;
+        out_y = GetSystemMetrics(SM_CYSIZEFRAME) + pad;
+    }
 }
 
 void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enabled) {
@@ -230,6 +247,11 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
             AdjustWindowRectEx(&adj, style, FALSE, ex_style);
             phys_w = adj.right - adj.left;
             phys_h = adj.bottom - adj.top;
+        } else if (m_resizable && !m_is_popup && !m_transparent) {
+            int fx = 0, fy = 0;
+            query_frameless_resize_insets(m_dpi_scale, fx, fy);
+            phys_w += fx * 2;
+            phys_h += fy;
         }
 
         int pos_x = x;
@@ -257,6 +279,19 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
         // 直接设置 WS_EX_ACCEPTFILES 启用 OS 文件拖放，避免启动时静态加载 shell32.dll (+20MB 内存)
         LONG_PTR cur_ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, cur_ex | WS_EX_ACCEPTFILES);
+
+        // 允许标准权限资源管理器向管理员权限窗口拖放文件 (Win32 UIPI 消息过滤白名单)
+        if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
+            using ChangeWindowMessageFilterExFn = BOOL(WINAPI*)(HWND, UINT, DWORD, void*);
+            if (auto fn_filter = reinterpret_cast<ChangeWindowMessageFilterExFn>(
+                    GetProcAddress(u32, "ChangeWindowMessageFilterEx"))) {
+                constexpr DWORD kMsgFltAllow = 1;
+                constexpr UINT kWmCopyGlobalData = 0x0049;
+                fn_filter(m_hwnd, WM_DROPFILES, kMsgFltAllow, nullptr);
+                fn_filter(m_hwnd, WM_COPYDATA, kMsgFltAllow, nullptr);
+                fn_filter(m_hwnd, kWmCopyGlobalData, kMsgFltAllow, nullptr);
+            }
+        }
     }
 }
 
@@ -310,6 +345,11 @@ void Win32Window::set_size(Vec2 new_size) {
         AdjustWindowRectEx(&adj, style, FALSE, ex_style);
         phys_w = adj.right - adj.left;
         phys_h = adj.bottom - adj.top;
+    } else if (m_resizable && !m_is_popup && !m_transparent) {
+        int fx = 0, fy = 0;
+        query_frameless_resize_insets(m_dpi_scale, fx, fy);
+        phys_w += fx * 2;
+        phys_h += fy;
     }
     SetWindowPos(m_hwnd, nullptr, 0, 0, phys_w, phys_h,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -876,18 +916,26 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
 
         case WM_NCACTIVATE:
             if (!m_decorated) {
+                if (m_resizable && !m_is_popup && !m_transparent) {
+                    // 保留 DWM 外延透明缩放边框时，通过 lparam = -1 通知系统更新激活态但不重绘经典标题栏
+                    return DefWindowProcW(m_hwnd, msg, wparam, static_cast<LPARAM>(-1));
+                }
                 return TRUE; // 对齐 CUI.Core：禁止系统绘制原生非客户区激活标题栏
             }
             break;
 
         case WM_NCPAINT:
             if (!m_decorated) {
+                if (m_resizable && !m_is_popup && !m_transparent) {
+                    // 交由 DWM 绘制左/右/下 8px 透明外延缩放边框；若吞掉 WM_NCPAINT 会导致外延区未初始化而显示大白边
+                    break;
+                }
                 return 0; // 对齐 CUI.Core：禁止系统绘制原生非客户区边框
             }
             break;
 
         case WM_SYNCPAINT:
-            if (!m_decorated) {
+            if (!m_decorated && !(m_resizable && !m_is_popup && !m_transparent)) {
                 return 0;
             }
             break;
@@ -1044,11 +1092,22 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             if (wparam != SIZE_MINIMIZED && width > 0 && height > 0 && m_on_paint) {
                 if (m_in_size_move) {
-                    // 拖动边框缩放期间节流至 ~35fps，避免高频 WM_SIZE 反复触发 SwapChain::ResizeBuffers 与全屏 GPU 重绘
-                    const uint64_t now_ms = GetTickCount64();
-                    constexpr uint64_t min_interval_ms = 28u;
-                    if (now_ms - m_last_size_paint_ms >= min_interval_ms) {
-                        m_last_size_paint_ms = now_ms;
+                    // 按显示器原生刷新率 (60/120/144Hz+) 用 QPC 高精度节拍实时重绘，彻底消除拖动边框时的 32fps 卡顿感
+                    if (m_qpc_inv_freq <= 0.0) {
+                        LARGE_INTEGER freq{};
+                        if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) {
+                            m_qpc_inv_freq = 1.0 / static_cast<double>(freq.QuadPart);
+                        }
+                    }
+                    LARGE_INTEGER now_qpc{};
+                    QueryPerformanceCounter(&now_qpc);
+                    const double target_hz = static_cast<double>(std::clamp(m_refresh_rate, 60u, 240u));
+                    const double min_interval_sec = 0.85 / target_hz;
+                    const double elapsed_sec = (m_last_size_paint_qpc > 0 && m_qpc_inv_freq > 0.0)
+                        ? static_cast<double>(now_qpc.QuadPart - m_last_size_paint_qpc) * m_qpc_inv_freq
+                        : min_interval_sec;
+                    if (elapsed_sec >= min_interval_sec) {
+                        m_last_size_paint_qpc = now_qpc.QuadPart;
                         m_size_dirty_in_modal = false;
                         m_on_paint();
                     } else {
@@ -1066,9 +1125,10 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             m_in_size_move = true;
             m_size_dirty_in_modal = false;
             m_move_start_pos = m_position;
-            // 启动 60Hz 模态驱动定时器，防止拖动标题栏或按住缩放边框不动时主循环阻塞导致界面/动画卡死
+            // 启动匹配显示器刷新率的兜底定时器，仅补绘被节拍合并的最后一帧，避免空转重绘与 WM_SIZE 争抢
             constexpr UINT_PTR kModalSizeMoveTimerId = 0x5A1Eu;
-            SetTimer(m_hwnd, kModalSizeMoveTimerId, 16u, nullptr);
+            const UINT period_ms = std::max<UINT>(8u, 1000u / std::clamp(m_refresh_rate, 60u, 144u));
+            SetTimer(m_hwnd, kModalSizeMoveTimerId, period_ms, nullptr);
             return 0;
         }
         case WM_EXITSIZEMOVE: {
@@ -1091,9 +1151,11 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_TIMER: {
             constexpr UINT_PTR kModalSizeMoveTimerId = 0x5A1Eu;
             if (wparam == kModalSizeMoveTimerId && m_in_size_move && !IsIconic(m_hwnd)) {
-                if (m_on_paint) {
+                if (m_size_dirty_in_modal && m_on_paint) {
                     m_size_dirty_in_modal = false;
-                    m_last_size_paint_ms = GetTickCount64();
+                    LARGE_INTEGER now_qpc{};
+                    QueryPerformanceCounter(&now_qpc);
+                    m_last_size_paint_qpc = now_qpc.QuadPart;
                     m_on_paint();
                     ValidateRect(m_hwnd, nullptr);
                 }
@@ -1117,6 +1179,11 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                 MicaBackdropEngine::invalidate_wallpaper();
                 if (!IsIconic(m_hwnd) && m_on_paint) {
                     m_on_paint();
+                }
+            } else if (wparam == SPI_SETCLIENTAREAANIMATION || wparam == SPI_SETANIMATION || wparam == 0) {
+                BOOL client_anim = TRUE;
+                if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &client_anim, 0)) {
+                    MotionSettings::set_system_animations_enabled(client_anim != FALSE);
                 }
             }
             break;
@@ -1205,13 +1272,22 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                     return DefWindowProcW(m_hwnd, msg, wparam, lparam);
                 }
                 if (wparam == TRUE) {
+                    auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
                     if (IsZoomed(m_hwnd)) {
-                        auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
                         HMONITOR hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
                         MONITORINFO mi{sizeof(mi)};
                         if (GetMonitorInfoW(hmon, &mi)) {
                             params->rgrc[0] = mi.rcWork;
                         }
+                        return 0;
+                    }
+                    if (m_resizable && !m_is_popup && !m_transparent) {
+                        // 保留 Windows 10/11 原生 DWM 透明外延缩放边框（左/右/下向外扩展约 8~12px），
+                        // 拓宽边框拖拽范围的同时不向内覆盖窗口滚动条；顶部维持 orig_top 避免出现原生标题栏条带。
+                        const LONG orig_top = params->rgrc[0].top;
+                        DefWindowProcW(m_hwnd, msg, wparam, lparam);
+                        params->rgrc[0].top = orig_top;
+                        return 0;
                     }
                     return 0;
                 }
@@ -1222,10 +1298,17 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
             const float s = (m_dpi_scale > 0.0f) ? m_dpi_scale : 1.0f;
-            mmi->ptMinTrackSize.x = static_cast<LONG>(std::lround(m_min_size.x * s));
-            mmi->ptMinTrackSize.y = static_cast<LONG>(std::lround(m_min_size.y * s));
-            mmi->ptMaxTrackSize.x = static_cast<LONG>(std::min<double>(32767.0, std::lround(m_max_size.x * s)));
-            mmi->ptMaxTrackSize.y = static_cast<LONG>(std::min<double>(32767.0, std::lround(m_max_size.y * s)));
+            int extra_w = 0, extra_h = 0;
+            if (!m_decorated && m_resizable && !m_is_popup && !m_transparent) {
+                int fx = 0, fy = 0;
+                query_frameless_resize_insets(s, fx, fy);
+                extra_w = fx * 2;
+                extra_h = fy;
+            }
+            mmi->ptMinTrackSize.x = static_cast<LONG>(std::lround(m_min_size.x * s)) + extra_w;
+            mmi->ptMinTrackSize.y = static_cast<LONG>(std::lround(m_min_size.y * s)) + extra_h;
+            mmi->ptMaxTrackSize.x = static_cast<LONG>(std::min<double>(32767.0, std::lround(m_max_size.x * s) + extra_w));
+            mmi->ptMaxTrackSize.y = static_cast<LONG>(std::min<double>(32767.0, std::lround(m_max_size.y * s) + extra_h));
             if (!m_decorated) {
                 HMONITOR hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
                 MONITORINFO mi{sizeof(mi)};
@@ -1242,6 +1325,32 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             if (!m_decorated && m_titlebar_hit_test) {
                 POINT pt{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
                 ScreenToClient(m_hwnd, &pt);
+                if (m_resizable && !m_is_popup && !m_transparent && !IsZoomed(m_hwnd)) {
+                    RECT cr{};
+                    if (GetClientRect(m_hwnd, &cr)) {
+                        const int cw = cr.right - cr.left;
+                        const int ch = cr.bottom - cr.top;
+                        const bool out_l = pt.x < 0;
+                        const bool out_r = pt.x >= cw;
+                        const bool out_t = pt.y < 0;
+                        const bool out_b = pt.y >= ch;
+                        if (out_l || out_r || out_t || out_b) {
+                            const int corner = std::max(16, static_cast<int>(std::lround(16.0f * m_dpi_scale)));
+                            const bool near_l = out_l || pt.x < corner;
+                            const bool near_r = out_r || pt.x >= cw - corner;
+                            const bool near_t = out_t || pt.y < corner;
+                            const bool near_b = out_b || pt.y >= ch - corner;
+                            if (near_t && near_l) return HTTOPLEFT;
+                            if (near_t && near_r) return HTTOPRIGHT;
+                            if (near_b && near_l) return HTBOTTOMLEFT;
+                            if (near_b && near_r) return HTBOTTOMRIGHT;
+                            if (out_l) return HTLEFT;
+                            if (out_r) return HTRIGHT;
+                            if (out_t) return HTTOP;
+                            if (out_b) return HTBOTTOM;
+                        }
+                    }
+                }
                 const float inv_dpi = (m_dpi_scale > 0.0f) ? (1.0f / m_dpi_scale) : 1.0f;
                 TitlebarHitTest ht = m_titlebar_hit_test(PointF{static_cast<float>(pt.x) * inv_dpi,
                                                                 static_cast<float>(pt.y) * inv_dpi});
@@ -1349,8 +1458,20 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             break;
         }
-        case WM_NCLBUTTONDOWN: {
-            if (!m_decorated && (wparam == HTCLOSE || wparam == HTMAXBUTTON || wparam == HTMINBUTTON)) {
+        case WM_NCLBUTTONDOWN:
+        case WM_NCRBUTTONDOWN: {
+            if (Win32Backend::instance()) {
+                PlatformEvent pe{};
+                pe.type = PlatformEventType::PointerDown;
+                pe.window_handle = static_cast<void*>(m_hwnd);
+                pe.device_kind = PointerDeviceKind::Mouse;
+                pe.button = (msg == WM_NCRBUTTONDOWN) ? PointerButton::Secondary : PointerButton::Primary;
+                pe.position = Vec2{-9999.0f, -9999.0f};
+                pe.timestamp_ms = GetTickCount64();
+                Win32Backend::instance()->dispatch_platform_event(pe);
+            }
+            if (msg == WM_NCLBUTTONDOWN && !m_decorated &&
+                (wparam == HTCLOSE || wparam == HTMAXBUTTON || wparam == HTMINBUTTON)) {
                 return 0; // 吞掉默认绘制，防止系统在自绘标题栏上重绘旧版原生按钮
             }
             break;
@@ -1398,6 +1519,14 @@ bool Win32Backend::init() {
 
     // 动态启用 DPI 感知：Win10 Per-Monitor V2/V1 -> Win8.1 shcore -> Win7 SetProcessDPIAware
     enable_process_dpi_awareness();
+
+    // 同步 Windows 辅助功能「动画效果」系统开关 (SPI_GETCLIENTAREAANIMATION)
+    {
+        BOOL client_anim = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &client_anim, 0)) {
+            MotionSettings::set_system_animations_enabled(client_anim != FALSE);
+        }
+    }
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = static_wnd_proc;

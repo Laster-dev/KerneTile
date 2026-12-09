@@ -55,32 +55,63 @@ void RenderScrollView::perform_layout() {
     float target_w = m_width > 0.0f ? m_constraints.constrain_width(m_width)
                                     : (std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 240.0f);
 
-    float child_h = 0.0f;
-    float child_w = target_w;
-    if (auto* child = (first_child() ? first_child()->as_render_box() : nullptr)) {
+    auto* child = (first_child() ? first_child()->as_render_box() : nullptr);
+    auto layout_child = [&](float avail_w) -> Vec2 {
+        if (!child) return Vec2{avail_w, 0.0f};
         BoxConstraints child_c;
-        child_c.min_width = target_w;
-        child_c.max_width = m_horizontal_scroll ? std::numeric_limits<float>::infinity() : target_w;
+        child_c.min_width = avail_w;
+        child_c.max_width = m_horizontal_scroll ? std::numeric_limits<float>::infinity() : avail_w;
         child_c.min_height = 0.0f;
         child_c.max_height = std::numeric_limits<float>::infinity();
         child->layout(child_c);
         child->set_offset(Vec2{0.0f, 0.0f});
-        child_w = child->size().x;
-        child_h = child->size().y;
-    }
-    m_content_width = child_w;
-    m_content_height = child_h;
+        return child->size();
+    };
+
+    Vec2 csz = layout_child(target_w);
+    float child_w = csz.x;
+    float child_h = csz.y;
 
     float desired_h = m_height > 0.0f ? m_height : child_h;
     if (m_max_height > 0.0f) {
         desired_h = std::min(desired_h, m_max_height);
     }
     float final_h = m_constraints.constrain_height(desired_h);
+
+    m_reserved_right = 0.0f;
+    m_reserved_bottom = 0.0f;
+    if (m_scrollbar_mode == ScrollBarLayoutMode::ReserveSpace) {
+        constexpr float kGutter = WinUIScrollBar::kTrackWidth + WinUIScrollBar::kRightMargin + 2.0f;
+        bool need_v = (child_h > final_h + 0.5f);
+        bool need_h = m_horizontal_scroll && (child_w > target_w + 0.5f);
+        if (need_h && !need_v && (child_h > std::max(0.0f, final_h - kGutter) + 0.5f)) {
+            need_v = true;
+        }
+        m_reserved_right = need_v ? kGutter : 0.0f;
+        m_reserved_bottom = need_h ? kGutter : 0.0f;
+        if (need_v && !m_horizontal_scroll && child) {
+            const float content_w = std::max(0.0f, target_w - m_reserved_right);
+            csz = layout_child(content_w);
+            child_w = csz.x;
+            child_h = csz.y;
+            desired_h = m_height > 0.0f ? m_height : child_h;
+            if (m_max_height > 0.0f) {
+                desired_h = std::min(desired_h, m_max_height);
+            }
+            final_h = m_constraints.constrain_height(desired_h);
+        }
+    }
+
+    m_content_width = child_w;
+    m_content_height = child_h;
+
     set_size(Vec2{target_w, final_h});
-    m_scroll.physics().set_viewport_extent(final_h);
-    m_scroll.physics().set_max_scroll(std::max(0.0f, m_content_height - final_h));
-    m_hscroll.set_viewport_extent(target_w);
-    m_hscroll.set_max_scroll(std::max(0.0f, m_content_width - target_w));
+    const float vp_w = std::max(0.0f, target_w - m_reserved_right);
+    const float vp_h = std::max(0.0f, final_h - m_reserved_bottom);
+    m_scroll.physics().set_viewport_extent(vp_h);
+    m_scroll.physics().set_max_scroll(std::max(0.0f, m_content_height - vp_h));
+    m_hscroll.set_viewport_extent(vp_w);
+    m_hscroll.set_max_scroll(std::max(0.0f, m_content_width - vp_w));
     if (m_child_box) {
         m_child_box->set_offset(Vec2{-std::round(m_hscroll.offset()), -std::round(m_scroll.offset())});
     }
@@ -146,18 +177,24 @@ void RenderScrollView::paint(PaintContext& ctx) {
     }
 
     Rect vp = Rect::from_xywh(0.0f, 0.0f, size().x, size().y);
+    Rect content_vp = Rect::from_xywh(
+        0.0f, 0.0f,
+        std::max(0.0f, size().x - m_reserved_right),
+        std::max(0.0f, size().y - m_reserved_bottom));
     ScrollViewData data{
         m_content_height,
-        size().y,
+        content_vp.height(),
         m_scroll.offset(),
         m_scroll.max_scroll(),
         m_edge_feather,
-        m_feather_size
+        m_feather_size,
+        m_hscroll.offset(),
+        m_hscroll.max_scroll()
     };
 
     const size_t pre_prim_count = ctx.renderer() ? ctx.renderer()->recorded_primitive_count() : 0u;
     IScrollViewStyle& st = active_style();
-    st.push_content_clip(ctx, vp, data, m_scroll.physics());
+    st.push_content_clip(ctx, content_vp, data, m_scroll.physics());
     bool eligible_direct_scroll = false;
     if (m_child_box) {
         // 物理像素整数对齐滚动平移：确保内容与文字随滚动整物理像素同步移动，杜绝子像素抖动并支持 Scroll-Blit 零误差搬移
@@ -295,7 +332,8 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
     const Theme& theme = ThemeContext::current();
     IScrollViewStyle& st = active_style();
     ScrollViewData data{
-        m_content_height, size().y, m_scroll.offset(), m_scroll.max_scroll(), m_edge_feather, m_feather_size
+        m_content_height, size().y, m_scroll.offset(), m_scroll.max_scroll(), m_edge_feather, m_feather_size,
+        m_hscroll.offset(), m_hscroll.max_scroll()
     };
 
     thread_local std::vector<uint8_t> tl_guard_top;

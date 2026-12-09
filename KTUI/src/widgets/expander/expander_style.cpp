@@ -1,4 +1,5 @@
 #include <ktui/widgets/expander/expander_style.hpp>
+#include <ktui/animation/motion_settings.hpp>
 #include <ktui/widgets/common/fluent_icons.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/presentation/svg_engine.hpp>
@@ -34,7 +35,7 @@ float FluentExpanderStyle::header_height(const ExpanderData& data,
 
 void FluentExpanderStyle::sync_expanded(bool expanded, bool immediate, StyleHost& host) {
     m_target_expanded = expanded;
-    if (immediate) {
+    if (immediate || !MotionSettings::animations_enabled()) {
         m_expand_anim = expanded ? 1.0f : 0.0f;
         m_anim_time = {};
     } else {
@@ -45,6 +46,14 @@ void FluentExpanderStyle::sync_expanded(bool expanded, bool immediate, StyleHost
 
 void FluentExpanderStyle::update_animation(StyleHost& host) {
     float target = m_target_expanded ? 1.0f : 0.0f;
+    if (!MotionSettings::animations_enabled()) {
+        if (m_expand_anim != target) {
+            m_expand_anim = target;
+            m_anim_time = {};
+            host.request_layout();
+        }
+        return;
+    }
     if (std::abs(m_expand_anim - target) <= 0.004f) {
         if (m_expand_anim != target) {
             m_expand_anim = target;

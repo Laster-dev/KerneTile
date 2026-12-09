@@ -1,5 +1,6 @@
 #pragma once
 
+#include "motion_settings.hpp"
 #include "easing.hpp"
 #include "cubic_bezier.hpp"
 #include "spring_curve.hpp"
@@ -19,6 +20,29 @@ namespace ktui {
 // 任何控件/UI元素严禁私自硬编码数学曲线或插值公式，必须统一调用此类
 class Motion {
 public:
+    // ==================== 0. 全局动效开关便捷转发 ====================
+    [[nodiscard]] static bool animations_enabled() noexcept {
+        return MotionSettings::animations_enabled();
+    }
+    [[nodiscard]] static bool reduced_motion() noexcept {
+        return MotionSettings::reduced_motion();
+    }
+    static void set_animations_enabled(bool enabled) noexcept {
+        MotionSettings::set_animations_enabled(enabled);
+    }
+    static void reset_to_system_animations() noexcept {
+        MotionSettings::reset_to_system_animations();
+    }
+    [[nodiscard]] static bool pointer_reveal_enabled() noexcept {
+        return MotionSettings::pointer_reveal_enabled();
+    }
+    static void set_pointer_reveal_enabled(bool enabled) noexcept {
+        MotionSettings::set_pointer_reveal_enabled(enabled);
+    }
+    [[nodiscard]] static bool effective_pointer_reveal_enabled() noexcept {
+        return MotionSettings::effective_pointer_reveal_enabled();
+    }
+
     // ==================== 1. 基础线性插值 (Lerp) ====================
 
     template <typename T>
@@ -111,6 +135,11 @@ public:
         m_duration = std::max(0.0001f, duration_seconds);
         m_easing = easing;
         m_use_bezier = false;
+        if (!MotionSettings::animations_enabled()) {
+            m_elapsed = m_duration;
+            m_active = false;
+            return;
+        }
         m_elapsed = 0.0f;
         m_active = true;
     }
@@ -122,6 +151,11 @@ public:
         m_duration = std::max(0.0001f, duration_seconds);
         m_bezier = curve;
         m_use_bezier = true;
+        if (!MotionSettings::animations_enabled()) {
+            m_elapsed = m_duration;
+            m_active = false;
+            return;
+        }
         m_elapsed = 0.0f;
         m_active = true;
     }
@@ -129,6 +163,11 @@ public:
     // 时间推进步进，返回是否仍处于运行中
     bool tick(float dt) noexcept {
         if (!m_active) return false;
+        if (!MotionSettings::animations_enabled()) {
+            m_elapsed = m_duration;
+            m_active = false;
+            return false;
+        }
         m_elapsed += dt;
         if (m_elapsed >= m_duration) {
             m_elapsed = m_duration;

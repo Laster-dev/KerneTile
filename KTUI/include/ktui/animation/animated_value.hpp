@@ -3,6 +3,7 @@
 #include <ktui/core/fn.hpp>
 
 #include "animatable.hpp"
+#include "motion_settings.hpp"
 #include "spring_presets.hpp"
 #include "animation_transaction.hpp"
 #include <vector>
@@ -45,6 +46,10 @@ public:
 
     // 赋值新目标值，启动或重定向物理弹簧动画
     void set_target(const T& new_target, std::optional<SpringConfig> override_config = std::nullopt) {
+        if (!MotionSettings::animations_enabled()) {
+            snap_to(new_target);
+            return;
+        }
         m_target = new_target;
         SpringConfig cfg = override_config.value_or(
             AnimationScope::is_active() ? AnimationScope::current_config() : m_config
@@ -75,6 +80,10 @@ public:
     // 动画步进 (通常由帧时钟调用)
     void update_animation(float dt) override {
         if (m_solver.is_settled()) return;
+        if (!MotionSettings::animations_enabled()) {
+            snap_to(m_target);
+            return;
+        }
 
         m_solver.update(dt);
         m_current = m_solver.value();

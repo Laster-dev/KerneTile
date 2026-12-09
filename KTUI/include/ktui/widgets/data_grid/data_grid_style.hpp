@@ -5,6 +5,7 @@
 #include <ktui/pal/platform_types.hpp>
 #include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme.hpp>
+#include <ktui/widgets/scroll/scrollbar.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -50,6 +51,7 @@ struct DataGridStyleConfig {
     DataGridCellOverflow cell_overflow{DataGridCellOverflow::Ellipsis};
     bool edge_feather{true};
     float feather_size{20.0f};
+    ScrollBarLayoutMode scrollbar_mode{ScrollBarLayoutMode::Overlay};
     bool tabular_nums{false};
     std::optional<Color> header_background{};
     std::optional<Color> header_text_color{};
@@ -83,6 +85,8 @@ struct DataGridPaintState {
     float max_scroll_x{0.0f};
     float total_content_width{0.0f};
     WinUIScrollBar* hscrollbar{nullptr};
+    float reserved_right{0.0f};
+    float reserved_bottom{0.0f};
 };
 
 // 可插拔 DataGrid 样式接口 (Style Layer)

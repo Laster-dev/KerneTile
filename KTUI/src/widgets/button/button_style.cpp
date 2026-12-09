@@ -381,7 +381,7 @@ void FluentButtonStyle::on_event(const ButtonStyleEvent& ev,
         case ButtonStyleEvent::Kind::PressDown:
             if (!state.is_disabled && !state.is_loading) {
                 m_tactile_press.on_down(ev.local_pos, ev.bounds_size);
-                if (cfg.enable_ripple) {
+                if (cfg.enable_ripple && MotionSettings::animations_enabled()) {
                     begin_ripple(ev.local_pos, ev.bounds_size, cfg, state, theme, host);
                 }
                 host.request_paint();
@@ -394,7 +394,7 @@ void FluentButtonStyle::on_event(const ButtonStyleEvent& ev,
             break;
 
         case ButtonStyleEvent::Kind::Activate:
-            if (!state.is_disabled && !state.is_loading && cfg.enable_ripple) {
+            if (!state.is_disabled && !state.is_loading && cfg.enable_ripple && MotionSettings::animations_enabled()) {
                 begin_ripple(Vec2{ev.bounds_size.x * 0.5f, ev.bounds_size.y * 0.5f},
                              ev.bounds_size, cfg, state, theme, host);
             }
@@ -536,14 +536,19 @@ void FluentButtonStyle::paint(PaintContext& context,
 
     // 1. 推进水波纹与触感按压弹簧动效
     if (m_ripple_active) {
-        const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.1f);
-        const bool r_active = m_ripple_radius_tween.tick(dt);
-        const bool o_active = m_ripple_opacity_tween.tick(dt);
-        m_ripple_radius = m_ripple_radius_tween.current_value();
-        m_ripple_opacity = m_ripple_opacity_tween.current_value();
-        m_ripple_active = r_active || o_active;
-        if (m_ripple_active) {
-            host.request_paint();
+        if (!MotionSettings::animations_enabled()) {
+            m_ripple_active = false;
+            m_ripple_opacity = 0.0f;
+        } else {
+            const float dt = std::clamp(FrameClock::global().dt(), 1.0f / 240.0f, 0.1f);
+            const bool r_active = m_ripple_radius_tween.tick(dt);
+            const bool o_active = m_ripple_opacity_tween.tick(dt);
+            m_ripple_radius = m_ripple_radius_tween.current_value();
+            m_ripple_opacity = m_ripple_opacity_tween.current_value();
+            m_ripple_active = r_active || o_active;
+            if (m_ripple_active) {
+                host.request_paint();
+            }
         }
     }
     if (m_tactile_press.update()) {

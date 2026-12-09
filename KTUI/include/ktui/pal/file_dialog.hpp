@@ -29,6 +29,7 @@ struct FileDialogOptions {
     std::string default_name;
     std::vector<FileFilter> filters;
     void* owner_window_handle{nullptr}; // 可选父窗口原生句柄 (Win32 HWND)
+    bool allow_in_use_files{false};     // 允许选择正被其他进程独占锁定的文件（如文件锁检查器场景）
     // Web 端 save_file 可直接传入待下载的字节内容
     std::vector<uint8_t> save_bytes;
 };

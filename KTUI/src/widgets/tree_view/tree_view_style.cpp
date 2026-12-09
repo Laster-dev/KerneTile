@@ -79,7 +79,7 @@ void FluentTreeViewStyle::paint(PaintContext& ctx,
         }
     }
     if (sel_target_y >= 0.0f) {
-        if (!m_sel_anim_init || ps.expand_anim_changed || ps.expand_anim_active) {
+        if (!m_sel_anim_init || ps.expand_anim_changed || ps.expand_anim_active || !MotionSettings::animations_enabled()) {
             m_sel_anim_y = sel_target_y;
             m_sel_anim_init = true;
             m_has_sel_time = false;
