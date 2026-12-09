@@ -81,6 +81,20 @@ const BinningResult& TileBinner::bin_primitives(
         float effective_max_x = prim.max_x;
         float effective_max_y = prim.max_y;
 
+        // 指针光影 (IsPointerReveal) 仅在 [cursor ± reveal_radius] 聚光灯圆内有效，严格裁剪瓦片范围避免标脏整张大卡片
+        if (is_reveal) {
+            const float reveal_radius = prim.shadow_blur;
+            if (reveal_radius <= 0.001f) {
+                m_prim_meta[prim_id] = meta;
+                continue;
+            }
+            const float pad = reveal_radius + 1.0f;
+            effective_min_x = std::max(effective_min_x, prim.shadow_offset_x - pad);
+            effective_min_y = std::max(effective_min_y, prim.shadow_offset_y - pad);
+            effective_max_x = std::min(effective_max_x, prim.shadow_offset_x + pad);
+            effective_max_y = std::min(effective_max_y, prim.shadow_offset_y + pad);
+        }
+
         // 若包含软阴影，外扩 3 倍 sigma + spread (跳过复用效果字段的特殊图元，避免触发误扩)
         if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
             !is_acrylic && !is_backdrop && !is_inset &&
@@ -139,6 +153,36 @@ const BinningResult& TileBinner::bin_primitives(
         meta.ty1 = static_cast<uint16_t>(ty1);
         meta.visible = 1;
         meta.solid = can_occlude ? 1 : 0;
+
+        // 空心描边瓦片级内部剔除：全屏外框/大表格边框/大卡片边框仅分箱到四条边缘瓦片，跳过数千个纯内部空瓦片
+        if (prim.border_width > 0.0f && prim.shadow_blur <= 0.0f &&
+            !is_glyph && !is_icon && !is_inset && !is_backdrop && !is_rim) {
+            const float half_w = (prim.max_x - prim.min_x) * 0.5f;
+            const float half_h = (prim.max_y - prim.min_y) * 0.5f;
+            const float cap_r = std::min(half_w, half_h);
+            const float max_r = std::min(cap_r, std::max({prim.radius_top_left, prim.radius_top_right,
+                                                          prim.radius_bottom_right, prim.radius_bottom_left}));
+            const float inset = prim.border_width + max_r + 1.0f;
+            const float in_min_x = prim.min_x + inset;
+            const float in_min_y = prim.min_y + inset;
+            const float in_max_x = prim.max_x - inset;
+            const float in_max_y = prim.max_y - inset;
+            if (in_max_x - in_min_x >= static_cast<float>(TileGrid::TILE_SIZE) &&
+                in_max_y - in_min_y >= static_cast<float>(TileGrid::TILE_SIZE)) {
+                constexpr float kInvTile = 1.0f / static_cast<float>(TileGrid::TILE_SIZE);
+                const int32_t h_tx0 = std::max<int32_t>(static_cast<int32_t>(tx0), static_cast<int32_t>(std::ceil(in_min_x * kInvTile)));
+                const int32_t h_ty0 = std::max<int32_t>(static_cast<int32_t>(ty0), static_cast<int32_t>(std::ceil(in_min_y * kInvTile)));
+                const int32_t h_tx1 = std::min<int32_t>(static_cast<int32_t>(tx1), static_cast<int32_t>(std::floor(in_max_x * kInvTile)) - 1);
+                const int32_t h_ty1 = std::min<int32_t>(static_cast<int32_t>(ty1), static_cast<int32_t>(std::floor(in_max_y * kInvTile)) - 1);
+                if (h_tx0 <= h_tx1 && h_ty0 <= h_ty1) {
+                    meta.h_tx0 = static_cast<uint16_t>(h_tx0);
+                    meta.h_ty0 = static_cast<uint16_t>(h_ty0);
+                    meta.h_tx1 = static_cast<uint16_t>(h_tx1);
+                    meta.h_ty1 = static_cast<uint16_t>(h_ty1);
+                    meta.hollow = 1;
+                }
+            }
+        }
         m_prim_meta[prim_id] = meta;
 
         if (can_occlude) {
@@ -181,16 +225,37 @@ const BinningResult& TileBinner::bin_primitives(
         }
     }
 
-    // 2. 第一遍扁平计数 (零每瓦片堆分配)
+    // 2. 第一遍扁平计数 (零每瓦片堆分配，空心描边跳过纯内部瓦片)
     for (uint32_t prim_id = 0; prim_id < prim_count; ++prim_id) {
         const auto& meta = m_prim_meta[prim_id];
         if (!meta.visible) continue;
-        for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-            const uint32_t row_base = ty * num_tiles_x;
-            for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                const uint32_t tile_id = row_base + tx;
-                if (prim_id >= m_tile_occluded_from[tile_id]) {
-                    m_tile_counts[tile_id]++;
+        if (meta.hollow) {
+            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
+                const uint32_t row_base = ty * num_tiles_x;
+                if (ty >= meta.h_ty0 && ty <= meta.h_ty1) {
+                    for (uint32_t tx = meta.tx0; tx < meta.h_tx0; ++tx) {
+                        const uint32_t tile_id = row_base + tx;
+                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
+                    }
+                    for (uint32_t tx = static_cast<uint32_t>(meta.h_tx1) + 1u; tx <= meta.tx1; ++tx) {
+                        const uint32_t tile_id = row_base + tx;
+                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
+                    }
+                } else {
+                    for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
+                        const uint32_t tile_id = row_base + tx;
+                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
+                    }
+                }
+            }
+        } else {
+            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
+                const uint32_t row_base = ty * num_tiles_x;
+                for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
+                    const uint32_t tile_id = row_base + tx;
+                    if (prim_id >= m_tile_occluded_from[tile_id]) {
+                        m_tile_counts[tile_id]++;
+                    }
                 }
             }
         }
@@ -217,19 +282,39 @@ const BinningResult& TileBinner::bin_primitives(
 
     m_result.indices.resize(running_offset);
 
-    // 4. 第二遍顺序分散写入 (严格保持图元绘制顺序)
+    // 4. 第二遍顺序分散写入 (严格保持图元绘制顺序，空心描边跳过纯内部瓦片)
+    auto emit_tile_ref = [&](uint32_t tile_id, uint32_t prim_id) noexcept {
+        if (prim_id >= m_tile_occluded_from[tile_id]) {
+            const uint32_t end_off = m_result.headers[tile_id].primitive_offset + m_result.headers[tile_id].primitive_count;
+            if (m_write_cursors[tile_id] < end_off) {
+                m_result.indices[m_write_cursors[tile_id]++] = prim_id;
+            }
+        }
+    };
     for (uint32_t prim_id = 0; prim_id < prim_count; ++prim_id) {
         const auto& meta = m_prim_meta[prim_id];
         if (!meta.visible) continue;
-        for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-            const uint32_t row_base = ty * num_tiles_x;
-            for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                const uint32_t tile_id = row_base + tx;
-                if (prim_id >= m_tile_occluded_from[tile_id]) {
-                    const uint32_t end_off = m_result.headers[tile_id].primitive_offset + m_result.headers[tile_id].primitive_count;
-                    if (m_write_cursors[tile_id] < end_off) {
-                        m_result.indices[m_write_cursors[tile_id]++] = prim_id;
+        if (meta.hollow) {
+            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
+                const uint32_t row_base = ty * num_tiles_x;
+                if (ty >= meta.h_ty0 && ty <= meta.h_ty1) {
+                    for (uint32_t tx = meta.tx0; tx < meta.h_tx0; ++tx) {
+                        emit_tile_ref(row_base + tx, prim_id);
                     }
+                    for (uint32_t tx = static_cast<uint32_t>(meta.h_tx1) + 1u; tx <= meta.tx1; ++tx) {
+                        emit_tile_ref(row_base + tx, prim_id);
+                    }
+                } else {
+                    for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
+                        emit_tile_ref(row_base + tx, prim_id);
+                    }
+                }
+            }
+        } else {
+            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
+                const uint32_t row_base = ty * num_tiles_x;
+                for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
+                    emit_tile_ref(row_base + tx, prim_id);
                 }
             }
         }

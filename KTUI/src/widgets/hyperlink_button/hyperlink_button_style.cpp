@@ -188,8 +188,8 @@ void FluentHyperlinkButtonStyle::on_event(const HyperlinkButtonStyleEvent& ev,
                 }
                 if (theme.resolve_pointer_reveal(cfg.enable_pointer_reveal) &&
                     (!m_reveal_active ||
-                     std::abs(m_reveal_pos.x - ev.local_pos.x) > 0.01f ||
-                     std::abs(m_reveal_pos.y - ev.local_pos.y) > 0.01f)) {
+                     std::abs(m_reveal_pos.x - ev.local_pos.x) >= 1.5f ||
+                     std::abs(m_reveal_pos.y - ev.local_pos.y) >= 1.5f)) {
                     m_reveal_active = true;
                     m_reveal_pos = ev.local_pos;
                     need_paint = true;

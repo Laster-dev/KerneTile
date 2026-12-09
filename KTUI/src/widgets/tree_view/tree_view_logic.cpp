@@ -51,6 +51,10 @@ void RenderTreeView::perform_layout() {
 }
 
 void RenderTreeView::paint(PaintContext& ctx) {
+    if (!is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    const size_t pre_prims = ctx.recorded_primitive_count();
     if (!m_style) {
         m_style = StyleRegistry::create<ITreeViewStyle, FluentTreeViewStyle>();
     }
@@ -82,6 +86,7 @@ void RenderTreeView::paint(PaintContext& ctx) {
     ps.find_checkbox = [this](const std::string& id) -> RenderCheckbox* { return find_checkbox(id); };
 
     m_style->paint(ctx, bounds(), ps, m_style_config, ThemeContext::current(), *this);
+    ctx.register_local_widget_repaint(this, bounds(), pre_prims, ctx.recorded_primitive_count());
 }
 
 void RenderTreeView::compute_column_widths() {

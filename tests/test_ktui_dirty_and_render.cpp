@@ -1766,6 +1766,190 @@ void test_dark_mica_overlay_repro() {
     KTUI_CHECK(non_mica_title > 100u);
 }
 
+void test_cpu_theme_ripple_live_updates_and_rapid_switch() {
+    std::cout << "[Test 19] CPU/GDI 主题涟漪期间控件实时更新、菜单立即消失与快速连切无残留..." << std::endl;
+
+    class MutableColorBox : public RenderBox {
+    public:
+        MutableColorBox(Vec2 sz, Color initial) : m_fixed_size(sz), m_color(initial) {}
+        InputMessageResult handle_input_message(const InputMessage& msg) override {
+            switch (msg.kind) {
+                case InputMessageKind::Pointer:    return route_pointer_input(msg);
+                case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+                case InputMessageKind::TextInput:  return route_text_input(msg);
+                case InputMessageKind::Focus:      return route_focus_input(msg);
+                case InputMessageKind::Semantics:  return route_semantics_input(msg);
+                case InputMessageKind::SystemBack: return route_system_back_input(msg);
+                case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+            }
+            return InputMessageResult::Ignored;
+        }
+        void set_color(Color c) {
+            m_color = c;
+            mark_needs_paint();
+        }
+        void perform_layout() override { m_size = m_constraints.constrain(m_fixed_size); }
+        void paint(PaintContext& ctx) override {
+            ctx.draw_rect(bounds(), m_color, 0.0f);
+        }
+    private:
+        Vec2 m_fixed_size;
+        Color m_color;
+    };
+
+    class ThemeRippleTestCanvas : public RenderBox {
+    public:
+        std::shared_ptr<MutableColorBox> near_box;
+        std::shared_ptr<MutableColorBox> far_box;
+
+        ThemeRippleTestCanvas() {
+            near_box = make_render_node<MutableColorBox>(Vec2{80.0f, 50.0f}, Color{1.0f, 0.0f, 0.0f, 1.0f});
+            far_box = make_render_node<MutableColorBox>(Vec2{80.0f, 50.0f}, Color{0.0f, 0.0f, 1.0f, 1.0f});
+            append_child(near_box.get());
+            append_child(far_box.get());
+        }
+
+        InputMessageResult handle_input_message(const InputMessage& msg) override {
+            switch (msg.kind) {
+                case InputMessageKind::Pointer:    return route_pointer_input(msg);
+                case InputMessageKind::Keyboard:   return route_keyboard_input(msg);
+                case InputMessageKind::TextInput:  return route_text_input(msg);
+                case InputMessageKind::Focus:      return route_focus_input(msg);
+                case InputMessageKind::Semantics:  return route_semantics_input(msg);
+                case InputMessageKind::SystemBack: return route_system_back_input(msg);
+                case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
+            }
+            return InputMessageResult::Ignored;
+        }
+
+        void perform_layout() override {
+            m_size = m_constraints.constrain(Vec2{600.0f, 400.0f});
+            near_box->layout(BoxConstraints::tight(Vec2{80.0f, 50.0f}));
+            near_box->set_offset(Vec2{40.0f, 40.0f});
+            far_box->layout(BoxConstraints::tight(Vec2{80.0f, 50.0f}));
+            far_box->set_offset(Vec2{480.0f, 300.0f});
+        }
+
+        void paint(PaintContext& ctx) override {
+            const Theme& t = ThemeContext::current();
+            const Color bg = t.is_dark ? Color{0.10f, 0.10f, 0.12f, 1.0f} : Color{0.94f, 0.94f, 0.96f, 1.0f};
+            ctx.draw_rect(bounds(), bg, 0.0f);
+            {
+                PaintContext::OffsetScope s1(ctx, near_box->offset());
+                near_box->paint(ctx);
+            }
+            {
+                PaintContext::OffsetScope s2(ctx, far_box->offset());
+                far_box->paint(ctx);
+            }
+        }
+    };
+
+    struct CanvasWidget : public Widget {
+        std::shared_ptr<ThemeRippleTestCanvas> node;
+        CanvasWidget() : node(make_render_node<ThemeRippleTestCanvas>()) {}
+        std::shared_ptr<RenderBox> create_render_node() override { return node; }
+        void update_render_node(std::shared_ptr<RenderBox>) override {}
+    };
+
+    Application app(create_platform_backend(true));
+    app.set_theme(Theme::dark());
+
+    WindowDesc wd{};
+    wd.title = "ThemeRippleTest";
+    wd.size = {600.0f, 400.0f};
+    wd.decorated = true;
+    auto win = app.create_window(wd);
+    auto* hw = static_cast<HeadlessWindow*>(win->platform_window());
+    KTUI_CHECK(hw != nullptr);
+
+    auto canvas_widget = std::make_shared<CanvasWidget>();
+    win->set_content(canvas_widget);
+    win->render_frame(true);
+
+    auto read_rgba = [&](uint32_t x, uint32_t y) -> std::array<uint8_t, 4> {
+        const auto& fb = hw->virtual_framebuffer();
+        const uint32_t px = fb[static_cast<size_t>(y) * 600u + x];
+        return {
+            static_cast<uint8_t>(px & 0xFFu),
+            static_cast<uint8_t>((px >> 8) & 0xFFu),
+            static_cast<uint8_t>((px >> 16) & 0xFFu),
+            static_cast<uint8_t>((px >> 24) & 0xFFu)
+        };
+    };
+
+    // 子测试 A: 主题涟漪动画进行期间，圆内与圆外控件动画/状态变更必须实时更新，不能卡死冻结
+    app.set_theme_with_ripple(Theme::light(), Vec2{80.0f, 65.0f});
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    win->render_frame(false);
+    KTUI_CHECK(win->needs_redraw()); // 涟漪仍在播放
+
+    // 模拟 ToggleSwitch 滑块移动 (圆内) 与远处控件变化 (圆外)
+    canvas_widget->node->near_box->set_color(Color{0.0f, 1.0f, 0.0f, 1.0f});
+    canvas_widget->node->far_box->set_color(Color{1.0f, 1.0f, 0.0f, 1.0f});
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    win->render_frame(false);
+
+    const auto near_px = read_rgba(80, 65);
+    const auto far_px = read_rgba(520, 325);
+    KTUI_CHECK(near_px[1] > 200 && near_px[0] < 40);  // 圆内已立刻更新为绿色
+    KTUI_CHECK(far_px[0] > 200 && far_px[1] > 200 && far_px[2] < 40); // 圆外已立刻更新为黄色
+
+    // 等第一个涟漪自然结束
+    for (int i = 0; i < 16 && win->needs_redraw(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        win->render_frame(false);
+    }
+    KTUI_CHECK(!win->needs_redraw());
+
+    // 子测试 B: 点击菜单关闭并立即触发主题切换，菜单不能残留在旧主题快照中
+    auto menu_box = make_render_node<MutableColorBox>(Vec2{160.0f, 120.0f}, Color{1.0f, 0.0f, 1.0f, 1.0f});
+    OverlayEntry ov;
+    ov.content = menu_box;
+    ov.global_pos = Vec2{220.0f, 140.0f};
+    ov.size = Vec2{160.0f, 120.0f};
+    const uint64_t ov_id = win->show_overlay(std::move(ov));
+    win->render_frame(false);
+    const auto ov_open_px = read_rgba(300, 200);
+    KTUI_CHECK(ov_open_px[0] > 200 && ov_open_px[2] > 200 && ov_open_px[1] < 40); // 菜单可见 (洋红)
+
+    // 关闭菜单并立即从远离菜单的左上角发起主题涟漪
+    win->hide_overlay(ov_id);
+    app.set_theme_with_ripple(Theme::dark(), Vec2{10.0f, 10.0f});
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    win->render_frame(false);
+    const auto ov_closed_px = read_rgba(300, 200);
+    // 即使涟漪尚未扩散到 (300, 200)，菜单也必须已立即消失，露出干净的浅色背景
+    KTUI_CHECK(ov_closed_px[0] > 200 && ov_closed_px[1] > 200 && ov_closed_px[2] > 200);
+
+    // 子测试 C: 快速多次切换主题不能把上一次半程圆环固化成旧快照残留
+    // 此时 Light -> Dark 正处于半程，立刻打断切换回 Dark -> Light (从右下角扩散)
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    win->render_frame(false);
+    app.set_theme_with_ripple(Theme::light(), Vec2{580.0f, 380.0f});
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    win->render_frame(false);
+
+    // 远离右下角原点 (580, 380) 的左上区域 (200, 120) 必须是干净均匀的 Dark，不含上一次半程圆环残留
+    const auto corner_a = read_rgba(20, 20);
+    const auto corner_b = read_rgba(200, 120);
+    KTUI_CHECK(corner_a[0] < 50 && corner_a[1] < 50 && corner_a[2] < 60);
+    KTUI_CHECK(corner_b[0] < 50 && corner_b[1] < 50 && corner_b[2] < 60);
+
+    // 等最后一次涟漪完成，整个背景应完整收敛为均匀的 Light，且后续常规帧不产生残留
+    for (int i = 0; i < 16 && win->needs_redraw(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        win->render_frame(false);
+    }
+    KTUI_CHECK(!win->needs_redraw());
+    win->render_frame(false);
+    const auto final_a = read_rgba(20, 20);
+    const auto final_b = read_rgba(300, 200);
+    KTUI_CHECK(final_a[0] > 210 && final_a[1] > 210 && final_a[2] > 210);
+    KTUI_CHECK(final_b[0] > 210 && final_b[1] > 210 && final_b[2] > 210);
+    std::cout << "  -> CPU/GDI 主题涟漪期间控件实时更新、菜单立即消失与快速连切无残留全部通过！" << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "==================================================" << std::endl;
@@ -1790,6 +1974,7 @@ int main() {
     test_m22_headless_window_pointer_reveal();
     test_tactile_polish_tier789_widgets();
     test_dark_mica_overlay_repro();
+    test_cpu_theme_ripple_live_updates_and_rapid_switch();
 
     std::cout << "==================================================" << std::endl;
     std::cout << "   恭喜！阶段 6 双级脏区与渲染闭环 100% 测试通过!  " << std::endl;

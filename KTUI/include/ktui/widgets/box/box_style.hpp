@@ -103,6 +103,8 @@ private:
     SpringSolver m_hover_spring{0.0f, SpringConfig(260.0f, 34.0f)};
     bool m_has_hover_tick{false};
     std::chrono::steady_clock::time_point m_last_hover_tick{};
+    bool m_has_last_reveal_pos{false};
+    PointF m_last_reveal_pos{0.0f, 0.0f};
 };
 
 } // namespace ktui

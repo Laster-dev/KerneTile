@@ -118,11 +118,16 @@ void RenderButton::perform_layout() {
 }
 
 void RenderButton::paint(PaintContext& context) {
+    if (!is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    const size_t pre_prims = context.recorded_primitive_count();
     if (!m_style) {
         m_style = StyleRegistry::create<IButtonStyle, FluentButtonStyle>();
     }
     m_style->paint(context, bounds(), m_data, effective_state(), m_style_config,
                    ThemeContext::current(), material_override(), m_child_box.get(), *this);
+    context.register_local_widget_repaint(this, bounds(), pre_prims, context.recorded_primitive_count());
 }
 
 void RenderButton::apply_custom_overrides(std::optional<Color> bg,

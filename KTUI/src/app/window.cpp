@@ -339,6 +339,7 @@ uint64_t Window::show_overlay(OverlayEntry entry) {
 }
 
 void Window::hide_overlay(uint64_t id) {
+    m_ripple_need_clean_old_fb = true;
     auto pit = std::find_if(m_os_popups.begin(), m_os_popups.end(),
                             [id](const ManagedOsPopup& p) { return p.id == id; });
     if (pit != m_os_popups.end()) {
@@ -420,6 +421,7 @@ bool Window::dismiss_auto_os_popups() {
 }
 
 void Window::dismiss_all_overlays() {
+    m_ripple_need_clean_old_fb = true;
     auto popups = std::move(m_os_popups);
     m_os_popups.clear();
     for (auto& p : popups) {
@@ -510,11 +512,16 @@ void Window::on_render_box_destroyed(RenderBox* box) noexcept {
 }
 
 void Window::start_theme_ripple(const Theme& old_theme, const Theme& new_theme, Vec2 origin) {
+    // 仅在上一次涟漪被打断时禁止复用含半程圆环的 target_fb；正常切换可直接 0.2ms 零开销拷贝 target_fb
+    if (m_transition_ctrl.is_ripple_active() || !m_ripple_old_fb.empty()) {
+        m_ripple_need_clean_old_fb = true;
+    }
     m_ripple_old_fb.clear();
     m_ripple_new_fb.clear();
     m_ripple_snap_w = 0;
     m_ripple_snap_h = 0;
     m_ripple_prev_radius_px = 0.0f;
+    m_direct_repaint_box = nullptr;
     m_transition_ctrl.start_theme_ripple(old_theme, new_theme, origin, size());
     request_redraw();
     if (m_platform_window) m_platform_window->invalidate();
@@ -843,6 +850,8 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         std::max(1.0f, sz.x - pad * 2.0f),
         std::max(1.0f, sz.y - tb_h - pad * 2.0f)
     };
+    const bool had_layout_dirty =
+        m_root_render_box->needs_layout() || m_root_render_box->child_needs_layout();
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
     if (m_owner_window && m_platform_window && !m_pending_close && !m_is_closed) {
         const Vec2 content_sz = m_root_render_box->size();
@@ -854,7 +863,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         }
     }
     const auto t_after_layout = std::chrono::steady_clock::now();
-    if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+    if (had_layout_dirty && m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
         m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
     }
 
@@ -865,7 +874,41 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         m_platform_window->notify_a11y_tree_updated();
     }
 
-    // 2. 清理上一帧脏标记 (在 paint() 前清空以保留动效步进产生的新脏标)
+    // 2. 在清脏前查找本帧是否仅单个独立重绘边界标脏（供路线 1-C 通用单控件纯 CPU/GDI 局部直通重绘登记）
+    // 支持 m_root_render_box 本身就是 repaint_boundary（例如作为窗口根节点的 RenderNavigationView）
+    RenderBox* single_dirty_boundary = nullptr;
+    if (!m_compute_was_ready && !m_transparent_background && !m_needs_redraw &&
+        !m_overlay_manager.has_active_overlay() && !m_overlay_manager.needs_redraw() &&
+        !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active()) {
+        if (m_root_render_box->needs_paint()) {
+            if (!m_root_render_box->child_needs_paint() && m_root_render_box->is_repaint_boundary()) {
+                single_dirty_boundary = m_root_render_box.get();
+            }
+        } else if (m_root_render_box->child_needs_paint()) {
+            int dirty_count = 0;
+            auto find_single = [&](auto&& self, RenderBox* node) noexcept -> void {
+                if (dirty_count > 1) return;
+                if (node->needs_paint()) {
+                    single_dirty_boundary = node;
+                    ++dirty_count;
+                    return;
+                }
+                if (!node->child_needs_paint()) return;
+                for (RenderNode* ch = node->first_child(); ch != nullptr; ch = ch->next_sibling()) {
+                    if (auto* cb = ch->as_render_box()) {
+                        self(self, cb);
+                        if (dirty_count > 1) return;
+                    }
+                }
+            };
+            find_single(find_single, m_root_render_box.get());
+            if (dirty_count != 1) {
+                single_dirty_boundary = nullptr;
+            }
+        }
+    }
+
+    // 2b. 清理上一帧脏标记 (在 paint() 前清空以保留动效步进产生的新脏标)
     m_root_render_box->clear_dirty_recursive();
     if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
     clear_redraw_flag();
@@ -891,6 +934,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     m_last_scroll_blit = {};
     m_last_scroll_blit_safe_bg = false;
     m_direct_repaint_box = nullptr;
+    m_direct_repaint_is_generic = false;
 
     if (m_transition_ctrl.is_ripple_active() && !m_transparent_background) {
         const float radius = m_transition_ctrl.ripple_radius();
@@ -972,6 +1016,9 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
 
         m_renderer->begin_frame();
         PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
+        if (single_dirty_boundary) {
+            ctx.set_local_repaint_watch(single_dirty_boundary);
+        }
         paint_scene(ctx, sz, client_sz, tb_h, mica_active);
         m_renderer->end_frame();
         m_last_scroll_blit = ctx.scroll_blit_hint();
@@ -994,12 +1041,30 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         }
         const auto& dr = ctx.direct_repaint_candidate();
         if (dr.valid && !dr.multiple && dr.box_ptr) {
-            if (!dr.is_scroll_view || m_last_scroll_blit_safe_bg) {
+            if (dr.is_generic_widget) {
+                const kernetile::math::Rect reg_px{
+                    dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
+                    dr.clip_rect_px.max_x, dr.clip_rect_px.max_y
+                };
+                if (!m_renderer->has_overlapping_primitives_after(reg_px, dr.post_prim_count) &&
+                    m_renderer->capture_intersecting_backdrop_primitives(
+                        reg_px, dr.pre_prim_count, m_direct_backdrop_prims)) {
+                    m_direct_repaint_box = static_cast<RenderBox*>(dr.box_ptr);
+                    m_direct_repaint_rect_px = dr.screen_rect_px;
+                    m_direct_repaint_clip_px = dr.clip_rect_px;
+                    m_direct_repaint_origin_log = dr.world_origin_logical;
+                    m_direct_repaint_is_scroll = false;
+                    m_direct_repaint_is_generic = true;
+                } else {
+                    m_direct_backdrop_prims.clear();
+                }
+            } else if (!dr.is_scroll_view || m_last_scroll_blit_safe_bg) {
                 m_direct_repaint_box = static_cast<RenderBox*>(dr.box_ptr);
                 m_direct_repaint_rect_px = dr.screen_rect_px;
                 m_direct_repaint_clip_px = dr.clip_rect_px;
                 m_direct_repaint_origin_log = dr.world_origin_logical;
                 m_direct_repaint_is_scroll = dr.is_scroll_view;
+                m_direct_repaint_is_generic = false;
                 if (dr.is_scroll_view) {
                     m_renderer->capture_backdrop_primitives(
                         kernetile::math::Rect{dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
@@ -1201,29 +1266,166 @@ void Window::render_frame(bool force_full_present) {
         return dfs(dfs, root) && found_target;
     };
 
+    const bool root_dirty_matches_direct =
+        (m_direct_repaint_box == m_root_render_box.get())
+            ? (m_root_render_box->needs_paint() && !m_root_render_box->child_needs_paint())
+            : (!m_root_render_box->needs_paint() && m_root_render_box->child_needs_paint());
+
     if (!m_compute_was_ready && !force_full_present && !m_transparent_background &&
         m_direct_repaint_box != nullptr &&
         !m_needs_redraw && !m_overlay_manager.needs_redraw() && !m_overlay_manager.has_active_overlay() &&
         !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
         (!m_titlebar_center_box || (!m_titlebar_center_box->needs_paint() && !m_titlebar_center_box->needs_layout())) &&
-        !m_root_render_box->needs_paint() && !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
-        m_root_render_box->child_needs_paint() &&
+        !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
+        root_dirty_matches_direct &&
         is_only_dirty_repaint_boundary(m_root_render_box.get(), m_direct_repaint_box)) {
         bool dib_realloc = false;
         if (uint8_t* native_bgra = m_platform_window->acquire_native_bgra8_surface(w, h, dib_realloc)) {
             if (!dib_realloc) {
                 uint32_t dx = 0, dy = 0, dw = 0, dh = 0;
-                const bool handled = m_direct_repaint_is_scroll
-                    ? m_direct_repaint_box->try_direct_cpu_scroll_repaint(
-                        m_renderer.get(), native_bgra, w, h, scale, m_pixel_snapping_enabled,
-                        m_direct_repaint_origin_log, m_direct_repaint_clip_px,
-                        m_direct_backdrop_prims, dx, dy, dw, dh)
-                    : m_direct_repaint_box->try_direct_cpu_repaint(
-                        native_bgra, w, h, scale,
-                        m_direct_repaint_rect_px, m_direct_repaint_clip_px,
-                        dx, dy, dw, dh);
+                bool handled = false;
+                if (m_direct_repaint_is_generic) {
+                    // 路线 1-C: 通用单控件纯 CPU/GDI 局部直通重绘（彻底绕过全树 paint_scene 与全屏 4000 瓦片分箱/哈希！）
+                    Rect target_clip_px = m_direct_repaint_clip_px;
+                    Rect sub_local{};
+                    if (m_direct_repaint_box->take_local_dirty_rect_logical(sub_local) && !sub_local.is_empty()) {
+                        const Rect sub_px{
+                            std::floor((m_direct_repaint_origin_log.x + sub_local.min_x) * scale),
+                            std::floor((m_direct_repaint_origin_log.y + sub_local.min_y) * scale),
+                            std::ceil((m_direct_repaint_origin_log.x + sub_local.max_x) * scale),
+                            std::ceil((m_direct_repaint_origin_log.y + sub_local.max_y) * scale)
+                        };
+                        target_clip_px = target_clip_px.intersection(sub_px);
+                    }
+                    const int32_t rx0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(target_clip_px.min_x)), 0, static_cast<int32_t>(w));
+                    const int32_t ry0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(target_clip_px.min_y)), 0, static_cast<int32_t>(h));
+                    const int32_t rx1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(target_clip_px.max_x)), rx0, static_cast<int32_t>(w));
+                    const int32_t ry1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(target_clip_px.max_y)), ry0, static_cast<int32_t>(h));
+                    if (rx1 > rx0 && ry1 > ry0) {
+                        // 保护跨 16x16 瓦片边界但在 [rx0..rx1) x [ry0..ry1) 之外的邻接像素，杜绝边界串扰
+                        const int32_t ax0 = (rx0 / 16) * 16;
+                        const int32_t ay0 = (ry0 / 16) * 16;
+                        const int32_t ax1 = std::min<int32_t>(static_cast<int32_t>(w), ((rx1 + 15) / 16) * 16);
+                        const int32_t ay1 = std::min<int32_t>(static_cast<int32_t>(h), ((ry1 + 15) / 16) * 16);
+                        const int32_t aw = ax1 - ax0;
+                        const int32_t top_h = ry0 - ay0;
+                        const int32_t bot_h = ay1 - ry1;
+                        const int32_t left_w = rx0 - ax0;
+                        const int32_t right_w = ax1 - rx1;
+                        const int32_t mid_h = ry1 - ry0;
+
+                        thread_local std::vector<uint32_t> tl_g_top, tl_g_bot, tl_g_left, tl_g_right;
+                        if (top_h > 0) {
+                            tl_g_top.resize(static_cast<size_t>(aw) * top_h);
+                            for (int32_t y = 0; y < top_h; ++y) {
+                                std::memcpy(tl_g_top.data() + static_cast<size_t>(y) * aw,
+                                            native_bgra + (static_cast<size_t>(ay0 + y) * w + ax0) * 4u,
+                                            static_cast<size_t>(aw) * 4u);
+                            }
+                        }
+                        if (bot_h > 0) {
+                            tl_g_bot.resize(static_cast<size_t>(aw) * bot_h);
+                            for (int32_t y = 0; y < bot_h; ++y) {
+                                std::memcpy(tl_g_bot.data() + static_cast<size_t>(y) * aw,
+                                            native_bgra + (static_cast<size_t>(ry1 + y) * w + ax0) * 4u,
+                                            static_cast<size_t>(aw) * 4u);
+                            }
+                        }
+                        if (left_w > 0 && mid_h > 0) {
+                            tl_g_left.resize(static_cast<size_t>(left_w) * mid_h);
+                            for (int32_t y = 0; y < mid_h; ++y) {
+                                std::memcpy(tl_g_left.data() + static_cast<size_t>(y) * left_w,
+                                            native_bgra + (static_cast<size_t>(ry0 + y) * w + ax0) * 4u,
+                                            static_cast<size_t>(left_w) * 4u);
+                            }
+                        }
+                        if (right_w > 0 && mid_h > 0) {
+                            tl_g_right.resize(static_cast<size_t>(right_w) * mid_h);
+                            for (int32_t y = 0; y < mid_h; ++y) {
+                                std::memcpy(tl_g_right.data() + static_cast<size_t>(y) * right_w,
+                                            native_bgra + (static_cast<size_t>(ry0 + y) * w + rx1) * 4u,
+                                            static_cast<size_t>(right_w) * 4u);
+                            }
+                        }
+
+                        m_direct_repaint_box->clear_dirty_recursive();
+                        m_renderer->begin_frame();
+                        if (!m_direct_backdrop_prims.empty()) {
+                            m_renderer->push_raw_primitives(m_direct_backdrop_prims);
+                        }
+                        {
+                            PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
+                            const float inv_s = 1.0f / std::max(0.5f, scale);
+                            const Rect clip_log{
+                                static_cast<float>(rx0) * inv_s,
+                                static_cast<float>(ry0) * inv_s,
+                                static_cast<float>(rx1) * inv_s,
+                                static_cast<float>(ry1) * inv_s
+                            };
+                            ctx.push_clip(clip_log, 0.0f);
+                            {
+                                PaintContext::OffsetScope off_scope(ctx, m_direct_repaint_origin_log);
+                                m_direct_repaint_box->paint(ctx);
+                            }
+                            ctx.pop_clip();
+                        }
+                        // 注意：绝不调用 m_renderer->end_frame()，避免触发全屏 4000+ 瓦片分箱/哈希并破坏 DirtyTracker 全屏签名
+                        if (!m_renderer->has_atlas_overflowed()) {
+                            dx = static_cast<uint32_t>(rx0);
+                            dy = static_cast<uint32_t>(ry0);
+                            dw = static_cast<uint32_t>(rx1 - rx0);
+                            dh = static_cast<uint32_t>(ry1 - ry0);
+                            m_renderer->render_region_to_bgra8(native_bgra, dx, dy, dw, dh);
+                            if (top_h > 0) {
+                                for (int32_t y = 0; y < top_h; ++y) {
+                                    std::memcpy(native_bgra + (static_cast<size_t>(ay0 + y) * w + ax0) * 4u,
+                                                tl_g_top.data() + static_cast<size_t>(y) * aw,
+                                                static_cast<size_t>(aw) * 4u);
+                                }
+                            }
+                            if (bot_h > 0) {
+                                for (int32_t y = 0; y < bot_h; ++y) {
+                                    std::memcpy(native_bgra + (static_cast<size_t>(ry1 + y) * w + ax0) * 4u,
+                                                tl_g_bot.data() + static_cast<size_t>(y) * aw,
+                                                static_cast<size_t>(aw) * 4u);
+                                }
+                            }
+                            if (left_w > 0 && mid_h > 0) {
+                                for (int32_t y = 0; y < mid_h; ++y) {
+                                    std::memcpy(native_bgra + (static_cast<size_t>(ry0 + y) * w + ax0) * 4u,
+                                                tl_g_left.data() + static_cast<size_t>(y) * left_w,
+                                                static_cast<size_t>(left_w) * 4u);
+                                }
+                            }
+                            if (right_w > 0 && mid_h > 0) {
+                                for (int32_t y = 0; y < mid_h; ++y) {
+                                    std::memcpy(native_bgra + (static_cast<size_t>(ry0 + y) * w + rx1) * 4u,
+                                                tl_g_right.data() + static_cast<size_t>(y) * right_w,
+                                                static_cast<size_t>(right_w) * 4u);
+                                }
+                            }
+                            m_renderer->invalidate_dirty_region(dx, dy, dw, dh);
+                            handled = true;
+                        } else {
+                            m_direct_repaint_box->mark_needs_paint();
+                        }
+                    }
+                } else {
+                    handled = m_direct_repaint_is_scroll
+                        ? m_direct_repaint_box->try_direct_cpu_scroll_repaint(
+                            m_renderer.get(), native_bgra, w, h, scale, m_pixel_snapping_enabled,
+                            m_direct_repaint_origin_log, m_direct_repaint_clip_px,
+                            m_direct_backdrop_prims, dx, dy, dw, dh)
+                        : m_direct_repaint_box->try_direct_cpu_repaint(
+                            native_bgra, w, h, scale,
+                            m_direct_repaint_rect_px, m_direct_repaint_clip_px,
+                            dx, dy, dw, dh);
+                }
                 // 若直通期间未触发外部其他控件标脏（如文本读数更新或页面滚动），直接局部 BitBlt 早退！
-                if (handled && !m_needs_redraw && !m_root_render_box->needs_paint() &&
+                const bool post_root_ok = (m_direct_repaint_box == m_root_render_box.get())
+                    ? (!m_root_render_box->child_needs_paint())
+                    : (!m_root_render_box->needs_paint());
+                if (handled && !m_needs_redraw && post_root_ok &&
                     !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
                     is_only_dirty_repaint_boundary(m_root_render_box.get(), m_direct_repaint_box)) {
                     if (!m_direct_repaint_box->needs_paint() && !m_direct_repaint_box->child_needs_paint()) {
@@ -1248,16 +1450,22 @@ void Window::render_frame(bool force_full_present) {
         }
     }
 
-    // CPU/GDI 模式下主题全屏涟漪极速离屏快照路径：
-    // 动画期间旧/新主题画面静态不变，首帧仅渲染 1 次新主题快照，后续帧只对 r_prev..r_curr 增量圆环做高速拷贝与 2px 边缘抗锯齿 (< 0.3 ms/帧)
+    // CPU/GDI 模式下主题全屏涟漪离屏快照路径：
+    // 1. 首帧干净渲染旧/新主题双快照（杜绝快速连切残留半程圆环或复用已关闭菜单的旧帧缓冲）
+    // 2. 静止帧仅对 r_prev..r_curr 增量圆环做高速拷贝与 2px 边缘抗锯齿 (< 0.3 ms/帧)
+    // 3. 若过渡期间控件动画/浮层收起/交互触发标脏，复用 DirtyTracker 仅增量重绘脏瓦片并同步局部合成
     if (!m_compute_was_ready && m_transition_ctrl.is_ripple_active() && !m_transparent_background) {
+        const bool external_redraw = m_needs_redraw;
         clear_redraw_flag();
+        m_direct_repaint_box = nullptr;
+        const float prev_focus = m_transition_ctrl.mica_focus_progress();
         m_transition_ctrl.tick(m_window_focused);
+        const float focus_progress = m_transition_ctrl.mica_focus_progress();
+        const bool focus_changed = std::abs(focus_progress - prev_focus) > 1e-4f;
 
         const size_t fb_bytes = static_cast<size_t>(w) * h * 4u;
         const float tb_h = titlebar_height();
         const Vec2 client_sz{sz.x, std::max(0.0f, sz.y - tb_h)};
-        const float focus_progress = m_transition_ctrl.mica_focus_progress();
         const Rect monitor_uv = m_platform_window->monitor_uv_rect();
         bool dib_realloc = false;
         uint8_t* native_bgra = m_platform_window->acquire_native_bgra8_surface(w, h, dib_realloc);
@@ -1270,15 +1478,32 @@ void Window::render_frame(bool force_full_present) {
             std::vector<uint8_t>().swap(m_framebuffer);
         }
 
-        if (m_ripple_snap_w != w || m_ripple_snap_h != h ||
-            m_ripple_old_fb.size() != fb_bytes || m_ripple_new_fb.size() != fb_bytes) {
+        const Theme& old_theme = m_transition_ctrl.ripple_old_theme();
+        const Theme& new_theme = m_transition_ctrl.ripple_new_theme();
+        const float r_curr = m_transition_ctrl.ripple_radius() * scale;
+        const Vec2 origin = m_transition_ctrl.ripple_origin();
+        const float cx = origin.x * scale;
+        const float cy = origin.y * scale;
+        const float r_curr_inner = std::max(0.0f, r_curr - 1.0f);
+        const float r_curr_outer = r_curr + 1.0f;
+
+        const bool need_init_snap =
+            (m_ripple_snap_w != w || m_ripple_snap_h != h ||
+             m_ripple_old_fb.size() != fb_bytes || m_ripple_new_fb.size() != fb_bytes);
+        bool has_scene_dirty_rect = false;
+        uint32_t sd_x = 0, sd_y = 0, sd_w = 0, sd_h = 0;
+
+        if (need_init_snap) {
             m_root_render_box->layout(BoxConstraints::tight(client_sz));
+            if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+                m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+            }
             m_root_render_box->clear_dirty_recursive();
             if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
-            const Theme& old_theme = m_transition_ctrl.ripple_old_theme();
-            const Theme& new_theme = m_transition_ctrl.ripple_new_theme();
 
-            if (!dib_realloc && (native_bgra != nullptr || m_framebuffer.size() == fb_bytes)) {
+            // 正常切换直接 0.2ms 拷贝已有干净的 target_fb；仅在连切打断 / 刚关闭浮层 / DIB 重分配时重绘旧主题快照
+            if (!m_ripple_need_clean_old_fb && !dib_realloc &&
+                (native_bgra != nullptr || m_framebuffer.size() == fb_bytes)) {
                 m_ripple_old_fb.assign(target_fb, target_fb + fb_bytes);
             } else {
                 m_ripple_old_fb.assign(fb_bytes, 0);
@@ -1297,7 +1522,9 @@ void Window::render_frame(bool force_full_present) {
                 if (native_bgra) m_renderer->render_to_bgra8(m_ripple_old_fb.data());
                 else m_renderer->render_to_rgba8(m_ripple_old_fb.data());
             }
+            m_ripple_need_clean_old_fb = false;
 
+            // 干净渲染新主题快照，并让 m_renderer 的 DirtyTracker 与 m_ripple_new_fb 保持同步
             m_ripple_new_fb.assign(fb_bytes, 0);
             std::array<uint32_t, 16> new_mica_grid{};
             const bool new_mica = MaterialPainter::sample_window_backdrop(
@@ -1313,21 +1540,92 @@ void Window::render_frame(bool force_full_present) {
             m_renderer->end_frame();
             if (native_bgra) m_renderer->render_to_bgra8(m_ripple_new_fb.data());
             else m_renderer->render_to_rgba8(m_ripple_new_fb.data());
+            if (m_renderer->has_atlas_overflowed()) {
+                request_redraw();
+            }
 
             std::memcpy(target_fb, m_ripple_old_fb.data(), fb_bytes);
             m_ripple_snap_w = w;
             m_ripple_snap_h = h;
             m_ripple_prev_radius_px = 0.0f;
             force_full_present = true;
+        } else {
+            const bool scene_dirty =
+                external_redraw || focus_changed ||
+                m_root_render_box->needs_layout() || m_root_render_box->child_needs_layout() ||
+                m_root_render_box->needs_paint() || m_root_render_box->child_needs_paint() ||
+                m_overlay_manager.needs_redraw() ||
+                (m_titlebar_center_box && (m_titlebar_center_box->needs_paint() ||
+                                           m_titlebar_center_box->child_needs_paint() ||
+                                           m_titlebar_center_box->needs_layout() ||
+                                           m_titlebar_center_box->child_needs_layout()));
+            if (scene_dirty) {
+                if (m_root_render_box->needs_layout() || m_root_render_box->child_needs_layout()) {
+                    m_root_render_box->layout(BoxConstraints::tight(client_sz));
+                }
+                if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+                    m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+                }
+                m_root_render_box->clear_dirty_recursive();
+                if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
+
+                // 增量刷新 m_ripple_new_fb：不调用 resize，直接复用 DirtyTracker 仅重光栅脏瓦片
+                std::array<uint32_t, 16> new_mica_grid{};
+                const bool new_mica = MaterialPainter::sample_window_backdrop(
+                    m_backdrop, new_theme.is_dark, focus_progress, monitor_uv, false, new_mica_grid);
+                m_renderer->set_mica_backdrop(new_mica, new_mica_grid);
+                m_renderer->begin_frame();
+                {
+                    PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
+                    ThemeScopeGuard new_scope(new_theme);
+                    paint_scene(ctx, sz, client_sz, tb_h, new_mica);
+                }
+                m_renderer->end_frame();
+                if (native_bgra) m_renderer->render_to_bgra8(m_ripple_new_fb.data());
+                else m_renderer->render_to_rgba8(m_ripple_new_fb.data());
+                if (m_renderer->has_atlas_overflowed()) {
+                    request_redraw();
+                }
+
+                const auto& stats = m_renderer->get_last_frame_stats();
+                if (stats.dirty_tiles > 0 &&
+                    m_renderer->get_last_dirty_bounds(sd_x, sd_y, sd_w, sd_h) &&
+                    sd_w > 0u && sd_h > 0u) {
+                    has_scene_dirty_rect = true;
+
+                    // 若脏区有任何角落在当前水波纹内圆之外，同步局部刷新 m_ripple_old_fb（不破坏 DirtyTracker）
+                    const float r_in_sq = r_curr_inner * r_curr_inner;
+                    auto corner_outside = [&](float px, float py) noexcept -> bool {
+                        const float dx = px - cx;
+                        const float dy = py - cy;
+                        return (dx * dx + dy * dy) > r_in_sq;
+                    };
+                    const float rx0_f = static_cast<float>(sd_x);
+                    const float ry0_f = static_cast<float>(sd_y);
+                    const float rx1_f = static_cast<float>(sd_x + sd_w);
+                    const float ry1_f = static_cast<float>(sd_y + sd_h);
+                    if (corner_outside(rx0_f, ry0_f) || corner_outside(rx1_f, ry0_f) ||
+                        corner_outside(rx0_f, ry1_f) || corner_outside(rx1_f, ry1_f)) {
+                        std::array<uint32_t, 16> old_mica_grid{};
+                        const bool old_mica = MaterialPainter::sample_window_backdrop(
+                            m_backdrop, old_theme.is_dark, focus_progress, monitor_uv, false, old_mica_grid);
+                        // 注意：绝不调用 set_mica_backdrop(old_mica)，否则会触发 m_dirty_tracker.reset() 导致下一帧退化为全屏重光栅！
+                        m_renderer->begin_frame();
+                        {
+                            PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
+                            ThemeScopeGuard old_scope(old_theme);
+                            paint_scene(ctx, sz, client_sz, tb_h, old_mica);
+                        }
+                        // 注意：绝不调用 m_renderer->end_frame()，免除全屏分箱/哈希并保持 DirtyTracker 与 m_ripple_new_fb 同步
+                        m_renderer->render_region_with_mica(
+                            m_ripple_old_fb.data(), sd_x, sd_y, sd_w, sd_h,
+                            native_bgra != nullptr, old_mica, old_mica_grid);
+                    }
+                }
+            }
         }
 
-        const float r_curr = m_transition_ctrl.ripple_radius() * scale;
-        const Vec2 origin = m_transition_ctrl.ripple_origin();
-        const float cx = origin.x * scale;
-        const float cy = origin.y * scale;
         const float r_prev_inner = std::max(0.0f, m_ripple_prev_radius_px - 1.5f);
-        const float r_curr_inner = std::max(0.0f, r_curr - 1.0f);
-        const float r_curr_outer = r_curr + 1.0f;
 
         const int32_t y0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(cy - r_curr_outer)), 0, static_cast<int32_t>(h));
         const int32_t y1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(cy + r_curr_outer)), 0, static_cast<int32_t>(h));
@@ -1411,6 +1709,47 @@ void Window::render_frame(bool force_full_present) {
             }
         }
 
+        // 若本帧场景局部变化（开关滑块/菜单收起/悬停等），按当前水波纹圆同步重合成脏矩形
+        int32_t pres_x0 = x0_all;
+        int32_t pres_y0 = y0;
+        int32_t pres_x1 = x1_all;
+        int32_t pres_y1 = y1;
+        if (has_scene_dirty_rect) {
+            const int32_t dx0 = std::clamp<int32_t>(static_cast<int32_t>(sd_x), 0, static_cast<int32_t>(w));
+            const int32_t dy0 = std::clamp<int32_t>(static_cast<int32_t>(sd_y), 0, static_cast<int32_t>(h));
+            const int32_t dx1 = std::clamp<int32_t>(static_cast<int32_t>(sd_x + sd_w), dx0, static_cast<int32_t>(w));
+            const int32_t dy1 = std::clamp<int32_t>(static_cast<int32_t>(sd_y + sd_h), dy0, static_cast<int32_t>(h));
+            for (int32_t y = dy0; y < dy1; ++y) {
+                const float dy = (static_cast<float>(y) + 0.5f) - cy;
+                const float dy2 = dy * dy;
+                const size_t row_byte = static_cast<size_t>(y) * w * 4u;
+                uint8_t* dst_row = target_fb + row_byte;
+                const uint8_t* old_row = m_ripple_old_fb.data() + row_byte;
+                const uint8_t* new_row = m_ripple_new_fb.data() + row_byte;
+                for (int32_t x = dx0; x < dx1; ++x) {
+                    const float dx = (static_cast<float>(x) + 0.5f) - cx;
+                    const float dist = std::sqrt(dx * dx + dy2);
+                    const float cov = std::clamp(0.5f + (r_curr - dist), 0.0f, 1.0f);
+                    const size_t off = static_cast<size_t>(x) * 4u;
+                    if (cov >= 0.999f) {
+                        std::memcpy(dst_row + off, new_row + off, 4u);
+                    } else if (cov <= 0.001f) {
+                        std::memcpy(dst_row + off, old_row + off, 4u);
+                    } else {
+                        blend_edge_px(dst_row + off, old_row + off, new_row + off, cov);
+                    }
+                }
+            }
+            if (pres_x1 <= pres_x0 || pres_y1 <= pres_y0) {
+                pres_x0 = dx0; pres_y0 = dy0; pres_x1 = dx1; pres_y1 = dy1;
+            } else {
+                pres_x0 = std::min(pres_x0, dx0);
+                pres_y0 = std::min(pres_y0, dy0);
+                pres_x1 = std::max(pres_x1, dx1);
+                pres_y1 = std::max(pres_y1, dy1);
+            }
+        }
+
         m_ripple_prev_radius_px = r_curr;
         m_transition_ctrl.settle_completed_transitions();
 
@@ -1431,20 +1770,19 @@ void Window::render_frame(bool force_full_present) {
             if (force_full_present) {
                 if (native_bgra) m_platform_window->present_native_bgra8_region(w, h, 0, 0, w, h);
                 else m_platform_window->present_rgba8(m_framebuffer.data(), w, h);
-            } else if (x1_all > x0_all && y1 > y0) {
+            } else if (pres_x1 > pres_x0 && pres_y1 > pres_y0) {
                 if (native_bgra) {
                     m_platform_window->present_native_bgra8_region(
                         w, h,
-                        static_cast<uint32_t>(x0_all), static_cast<uint32_t>(y0),
-                        static_cast<uint32_t>(x1_all - x0_all), static_cast<uint32_t>(y1 - y0));
+                        static_cast<uint32_t>(pres_x0), static_cast<uint32_t>(pres_y0),
+                        static_cast<uint32_t>(pres_x1 - pres_x0), static_cast<uint32_t>(pres_y1 - pres_y0));
                 } else {
                     m_platform_window->present_rgba8_region(
                         m_framebuffer.data(), w, h,
-                        static_cast<uint32_t>(x0_all), static_cast<uint32_t>(y0),
-                        static_cast<uint32_t>(x1_all - x0_all), static_cast<uint32_t>(y1 - y0));
+                        static_cast<uint32_t>(pres_x0), static_cast<uint32_t>(pres_y0),
+                        static_cast<uint32_t>(pres_x1 - pres_x0), static_cast<uint32_t>(pres_y1 - pres_y0));
                 }
             }
-            request_redraw();
         }
         return;
     } else if (!m_ripple_old_fb.empty() || !m_ripple_new_fb.empty()) {
@@ -1453,8 +1791,12 @@ void Window::render_frame(bool force_full_present) {
         m_ripple_snap_w = 0;
         m_ripple_snap_h = 0;
         m_ripple_prev_radius_px = 0.0f;
+        m_ripple_need_clean_old_fb = false;
+        m_renderer->resize(w, h);
+        force_full_present = true;
     }
 
+    m_ripple_need_clean_old_fb = false;
     record_scene_primitives(sz, scale);
     if (m_is_closed || m_pending_close || !m_renderer || !m_platform_window) {
         return;

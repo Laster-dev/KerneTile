@@ -50,6 +50,19 @@ public:
         m_force_all_dirty = true;
     }
 
+    // 仅使局部瓦片区域的缓存签名失效（供纯 CPU 局部直通重绘后保持后续全帧 DirtyTracker 一致）
+    void invalidate_region(uint32_t tiles_x, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1) noexcept {
+        for (uint32_t ty = ty0; ty <= ty1; ++ty) {
+            const size_t row = static_cast<size_t>(ty) * tiles_x;
+            for (uint32_t tx = tx0; tx <= tx1; ++tx) {
+                const size_t tid = row + tx;
+                if (tid < m_prev_signatures.size()) {
+                    m_prev_signatures[tid] ^= 0x9E3779B97F4A7C15ULL;
+                }
+            }
+        }
+    }
+
 private:
     std::vector<uint64_t> m_prev_signatures;
     std::vector<uint64_t> m_prim_signatures;

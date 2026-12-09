@@ -265,6 +265,11 @@ public:
     void perform_layout() override;
 
     void paint(PaintContext& ctx) override;
+    void mark_needs_paint() override {
+        m_has_hover_only_dirty = false;
+        RenderBox::mark_needs_paint();
+    }
+    bool take_local_dirty_rect_logical(Rect& out_local_rect) noexcept override;
 
     void set_edge_feather(bool enabled, float feather_px = 20.0f) noexcept {
         const float f = std::max(0.0f, feather_px);
@@ -386,6 +391,8 @@ private:
     float m_resize_start_w{0.0f};
     bool m_user_resized{false};
     int m_hovered_vis_row{-1};
+    int m_prev_hovered_vis_row{-1};
+    bool m_has_hover_only_dirty{false};
     int m_selected_orig_row{-1};
     int m_anchor_vis_row{-1};
     bool m_marquee_tracking{false};

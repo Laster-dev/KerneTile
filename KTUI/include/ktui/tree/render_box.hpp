@@ -191,6 +191,12 @@ public:
         return false;
     }
 
+    // 路线 1-C 可选钩子：返回控件内部的精准局部脏矩形（逻辑坐标），例如 DataGrid 仅返回旧/新悬停两行，进一步缩减光栅瓦片数
+    virtual bool take_local_dirty_rect_logical(Rect& out_local_rect) noexcept {
+        (void)out_local_rect;
+        return false;
+    }
+
     // ==================== 几何信息 ====================
     [[nodiscard]] const BoxConstraints& constraints() const noexcept { return m_constraints; }
     [[nodiscard]] Vec2 size() const noexcept { return m_size; }

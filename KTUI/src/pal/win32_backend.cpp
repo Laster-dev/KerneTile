@@ -1448,6 +1448,14 @@ void Win32Backend::poll_events() {
             m_quit_requested = true;
             break;
         }
+        // 合并队列中连续同窗口同按键状态的 WM_MOUSEMOVE，避免 500~1000Hz 高回报率鼠标每帧触发数十次冗余全树 HitTest
+        if (msg.message == WM_MOUSEMOVE) {
+            MSG next_msg;
+            while (PeekMessageW(&next_msg, msg.hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE)) {
+                if (next_msg.wParam != msg.wParam) break;
+                PeekMessageW(&msg, msg.hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE);
+            }
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -1464,17 +1472,27 @@ void Win32Backend::wait_events(uint32_t timeout_ms) {
             m_quit_requested = true;
             return;
         }
+        if (msg.message == WM_MOUSEMOVE) {
+            MSG next_msg;
+            while (PeekMessageW(&next_msg, msg.hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE)) {
+                if (next_msg.wParam != msg.wParam) break;
+                PeekMessageW(&msg, msg.hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE);
+            }
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         poll_events();
     } else {
+        // 帧间隔休眠期间忽略纯 WM_MOUSEMOVE 唤醒（按键/点击/滚轮/系统消息仍 0 延迟立即唤醒），
+        // 避免 500~1000Hz 高回报率鼠标在一帧内反复打断休眠执行数十次无效全树 HitTest！
+        constexpr DWORD kWakeMaskNoMove = QS_ALLINPUT & ~QS_MOUSEMOVE;
         if (m_wait_timer) {
             LARGE_INTEGER due_time{};
             due_time.QuadPart = -static_cast<LONGLONG>(timeout_ms) * 10000LL;
             SetWaitableTimer(m_wait_timer, &due_time, 0, nullptr, nullptr, FALSE);
-            MsgWaitForMultipleObjectsEx(1, &m_wait_timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(1, &m_wait_timer, INFINITE, kWakeMaskNoMove, MWMO_INPUTAVAILABLE);
         } else {
-            MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, kWakeMaskNoMove, MWMO_INPUTAVAILABLE);
         }
         poll_events();
     }
@@ -1575,7 +1593,14 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
     }
 
     if (win) {
-        if (s_instance) {
+        const bool is_forwarded_msg =
+            (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) ||
+            msg == WM_MOUSELEAVE || msg == WM_CAPTURECHANGED ||
+            msg == WM_KEYDOWN || msg == WM_KEYUP ||
+            msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP ||
+            msg == WM_KILLFOCUS ||
+            (msg >= 0x0245u && msg <= 0x024Cu);
+        if (s_instance && is_forwarded_msg) {
             // 处理统一输入事件转发
             PlatformEvent pe{};
             pe.window_handle = static_cast<void*>(hwnd);

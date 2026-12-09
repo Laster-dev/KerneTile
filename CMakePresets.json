@@ -32,6 +32,7 @@
             "cacheVariables": {
                 "KERNETILE_WINDOWS_PURE_GDI": "OFF",
                 "KERNETILE_GPU_COMPUTE": "ON",
+                "KERNETILE_ENABLE_LTO": "OFF",
                 "BUILD_TESTING": "ON"
             }
         },

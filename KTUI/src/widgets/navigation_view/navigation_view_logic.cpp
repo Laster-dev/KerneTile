@@ -2,7 +2,45 @@
 
 namespace ktui {
 
+bool RenderNavigationView::take_local_dirty_rect_logical(Rect& out_local_rect) noexcept {
+    if (!m_pane_local_dirty || m_submenu_popup.is_open()) {
+        return false;
+    }
+    const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+    if (eff == NavigationPaneDisplayMode::Top || is_overlay_pane(eff)) {
+        return false;
+    }
+    const float target_anim = m_data.is_pane_open ? 1.0f : 0.0f;
+    if (std::abs(m_pane_open_anim - target_anim) > 0.001f || m_menu_scroll_ctrl.physics().is_animating()) {
+        return false;
+    }
+    const float pane_w = std::ceil(current_pane_width(eff)) + 1.0f;
+    m_painting_pane_only = true;
+    if (m_pane_reveal_only_dirty && m_has_reveal_cursor && m_had_prev_reveal_y) {
+        constexpr float kRevealPad = 112.0f;
+        const float y0 = std::max(0.0f, std::floor(std::min(m_prev_reveal_y, m_reveal_cursor.y) - kRevealPad));
+        const float y1 = std::min(size().y, std::ceil(std::max(m_prev_reveal_y, m_reveal_cursor.y) + kRevealPad));
+        if (y1 > y0) {
+            out_local_rect = Rect::from_xywh(0.0f, y0, pane_w, y1 - y0);
+            return true;
+        }
+    }
+    out_local_rect = Rect::from_xywh(0.0f, 0.0f, pane_w, size().y);
+    return true;
+}
+
 void RenderNavigationView::paint(PaintContext& ctx) {
+    const bool pane_only = m_painting_pane_only;
+    m_painting_pane_only = false;
+    m_pane_local_dirty = false;
+    m_pane_reveal_only_dirty = false;
+    if (m_has_reveal_cursor) {
+        m_prev_reveal_y = m_reveal_cursor.y;
+        m_had_prev_reveal_y = true;
+    } else {
+        m_had_prev_reveal_y = false;
+    }
+
     update_animations();
 
     if (!m_style) {
@@ -65,12 +103,25 @@ void RenderNavigationView::paint(PaintContext& ctx) {
         }
     };
 
-    m_style->paint_content_area(ctx, state, tokens, theme);
+    if (!pane_only) {
+        m_style->paint_content_area(ctx, state, tokens, theme);
+    }
 
+    const size_t pre_pane_prims = ctx.recorded_primitive_count();
     if (eff == NavigationPaneDisplayMode::Top) {
         m_style->paint_top_nav(ctx, state, tokens, theme, *this);
     } else {
         m_style->paint_left_pane(ctx, state, tokens, theme, *this);
+        if (!pane_only && !is_overlay_pane(eff) && !m_submenu_popup.is_open()) {
+            const float target_anim = m_data.is_pane_open ? 1.0f : 0.0f;
+            if (std::abs(m_pane_open_anim - target_anim) <= 0.001f && !m_menu_scroll_ctrl.physics().is_animating()) {
+                ctx.register_local_widget_repaint(
+                    this,
+                    Rect::from_xywh(0.0f, 0.0f, std::ceil(pane_w) + 1.0f, size().y),
+                    pre_pane_prims,
+                    ctx.recorded_primitive_count());
+            }
+        }
     }
 }
 
@@ -370,8 +421,8 @@ void RenderNavigationView::setup_behavior() {
                 const bool over_nav = (e.local_position.y <= 44.0f || cb != ChromeButton::None || top_idx >= 0);
                 if (over_nav) {
                     if (!m_has_reveal_cursor ||
-                        std::abs(m_reveal_cursor.x - e.local_position.x) > 0.01f ||
-                        std::abs(m_reveal_cursor.y - e.local_position.y) > 0.01f) {
+                        std::abs(m_reveal_cursor.x - e.local_position.x) >= 1.5f ||
+                        std::abs(m_reveal_cursor.y - e.local_position.y) >= 1.5f) {
                         m_has_reveal_cursor = true;
                         m_reveal_cursor = e.local_position;
                         need_paint = true;
@@ -410,31 +461,41 @@ void RenderNavigationView::setup_behavior() {
         }
         bool hov_settings = (r_footer && r_idx >= 0 && r_idx < static_cast<int>(m_footer_rows.size()) &&
                              m_footer_rows[static_cast<size_t>(r_idx)].is_settings);
-        bool need_paint = (cb != m_hovered_chrome || r_idx != m_hovered_row ||
-                           r_footer != m_hovered_in_footer || hov_settings != m_settings_hovered);
-        if (need_paint) {
+        bool hover_changed = (cb != m_hovered_chrome || r_idx != m_hovered_row ||
+                              r_footer != m_hovered_in_footer || hov_settings != m_settings_hovered);
+        bool need_paint = hover_changed;
+        if (hover_changed) {
             m_hovered_chrome = cb;
             m_hovered_row = r_idx;
             m_hovered_in_footer = r_footer;
             m_settings_hovered = hov_settings;
             m_last_anim_time = std::chrono::steady_clock::now();
         }
+        bool reveal_changed = false;
         if (ThemeContext::current().resolve_pointer_reveal(m_data.enable_pointer_reveal) && !e.is_touch()) {
             const bool over_nav = (e.local_position.x <= pane_w || cb != ChromeButton::None || r_idx >= 0);
             if (over_nav) {
                 if (!m_has_reveal_cursor ||
-                    std::abs(m_reveal_cursor.x - e.local_position.x) > 0.01f ||
-                    std::abs(m_reveal_cursor.y - e.local_position.y) > 0.01f) {
+                    std::abs(m_reveal_cursor.x - e.local_position.x) >= 1.5f ||
+                    std::abs(m_reveal_cursor.y - e.local_position.y) >= 1.5f) {
                     m_has_reveal_cursor = true;
                     m_reveal_cursor = e.local_position;
+                    reveal_changed = true;
                     need_paint = true;
                 }
             } else if (m_has_reveal_cursor) {
                 m_has_reveal_cursor = false;
+                reveal_changed = true;
                 need_paint = true;
             }
         }
         if (need_paint) {
+            m_pane_local_dirty = true;
+            if (!hover_changed && reveal_changed && m_has_reveal_cursor) {
+                m_pane_reveal_only_dirty = true;
+            } else {
+                m_pane_reveal_only_dirty = false;
+            }
             mark_needs_paint();
         }
     };
@@ -465,6 +526,8 @@ void RenderNavigationView::setup_behavior() {
             m_last_anim_time = std::chrono::steady_clock::now();
         }
         if (was_hover || was_reveal) {
+            m_pane_local_dirty = true;
+            m_pane_reveal_only_dirty = false;
             mark_needs_paint();
         }
     };

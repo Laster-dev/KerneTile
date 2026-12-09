@@ -68,7 +68,7 @@ if (MSVC)
         string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
         string(REPLACE "/Ob2" "/Ob1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
         add_compile_options(
-            /W4 /permissive- /utf-8 /EHs-c- /GR-
+            /W4 /permissive- /utf-8 /EHs-c- /GR- /MP
             $<$<CONFIG:Release>:/Gy>
             $<$<CONFIG:Release>:/Gw>
             $<$<CONFIG:Release>:/Zc:inline>
@@ -226,6 +226,7 @@ add_subdirectory(core)
 option(KERNETILE_BUILD_KTUI "Build KTUI declarative UI framework" ON)
 option(KERNETILE_BUILD_EXAMPLES "Build KTUI Gallery example application" ON)
 
+option(KTUI_ENABLE_PCH "Enable precompiled headers for ktui_pal and ktui_gallery (3x-5x faster builds)" ON)
 if (KERNETILE_BUILD_KTUI)
 add_subdirectory(KTUI)
 
@@ -245,7 +246,7 @@ if (ANDROID)
 else()
     add_executable(ktui_gallery ${KTUI_GALLERY_SOURCES})
 endif()
-option(KTUI_GALLERY_PCH "Enable precompiled header for ktui_gallery" OFF)
+option(KTUI_GALLERY_PCH "Enable precompiled header for ktui_gallery" ${KTUI_ENABLE_PCH})
 if (KTUI_GALLERY_PCH AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_gallery PRIVATE <ktui/ktui.hpp>)
 endif()

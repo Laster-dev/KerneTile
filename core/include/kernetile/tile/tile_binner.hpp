@@ -39,8 +39,13 @@ private:
         uint16_t ty0{0};
         uint16_t tx1{0};
         uint16_t ty1{0};
+        uint16_t h_tx0{0};
+        uint16_t h_ty0{0};
+        uint16_t h_tx1{0};
+        uint16_t h_ty1{0};
         uint8_t  visible{0};
         uint8_t  solid{0};
+        uint8_t  hollow{0};
     };
 
     struct ResolvedClip {

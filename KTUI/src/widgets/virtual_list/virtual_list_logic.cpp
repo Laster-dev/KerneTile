@@ -175,6 +175,10 @@ bool RenderVirtualList::hit_test_touch(HitTestResult& result, PointF position) {
 }
 
 void RenderVirtualList::paint(PaintContext& ctx) {
+    if (!is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    const size_t pre_prims = ctx.recorded_primitive_count();
     const bool animating = m_scroll.update_frame();
     if (std::abs(m_scroll.offset() - m_last_synced_offset) > 1e-5f) {
         sync_visible_window();
@@ -205,6 +209,7 @@ void RenderVirtualList::paint(PaintContext& ctx) {
     ctx.push_clip(inner_vp, clip_r);
     m_scroll.paint_scrollbar(ctx, theme);
     ctx.pop_clip();
+    ctx.register_local_widget_repaint(this, b, pre_prims, ctx.recorded_primitive_count());
 }
 
 void RenderVirtualList::clear_pool() {

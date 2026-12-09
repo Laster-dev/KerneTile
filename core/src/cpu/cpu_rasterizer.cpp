@@ -106,8 +106,17 @@ public:
     void parallel_for_tiles(uint32_t tile_count, uint32_t requested_threads, Fn&& fn) {
         if (tile_count == 0) return;
         const uint32_t max_workers = static_cast<uint32_t>(m_workers.size()) + 1u;
-        const uint32_t active_threads = std::min(std::max(1u, requested_threads), max_workers);
-        if (active_threads <= 1u || tile_count <= 16u) {
+        // 局部悬停/光影/行刷新通常只有 20~128 个脏瓦片，单线程 <0.3ms 即可完成；
+        // 避免 <=128 瓦片时 notify_all 唤醒全部后台线程引发锁争抢与内核调度高 CPU 占用
+        if (requested_threads <= 1u || tile_count <= 128u) {
+            for (uint32_t i = 0; i < tile_count; ++i) {
+                fn(i);
+            }
+            return;
+        }
+        const uint32_t scaled_threads = std::max(1u, tile_count / 64u);
+        const uint32_t active_threads = std::min({requested_threads, max_workers, scaled_threads});
+        if (active_threads <= 1u) {
             for (uint32_t i = 0; i < tile_count; ++i) {
                 fn(i);
             }
@@ -650,8 +659,12 @@ void render_tile_range(
     // 1. 瓦片级图元引用表 (复用帧级预计算 FramePrim + 裁剪粗判 + 空心边框剔除 + 不透明覆盖早出)
     struct TilePrimRef {
         const FramePrim* fp{nullptr};
-        uint8_t clip_mode{0};
+        uint8_t clip_mode{0}; // 0: 无裁剪/全在内; 1: 纯整像素轴对齐矩形裁剪(可走 Fast-8bit); 2: 圆角/羽化/亚像素裁剪
         uint8_t full_tile_cover{0};
+        uint8_t clip_x0{0};
+        uint8_t clip_y0{0};
+        uint8_t clip_x1{16};
+        uint8_t clip_y1{16};
     };
 
     TilePrimRef stack_refs[64];
@@ -700,7 +713,42 @@ void render_tile_range(
             }
         }
 
+        // 指针光影 (IsPointerReveal) 整瓦片圆外剔除与空心描边内部剔除：零像素计算，且不破坏 Fast-8bit 资格
+        if (fp->is_reveal) {
+            const float reveal_radius = prim.shadow_blur;
+            if (reveal_radius <= 0.001f) continue;
+            const float near_rx = std::clamp(prim.shadow_offset_x, tile_f_start_x, tile_f_end_x);
+            const float near_ry = std::clamp(prim.shadow_offset_y, tile_f_start_y, tile_f_end_y);
+            const float dnx = near_rx - prim.shadow_offset_x;
+            const float dny = near_ry - prim.shadow_offset_y;
+            if (dnx * dnx + dny * dny >= reveal_radius * reveal_radius) {
+                continue;
+            }
+            const bool is_edge = (prim.border_width > 0.0f) ||
+                                 ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasBorder)) != 0);
+            if (is_edge) {
+                bool has_reveal_clip_bounds = false;
+                if (prim.clip_index != core::INVALID_INDEX_U16 && prim.clip_index < clip_rects.size()) {
+                    has_reveal_clip_bounds = ((clip_rects[prim.clip_index].flags & core::kClipFlagRevealBounds) != 0u);
+                }
+                if (!has_reveal_clip_bounds) {
+                    const float bw = (prim.border_width > 0.0f) ? prim.border_width : 1.0f;
+                    const float inner_inset = bw + fp->corner_reach + 1.0f;
+                    if (prim.min_x + inner_inset <= tile_f_start_x &&
+                        prim.max_x - inner_inset >= tile_f_end_x &&
+                        prim.min_y + inner_inset <= tile_f_start_y &&
+                        prim.max_y - inner_inset >= tile_f_end_y) {
+                        continue;
+                    }
+                }
+            }
+        }
+
         uint8_t clip_mode = 0;
+        int32_t rect_cx0 = 0;
+        int32_t rect_cy0 = 0;
+        int32_t rect_cx1 = static_cast<int32_t>(tile_w);
+        int32_t rect_cy1 = static_cast<int32_t>(tile_h);
         if (prim.clip_index != core::INVALID_INDEX_U16 && prim.clip_index < clip_rects.size()) {
             uint32_t curr_clip = prim.clip_index;
             bool culled_away = false;
@@ -738,15 +786,39 @@ void render_tile_range(
                         const float d_far = eval_squircle_box_distance(far_dx, far_dy, chw, chh, cr_c);
                         tile_fully_inside = (d_far <= -0.5f);
                     }
+                    if (!tile_fully_inside) {
+                        clip_mode = 2;
+                    }
                 } else {
                     tile_fully_inside = (tile_f_start_x >= clip.min_x &&
                                          tile_f_end_x <= clip.max_x &&
                                          tile_f_start_y >= clip.min_y &&
                                          tile_f_end_y <= clip.max_y &&
                                          (clip.flags & 6u) == 0u);
-                }
-                if (!tile_fully_inside) {
-                    clip_mode = 1;
+                    if (!tile_fully_inside) {
+                        if ((clip.flags & 6u) == 0u && clip_mode < 2) {
+                            const float r_x0 = std::round(clip.min_x);
+                            const float r_y0 = std::round(clip.min_y);
+                            const float r_x1 = std::round(clip.max_x);
+                            const float r_y1 = std::round(clip.max_y);
+                            if (std::abs(clip.min_x - r_x0) < 0.02f && std::abs(clip.min_y - r_y0) < 0.02f &&
+                                std::abs(clip.max_x - r_x1) < 0.02f && std::abs(clip.max_y - r_y1) < 0.02f) {
+                                rect_cx0 = std::max<int32_t>(rect_cx0, static_cast<int32_t>(r_x0) - static_cast<int32_t>(start_x));
+                                rect_cy0 = std::max<int32_t>(rect_cy0, static_cast<int32_t>(r_y0) - static_cast<int32_t>(start_y));
+                                rect_cx1 = std::min<int32_t>(rect_cx1, static_cast<int32_t>(r_x1) - static_cast<int32_t>(start_x));
+                                rect_cy1 = std::min<int32_t>(rect_cy1, static_cast<int32_t>(r_y1) - static_cast<int32_t>(start_y));
+                                if (rect_cx0 >= rect_cx1 || rect_cy0 >= rect_cy1) {
+                                    culled_away = true;
+                                    break;
+                                }
+                                clip_mode = 1;
+                            } else {
+                                clip_mode = 2;
+                            }
+                        } else {
+                            clip_mode = 2;
+                        }
+                    }
                 }
                 curr_clip = clip.parent_index;
             }
@@ -771,7 +843,11 @@ void render_tile_range(
             }
         }
 
-        tile_refs[active_prim_count++] = TilePrimRef{fp, clip_mode, full_cover};
+        tile_refs[active_prim_count++] = TilePrimRef{
+            fp, clip_mode, full_cover,
+            static_cast<uint8_t>(rect_cx0), static_cast<uint8_t>(rect_cy0),
+            static_cast<uint8_t>(rect_cx1), static_cast<uint8_t>(rect_cy1)
+        };
     }
 
     if (active_prim_count == 0) {
@@ -824,14 +900,35 @@ void render_tile_range(
             constexpr uint16_t kFast8AllowedFlags =
                 static_cast<uint16_t>(core::PrimitiveFlags::IsIcon) |
                 static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
-                static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening);
-            if (ref.clip_mode != 0 || fp.is_gradient || fp.is_reveal || fp.is_rim ||
-                fp.is_acrylic || fp.is_inset || fp.has_shadow || fp.has_border ||
+                static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening) |
+                static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal) |
+                static_cast<uint16_t>(core::PrimitiveFlags::HasBorder);
+            if (ref.clip_mode > 1 || fp.is_gradient || fp.is_rim ||
+                fp.is_acrylic || fp.is_inset || fp.has_shadow ||
                 (fp.prim->flags & ~kFast8AllowedFlags) != 0u) {
                 can_fast8 = false;
                 break;
             }
-            if (fp.is_glyph) {
+            if (fp.is_reveal) {
+                const auto& pr = *fp.prim;
+                const bool is_edge = (pr.border_width > 0.0f) ||
+                                     ((pr.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasBorder)) != 0);
+                bool has_reveal_clip_bounds = false;
+                if (pr.clip_index != core::INVALID_INDEX_U16 && pr.clip_index < clip_rects.size()) {
+                    has_reveal_clip_bounds = ((clip_rects[pr.clip_index].flags & core::kClipFlagRevealBounds) != 0u);
+                }
+                const float inset = fp.corner_reach + 1.0f;
+                const bool tile_strictly_inside =
+                    !is_edge && !has_reveal_clip_bounds &&
+                    pr.min_x + inset <= tile_f_start_x &&
+                    pr.max_x - inset >= tile_f_end_x &&
+                    pr.min_y + inset <= tile_f_start_y &&
+                    pr.max_y - inset >= tile_f_end_y;
+                if (!tile_strictly_inside) {
+                    can_fast8 = false;
+                    break;
+                }
+            } else if (fp.is_glyph) {
                 if (!atlas_pixels || atlas_width == 0 || atlas_height == 0 || fp.inv_pw <= 0.0f) {
                     can_fast8 = false;
                     break;
@@ -856,9 +953,6 @@ void render_tile_range(
                     can_fast8 = false;
                     break;
                 }
-            } else if (!ref.full_tile_cover && fp.max_r > 0.001f) {
-                can_fast8 = false;
-                break;
             }
         }
 
@@ -993,6 +1087,38 @@ void render_tile_range(
                 const auto& ref = tile_refs[i];
                 const auto& fp = *ref.fp;
                 const auto& prim = *fp.prim;
+                if (fp.is_reveal) {
+                    const float reveal_radius = prim.shadow_blur;
+                    const float r_sq = reveal_radius * reveal_radius;
+                    const float inv_radius = 1.0f / reveal_radius;
+                    const float cursor_x = prim.shadow_offset_x;
+                    const float cursor_y = prim.shadow_offset_y;
+                    const float intensity = (prim.shadow_spread > 0.0f) ? prim.shadow_spread : 1.0f;
+                    const float cr255 = prim.color_r * 255.0f;
+                    const float cg255 = prim.color_g * 255.0f;
+                    const float cb255 = prim.color_b * 255.0f;
+                    const float ca255 = prim.color_a * 255.0f;
+                    for (uint32_t ly = ref.clip_y0; ly < ref.clip_y1; ++ly) {
+                        const float dy_r = (tile_f_start_y + static_cast<float>(ly) + 0.5f) - cursor_y;
+                        const float dy2 = dy_r * dy_r;
+                        if (dy2 >= r_sq) continue;
+                        uint32_t* row = tile_px + ly * 16u;
+                        for (uint32_t lx = ref.clip_x0; lx < ref.clip_x1; ++lx) {
+                            const float dx_r = (tile_f_start_x + static_cast<float>(lx) + 0.5f) - cursor_x;
+                            const float d2 = dx_r * dx_r + dy2;
+                            if (d2 >= r_sq) continue;
+                            const float u = 1.0f - std::sqrt(d2) * inv_radius;
+                            const float cov = std::min(1.0f, u * u * intensity);
+                            const uint32_t sa = static_cast<uint32_t>(ca255 * cov + 0.5f);
+                            if (sa == 0u) continue;
+                            const uint32_t sr = static_cast<uint32_t>(cr255 * cov + 0.5f);
+                            const uint32_t sg = static_cast<uint32_t>(cg255 * cov + 0.5f);
+                            const uint32_t sb = static_cast<uint32_t>(cb255 * cov + 0.5f);
+                            row[lx] = blend_u32_premul(row[lx], sr, sg, sb, sa);
+                        }
+                    }
+                    continue;
+                }
                 if (ref.full_tile_cover) {
                     const uint32_t sr = static_cast<uint32_t>(std::clamp(prim.color_r * 255.0f + 0.5f, 0.0f, 255.0f));
                     const uint32_t sg = static_cast<uint32_t>(std::clamp(prim.color_g * 255.0f + 0.5f, 0.0f, 255.0f));
@@ -1017,10 +1143,10 @@ void render_tile_range(
                     continue;
                 }
 
-                const int32_t ix0 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(prim.min_x - tile_f_start_x)));
-                const int32_t iy0 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(prim.min_y - tile_f_start_y)));
-                const int32_t ix1 = std::min<int32_t>(static_cast<int32_t>(tile_w), static_cast<int32_t>(std::ceil(prim.max_x - tile_f_start_x)));
-                const int32_t iy1 = std::min<int32_t>(static_cast<int32_t>(tile_h), static_cast<int32_t>(std::ceil(prim.max_y - tile_f_start_y)));
+                const int32_t ix0 = std::max<int32_t>(static_cast<int32_t>(ref.clip_x0), static_cast<int32_t>(std::floor(prim.min_x - tile_f_start_x)));
+                const int32_t iy0 = std::max<int32_t>(static_cast<int32_t>(ref.clip_y0), static_cast<int32_t>(std::floor(prim.min_y - tile_f_start_y)));
+                const int32_t ix1 = std::min<int32_t>(static_cast<int32_t>(ref.clip_x1), static_cast<int32_t>(std::ceil(prim.max_x - tile_f_start_x)));
+                const int32_t iy1 = std::min<int32_t>(static_cast<int32_t>(ref.clip_y1), static_cast<int32_t>(std::ceil(prim.max_y - tile_f_start_y)));
                 if (ix0 >= ix1 || iy0 >= iy1) continue;
 
                 if (fp.is_glyph) {
@@ -1087,6 +1213,75 @@ void render_tile_range(
                                 const uint32_t pg = (static_cast<uint32_t>(sp[1]) * sa + 128u) * 257u >> 16;
                                 const uint32_t pb = (static_cast<uint32_t>(sp[2]) * sa + 128u) * 257u >> 16;
                                 drow[lx] = blend_u32_premul(drow[lx], pr, pg, pb, sa);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // 圆角矩形与 1px 描边直接纳入 Fast-8bit 整数通道（使 Button/Card/NavItem/DataGrid 全部免退化到 4KB float32）
+                if (fp.has_border || fp.max_r > 0.001f) {
+                    const uint32_t sr = static_cast<uint32_t>(std::clamp(prim.color_r * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t sg = static_cast<uint32_t>(std::clamp(prim.color_g * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t sb = static_cast<uint32_t>(std::clamp(prim.color_b * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t sa = static_cast<uint32_t>(std::clamp(prim.color_a * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const float half_b = fp.has_border ? (prim.border_width * 0.5f) : 0.0f;
+                    const float cx_p = fp.center_x;
+                    const float cy_p = fp.center_y;
+                    const float hx_p = fp.half_w;
+                    const float hy_p = fp.half_h;
+                    const float inner_x0 = prim.min_x + fp.corner_reach + 0.5f;
+                    const float inner_x1 = prim.max_x - fp.corner_reach - 0.5f;
+                    const float inner_y0 = prim.min_y + fp.corner_reach + 0.5f;
+                    const float inner_y1 = prim.max_y - fp.corner_reach - 0.5f;
+                    for (int32_t ly = iy0; ly < iy1; ++ly) {
+                        const float p_y = tile_f_start_y + static_cast<float>(ly) + 0.5f;
+                        const float abs_dy = std::abs(p_y - cy_p);
+                        uint32_t* drow = tile_px + static_cast<uint32_t>(ly) * 16u;
+                        if (!fp.has_border && p_y >= inner_y0 && p_y <= inner_y1) {
+                            // 位于圆角之外的平直行：直接用 SSE2 Span 填满整段，零 SDF 计算！
+                            const int32_t sx0 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(prim.min_x - tile_f_start_x)), ix0, ix1);
+                            const int32_t sx1 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(prim.max_x - tile_f_start_x)), sx0, ix1);
+                            if (ix0 < sx0) {
+                                const float cov_l = std::clamp(tile_f_start_x + static_cast<float>(ix0) + 1.0f - prim.min_x, 0.0f, 1.0f);
+                                const uint32_t c = static_cast<uint32_t>(cov_l * 256.0f + 0.5f);
+                                drow[ix0] = blend_u32_premul(drow[ix0], (sr * c) >> 8, (sg * c) >> 8, (sb * c) >> 8, (sa * c) >> 8);
+                            }
+                            if (sx0 < sx1) {
+#if KT_CPU_HAS_SSE2
+                                blend_span_sse2(drow + sx0, static_cast<uint32_t>(sx1 - sx0), sr, sg, sb, sa);
+#else
+                                for (int32_t lx = sx0; lx < sx1; ++lx) drow[lx] = blend_u32_premul(drow[lx], sr, sg, sb, sa);
+#endif
+                            }
+                            if (sx1 < ix1) {
+                                const float cov_r = std::clamp(prim.max_x - (tile_f_start_x + static_cast<float>(sx1)), 0.0f, 1.0f);
+                                const uint32_t c = static_cast<uint32_t>(cov_r * 256.0f + 0.5f);
+                                drow[sx1] = blend_u32_premul(drow[sx1], (sr * c) >> 8, (sg * c) >> 8, (sb * c) >> 8, (sa * c) >> 8);
+                            }
+                            continue;
+                        }
+                        const bool bottom_half = (p_y > cy_p);
+                        const float r_left = bottom_half ? prim.radius_bottom_left : prim.radius_top_left;
+                        const float r_right = bottom_half ? prim.radius_bottom_right : prim.radius_top_right;
+                        for (int32_t lx = ix0; lx < ix1; ++lx) {
+                            const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
+                            if (!fp.has_border && p_x >= inner_x0 && p_x <= inner_x1 && p_y >= prim.min_y + 0.5f && p_y <= prim.max_y - 0.5f) {
+                                drow[lx] = blend_u32_premul(drow[lx], sr, sg, sb, sa);
+                                continue;
+                            }
+                            const float r_q = (p_x > cx_p) ? r_right : r_left;
+                            float dist = eval_squircle_box_distance(std::abs(p_x - cx_p), abs_dy, hx_p, hy_p, r_q);
+                            if (fp.has_border) {
+                                dist = std::abs(dist + half_b) - half_b;
+                            }
+                            const float cov = evaluate_coverage(dist);
+                            if (cov <= 0.001f) continue;
+                            if (cov >= 0.999f) {
+                                drow[lx] = blend_u32_premul(drow[lx], sr, sg, sb, sa);
+                            } else {
+                                const uint32_t c = static_cast<uint32_t>(cov * 256.0f + 0.5f);
+                                drow[lx] = blend_u32_premul(drow[lx], (sr * c) >> 8, (sg * c) >> 8, (sb * c) >> 8, (sa * c) >> 8);
                             }
                         }
                     }
@@ -1356,7 +1551,7 @@ void render_tile_range(
         const uint32_t ly0 = static_cast<uint32_t>(iy0);
         const uint32_t lx1 = static_cast<uint32_t>(ix1);
         const uint32_t ly1 = static_cast<uint32_t>(iy1);
-        const bool need_clip = (ref.clip_mode == 1);
+        const bool need_clip = (ref.clip_mode != 0);
 
         // 通道 B: 字形 R8 蒙版极速光栅化 (完全跳过 SDF 计算，外提行级 fy 与 1:1 极速采样路径)
         if (prep.is_glyph) {
@@ -1680,36 +1875,51 @@ void render_tile_range(
                 }
             }
 
+            const float r_sq = reveal_radius * reveal_radius;
+            const float eval_cy = use_clip_bounds ? clip_cy : prep.center_y;
+            const float eval_cx = use_clip_bounds ? clip_cx : prep.center_x;
+            const float eval_hx = use_clip_bounds ? clip_hx : prep.half_w;
+            const float eval_hy = use_clip_bounds ? clip_hy : prep.half_h;
+            const float max_eval_r = use_clip_bounds ? clip_r : prep.corner_reach;
+            const bool tile_strictly_inside =
+                !is_edge &&
+                (eval_cx - eval_hx + max_eval_r + 1.0f <= tile_f_start_x) &&
+                (eval_cx + eval_hx - max_eval_r - 1.0f >= tile_f_end_x) &&
+                (eval_cy - eval_hy + max_eval_r + 1.0f <= tile_f_start_y) &&
+                (eval_cy + eval_hy - max_eval_r - 1.0f >= tile_f_end_y);
+
             const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
                 const float p_y = tile_f_start_y + static_cast<float>(ly) + 0.5f;
                 if (p_y < prim.min_y || p_y > prim.max_y) continue;
-                const uint32_t row_off = ly * 16u;
                 const float dy_r = p_y - cursor_y;
-                const float eval_cy = use_clip_bounds ? clip_cy : prep.center_y;
-                const float eval_cx = use_clip_bounds ? clip_cx : prep.center_x;
-                const float eval_hx = use_clip_bounds ? clip_hx : prep.half_w;
-                const float eval_hy = use_clip_bounds ? clip_hy : prep.half_h;
+                const float dy2 = dy_r * dy_r;
+                if (dy2 >= r_sq) continue;
+                const uint32_t row_off = ly * 16u;
                 const float abs_dy = std::abs(p_y - eval_cy);
 
                 for (uint32_t lx = lx0; lx < lx1; ++lx) {
                     const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
                     if (p_x < prim.min_x || p_x > prim.max_x) continue;
+                    const float dx_r = p_x - cursor_x;
+                    const float d2 = dx_r * dx_r + dy2;
+                    if (d2 >= r_sq) continue;
                     const float clip_a = need_clip ? eval_clip_alpha(p_x, p_y, prim.clip_index, clip_rects) : 1.0f;
                     if (clip_a <= 0.0001f) continue;
-                    const float dx_r = p_x - cursor_x;
-                    const float dist_r = std::sqrt(dx_r * dx_r + dy_r * dy_r);
-                    if (dist_r >= reveal_radius) continue;
+                    const float dist_r = std::sqrt(d2);
                     const float u = std::clamp(1.0f - dist_r * inv_radius, 0.0f, 1.0f);
                     const float radial = u * u;
-                    const float eval_r = (p_y > eval_cy)
-                        ? ((p_x > eval_cx) ? prim.radius_bottom_right : prim.radius_bottom_left)
-                        : ((p_x > eval_cx) ? prim.radius_top_right : prim.radius_top_left);
-                    float dist = eval_squircle_box_distance(std::abs(p_x - eval_cx), abs_dy, eval_hx, eval_hy, eval_r);
-                    if (is_edge) {
-                        dist = std::abs(dist + half_b) - half_b;
+                    float geom_cov = 1.0f;
+                    if (!tile_strictly_inside) {
+                        const float eval_r = (p_y > eval_cy)
+                            ? ((p_x > eval_cx) ? prim.radius_bottom_right : prim.radius_bottom_left)
+                            : ((p_x > eval_cx) ? prim.radius_top_right : prim.radius_top_left);
+                        float dist = eval_squircle_box_distance(std::abs(p_x - eval_cx), abs_dy, eval_hx, eval_hy, eval_r);
+                        if (is_edge) {
+                            dist = std::abs(dist + half_b) - half_b;
+                        }
+                        geom_cov = evaluate_coverage(dist);
                     }
-                    const float geom_cov = evaluate_coverage(dist);
                     const float cov = std::clamp(geom_cov * radial * intensity, 0.0f, 1.0f) * clip_a;
                     if (cov > 0.0001f) {
                         const float sa = ca * cov;
@@ -2588,23 +2798,59 @@ void CpuTileRasterizer::render(
 
     const uint32_t tiles_x = (params.width + 15) / 16;
 
-    // 帧级一次性图元预处理缓存：消除跨数千瓦片的重复预处理 (center/radii/flags/OkLab/atlas UV)
+    // 帧级图元预处理缓存：
+    // - 局部刷新（dirty_count <= 256 且远小于总图元数）：仅对脏瓦片实际引用的图元按需 prepare，跳过 95%+ 无关图元！
+    // - 大面积/全屏刷新：一次性顺序预处理全部图元，消除跨数千瓦片的重复计算
     const uint32_t total_prim_count = static_cast<uint32_t>(params.primitives.size());
     thread_local std::vector<FramePrim> tl_frame_prims;
     if (tl_frame_prims.size() < total_prim_count) {
         tl_frame_prims.resize(total_prim_count);
     }
     uint32_t first_backdrop_id = UINT32_MAX;
-    for (uint32_t i = 0; i < total_prim_count; ++i) {
-        const auto& prim = params.primitives[i];
-        if (first_backdrop_id == UINT32_MAX &&
-            (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-            first_backdrop_id = i;
+    if (dirty_count <= 256u && dirty_count * 4u < total_prim_count) {
+        for (uint32_t i = 0; i < total_prim_count; ++i) {
+            if ((params.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0u) {
+                first_backdrop_id = i;
+                break;
+            }
         }
-        prepare_frame_prim(tl_frame_prims[i], prim,
-                           params.atlas_pixels, params.atlas_width, params.atlas_height,
-                           params.color_atlas_pixels, params.color_atlas_width, params.color_atlas_height,
-                           params.enable_font_gamma, params.direct_images);
+        thread_local std::vector<uint32_t> tl_prim_gen;
+        thread_local uint32_t tl_cur_gen = 0u;
+        if (tl_prim_gen.size() < total_prim_count) {
+            tl_prim_gen.resize(total_prim_count, 0u);
+        }
+        if (++tl_cur_gen == 0u) {
+            std::fill(tl_prim_gen.begin(), tl_prim_gen.end(), 0u);
+            tl_cur_gen = 1u;
+        }
+        const uint32_t gen = tl_cur_gen;
+        for (uint32_t tid : params.dirty_tiles) {
+            if (tid >= params.tile_headers.size()) continue;
+            const auto& hdr = params.tile_headers[tid];
+            const uint32_t end_idx = hdr.primitive_offset + hdr.primitive_count;
+            for (uint32_t k = hdr.primitive_offset; k < end_idx; ++k) {
+                const uint32_t pi = params.tile_indices[k];
+                if (pi < total_prim_count && tl_prim_gen[pi] != gen) {
+                    tl_prim_gen[pi] = gen;
+                    prepare_frame_prim(tl_frame_prims[pi], params.primitives[pi],
+                                       params.atlas_pixels, params.atlas_width, params.atlas_height,
+                                       params.color_atlas_pixels, params.color_atlas_width, params.color_atlas_height,
+                                       params.enable_font_gamma, params.direct_images);
+                }
+            }
+        }
+    } else {
+        for (uint32_t i = 0; i < total_prim_count; ++i) {
+            const auto& prim = params.primitives[i];
+            if (first_backdrop_id == UINT32_MAX &&
+                (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                first_backdrop_id = i;
+            }
+            prepare_frame_prim(tl_frame_prims[i], prim,
+                               params.atlas_pixels, params.atlas_width, params.atlas_height,
+                               params.color_atlas_pixels, params.color_atlas_width, params.color_atlas_height,
+                               params.enable_font_gamma, params.direct_images);
+        }
     }
     const FramePrim* frame_prims_ptr = (total_prim_count > 0u) ? tl_frame_prims.data() : nullptr;
 

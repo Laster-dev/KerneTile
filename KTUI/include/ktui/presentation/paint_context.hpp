@@ -172,10 +172,60 @@ public:
         Rect clip_rect_px{};
         Vec2 world_origin_logical{};
         size_t pre_prim_count{0};
+        size_t post_prim_count{0};
         bool is_scroll_view{false};
+        bool is_generic_widget{false};
         bool valid{false};
         bool multiple{false};
     };
+
+    void set_local_repaint_watch(void* box_ptr) noexcept {
+        m_local_repaint_watch = box_ptr;
+    }
+
+    [[nodiscard]] size_t recorded_primitive_count() const noexcept {
+        return m_renderer ? m_renderer->recorded_primitive_count() : 0u;
+    }
+
+    // 路线 1-C: 通用单控件纯 CPU/GDI 局部直通重绘登记 (仅命中本帧唯一脏控件时生效，其余控件 1 周期指针比较零开销)
+    void register_local_widget_repaint(void* box_ptr, Rect local_rect,
+                                       size_t pre_prim_count, size_t post_prim_count) noexcept {
+        if (!box_ptr || box_ptr != m_local_repaint_watch || m_has_transform || m_opacity < 0.999f ||
+            m_direct_repaint.valid || m_direct_repaint.multiple) {
+            return;
+        }
+        Rect world{
+            local_rect.min_x + m_current_offset.x,
+            local_rect.min_y + m_current_offset.y,
+            local_rect.max_x + m_current_offset.x,
+            local_rect.max_y + m_current_offset.y
+        };
+        Rect clip_w = world;
+        if (!m_clip_stack.empty()) {
+            clip_w = world.intersection(m_clip_stack.back());
+        }
+        if (clip_w.is_empty()) return;
+        m_direct_repaint.box_ptr = box_ptr;
+        m_direct_repaint.world_origin_logical = m_current_offset;
+        m_direct_repaint.pre_prim_count = pre_prim_count;
+        m_direct_repaint.post_prim_count = post_prim_count;
+        m_direct_repaint.is_scroll_view = false;
+        m_direct_repaint.is_generic_widget = true;
+        m_direct_repaint.screen_rect_px = Rect{
+            std::floor(world.min_x * m_render_scale),
+            std::floor(world.min_y * m_render_scale),
+            std::ceil(world.max_x * m_render_scale),
+            std::ceil(world.max_y * m_render_scale)
+        };
+        m_direct_repaint.clip_rect_px = Rect{
+            std::floor(clip_w.min_x * m_render_scale),
+            std::floor(clip_w.min_y * m_render_scale),
+            std::ceil(clip_w.max_x * m_render_scale),
+            std::ceil(clip_w.max_y * m_render_scale)
+        };
+        m_direct_repaint.valid = (m_direct_repaint.clip_rect_px.max_x > m_direct_repaint.clip_rect_px.min_x &&
+                                  m_direct_repaint.clip_rect_px.max_y > m_direct_repaint.clip_rect_px.min_y);
+    }
 
     void register_direct_repaint_candidate(void* box_ptr, Rect local_rect,
                                            bool is_scroll_view = false,
@@ -1061,6 +1111,7 @@ private:
     size_t m_primitive_count{0};
     ScrollBlitHint m_scroll_blit{};
     DirectRepaintCandidate m_direct_repaint{};
+    void* m_local_repaint_watch{nullptr};
 };
 
 } // namespace ktui

@@ -92,6 +92,7 @@ public:
     bool hit_test_touch(HitTestResult& result, PointF local_position) override;
 
     void paint(PaintContext& ctx) override;
+    bool take_local_dirty_rect_logical(Rect& out_local_rect) noexcept override;
 
     [[nodiscard]] float surface_corner_radius() const noexcept override {
         return m_style ? m_style->corner_radius(m_data) : (m_data.is_nested ? 0.0f : 4.0f);
@@ -117,6 +118,9 @@ private:
     bool m_pressed{false};
     bool m_pointer_active{false};
     PointF m_pointer_pos{0.0f, 0.0f};
+    PointF m_prev_paint_pointer_pos{0.0f, 0.0f};
+    bool m_had_prev_paint_pointer{false};
+    bool m_reveal_only_dirty{false};
     Fn<void()> m_on_click;
     std::shared_ptr<RenderBox> m_content_box;
 };

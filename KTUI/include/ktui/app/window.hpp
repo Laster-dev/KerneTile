@@ -265,6 +265,9 @@ public:
     void set_external_d3d12_target(const kernetile::ExternalD3D12Target& target);
     void set_external_d3d11_target(const kernetile::ExternalD3D11Target& target);
     void set_external_d3d9_target(const kernetile::ExternalD3D9Target& target);
+    [[nodiscard]] bool is_cpu_software_rendering() const noexcept {
+        return !m_compute_was_ready && !m_external_d3d12_mode;
+    }
     [[nodiscard]] bool external_d3d12_ready() const noexcept {
         return m_renderer && m_renderer->external_d3d12_ready();
     }
@@ -334,6 +337,7 @@ public:
     void request_redraw() noexcept { m_needs_redraw = true; }
     [[nodiscard]] bool needs_redraw() const noexcept {
         return m_needs_redraw || m_overlay_manager.needs_redraw() ||
+               m_transition_ctrl.is_ripple_active() || m_transition_ctrl.is_crossfade_active() ||
                (m_root_render_box && m_root_render_box->child_needs_paint()) ||
                (m_titlebar_center_box && (m_titlebar_center_box->needs_paint() ||
                                           m_titlebar_center_box->needs_layout() ||
@@ -392,6 +396,7 @@ private:
     uint32_t m_ripple_snap_w{0};
     uint32_t m_ripple_snap_h{0};
     float m_ripple_prev_radius_px{0.0f};
+    bool m_ripple_need_clean_old_fb{false};
     PaintContext::ScrollBlitHint m_last_scroll_blit{};
     bool m_last_scroll_blit_safe_bg{false};
     RenderBox* m_direct_repaint_box{nullptr};
@@ -399,6 +404,7 @@ private:
     Rect m_direct_repaint_clip_px{};
     Vec2 m_direct_repaint_origin_log{};
     bool m_direct_repaint_is_scroll{false};
+    bool m_direct_repaint_is_generic{false};
     std::vector<kernetile::core::UiPrimitive> m_direct_backdrop_prims{};
     bool m_external_d3d12_mode{false};
     bool m_external_frame_recorded{false};

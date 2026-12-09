@@ -38,11 +38,13 @@ public:
     RenderNavigationView() noexcept
         : m_style(StyleRegistry::create<INavigationViewStyle, FluentNavigationViewStyle>()) {
         is_focusable = true;
+        set_repaint_boundary(true);
         setup_behavior();
     }
 
     void request_paint() override { mark_needs_paint(); }
     void request_layout() override { mark_needs_layout(); }
+    bool take_local_dirty_rect_logical(Rect& out_local_rect) noexcept override;
 
     void set_style(std::unique_ptr<INavigationViewStyle> style) {
         m_style = style ? std::move(style) : StyleRegistry::create<INavigationViewStyle, FluentNavigationViewStyle>();
@@ -318,6 +320,11 @@ private:
     Fn<WidgetPtr(const std::string&)> m_page_builder;
 
     NavigationPaneDisplayMode m_last_auto_mode{NavigationPaneDisplayMode::Auto};
+    bool m_pane_local_dirty{false};
+    bool m_painting_pane_only{false};
+    bool m_pane_reveal_only_dirty{false};
+    float m_prev_reveal_y{0.0f};
+    bool m_had_prev_reveal_y{false};
     ChromeButton m_hovered_chrome{ChromeButton::None};
     ChromeButton m_pressed_chrome{ChromeButton::None};
     int m_hovered_row{-1};

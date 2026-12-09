@@ -54,37 +54,37 @@ public:
         state.last_event = event;
         state.connected = true;
 
-        std::vector<RenderBox*> next_chain;
-        std::vector<PointF> next_locals;
-        next_chain.reserve(hit_result.size());
-        next_locals.reserve(hit_result.size());
+        m_next_chain_scratch.clear();
+        m_next_locals_scratch.clear();
+        m_next_chain_scratch.reserve(hit_result.size());
+        m_next_locals_scratch.reserve(hit_result.size());
         for (const auto& entry : hit_result.path()) {
             if (!entry.target) continue;
-            if (std::find(next_chain.begin(), next_chain.end(), entry.target) == next_chain.end()) {
-                next_chain.push_back(entry.target);
-                next_locals.push_back(entry.local_position);
+            if (std::find(m_next_chain_scratch.begin(), m_next_chain_scratch.end(), entry.target) == m_next_chain_scratch.end()) {
+                m_next_chain_scratch.push_back(entry.target);
+                m_next_locals_scratch.push_back(entry.local_position);
             }
         }
 
         // 计算离开集合（旧有新无，保持内->外顺序）与进入集合（新有旧无，反转为外->内顺序）
         m_exited_scratch.clear();
         for (RenderBox* old_node : state.annotations) {
-            if (std::find(next_chain.begin(), next_chain.end(), old_node) == next_chain.end()) {
+            if (std::find(m_next_chain_scratch.begin(), m_next_chain_scratch.end(), old_node) == m_next_chain_scratch.end()) {
                 m_exited_scratch.push_back(old_node);
             }
         }
 
         m_entered_scratch.clear();
         m_entered_locals_scratch.clear();
-        for (size_t i = next_chain.size(); i > 0; --i) {
-            RenderBox* node = next_chain[i - 1];
+        for (size_t i = m_next_chain_scratch.size(); i > 0; --i) {
+            RenderBox* node = m_next_chain_scratch[i - 1];
             if (std::find(state.annotations.begin(), state.annotations.end(), node) == state.annotations.end()) {
                 m_entered_scratch.push_back(node);
-                m_entered_locals_scratch.push_back(next_locals[i - 1]);
+                m_entered_locals_scratch.push_back(m_next_locals_scratch[i - 1]);
             }
         }
 
-        state.annotations = std::move(next_chain);
+        state.annotations.assign(m_next_chain_scratch.begin(), m_next_chain_scratch.end());
 
         m_destroyed_in_dispatch.clear();
 
@@ -105,7 +105,11 @@ public:
         }
 
         // 3. 若未按下按钮（PointerHover），派发 PointerHoverEvent（内 -> 外）
-        if (event.is_hover() && !event.down()) {
+        // 帧后合成刷新 (event.synthesized) 仅在悬停拓扑实际发生 Enter/Exit 变动时补发 Hover，
+        // 避免鼠标静止不动时反复唤醒 pointer_reveal / tactile_press 造成 120FPS 持续空转！
+        const bool dispatch_hover = event.is_hover() && !event.down() &&
+            (!event.synthesized || !m_exited_scratch.empty() || !m_entered_scratch.empty());
+        if (dispatch_hover) {
             for (const auto& entry : hit_result.path()) {
                 RenderBox* target = entry.target;
                 if (!target || is_destroyed_in_dispatch(target)) continue;
@@ -283,6 +287,8 @@ private:
 
     std::unordered_map<int32_t, DeviceState> m_devices;
     std::vector<RenderBox*> m_destroyed_in_dispatch;
+    std::vector<RenderBox*> m_next_chain_scratch;
+    std::vector<PointF> m_next_locals_scratch;
     std::vector<RenderBox*> m_exited_scratch;
     std::vector<RenderBox*> m_entered_scratch;
     std::vector<PointF> m_entered_locals_scratch;

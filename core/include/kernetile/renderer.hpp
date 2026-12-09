@@ -315,11 +315,47 @@ public:
         render_to_bgra8(dst_buffer);
     }
 
+    // 局部脏矩形直写 RGBA8 (与 render_region_to_bgra8 对称，不污染全屏哈希状态)
+    virtual void render_region_to_rgba8(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h) {
+        (void)dirty_x; (void)dirty_y; (void)dirty_w; (void)dirty_h;
+        render_to_rgba8(dst_buffer);
+    }
+
+    // 局部脏矩形直写并临时覆盖 Mica 背景色场（不修改 m_mica_grid 也不重置 DirtyTracker）
+    virtual void render_region_with_mica(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h,
+        bool output_bgra8,
+        bool mica_enabled,
+        const std::array<uint32_t, 16>& mica_grid) {
+        (void)mica_enabled; (void)mica_grid;
+        if (output_bgra8) {
+            render_region_to_bgra8(dst_buffer, dirty_x, dirty_y, dirty_w, dirty_h);
+        } else {
+            render_region_to_rgba8(dst_buffer, dirty_x, dirty_y, dirty_w, dirty_h);
+        }
+    }
+
     // 供路线 1-B 局部直通滚动捕获前序背景图元并精确回放 (零色差还原任意多层嵌套容器背景)
     [[nodiscard]] virtual size_t recorded_primitive_count() const noexcept { return 0; }
     virtual void capture_backdrop_primitives(
         math::Rect region_px, size_t max_prim_index, std::vector<core::UiPrimitive>& out) const {
         (void)region_px; (void)max_prim_index; out.clear();
+    }
+    [[nodiscard]] virtual bool has_overlapping_primitives_after(
+        math::Rect region_px, size_t min_prim_index) const {
+        (void)region_px; (void)min_prim_index; return true;
+    }
+    [[nodiscard]] virtual bool capture_intersecting_backdrop_primitives(
+        math::Rect region_px, size_t max_prim_index, std::vector<core::UiPrimitive>& out) const {
+        (void)region_px; (void)max_prim_index; out.clear(); return false;
+    }
+    virtual void invalidate_dirty_region(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+        (void)x; (void)y; (void)w; (void)h;
     }
     virtual void push_raw_primitives(std::span<const core::UiPrimitive> prims) {
         (void)prims;

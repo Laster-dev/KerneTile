@@ -683,6 +683,10 @@ void RenderDataGrid::perform_layout() {
 }
 
 void RenderDataGrid::paint(PaintContext& ctx) {
+    if (!is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    const size_t pre_prims = ctx.recorded_primitive_count();
     const bool anim_exp_changed = step_expand_animations();
     if (anim_exp_changed) {
         flatten_tree_rows(true);
@@ -777,6 +781,48 @@ void RenderDataGrid::paint(PaintContext& ctx) {
     };
 
     m_style->paint(ctx, size(), m_style_config, state, ThemeContext::current(), *this);
+    ctx.register_local_widget_repaint(this, bounds(), pre_prims, ctx.recorded_primitive_count());
+}
+
+bool RenderDataGrid::take_local_dirty_rect_logical(Rect& out_local_rect) noexcept {
+    if (!m_has_hover_only_dirty) return false;
+    m_has_hover_only_dirty = false;
+    const Rect body_vp = body_rect();
+    if (body_vp.is_empty()) return false;
+    const float row_h = std::max(24.0f, m_style_config.row_height);
+    auto row_y_range = [&](int vi, float& y0, float& y1) -> bool {
+        if (vi < 0 || static_cast<size_t>(vi) >= m_order.size()) return false;
+        float top = static_cast<float>(vi) * row_h;
+        float h = row_h;
+        if (!m_row_tops.empty() && static_cast<size_t>(vi) < m_row_tops.size()) {
+            top = m_row_tops[static_cast<size_t>(vi)];
+            if (static_cast<size_t>(vi) + 1 < m_row_tops.size()) {
+                h = std::max(1.0f, m_row_tops[static_cast<size_t>(vi) + 1] - top);
+            }
+        }
+        y0 = body_vp.min_y + top - m_scroll.offset() - 2.0f;
+        y1 = body_vp.min_y + top + h - m_scroll.offset() + 2.0f;
+        return true;
+    };
+    float min_y = body_vp.max_y, max_y = body_vp.min_y;
+    float ry0 = 0.0f, ry1 = 0.0f;
+    bool any = false;
+    if (row_y_range(m_prev_hovered_vis_row, ry0, ry1)) {
+        min_y = std::min(min_y, ry0);
+        max_y = std::max(max_y, ry1);
+        any = true;
+    }
+    if (row_y_range(m_hovered_vis_row, ry0, ry1)) {
+        min_y = std::min(min_y, ry0);
+        max_y = std::max(max_y, ry1);
+        any = true;
+    }
+    if (!any) return false;
+    min_y = std::clamp(min_y, body_vp.min_y, body_vp.max_y);
+    max_y = std::clamp(max_y, min_y, body_vp.max_y);
+    if (max_y <= min_y) return false;
+    out_local_rect = Rect{body_vp.min_x, min_y, body_vp.max_x, max_y};
+    return true;
 }
 
 std::vector<size_t> RenderDataGrid::visible_col_indices() const {
@@ -1237,10 +1283,16 @@ void RenderDataGrid::setup_behavior() {
         int hr = (hdiv >= 0) ? -1 : hit_body_row(e.local_position);
         cursor_shape = (hdiv >= 0) ? CursorShape::ResizeEW : CursorShape::Arrow;
         if (hdiv != m_hover_divider || hc != m_hovered_col || hr != m_hovered_vis_row) {
+            const bool row_hover_only = (hdiv == m_hover_divider && hc == m_hovered_col && hr != m_hovered_vis_row);
+            const int prev_hr = m_hovered_vis_row;
             m_hover_divider = hdiv;
             m_hovered_col = hc;
             m_hovered_vis_row = hr;
             mark_needs_paint();
+            if (row_hover_only) {
+                m_prev_hovered_vis_row = prev_hr;
+                m_has_hover_only_dirty = true;
+            }
         }
     };
 

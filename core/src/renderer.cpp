@@ -1182,6 +1182,36 @@ public:
         uint32_t dirty_x, uint32_t dirty_y,
         uint32_t dirty_w, uint32_t dirty_h) override
     {
+        render_region_internal(dst_buffer, dirty_x, dirty_y, dirty_w, dirty_h, true, m_mica_enabled, m_mica_grid);
+    }
+
+    void render_region_to_rgba8(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h) override
+    {
+        render_region_internal(dst_buffer, dirty_x, dirty_y, dirty_w, dirty_h, false, m_mica_enabled, m_mica_grid);
+    }
+
+    void render_region_with_mica(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h,
+        bool output_bgra8,
+        bool mica_enabled,
+        const std::array<uint32_t, 16>& mica_grid) override
+    {
+        render_region_internal(dst_buffer, dirty_x, dirty_y, dirty_w, dirty_h, output_bgra8, mica_enabled, mica_grid);
+    }
+
+    void render_region_internal(
+        uint8_t* dst_buffer,
+        uint32_t dirty_x, uint32_t dirty_y,
+        uint32_t dirty_w, uint32_t dirty_h,
+        bool output_bgra8,
+        bool mica_enabled,
+        const std::array<uint32_t, 16>& mica_grid)
+    {
         if (!dst_buffer || dirty_w == 0u || dirty_h == 0u) return;
         if (dirty_x >= m_config.width || dirty_y >= m_config.height) return;
         dirty_w = std::min(dirty_w, m_config.width - dirty_x);
@@ -1199,82 +1229,148 @@ public:
         const uint32_t local_ty = ty1 - ty0 + 1u;
         const uint32_t local_tile_count = local_tx * local_ty;
 
-        // 仅对落入 [tx0..tx1] x [ty0..ty1] 的局部瓦片建立轻量级紧凑分箱，彻底跳过全屏 4000 瓦片分箱与 Hash！
+        // 仅对落入 [tx0..tx1] x [ty0..ty1] 的局部瓦片建立轻量级紧凑分箱，彻底跳过全屏瓦片清零、分箱与 Hash！
         const uint32_t total_tiles = tiles_x * tiles_y;
-        m_region_headers.assign(total_tiles, core::TileHeader{});
+        if (m_region_headers.size() < total_tiles) {
+            m_region_headers.resize(total_tiles);
+        }
         m_region_counts.assign(local_tile_count, 0u);
         m_region_dirty_ids.clear();
         m_region_dirty_ids.reserve(local_tile_count);
 
         const uint32_t prim_count = static_cast<uint32_t>(m_primitives.size());
         const auto clips = m_clip_stack.get_clips();
+        m_region_prim_meta.clear();
+        m_region_prim_meta.reserve(prim_count);
+        const int reg_px0 = static_cast<int>(tx0 * 16u);
+        const int reg_py0 = static_cast<int>(ty0 * 16u);
+        const int reg_px1 = static_cast<int>((tx1 + 1u) * 16u);
+        const int reg_py1 = static_cast<int>((ty1 + 1u) * 16u);
+
         for (uint32_t pi = 0; pi < prim_count; ++pi) {
             const auto& p = m_primitives[pi];
+            const bool is_reveal = (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal)) != 0u;
+            const bool is_glyph_or_icon = (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon)) != 0u;
+            float bmin_x = p.min_x;
+            float bmin_y = p.min_y;
+            float bmax_x = p.max_x;
+            float bmax_y = p.max_y;
             float pad = 1.0f;
-            if (p.shadow_blur > 0.0f &&
-                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon)) == 0u) {
+            if (is_reveal) {
+                const float rr = p.shadow_blur;
+                if (rr <= 0.001f) continue;
+                bmin_x = std::max(bmin_x, p.shadow_offset_x - rr - 1.0f);
+                bmin_y = std::max(bmin_y, p.shadow_offset_y - rr - 1.0f);
+                bmax_x = std::min(bmax_x, p.shadow_offset_x + rr + 1.0f);
+                bmax_y = std::min(bmax_y, p.shadow_offset_y + rr + 1.0f);
+                if (bmin_x >= bmax_x || bmin_y >= bmax_y) continue;
+            } else if (p.shadow_blur > 0.0f && !is_glyph_or_icon) {
                 pad = p.shadow_blur * 3.0f + std::max(std::abs(p.shadow_offset_x), std::abs(p.shadow_offset_y)) +
                       std::max(0.0f, p.shadow_spread) + 2.0f;
             }
-            const int px0 = std::max<int>(static_cast<int>(tx0 * 16u), static_cast<int>(std::floor(p.min_x - pad)));
-            const int py0 = std::max<int>(static_cast<int>(ty0 * 16u), static_cast<int>(std::floor(p.min_y - pad)));
-            const int px1 = std::min<int>(static_cast<int>((tx1 + 1u) * 16u), static_cast<int>(std::ceil(p.max_x + pad)));
-            const int py1 = std::min<int>(static_cast<int>((ty1 + 1u) * 16u), static_cast<int>(std::ceil(p.max_y + pad)));
+            if (p.clip_index != core::INVALID_INDEX_U16 && p.clip_index < clips.size()) {
+                uint32_t curr = p.clip_index;
+                uint32_t safety = 0;
+                while (curr != core::INVALID_INDEX_U32 && curr < clips.size() && safety < 32) {
+                    ++safety;
+                    const auto& cl = clips[curr];
+                    bmin_x = std::max(bmin_x, cl.min_x);
+                    bmin_y = std::max(bmin_y, cl.min_y);
+                    bmax_x = std::min(bmax_x, cl.max_x);
+                    bmax_y = std::min(bmax_y, cl.max_y);
+                    curr = cl.parent_index;
+                }
+                if (bmin_x >= bmax_x || bmin_y >= bmax_y) continue;
+            }
+            const int px0 = std::max<int>(reg_px0, static_cast<int>(std::floor(bmin_x - pad)));
+            const int py0 = std::max<int>(reg_py0, static_cast<int>(std::floor(bmin_y - pad)));
+            const int px1 = std::min<int>(reg_px1, static_cast<int>(std::ceil(bmax_x + pad)));
+            const int py1 = std::min<int>(reg_py1, static_cast<int>(std::ceil(bmax_y + pad)));
             if (px1 <= px0 || py1 <= py0) continue;
-            const uint32_t ptx0 = static_cast<uint32_t>(px0) / 16u;
-            const uint32_t pty0 = static_cast<uint32_t>(py0) / 16u;
-            const uint32_t ptx1 = std::min(tx1, static_cast<uint32_t>(px1 - 1) / 16u);
-            const uint32_t pty1 = std::min(ty1, static_cast<uint32_t>(py1 - 1) / 16u);
-            for (uint32_t ty = pty0; ty <= pty1; ++ty) {
+
+            RegionPrimMeta meta{};
+            meta.prim_idx = pi;
+            meta.ptx0 = static_cast<uint16_t>(static_cast<uint32_t>(px0) / 16u);
+            meta.pty0 = static_cast<uint16_t>(static_cast<uint32_t>(py0) / 16u);
+            meta.ptx1 = static_cast<uint16_t>(std::min(tx1, static_cast<uint32_t>(px1 - 1) / 16u));
+            meta.pty1 = static_cast<uint16_t>(std::min(ty1, static_cast<uint32_t>(py1 - 1) / 16u));
+
+            // 空心边框内部瓦片剔除（与全屏 TileBinner 保持一致）
+            if (p.border_width > 0.0f && !is_glyph_or_icon && !is_reveal && p.shadow_blur <= 0.0f &&
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow)) == 0u) {
+                const float cap_r = std::min((p.max_x - p.min_x) * 0.5f, (p.max_y - p.min_y) * 0.5f);
+                const float max_r = std::max({p.radius_top_left, p.radius_top_right, p.radius_bottom_right, p.radius_bottom_left});
+                const float corner_reach = std::min(cap_r, std::min(max_r, cap_r) * 1.36f);
+                const float inset = p.border_width + corner_reach + 1.0f;
+                const float ix0_f = p.min_x + inset;
+                const float iy0_f = p.min_y + inset;
+                const float ix1_f = p.max_x - inset;
+                const float iy1_f = p.max_y - inset;
+                if (ix1_f - ix0_f >= 32.0f && iy1_f - iy0_f >= 32.0f) {
+                    const int htx0 = static_cast<int>(std::ceil(ix0_f / 16.0f));
+                    const int hty0 = static_cast<int>(std::ceil(iy0_f / 16.0f));
+                    const int htx1 = static_cast<int>(std::floor(ix1_f / 16.0f)) - 1;
+                    const int hty1 = static_cast<int>(std::floor(iy1_f / 16.0f)) - 1;
+                    if (htx0 <= htx1 && hty0 <= hty1) {
+                        meta.hollow = 1u;
+                        meta.htx0 = static_cast<uint16_t>(std::max<int>(0, htx0));
+                        meta.hty0 = static_cast<uint16_t>(std::max<int>(0, hty0));
+                        meta.htx1 = static_cast<uint16_t>(std::max<int>(0, htx1));
+                        meta.hty1 = static_cast<uint16_t>(std::max<int>(0, hty1));
+                    }
+                }
+            }
+            m_region_prim_meta.push_back(meta);
+
+            for (uint32_t ty = meta.pty0; ty <= meta.pty1; ++ty) {
                 const uint32_t row = (ty - ty0) * local_tx;
-                for (uint32_t tx = ptx0; tx <= ptx1; ++tx) {
-                    m_region_counts[row + (tx - tx0)]++;
+                if (meta.hollow && ty >= meta.hty0 && ty <= meta.hty1) {
+                    const uint32_t left_end = std::min<uint32_t>(meta.ptx1 + 1u, meta.htx0);
+                    for (uint32_t tx = meta.ptx0; tx < left_end; ++tx) {
+                        m_region_counts[row + (tx - tx0)]++;
+                    }
+                    const uint32_t right_start = std::max<uint32_t>(meta.ptx0, static_cast<uint32_t>(meta.htx1) + 1u);
+                    for (uint32_t tx = right_start; tx <= meta.ptx1; ++tx) {
+                        m_region_counts[row + (tx - tx0)]++;
+                    }
+                } else {
+                    for (uint32_t tx = meta.ptx0; tx <= meta.ptx1; ++tx) {
+                        m_region_counts[row + (tx - tx0)]++;
+                    }
                 }
             }
         }
 
         uint32_t total_refs = 0u;
+        m_region_write_pos.resize(local_tile_count);
         for (uint32_t ly = 0; ly < local_ty; ++ly) {
             for (uint32_t lx = 0; lx < local_tx; ++lx) {
                 const uint32_t li = ly * local_tx + lx;
                 const uint32_t tid = (ty0 + ly) * tiles_x + (tx0 + lx);
                 m_region_headers[tid].primitive_offset = total_refs;
-                m_region_headers[tid].primitive_count = m_region_counts[li];
+                m_region_headers[tid].primitive_count = static_cast<uint16_t>(std::min<uint32_t>(m_region_counts[li], 0xFFFFu));
+                m_region_write_pos[li] = total_refs;
                 total_refs += m_region_counts[li];
                 m_region_dirty_ids.push_back(tid);
             }
         }
         m_region_indices.resize(total_refs);
-        std::vector<uint32_t> write_pos(local_tile_count, 0u);
-        for (uint32_t ly = 0; ly < local_ty; ++ly) {
-            for (uint32_t lx = 0; lx < local_tx; ++lx) {
-                const uint32_t li = ly * local_tx + lx;
-                const uint32_t tid = (ty0 + ly) * tiles_x + (tx0 + lx);
-                write_pos[li] = m_region_headers[tid].primitive_offset;
-            }
-        }
-        for (uint32_t pi = 0; pi < prim_count; ++pi) {
-            const auto& p = m_primitives[pi];
-            float pad = 1.0f;
-            if (p.shadow_blur > 0.0f &&
-                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon)) == 0u) {
-                pad = p.shadow_blur * 3.0f + std::max(std::abs(p.shadow_offset_x), std::abs(p.shadow_offset_y)) +
-                      std::max(0.0f, p.shadow_spread) + 2.0f;
-            }
-            const int px0 = std::max<int>(static_cast<int>(tx0 * 16u), static_cast<int>(std::floor(p.min_x - pad)));
-            const int py0 = std::max<int>(static_cast<int>(ty0 * 16u), static_cast<int>(std::floor(p.min_y - pad)));
-            const int px1 = std::min<int>(static_cast<int>((tx1 + 1u) * 16u), static_cast<int>(std::ceil(p.max_x + pad)));
-            const int py1 = std::min<int>(static_cast<int>((ty1 + 1u) * 16u), static_cast<int>(std::ceil(p.max_y + pad)));
-            if (px1 <= px0 || py1 <= py0) continue;
-            const uint32_t ptx0 = static_cast<uint32_t>(px0) / 16u;
-            const uint32_t pty0 = static_cast<uint32_t>(py0) / 16u;
-            const uint32_t ptx1 = std::min(tx1, static_cast<uint32_t>(px1 - 1) / 16u);
-            const uint32_t pty1 = std::min(ty1, static_cast<uint32_t>(py1 - 1) / 16u);
-            for (uint32_t ty = pty0; ty <= pty1; ++ty) {
+        for (const auto& meta : m_region_prim_meta) {
+            for (uint32_t ty = meta.pty0; ty <= meta.pty1; ++ty) {
                 const uint32_t row = (ty - ty0) * local_tx;
-                for (uint32_t tx = ptx0; tx <= ptx1; ++tx) {
-                    const uint32_t li = row + (tx - tx0);
-                    m_region_indices[write_pos[li]++] = pi;
+                if (meta.hollow && ty >= meta.hty0 && ty <= meta.hty1) {
+                    const uint32_t left_end = std::min<uint32_t>(meta.ptx1 + 1u, meta.htx0);
+                    for (uint32_t tx = meta.ptx0; tx < left_end; ++tx) {
+                        m_region_indices[m_region_write_pos[row + (tx - tx0)]++] = meta.prim_idx;
+                    }
+                    const uint32_t right_start = std::max<uint32_t>(meta.ptx0, static_cast<uint32_t>(meta.htx1) + 1u);
+                    for (uint32_t tx = right_start; tx <= meta.ptx1; ++tx) {
+                        m_region_indices[m_region_write_pos[row + (tx - tx0)]++] = meta.prim_idx;
+                    }
+                } else {
+                    for (uint32_t tx = meta.ptx0; tx <= meta.ptx1; ++tx) {
+                        m_region_indices[m_region_write_pos[row + (tx - tx0)]++] = meta.prim_idx;
+                    }
                 }
             }
         }
@@ -1294,12 +1390,12 @@ public:
         params.color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
         params.color_atlas_height = m_color_atlas ? m_color_atlas->get_height() : 0u;
         params.direct_images = m_direct_images;
-        params.mica_enabled = m_mica_enabled;
-        params.mica_grid = m_mica_grid;
+        params.mica_enabled = mica_enabled;
+        params.mica_grid = mica_grid;
         params.enable_dithering = m_config.enable_dithering;
         params.enable_font_gamma = m_config.enable_font_gamma;
         params.enable_acrylic_grain = m_config.enable_acrylic_grain;
-        params.output_bgra8 = true;
+        params.output_bgra8 = output_bgra8;
 
         cpu::CpuTileRasterizer::render(params, dst_buffer);
         m_atlas.clear_dirty_rects();
@@ -1326,6 +1422,103 @@ public:
                 out.push_back(p);
             }
         }
+    }
+
+    [[nodiscard]] bool has_overlapping_primitives_after(
+        math::Rect region_px, size_t min_prim_index) const override
+    {
+        for (size_t i = min_prim_index; i < m_primitives.size(); ++i) {
+            const auto& p = m_primitives[i];
+            float pad = 1.0f;
+            if (p.shadow_blur > 0.0f &&
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon |
+                                                 core::PrimitiveFlags::IsPointerReveal)) == 0u) {
+                pad = p.shadow_blur * 3.0f + std::max(std::abs(p.shadow_offset_x), std::abs(p.shadow_offset_y)) +
+                      std::max(0.0f, p.shadow_spread) + 2.0f;
+            }
+            if (p.max_x + pad <= region_px.min_x || p.min_x - pad >= region_px.max_x ||
+                p.max_y + pad <= region_px.min_y || p.min_y - pad >= region_px.max_y) {
+                continue;
+            }
+            // 空心外描边（如无边框窗口末尾绘制的全屏 1px paint_outer_border）：
+            // 若 region_px 严格位于空心内部，不构成遮挡！
+            if (p.border_width > 0.0f && p.shadow_blur <= 0.0f &&
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon |
+                                                 core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow)) == 0u) {
+                const float max_r = std::max({p.radius_top_left, p.radius_top_right, p.radius_bottom_right, p.radius_bottom_left});
+                const float inset = p.border_width + max_r + 1.0f;
+                if (p.min_x + inset <= region_px.min_x && p.max_x - inset >= region_px.max_x &&
+                    p.min_y + inset <= region_px.min_y && p.max_y - inset >= region_px.max_y) {
+                    continue;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool capture_intersecting_backdrop_primitives(
+        math::Rect region_px, size_t max_prim_index, std::vector<core::UiPrimitive>& out) const override
+    {
+        out.clear();
+        const size_t lim = std::min(max_prim_index, m_primitives.size());
+        const auto clips = m_clip_stack.get_clips();
+        for (size_t i = 0; i < lim; ++i) {
+            core::UiPrimitive p = m_primitives[i];
+            float pad = 1.0f;
+            if (p.shadow_blur > 0.0f &&
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon |
+                                                 core::PrimitiveFlags::IsPointerReveal)) == 0u) {
+                pad = p.shadow_blur * 3.0f + std::max(std::abs(p.shadow_offset_x), std::abs(p.shadow_offset_y)) +
+                      std::max(0.0f, p.shadow_spread) + 2.0f;
+            }
+            if (p.max_x + pad <= region_px.min_x || p.min_x - pad >= region_px.max_x ||
+                p.max_y + pad <= region_px.min_y || p.min_y - pad >= region_px.max_y) {
+                continue;
+            }
+            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0u) {
+                out.clear();
+                return false;
+            }
+            if (p.clip_index != core::INVALID_INDEX_U16 && p.clip_index < clips.size()) {
+                // 若背景图元本身依赖裁剪链且该裁剪的内接平直区未完全覆盖 region_px，安全回退全帧
+                uint32_t curr = p.clip_index;
+                uint32_t safety = 0;
+                while (curr != core::INVALID_INDEX_U32 && curr < clips.size() && safety < 32) {
+                    ++safety;
+                    const auto& cl = clips[curr];
+                    const float cr = (cl.corner_radius > 0.001f) ? (cl.corner_radius + 0.5f) : -0.01f;
+                    if (cl.min_x + cr > region_px.min_x || cl.max_x - cr < region_px.max_x ||
+                        cl.min_y + cr > region_px.min_y || cl.max_y - cr < region_px.max_y) {
+                        out.clear();
+                        return false;
+                    }
+                    curr = cl.parent_index;
+                }
+            }
+            if (out.size() >= 64u) {
+                out.clear();
+                return false;
+            }
+            p.clip_index = core::INVALID_INDEX_U16;
+            out.push_back(p);
+        }
+        return true;
+    }
+
+    void invalidate_dirty_region(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        if (w == 0u || h == 0u) return;
+        const uint32_t tiles_x = m_grid.get_num_tiles_x();
+        const uint32_t tiles_y = m_grid.get_num_tiles_y();
+        if (tiles_x == 0u || tiles_y == 0u) return;
+        if (x >= m_config.width || y >= m_config.height) return;
+        w = std::min(w, m_config.width - x);
+        h = std::min(h, m_config.height - y);
+        const uint32_t tx0 = x / 16u;
+        const uint32_t ty0 = y / 16u;
+        const uint32_t tx1 = std::min(tiles_x - 1u, (x + w - 1u) / 16u);
+        const uint32_t ty1 = std::min(tiles_y - 1u, (y + h - 1u) / 16u);
+        m_dirty_tracker.invalidate_region(tiles_x, tx0, ty0, tx1, ty1);
     }
 
     void push_raw_primitives(std::span<const core::UiPrimitive> prims) override {
@@ -1657,10 +1850,18 @@ private:
     std::vector<core::UiPrimitive> m_primitives{};
     std::vector<uint32_t> m_dirty_tile_ids{};
     std::vector<uint8_t> m_backdrop_tile_marks{};
+    struct RegionPrimMeta {
+        uint32_t prim_idx{0};
+        uint16_t ptx0{0}, pty0{0}, ptx1{0}, pty1{0};
+        uint16_t htx0{0}, hty0{0}, htx1{0}, hty1{0};
+        uint8_t hollow{0};
+    };
     std::vector<core::TileHeader> m_region_headers{};
     std::vector<uint32_t> m_region_counts{};
+    std::vector<uint32_t> m_region_write_pos{};
     std::vector<uint32_t> m_region_indices{};
     std::vector<uint32_t> m_region_dirty_ids{};
+    std::vector<RegionPrimMeta> m_region_prim_meta{};
     uint32_t m_skip_x{0}, m_skip_y{0}, m_skip_w{0}, m_skip_h{0};
     tile::BinningResult m_last_binning{};
     tile::DirtyTrackingResult m_last_dirty_result{};

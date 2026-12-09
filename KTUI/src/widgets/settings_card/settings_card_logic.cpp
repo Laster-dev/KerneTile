@@ -86,7 +86,28 @@ bool RenderSettingsCard::hit_test_touch(HitTestResult& result, PointF local_posi
     return true;
 }
 
+bool RenderSettingsCard::take_local_dirty_rect_logical(Rect& out_local_rect) noexcept {
+    if (!m_reveal_only_dirty || !m_pointer_active || !m_had_prev_paint_pointer) {
+        return false;
+    }
+    constexpr float kRevealPad = 144.0f;
+    const float x0 = std::max(0.0f, std::floor(std::min(m_prev_paint_pointer_pos.x, m_pointer_pos.x) - kRevealPad));
+    const float y0 = std::max(0.0f, std::floor(std::min(m_prev_paint_pointer_pos.y, m_pointer_pos.y) - kRevealPad));
+    const float x1 = std::min(size().x, std::ceil(std::max(m_prev_paint_pointer_pos.x, m_pointer_pos.x) + kRevealPad));
+    const float y1 = std::min(size().y, std::ceil(std::max(m_prev_paint_pointer_pos.y, m_pointer_pos.y) + kRevealPad));
+    if (x1 <= x0 || y1 <= y0) return false;
+    out_local_rect = Rect::from_xywh(x0, y0, x1 - x0, y1 - y0);
+    return true;
+}
+
 void RenderSettingsCard::paint(PaintContext& ctx) {
+    if (!is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    m_reveal_only_dirty = false;
+    m_had_prev_paint_pointer = m_pointer_active;
+    m_prev_paint_pointer_pos = m_pointer_pos;
+    const size_t pre_prims = ctx.recorded_primitive_count();
     if (!m_style) {
         m_style = StyleRegistry::create<ISettingsCardStyle, FluentSettingsCardStyle>();
     }
@@ -99,6 +120,7 @@ void RenderSettingsCard::paint(PaintContext& ctx) {
         .pointer_local_pos = m_pointer_pos
     };
     m_style->paint(ctx, bounds(), m_data, state, m_style_config, m_metrics, m_content_box.get(), ThemeContext::current());
+    ctx.register_local_widget_repaint(this, bounds(), pre_prims, ctx.recorded_primitive_count());
 }
 
 void RenderSettingsCard::setup_behavior() {
@@ -134,17 +156,20 @@ void RenderSettingsCard::setup_behavior() {
     on_pointer_enter = [this](PointerEvent&) {
         if (m_data.is_click_enabled && !m_data.disabled) {
             m_hovered = true;
+            m_reveal_only_dirty = false;
             mark_needs_paint();
         }
     };
     on_pointer_hover = [this](PointerEvent& e) {
         if (e.device_kind != PointerDeviceKind::Touch &&
             ThemeContext::current().resolve_pointer_reveal(m_style_config.enable_pointer_reveal) && !m_data.disabled) {
-            if (!m_pointer_active ||
-                std::abs(m_pointer_pos.x - e.local_position.x) > 0.01f ||
-                std::abs(m_pointer_pos.y - e.local_position.y) > 0.01f) {
+            const bool was_active = m_pointer_active;
+            if (!was_active ||
+                std::abs(m_pointer_pos.x - e.local_position.x) >= 1.5f ||
+                std::abs(m_pointer_pos.y - e.local_position.y) >= 1.5f) {
                 m_pointer_active = true;
                 m_pointer_pos = e.local_position;
+                m_reveal_only_dirty = was_active;
                 mark_needs_paint();
             }
         }
@@ -152,6 +177,7 @@ void RenderSettingsCard::setup_behavior() {
     on_pointer_exit = [this](PointerEvent&) {
         bool need_paint = m_pointer_active;
         m_pointer_active = false;
+        m_reveal_only_dirty = false;
         if (m_hovered || m_pressed) {
             m_hovered = false;
             m_pressed = false;
@@ -352,8 +378,8 @@ void RenderSettingsExpander::setup_behavior() {
             e.device_kind != PointerDeviceKind::Touch) {
             if (over_hdr) {
                 if (!m_pointer_in_header ||
-                    std::abs(m_pointer_pos.x - e.local_position.x) > 0.01f ||
-                    std::abs(m_pointer_pos.y - e.local_position.y) > 0.01f) {
+                    std::abs(m_pointer_pos.x - e.local_position.x) >= 1.5f ||
+                    std::abs(m_pointer_pos.y - e.local_position.y) >= 1.5f) {
                     m_pointer_in_header = true;
                     m_pointer_pos = e.local_position;
                     need_paint = true;

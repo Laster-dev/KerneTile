@@ -68,8 +68,8 @@ public:
         }
     }
 
-    void on_move(PointF local_pos, Vec2 size) noexcept {
-        if (!m_enabled) return;
+    bool on_move(PointF local_pos, Vec2 size) noexcept {
+        if (!m_enabled) return false;
         m_hovered = true;
         if (m_hover_weight) {
             m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
@@ -78,7 +78,14 @@ public:
         const float factor = m_pressed ? 1.0f : (m_hover_weight ? 0.92f : 0.45f);
         m_nx_spring.rebind(m_nx_spring.value(), m_nx_spring.velocity(), lever.x * factor);
         m_ny_spring.rebind(m_ny_spring.value(), m_ny_spring.velocity(), lever.y * factor);
-        wake();
+        const bool needs_tick = !m_press_spring.is_settled() ||
+                                !m_hover_spring.is_settled() ||
+                                !m_nx_spring.is_settled() ||
+                                !m_ny_spring.is_settled();
+        if (needs_tick) {
+            wake();
+        }
+        return needs_tick;
     }
 
     void on_down(PointF local_pos, Vec2 size) noexcept {

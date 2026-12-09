@@ -179,14 +179,22 @@ int Application::run() {
 #else
     auto active_refresh_hz = [this]() -> uint32_t {
         uint32_t max_hz = 0;
+        bool all_cpu_sw = !m_windows.empty();
         for (const auto& win : m_windows) {
-            if (win && !win->is_closed() && win->platform_window()) {
-                uint32_t hz = win->platform_window()->refresh_rate();
-                if (hz > max_hz) max_hz = hz;
+            if (win && !win->is_closed()) {
+                if (!win->is_cpu_software_rendering()) {
+                    all_cpu_sw = false;
+                }
+                if (win->platform_window()) {
+                    uint32_t hz = win->platform_window()->refresh_rate();
+                    if (hz > max_hz) max_hz = hz;
+                }
             }
         }
         if (max_hz == 0) max_hz = 60;
-        return std::clamp(max_hz, 30u, 240u);
+        // 纯 CPU/GDI 软件渲染模式将帧率上限钳制在 60Hz，避免 144~240Hz 高刷屏下软件光栅化与 GDI BitBlt 成倍放大 CPU 占用
+        const uint32_t cap_hz = all_cpu_sw ? 60u : 240u;
+        return std::clamp(max_hz, 30u, cap_hz);
     };
 
     constexpr auto kFrameJitterTolerance = std::chrono::microseconds(500);

@@ -167,7 +167,8 @@ public:
     [[nodiscard]] bool needs_redraw() const noexcept {
         return std::any_of(m_entries.begin(), m_entries.end(), [](const OverlayEntry& entry) {
             const auto& content = entry.content;
-            return content && (content->needs_paint() || content->needs_layout() || content->child_needs_layout());
+            return content && (content->needs_paint() || content->child_needs_paint() ||
+                               content->needs_layout() || content->child_needs_layout());
         });
     }
 

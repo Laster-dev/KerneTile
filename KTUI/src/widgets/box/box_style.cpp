@@ -47,15 +47,27 @@ void FluentBoxStyle::on_pointer_enter(const BoxData& data, StyleHost& host) {
 }
 
 void FluentBoxStyle::on_pointer_hover(PointF local_pos, Vec2 box_size, const BoxData& data, StyleHost& host) {
+    bool dirty = false;
     if (data.pointer_reveal) {
         if (m_hover_spring.target() < 0.5f) {
             m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 1.0f);
             m_has_hover_tick = false;
+            dirty = true;
         }
-        host.request_paint();
+        if (!m_has_last_reveal_pos ||
+            std::abs(local_pos.x - m_last_reveal_pos.x) >= 1.5f ||
+            std::abs(local_pos.y - m_last_reveal_pos.y) >= 1.5f) {
+            m_has_last_reveal_pos = true;
+            m_last_reveal_pos = local_pos;
+            dirty = true;
+        }
     }
     if (m_tactile_press.enabled()) {
-        m_tactile_press.on_move(local_pos, box_size);
+        if (m_tactile_press.on_move(local_pos, box_size)) {
+            dirty = true;
+        }
+    }
+    if (dirty) {
         host.request_paint();
     }
 }
@@ -75,6 +87,7 @@ void FluentBoxStyle::on_pointer_up(const BoxData& /*data*/, StyleHost& host) {
 }
 
 void FluentBoxStyle::on_pointer_exit(const BoxData& data, StyleHost& host) {
+    m_has_last_reveal_pos = false;
     if (data.pointer_reveal || (data.theme_card && data.has_on_click)) {
         m_hover_spring.rebind(m_hover_spring.value(), m_hover_spring.velocity(), 0.0f);
         m_has_hover_tick = false;
@@ -93,6 +106,7 @@ void FluentBoxStyle::on_pointer_cancel(const BoxData& data, StyleHost& host) {
 void FluentBoxStyle::reset_hover() {
     m_hover_spring.reset(0.0f);
     m_has_hover_tick = false;
+    m_has_last_reveal_pos = false;
 }
 
 BoxPaintResult FluentBoxStyle::paint_background(

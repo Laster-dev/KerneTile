@@ -193,6 +193,10 @@ float RenderDecoratedBox::resolve_effective_corner_radius() const noexcept {
 }
 
 void RenderDecoratedBox::paint(PaintContext& context) {
+    if (m_data.pointer_reveal && !is_repaint_boundary()) {
+        set_repaint_boundary(true);
+    }
+    const size_t pre_prims = context.recorded_primitive_count();
     const Rect base_rect = bounds();
     const float effective_r = resolve_effective_corner_radius();
     const BoxPaintResult res = active_style().paint_background(
@@ -216,6 +220,9 @@ void RenderDecoratedBox::paint(PaintContext& context) {
     }
     if (m_data.clip_content) {
         context.pop_clip();
+    }
+    if (m_data.pointer_reveal) {
+        context.register_local_widget_repaint(this, base_rect, pre_prims, context.recorded_primitive_count());
     }
 }
 
