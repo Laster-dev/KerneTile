@@ -60,7 +60,7 @@ struct PivotData {
     bool equal_width{false};
     bool show_divider{false};
     bool has_content{false};
-    PivotOverflowMode overflow_mode{PivotOverflowMode::Scroll};
+    PivotOverflowMode overflow_mode{PivotOverflowMode::Wrap};
 };
 
 // Pivot 交互状态快照

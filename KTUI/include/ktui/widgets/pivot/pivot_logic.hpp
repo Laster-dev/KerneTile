@@ -164,7 +164,7 @@ private:
     float m_item_spacing{4.0f};
     bool m_equal_width{false};
     bool m_show_divider{false};
-    PivotOverflowMode m_overflow_mode{PivotOverflowMode::Scroll};
+    PivotOverflowMode m_overflow_mode{PivotOverflowMode::Wrap};
     float m_scroll_x{0.0f};
     Fn<WidgetPtr(int)> m_content_builder;
     Fn<void(int)> m_on_selected;
@@ -194,7 +194,7 @@ struct PivotProps {
     float item_spacing{4.0f};
     bool equal_width{false};
     bool show_divider{false};
-    PivotOverflowMode overflow_mode{PivotOverflowMode::Scroll};
+    PivotOverflowMode overflow_mode{PivotOverflowMode::Wrap};
     Fn<WidgetPtr(int)> content_builder{nullptr};
     Fn<void(int)> on_change{nullptr};
     std::function<std::unique_ptr<IPivotStyle>()> style_factory;
