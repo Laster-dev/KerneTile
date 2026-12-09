@@ -75,23 +75,23 @@ target_compile_features(ktui_pal PUBLIC cxx_std_20)
 target_link_libraries(ktui_pal PUBLIC kernetile_core kernetile_engine)
 if (KTUI_ENABLE_PCH AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16" AND NOT KERNETILE_ZIG_CXX AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
     target_precompile_headers(ktui_pal PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:<algorithm>>
-        $<$<COMPILE_LANGUAGE:CXX>:<array>>
-        $<$<COMPILE_LANGUAGE:CXX>:<chrono>>
-        $<$<COMPILE_LANGUAGE:CXX>:<cmath>>
-        $<$<COMPILE_LANGUAGE:CXX>:<cstdint>>
-        $<$<COMPILE_LANGUAGE:CXX>:<functional>>
-        $<$<COMPILE_LANGUAGE:CXX>:<memory>>
-        $<$<COMPILE_LANGUAGE:CXX>:<optional>>
-        $<$<COMPILE_LANGUAGE:CXX>:<string>>
-        $<$<COMPILE_LANGUAGE:CXX>:<string_view>>
-        $<$<COMPILE_LANGUAGE:CXX>:<unordered_map>>
-        $<$<COMPILE_LANGUAGE:CXX>:<utility>>
-        $<$<COMPILE_LANGUAGE:CXX>:<vector>>
-        $<$<COMPILE_LANGUAGE:CXX>:<ktui/pal/platform_types.hpp>>
-        $<$<COMPILE_LANGUAGE:CXX>:<ktui/theme/theme.hpp>>
-        $<$<COMPILE_LANGUAGE:CXX>:<ktui/presentation/paint_context.hpp>>
-        $<$<COMPILE_LANGUAGE:CXX>:<ktui/tree/render_box.hpp>>
+        <algorithm>
+        <array>
+        <chrono>
+        <cmath>
+        <cstdint>
+        <functional>
+        <memory>
+        <optional>
+        <string>
+        <string_view>
+        <unordered_map>
+        <utility>
+        <vector>
+        <ktui/pal/platform_types.hpp>
+        <ktui/theme/theme.hpp>
+        <ktui/presentation/paint_context.hpp>
+        <ktui/tree/render_box.hpp>
     )
     foreach(_kt_no_pch_src
         src/presentation/svg_engine.cpp
@@ -178,6 +178,7 @@ else()
                     DEPENDS "${KT_XDG_SHELL_XML}"
                     COMMENT "Generating Wayland xdg-shell client protocol"
                 )
+                set_source_files_properties("${KT_XDG_C}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
                 target_sources(ktui_pal PRIVATE src/pal/wayland_backend.cpp "${KT_XDG_C}" "${KT_XDG_H}")
                 target_include_directories(ktui_pal PRIVATE "${KT_WL_GEN_DIR}" ${WAYLAND_CLIENT_INCLUDE_DIRS} ${XKBCOMMON_INCLUDE_DIRS})
                 target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND=1)
@@ -194,6 +195,7 @@ else()
                         DEPENDS "${KT_FRAC_XML}"
                         COMMENT "Generating Wayland fractional-scale-v1 client protocol"
                     )
+                    set_source_files_properties("${KT_FRAC_C}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
                     target_sources(ktui_pal PRIVATE "${KT_FRAC_C}" "${KT_FRAC_H}")
                     target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND_FRACTIONAL_SCALE=1)
                 endif()
@@ -209,6 +211,7 @@ else()
                         DEPENDS "${KT_TI_XML}"
                         COMMENT "Generating Wayland text-input-unstable-v3 client protocol"
                     )
+                    set_source_files_properties("${KT_TI_C}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
                     target_sources(ktui_pal PRIVATE "${KT_TI_C}" "${KT_TI_H}")
                     target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_WAYLAND_TEXT_INPUT=1)
                 endif()
