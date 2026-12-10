@@ -372,10 +372,11 @@ void RenderButton::setup_behavior() {
     on_pointer_up = [this](PointerEvent& ev) {
         if (m_arena_tap_active) return; // 交由 GestureArena::sweep() 裁决后在 on_tap 触发
         if (!m_state.is_disabled && !m_state.is_loading && ev.button == PointerButton::Primary) {
+            if (!m_state.is_pressed) return; // 已由 TapGestureRecognizer::on_tap 处理，或未曾在本按钮按下
             const bool inside = ev.is_touch()
                 ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
                 : m_state.is_hovered;
-            const bool should_click = (m_state.is_pressed && inside);
+            const bool should_click = inside;
             m_state.is_pressed = false;
             is_active = false;
 

@@ -733,6 +733,7 @@ void test_pluggable_button_style_and_events() {
         float fixed_height{44.0f};
         int event_count{0};
         int press_down_count{0};
+        int press_up_count{0};
         int double_click_count{0};
 
         MockMaterialButtonStyle() = default;
@@ -765,6 +766,7 @@ void test_pluggable_button_style_and_events() {
                       StyleHost&) override {
             ++event_count;
             if (ev.kind == ButtonStyleEvent::Kind::PressDown) ++press_down_count;
+            if (ev.kind == ButtonStyleEvent::Kind::PressUp) ++press_up_count;
             if (ev.kind == ButtonStyleEvent::Kind::DoubleClick) ++double_click_count;
         }
 
@@ -853,8 +855,57 @@ void test_pluggable_button_style_and_events() {
         auto* custom_style = static_cast<MockMaterialButtonStyle*>(node->style());
         check(presses == 2 && releases == 2 && clicks == 2 && dbl_clicks == 1,
               "Button logic fires press, release, click, and double-click callbacks");
-        check(custom_style && custom_style->press_down_count == 2 && custom_style->double_click_count == 1,
-              "Button logic forwards PressDown and DoubleClick semantic events to IButtonStyle");
+        check(custom_style && custom_style->press_down_count == 2 &&
+              custom_style->press_up_count == 2 && custom_style->double_click_count == 1,
+              "Button logic forwards PressDown, PressUp and DoubleClick semantic events to IButtonStyle");
+
+        // 3b. 经由完整 EventDispatcher + GestureArena 管线派发：验证单次松开不会触发 2 次 on_release / PressUp (Issue #10)
+        {
+            int disp_presses = 0;
+            int disp_releases = 0;
+            int disp_clicks = 0;
+            int disp_dbl_clicks = 0;
+            WidgetPtr dw = Button("Dispatcher")
+                .on_press([&] { ++disp_presses; })
+                .on_release([&] { ++disp_releases; })
+                .on_click([&] { ++disp_clicks; })
+                .on_double_click([&] { ++disp_dbl_clicks; });
+            auto dnode = std::static_pointer_cast<RenderButton>(dw->create_render_node());
+            dnode->layout(BoxConstraints::loose(Vec2{300.0f, 100.0f}));
+
+            EventDispatcher dispatcher;
+            auto dispatch_click = [&](uint32_t pointer_id) {
+                PointerEvent down{};
+                down.kind_tag = PointerEventKind::Down;
+                down.pointer = pointer_id;
+                down.button = PointerButton::Primary;
+                down.buttons = PointerButtons::kPrimary;
+                down.position = PointF{20.0f, 20.0f};
+                dispatcher.dispatch_pointer_event(dnode.get(), down);
+
+                PointerEvent up{};
+                up.kind_tag = PointerEventKind::Up;
+                up.pointer = pointer_id;
+                up.button = PointerButton::Primary;
+                up.buttons = PointerButtons::kNone;
+                up.position = PointF{20.0f, 20.0f};
+                dispatcher.dispatch_pointer_event(dnode.get(), up);
+            };
+
+            dispatch_click(1);
+            auto* dstyle = static_cast<MockMaterialButtonStyle*>(dnode->style());
+            check(disp_presses == 1 && disp_releases == 1 && disp_clicks == 1 && disp_dbl_clicks == 0,
+                  "EventDispatcher single click fires on_press/on_release/on_click exactly once (Issue #10)");
+            check(dstyle && dstyle->press_down_count == 1 && dstyle->press_up_count == 1,
+                  "EventDispatcher single click fires PressDown/PressUp style events exactly once");
+
+            dispatch_click(2);
+            check(disp_presses == 2 && disp_releases == 2 && disp_clicks == 2 && disp_dbl_clicks == 1,
+                  "EventDispatcher double click fires on_release exactly once per release");
+            check(dstyle && dstyle->press_down_count == 2 && dstyle->press_up_count == 2 &&
+                  dstyle->double_click_count == 1,
+                  "EventDispatcher double click fires PressUp exactly twice and DoubleClick once");
+        }
 
         ktui::reset_style<IButtonStyle>();
     }

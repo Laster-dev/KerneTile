@@ -353,10 +353,11 @@ void RenderHyperlinkButton::setup_behavior() {
     on_pointer_up = [this](PointerEvent& ev) {
         if (m_arena_tap_active) return;
         if (!m_state.is_disabled && ev.button == PointerButton::Primary) {
+            if (!m_state.is_pressed) return;
             const bool inside = ev.is_touch()
                 ? touch::expand_hit_rect_for_touch(bounds(), touch::kMinTargetSize).contains(ev.local_position)
                 : m_state.is_hovered;
-            const bool should_click = (m_state.is_pressed && inside);
+            const bool should_click = inside;
             m_state.is_pressed = false;
             is_active = false;
 
