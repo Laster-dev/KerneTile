@@ -1084,11 +1084,11 @@ void FluentChartStyle::paint_line_or_waveform(PaintContext& ctx, const Rect& bou
 
     // L1: 统一微秒级 1D 像素列 + 实时增量滚动数据画布 (仅向 KerneTile 提交 1 个 1:1 图像图元!)
     {
-        const float rs = std::clamp(ctx.render_scale(), 1.0f, 2.5f);
-        const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(plot.width() * rs), 1L, 3840L));
-        const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(plot.height() * rs), 1L, 2160L));
-        const uint32_t need_cap_w = std::min<uint32_t>(3840u, std::max<uint32_t>(128u, (pw + 127u) & ~127u));
-        const uint32_t need_cap_h = std::min<uint32_t>(2160u, std::max<uint32_t>(64u, (ph + 63u) & ~63u));
+        const float rs = std::clamp(ctx.render_scale(), 1.0f, 1.5f);
+        const uint32_t pw = static_cast<uint32_t>(std::clamp(std::lround(plot.width() * rs), 1L, 1536L));
+        const uint32_t ph = static_cast<uint32_t>(std::clamp(std::lround(plot.height() * rs), 1L, 896L));
+        const uint32_t need_cap_w = std::min<uint32_t>(1536u, std::max<uint32_t>(64u, (pw + 63u) & ~63u));
+        const uint32_t need_cap_h = std::min<uint32_t>(896u, std::max<uint32_t>(32u, (ph + 31u) & ~31u));
 
         bool full_rebuild = false;
         if (need_cap_w > m_plot_buf_cap_w || need_cap_h > m_plot_buf_cap_h) {

@@ -72,8 +72,8 @@ public:
         if (m_color_atlas && (m_color_atlas->has_overflowed() || m_color_atlas->get_utilization() >= 0.92)) {
             const bool overflowed = m_color_atlas->has_overflowed();
             const uint32_t cur_sz = m_color_atlas->get_width();
-            if (overflowed && cur_sz < 4096u) {
-                const uint32_t next_sz = std::min(4096u, cur_sz * 2u);
+            if (overflowed && cur_sz < 2048u) {
+                const uint32_t next_sz = std::min(2048u, cur_sz * 2u);
                 m_color_atlas = std::make_unique<atlas::DynamicAtlas>(next_sz, next_sz, atlas::AtlasFormat::RGBA8_UNORM);
             } else {
                 m_color_atlas->reset();
@@ -740,9 +740,9 @@ public:
         if (tint.a <= 0.001f || img_width == 0 || img_height == 0) return;
 
         if (!m_color_atlas) {
-            uint32_t sz = std::clamp(m_config.color_atlas_size, 256u, 4096u);
+            uint32_t sz = std::clamp(m_config.color_atlas_size, 256u, 2048u);
             if (img_width + 2 > sz || img_height + 2 > sz) {
-                sz = std::min(4096u, std::max(sz, std::max(img_width + 2, img_height + 2)));
+                sz = std::min(2048u, std::max(sz, std::max(img_width + 2, img_height + 2)));
             }
             m_color_atlas = std::make_unique<atlas::DynamicAtlas>(sz, sz, atlas::AtlasFormat::RGBA8_UNORM);
         }
@@ -768,7 +768,7 @@ public:
                 // 若当帧彩色图集空间不足，倍增扩容后重试，避免原地 reset 覆盖同帧已提交的图像槽位
                 uint32_t cur_sz = m_color_atlas->get_width();
                 uint32_t req_sz = std::max(img_width + 2, img_height + 2);
-                uint32_t new_sz = std::min(4096u, std::max(cur_sz * 2u, req_sz));
+                uint32_t new_sz = std::min(2048u, std::max(cur_sz * 2u, req_sz));
                 if (new_sz > cur_sz) {
                     m_color_atlas = std::make_unique<atlas::DynamicAtlas>(new_sz, new_sz, atlas::AtlasFormat::RGBA8_UNORM);
                 } else {
