@@ -20,10 +20,15 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
 
     UINT dxgi_flags = 0;
 #ifdef _DEBUG
-    ComPtr<ID3D12Debug> debug_controller;
-    if (api.get_debug_interface && SUCCEEDED(api.get_debug_interface(IID_PPV_ARGS(&debug_controller)))) {
-        debug_controller->EnableDebugLayer();
-        dxgi_flags |= DXGI_CREATE_FACTORY_DEBUG;
+    // 仅在显式设置 KERNETILE_D3D12_DEBUG=1 时开启 D3D12 Debug Layer，避免 Debug 构建冷启动加载 d3d12SDKLayers.dll 造成数秒卡顿
+    wchar_t dbg_env[8]{};
+    const DWORD dbg_len = GetEnvironmentVariableW(L"KERNETILE_D3D12_DEBUG", dbg_env, 8);
+    if (dbg_len > 0 && dbg_env[0] == L'1') {
+        ComPtr<ID3D12Debug> debug_controller;
+        if (api.get_debug_interface && SUCCEEDED(api.get_debug_interface(IID_PPV_ARGS(&debug_controller)))) {
+            debug_controller->EnableDebugLayer();
+            dxgi_flags |= DXGI_CREATE_FACTORY_DEBUG;
+        }
     }
 #endif
 
@@ -69,7 +74,25 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
                 cand.Reset();
             }
         }
-        // 回退：若窗口不在任何直连输出上 (如远程桌面/虚拟屏)，选第一个可用物理硬件适配器
+        // 回退：若窗口不在任何直连输出上 (如远程桌面/虚拟屏)，优先通过 IDXGIFactory6 选低功耗 GPU，避免唤醒休眠独显
+        if (!m_adapter) {
+            ComPtr<IDXGIFactory6> factory6;
+            if (SUCCEEDED(m_factory.As(&factory6)) && factory6) {
+                for (UINT i = 0;
+                     factory6->EnumAdapterByGpuPreference(
+                         i, DXGI_GPU_PREFERENCE_MINIMUM_POWER, IID_PPV_ARGS(&m_adapter)) != DXGI_ERROR_NOT_FOUND;
+                     ++i) {
+                    DXGI_ADAPTER_DESC1 desc{};
+                    m_adapter->GetDesc1(&desc);
+                    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+                        if (SUCCEEDED(api.create_device(m_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)))) {
+                            break;
+                        }
+                    }
+                    m_adapter.Reset();
+                }
+            }
+        }
         if (!m_adapter) {
             for (UINT i = 0; m_factory->EnumAdapters1(i, &m_adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
                 DXGI_ADAPTER_DESC1 desc{};
@@ -92,6 +115,11 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
 
     DXGI_ADAPTER_DESC1 adapter_desc{};
     m_adapter->GetDesc1(&adapter_desc);
+    m_adapter_cache_key =
+        (static_cast<uint64_t>(adapter_desc.VendorId) << 48) ^
+        (static_cast<uint64_t>(adapter_desc.DeviceId) << 32) ^
+        (static_cast<uint64_t>(adapter_desc.SubSysId) << 8) ^
+        static_cast<uint64_t>(adapter_desc.Revision);
     char name_buf[128]{};
     WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1, name_buf, sizeof(name_buf), nullptr, nullptr);
     m_device_name = name_buf;
@@ -131,7 +159,7 @@ D3D12Device::D3D12Device(bool prefer_warp, bool allow_warp, bool init_blit, void
     if (!throw_if_failed(m_device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&m_srv_uav_heap)), "CreateDescriptorHeap failed")) return;
     m_srv_uav_descriptor_size = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    init_root_signatures();
+    init_root_signatures(init_blit);
     if (init_blit) {
         init_blit_pso();
     }
@@ -160,7 +188,7 @@ D3D12Device::D3D12Device(ID3D12Device* external_device, ID3D12CommandQueue* exte
     }
 
     m_srv_uav_descriptor_size = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    init_root_signatures();
+    init_root_signatures(false);
     init_command_signature();
     m_valid = (m_compute_root_signature != nullptr);
 }
@@ -173,7 +201,7 @@ D3D12Device::~D3D12Device() {
     }
 }
 
-void D3D12Device::init_root_signatures() {
+void D3D12Device::init_root_signatures(bool init_blit) {
     const auto& api = d3d12_api();
     if (!m_device || !api.serialize_root_signature) return;
     // 1. 计算根签名 (Compute Root Signature)
@@ -267,6 +295,8 @@ void D3D12Device::init_root_signatures() {
         );
     }
 
+    if (!init_blit) return;
+
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     // 2. 图形根签名 (Graphics Blit Root Signature)
     D3D12_DESCRIPTOR_RANGE blit_srv_range{};
@@ -353,7 +383,8 @@ std::unique_ptr<GpuTexture> D3D12Device::create_texture(const TextureDesc& desc)
 }
 
 std::unique_ptr<ComputePipeline> D3D12Device::create_compute_pipeline(std::span<const uint8_t> bytecode) {
-    return std::make_unique<D3D12ComputePipeline>(m_device.Get(), m_compute_root_signature.Get(), bytecode);
+    return std::make_unique<D3D12ComputePipeline>(
+        m_device.Get(), m_compute_root_signature.Get(), bytecode, m_adapter_cache_key);
 }
 
 std::shared_ptr<D3D12Device> D3D12Device::acquire_shared(

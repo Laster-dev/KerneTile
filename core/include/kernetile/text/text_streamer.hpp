@@ -60,6 +60,7 @@ public:
         bool enable_stem_darkening = true)
     {
         TextStreamStats stats;
+        font_family = resolve_font_family(font_family);
         const float raster_size = font_size * render_scale;
         const auto layout = &m_engine == &shared_text_engine()
             ? layout_text(utf8_text, font_size, font_weight, italic, font_family, tabular_nums)

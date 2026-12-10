@@ -329,9 +329,44 @@ def resolve_source_path(rel_path: str, core_root: Path) -> Path:
     return core_root / rel_path
 
 
+def find_precompiled_dxbc_dir(core_root: Path) -> Path | None:
+    required = (
+        "ui_compute_dxbc.hpp",
+        "ui_compute_cs50_dxbc.hpp",
+        "ui_overlay_vs_dxbc.hpp",
+        "ui_overlay_ps_dxbc.hpp",
+    )
+    candidates = [
+        ROOT / "build-d3d11" / "core" / "generated",
+        ROOT / "build" / "core" / "generated",
+        core_root / "build" / "generated",
+    ]
+    for cand in candidates:
+        if cand.is_dir() and all((cand / f).is_file() for f in required):
+            return cand
+    return None
+
+
 def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> str:
     private_include_dirs = make_private_include_dirs(core_root)
+    dxbc_dir = find_precompiled_dxbc_dir(core_root)
+    if dxbc_dir is not None:
+        private_include_dirs.append(dxbc_dir)
     visited: set[Path] = set(public_visited)
+    win_backend_defaults = (
+        "#if defined(_WIN32) && !defined(KERNETILE_PURE_GDI)\n"
+        "#  if !defined(KERNETILE_D3D12) && !defined(KERNETILE_D3D11)\n"
+        "#    define KERNETILE_D3D11 1\n"
+        "#  endif\n"
+        + (
+            "#  ifndef KT_PRECOMPILED_DXBC\n"
+            "#    define KT_PRECOMPILED_DXBC 1\n"
+            "#  endif\n"
+            if dxbc_dir is not None
+            else ""
+        )
+        + "#endif\n\n"
+    )
     lines: list[str] = [
         "// ============================================================================\n",
         "// KerneTile + KTUI Single-File Implementation (kernetile.cpp)\n",
@@ -348,12 +383,13 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         "#    define _CRT_SECURE_NO_WARNINGS\n",
         "#  endif\n",
         "#endif\n\n",
+        win_backend_defaults,
         "#if defined(__APPLE__) && defined(__OBJC__) && !defined(KTUI_HAS_APPLE_BACKEND)\n"
         "#  define KTUI_HAS_APPLE_BACKEND 1\n"
         "#endif\n\n"
         '#include "kernetile.hpp"\n\n',
         "// Auto-link required Windows system libraries on MSVC / Clang-CL\n",
-        "// (d3d12.dll, dxgi.dll, d3dcompiler_47.dll, dwrite.dll, dwmapi.dll, shcore.dll are dynamically loaded for Win7+ compat)\n",
+        "// (d3d11.dll, d3d12.dll, dxgi.dll, d3dcompiler_47.dll, dwrite.dll, dwmapi.dll, shcore.dll are dynamically loaded on demand)\n",
         "#if defined(_MSC_VER) && defined(_WIN32)\n",
         '#  pragma comment(lib, "user32.lib")\n',
         '#  pragma comment(lib, "gdi32.lib")\n',
@@ -459,18 +495,20 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
     append_unit("KTUI/src/pal/win32_uia.cpp")
     append_unit("KTUI/src/pal/win32_backend.cpp")
     lines.append("#  if !defined(KERNETILE_PURE_GDI)\n")
+    append_unit(
+        "src/compute/ui_compute_d3d11.cpp",
+        shader_rel="shaders/ui_compute_d3d12.hlsl",
+        overlay_shader_rel="shaders/ui_overlay_blit_d3d12.hlsl",
+    )
+    lines.append("#    if !defined(KERNETILE_D3D11)\n")
     append_unit("src/hal/d3d12/d3d12_device.cpp")
     append_unit(
         "src/compute/ui_compute_d3d12.cpp",
         shader_rel="shaders/ui_compute_d3d12.hlsl",
         overlay_shader_rel="shaders/ui_overlay_blit_d3d12.hlsl",
     )
-    append_unit(
-        "src/compute/ui_compute_d3d11.cpp",
-        shader_rel="shaders/ui_compute_d3d12.hlsl",
-        overlay_shader_rel="shaders/ui_overlay_blit_d3d12.hlsl",
-    )
     append_unit("src/compute/ui_compute_d3d9.cpp")
+    lines.append("#    endif\n")
     lines.append("#  else\n")
     append_unit("src/compute/ui_compute_null.cpp")
     lines.append("#  endif\n")

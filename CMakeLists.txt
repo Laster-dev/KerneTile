@@ -200,13 +200,11 @@ endif()
 endif() # CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
 
 option(KERNETILE_GPU_COMPUTE "Enable GPU tile composition for the window renderer" ON)
-option(KERNETILE_WINDOWS_PURE_GDI "Build Windows pure CPU + GDI backend without D3D12/DXGI (minimal RAM & binary size)" OFF)
-option(KERNETILE_WINDOWS_D3D11 "Build Windows native D3D11 Compute backend without D3D12 (lower RAM & Win7+ support)" OFF)
-if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_WINDOWS_D3D11)
-    message(FATAL_ERROR "KERNETILE_WINDOWS_PURE_GDI and KERNETILE_WINDOWS_D3D11 are mutually exclusive.")
-endif()
+option(KERNETILE_WINDOWS_PURE_GDI "Build Windows pure CPU + GDI backend without DirectX/DXGI (minimal RAM & binary size)" OFF)
+option(KERNETILE_WINDOWS_D3D11 "Use Windows native D3D11 Compute backend as the default GPU backend (faster cold start, lower RAM, Win7+ support; set OFF for D3D12)" ON)
 if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     set(KERNETILE_GPU_COMPUTE OFF CACHE BOOL "Disabled automatically by KERNETILE_WINDOWS_PURE_GDI" FORCE)
+    set(KERNETILE_WINDOWS_D3D11 OFF CACHE BOOL "Disabled automatically by KERNETILE_WINDOWS_PURE_GDI" FORCE)
 endif()
 
 # ==================== 自动化单元测试选项 (提前声明以联动 core/ 与 KTUI 测试) ====================

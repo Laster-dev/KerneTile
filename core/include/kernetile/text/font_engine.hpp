@@ -65,7 +65,22 @@ public:
 [[nodiscard]] std::unique_ptr<ITextEngine> create_text_engine();
 
 ITextEngine& shared_text_engine();
+void prewarm_text_engine_async();
 bool register_font_memory(std::string_view family_alias, std::span<const uint8_t> font_bytes);
+
+// 全局默认字体族：当文本未显式指定 font_family 时生效；传空字符串恢复系统默认字体。
+void set_default_font_family(std::string_view family);
+[[nodiscard]] std::string default_font_family();
+[[nodiscard]] std::string_view resolve_font_family(std::string_view family);
+
+// 全局字体缩放与常规字重覆盖（修改后自动失效文本排版缓存）。
+void set_global_font_scale(float scale);
+[[nodiscard]] float global_font_scale();
+void set_global_font_weight(uint16_t weight);
+[[nodiscard]] uint16_t global_font_weight();
+[[nodiscard]] float adjust_font_size(float size) noexcept;
+[[nodiscard]] uint16_t adjust_font_weight(uint16_t weight) noexcept;
+
 std::shared_ptr<const TextLayoutResult> layout_text(std::string_view text, float size,
                                                     uint16_t font_weight = 400, bool italic = false,
                                                     std::string_view font_family = "",

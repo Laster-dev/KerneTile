@@ -87,9 +87,12 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
     });
     if (m_platform_window) {
         m_platform_window->set_a11y_bridge(this);
-        if (!is_popup && s_hardware_acceleration_enabled) {
-            if (void* native = m_platform_window->get_native_handle()) {
-                kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
+        if (!is_popup) {
+            kernetile::text::prewarm_text_engine_async();
+            if (s_hardware_acceleration_enabled) {
+                if (void* native = m_platform_window->get_native_handle()) {
+                    kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
+                }
             }
         }
     }

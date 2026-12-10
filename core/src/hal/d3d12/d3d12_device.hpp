@@ -56,11 +56,12 @@ public:
     }
 
 private:
-    void init_root_signatures();
+    void init_root_signatures(bool init_blit);
     void init_blit_pso();
     void init_command_signature();
 
     std::string m_device_name;
+    uint64_t m_adapter_cache_key{0};
     ComPtr<IDXGIFactory4> m_factory;
     ComPtr<IDXGIAdapter1> m_adapter;
     ComPtr<ID3D12Device> m_device;

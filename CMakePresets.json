@@ -77,10 +77,20 @@
         },
         {
             "name": "win-default",
-            "displayName": "Windows MSVC x64 (D3D12 + CPU)",
-            "description": "默认 Windows VS 多配置：MSVC + D3D12 GPU 合成与 CPU 回退",
+            "displayName": "Windows MSVC x64 (D3D11 + CPU)",
+            "description": "默认 Windows VS 多配置：MSVC + D3D11 GPU 合成与 CPU 回退",
             "inherits": "base-win-vs-x64",
             "binaryDir": "${sourceDir}/build"
+        },
+        {
+            "name": "win-d3d12",
+            "displayName": "Windows MSVC x64 (D3D12 + CPU)",
+            "description": "Windows VS 多配置：MSVC + D3D12 GPU 合成与 CPU 回退",
+            "inherits": "base-win-vs-x64",
+            "binaryDir": "${sourceDir}/build-d3d12",
+            "cacheVariables": {
+                "KERNETILE_WINDOWS_D3D11": "OFF"
+            }
         },
         {
             "name": "win-pure-gdi",
@@ -95,8 +105,8 @@
         },
         {
             "name": "win-clangcl",
-            "displayName": "Windows Clang-CL x64 (D3D12 + CPU)",
-            "description": "Windows VS 多配置：Clang-CL (-Oz / LTO / Hybrid CRT) + D3D12",
+            "displayName": "Windows Clang-CL x64 (D3D11 + CPU)",
+            "description": "Windows VS 多配置：Clang-CL (-Oz / LTO / Hybrid CRT) + D3D11",
             "inherits": "base-win-vs-x64",
             "toolset": {
                 "value": "ClangCL",
@@ -121,7 +131,7 @@
         },
         {
             "name": "win-ninja-clangcl",
-            "displayName": "Windows Ninja Clang-CL x64 (D3D12 + CPU)",
+            "displayName": "Windows Ninja Clang-CL x64 (D3D11 + CPU)",
             "description": "Ninja 多配置 + clang-cl + lld-link（高速增量编译，导出 compile_commands.json）",
             "inherits": [
                 "base-win-ninja-x64",
@@ -145,7 +155,7 @@
         },
         {
             "name": "win-ninja-msvc",
-            "displayName": "Windows Ninja MSVC x64 (D3D12 + CPU)",
+            "displayName": "Windows Ninja MSVC x64 (D3D11 + CPU)",
             "description": "Ninja 多配置 + MSVC cl.exe（高速增量编译，导出 compile_commands.json）",
             "inherits": [
                 "base-win-ninja-x64",
@@ -407,14 +417,26 @@
     "buildPresets": [
         {
             "name": "win-default-release",
-            "displayName": "Windows MSVC x64 D3D12 (Release)",
+            "displayName": "Windows MSVC x64 D3D11 (Release)",
             "configurePreset": "win-default",
             "configuration": "Release"
         },
         {
             "name": "win-default-debug",
-            "displayName": "Windows MSVC x64 D3D12 (Debug)",
+            "displayName": "Windows MSVC x64 D3D11 (Debug)",
             "configurePreset": "win-default",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win-d3d12-release",
+            "displayName": "Windows MSVC x64 D3D12 (Release)",
+            "configurePreset": "win-d3d12",
+            "configuration": "Release"
+        },
+        {
+            "name": "win-d3d12-debug",
+            "displayName": "Windows MSVC x64 D3D12 (Debug)",
+            "configurePreset": "win-d3d12",
             "configuration": "Debug"
         },
         {

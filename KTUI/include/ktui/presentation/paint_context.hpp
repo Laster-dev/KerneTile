@@ -673,11 +673,12 @@ public:
         color.a *= m_opacity;
         PointF abs_pos = to_absolute_point(pos);
         const float eff_scale = m_has_transform ? (m_render_scale * m_transform.approx_scale()) : m_render_scale;
+        const float cull_font_size = kernetile::text::adjust_font_size(font_size);
         if (!m_clip_stack.empty()) {
             const Rect& clip = m_clip_stack.back();
             if (clip.is_empty() ||
-                abs_pos.y > clip.max_y + font_size * 0.5f ||
-                abs_pos.y + font_size * 2.0f < clip.min_y ||
+                abs_pos.y > clip.max_y + cull_font_size * 0.5f ||
+                abs_pos.y + cull_font_size * 2.0f < clip.min_y ||
                 abs_pos.x > clip.max_x + 4.0f) {
                 return;
             }

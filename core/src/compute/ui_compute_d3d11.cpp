@@ -16,14 +16,16 @@
 #endif
 
 #include <d3d11.h>
-#include <dxgi1_3.h>
+#include <dxgi1_6.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace kernetile::compute {
@@ -39,6 +41,33 @@ bool check_hr(HRESULT hr, const char* msg) noexcept {
     return true;
 }
 
+struct D3D11DynamicApi {
+    using FnCreateDXGIFactory1 = HRESULT(WINAPI*)(REFIID, void**);
+
+    HMODULE d3d11_mod{nullptr};
+    HMODULE dxgi_mod{nullptr};
+    PFN_D3D11_CREATE_DEVICE create_device{nullptr};
+    FnCreateDXGIFactory1 create_dxgi_factory1{nullptr};
+
+    D3D11DynamicApi() noexcept {
+        d3d11_mod = LoadLibraryW(L"d3d11.dll");
+        if (d3d11_mod) {
+            create_device = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(
+                GetProcAddress(d3d11_mod, "D3D11CreateDevice"));
+        }
+        dxgi_mod = LoadLibraryW(L"dxgi.dll");
+        if (dxgi_mod) {
+            create_dxgi_factory1 = reinterpret_cast<FnCreateDXGIFactory1>(
+                GetProcAddress(dxgi_mod, "CreateDXGIFactory1"));
+        }
+    }
+};
+
+const D3D11DynamicApi& d3d11_api() noexcept {
+    static const D3D11DynamicApi s_api;
+    return s_api;
+}
+
 struct SharedD3D11Device {
     std::mutex ctx_mutex;
     ComPtr<ID3D11Device> device;
@@ -49,7 +78,30 @@ struct SharedD3D11Device {
     bool prefer_warp{false};
 };
 
-std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp) {
+bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
+    std::lock_guard<std::mutex> lock(shared.ctx_mutex);
+    if (shared.shared_cs) return true;
+    if (!shared.device) return false;
+    const void* cs_ptr = nullptr;
+    size_t cs_len = 0;
+#if defined(KT_PRECOMPILED_DXBC)
+    cs_ptr = ui_compute_cs50_dxbc;
+    cs_len = sizeof(ui_compute_cs50_dxbc);
+#else
+    ComPtr<ID3DBlob> cs_blob, err_blob;
+    if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                             nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                             &cs_blob, &err_blob), "Compile D3D11 CS failed")) {
+        return false;
+    }
+    cs_ptr = cs_blob->GetBufferPointer();
+    cs_len = cs_blob->GetBufferSize();
+#endif
+    return check_hr(shared.device->CreateComputeShader(cs_ptr, cs_len, nullptr, &shared.shared_cs),
+                    "CreateComputeShader failed");
+}
+
+std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp, void* target_window = nullptr) {
     static std::mutex s_dev_mutex;
     static std::weak_ptr<SharedD3D11Device> s_cache;
 
@@ -61,38 +113,104 @@ std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp)
         }
     }
 
-    HMODULE d3d11_mod = LoadLibraryW(L"d3d11.dll");
-    if (!d3d11_mod) {
+    const auto& api = d3d11_api();
+    if (!api.create_device) {
         KT_LOG_ERR("D3D11: d3d11.dll not available");
         return nullptr;
     }
-    auto create_fn = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(
-        GetProcAddress(d3d11_mod, "D3D11CreateDevice"));
-    if (!create_fn) return nullptr;
 
     auto shared = std::make_shared<SharedD3D11Device>();
     shared->prefer_warp = prefer_warp;
 
     const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-    const std::array<D3D_DRIVER_TYPE, 2> order = prefer_warp
-        ? std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE}
-        : std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
-
-    HRESULT hr = E_FAIL;
-    for (D3D_DRIVER_TYPE dt : order) {
+    auto try_create_on_adapter = [&](IDXGIAdapter* adapter, D3D_DRIVER_TYPE dt) -> bool {
         D3D_FEATURE_LEVEL out_level{};
-        hr = create_fn(nullptr, dt, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                       levels, 2, D3D11_SDK_VERSION, &shared->device, &out_level, &shared->ctx);
+        HRESULT hr = api.create_device(adapter, dt, nullptr, 0,
+                                       levels, 2, D3D11_SDK_VERSION,
+                                       &shared->device, &out_level, &shared->ctx);
         if (FAILED(hr)) {
-            hr = create_fn(nullptr, dt, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                           &levels[1], 1, D3D11_SDK_VERSION, &shared->device, &out_level, &shared->ctx);
+            hr = api.create_device(adapter, dt, nullptr, 0,
+                                   &levels[1], 1, D3D11_SDK_VERSION,
+                                   &shared->device, &out_level, &shared->ctx);
         }
-        if (SUCCEEDED(hr) && shared->device && shared->ctx) break;
+        if (SUCCEEDED(hr) && shared->device && shared->ctx) {
+            return true;
+        }
         shared->device.Reset();
         shared->ctx.Reset();
+        return false;
+    };
+
+    bool created = false;
+    if (!prefer_warp && api.create_dxgi_factory1) {
+        ComPtr<IDXGIFactory1> probe_factory;
+        if (SUCCEEDED(api.create_dxgi_factory1(IID_PPV_ARGS(&probe_factory))) && probe_factory) {
+            // 优先匹配窗口所在显示器直连的物理 GPU 适配器，避免双显卡笔记本冷启动唤醒休眠独显
+            HMONITOR target_mon = target_window
+                ? MonitorFromWindow(static_cast<HWND>(target_window), MONITOR_DEFAULTTONEAREST)
+                : nullptr;
+            if (target_mon) {
+                ComPtr<IDXGIAdapter1> cand;
+                for (UINT i = 0; probe_factory->EnumAdapters1(i, &cand) != DXGI_ERROR_NOT_FOUND; ++i) {
+                    DXGI_ADAPTER_DESC1 desc{};
+                    cand->GetDesc1(&desc);
+                    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+                        bool owns_monitor = false;
+                        ComPtr<IDXGIOutput> output;
+                        for (UINT j = 0; cand->EnumOutputs(j, &output) != DXGI_ERROR_NOT_FOUND; ++j) {
+                            DXGI_OUTPUT_DESC out_desc{};
+                            if (SUCCEEDED(output->GetDesc(&out_desc)) && out_desc.Monitor == target_mon) {
+                                owns_monitor = true;
+                                output.Reset();
+                                break;
+                            }
+                            output.Reset();
+                        }
+                        if (owns_monitor && try_create_on_adapter(cand.Get(), D3D_DRIVER_TYPE_UNKNOWN)) {
+                            created = true;
+                            break;
+                        }
+                    }
+                    cand.Reset();
+                }
+            }
+            // 回退：优先选择低功耗 GPU（核显），避免远程桌面/无输出匹配时唤醒休眠独显
+            if (!created) {
+                ComPtr<IDXGIFactory6> factory6;
+                if (SUCCEEDED(probe_factory.As(&factory6)) && factory6) {
+                    ComPtr<IDXGIAdapter1> cand;
+                    for (UINT i = 0;
+                         factory6->EnumAdapterByGpuPreference(
+                             i, DXGI_GPU_PREFERENCE_MINIMUM_POWER, IID_PPV_ARGS(&cand)) != DXGI_ERROR_NOT_FOUND;
+                         ++i) {
+                        DXGI_ADAPTER_DESC1 desc{};
+                        cand->GetDesc1(&desc);
+                        if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+                            try_create_on_adapter(cand.Get(), D3D_DRIVER_TYPE_UNKNOWN)) {
+                            created = true;
+                            break;
+                        }
+                        cand.Reset();
+                    }
+                }
+            }
+        }
     }
-    if (FAILED(hr) || !shared->device || !shared->ctx) {
-        KT_LOG_ERR("D3D11: D3D11CreateDevice failed (0x%08lX)", static_cast<unsigned long>(hr));
+
+    if (!created) {
+        const std::array<D3D_DRIVER_TYPE, 2> order = prefer_warp
+            ? std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE}
+            : std::array<D3D_DRIVER_TYPE, 2>{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+        for (D3D_DRIVER_TYPE dt : order) {
+            if (try_create_on_adapter(nullptr, dt)) {
+                created = true;
+                break;
+            }
+        }
+    }
+
+    if (!created || !shared->device || !shared->ctx) {
+        KT_LOG_ERR("D3D11: D3D11CreateDevice failed");
         return nullptr;
     }
 
@@ -116,12 +234,41 @@ std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp)
     return shared;
 }
 
+// 后台异步预热槽：在窗口创建时与 UI 树构建 / DirectWrite 初始化并行加载 d3d11.dll、创建设备与编译 CS
+struct D3D11PrewarmState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started{false};
+    bool finished{false};
+    bool prefer_warp{false};
+    std::shared_ptr<SharedD3D11Device> device;
+};
+
+const std::shared_ptr<D3D11PrewarmState>& d3d11_prewarm_state() {
+    static auto s_state = std::make_shared<D3D11PrewarmState>();
+    return s_state;
+}
+
+std::shared_ptr<SharedD3D11Device> take_prewarmed_d3d11_device(bool prefer_warp, void* window) {
+    const auto& st = d3d11_prewarm_state();
+    std::unique_lock<std::mutex> lock(st->mutex);
+    if (st->started && st->prefer_warp == prefer_warp) {
+        st->cv.wait(lock, [&]() { return st->finished; });
+        if (st->device && st->device->device && st->device->ctx &&
+            SUCCEEDED(st->device->device->GetDeviceRemovedReason())) {
+            return std::move(st->device);
+        }
+    }
+    lock.unlock();
+    return acquire_shared_d3d11_device(prefer_warp, window);
+}
+
 class D3D11Backend final : public Backend {
 public:
     explicit D3D11Backend(void* window, bool prefer_warp)
         : m_hwnd(static_cast<HWND>(window)), m_external(false) {
         if (!m_hwnd || !IsWindow(m_hwnd)) return;
-        m_shared = acquire_shared_d3d11_device(prefer_warp);
+        m_shared = take_prewarmed_d3d11_device(prefer_warp, window);
         if (!m_shared) return;
         m_device = m_shared->device;
         m_ctx = m_shared->ctx;
@@ -190,10 +337,12 @@ public:
             return false;
         }
 
-        // 首帧编译稳定后与纹理收缩后主动调用 IDXGIDevice3::Trim()，把驱动编译堆和闲置池归还 OS
+        // 延迟至第 12 帧稳定后再调用 IDXGIDevice3::Trim()，避免第 1 帧 Present 后立即刷新驱逐驱动池拖慢冷启动
         if (!m_trimmed_after_init) {
-            m_trimmed_after_init = true;
-            trim_dxgi_memory();
+            if (++m_frames_since_init >= 12u) {
+                m_trimmed_after_init = true;
+                trim_dxgi_memory();
+            }
         } else if (m_pending_trim) {
             m_pending_trim = false;
             trim_dxgi_memory();
@@ -855,6 +1004,7 @@ private:
     uint32_t m_sc_w{0}, m_sc_h{0};
     bool m_trimmed_after_init{false};
     bool m_pending_trim{false};
+    uint32_t m_frames_since_init{0};
 
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_ctx;
@@ -890,7 +1040,28 @@ std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target
 }
 
 #if defined(KERNETILE_D3D11)
-void prewarm(void*, bool) {}
+void prewarm(void* window, bool prefer_warp) {
+    if (!window) return;
+    const auto& st = d3d11_prewarm_state();
+    {
+        std::lock_guard<std::mutex> lock(st->mutex);
+        if (st->started) return;
+        st->started = true;
+        st->prefer_warp = prefer_warp;
+    }
+    std::thread([st, window, prefer_warp]() {
+        auto dev = acquire_shared_d3d11_device(prefer_warp, window);
+        if (dev) {
+            ensure_shared_compute_shader(*dev);
+        }
+        {
+            std::lock_guard<std::mutex> lock(st->mutex);
+            st->device = std::move(dev);
+            st->finished = true;
+        }
+        st->cv.notify_all();
+    }).detach();
+}
 
 std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
     if (!window) return nullptr;

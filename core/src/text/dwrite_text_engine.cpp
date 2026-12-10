@@ -9,10 +9,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -72,6 +75,44 @@ HRESULT call_dwrite_create_factory(DWRITE_FACTORY_TYPE type, REFIID iid, IUnknow
         : nullptr;
     if (!s_fn || !out) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
     return s_fn(type, iid, out);
+}
+
+struct SharedDWriteBoot {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started{false};
+    bool finished{false};
+    ComPtr<IDWriteFactory> factory;
+    ComPtr<IDWriteFactory2> factory2;
+    ComPtr<IDWriteFactory5> factory5;
+    ComPtr<IDWriteGdiInterop> gdi;
+};
+
+const std::shared_ptr<SharedDWriteBoot>& dwrite_boot_state() {
+    static auto s_boot = std::make_shared<SharedDWriteBoot>();
+    return s_boot;
+}
+
+void init_dwrite_boot_sync(SharedDWriteBoot& boot) {
+    ComPtr<IDWriteFactory> f;
+    ComPtr<IDWriteFactory2> f2;
+    ComPtr<IDWriteFactory5> f5;
+    ComPtr<IDWriteGdiInterop> g;
+    if (SUCCEEDED(call_dwrite_create_factory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        reinterpret_cast<IUnknown**>(f.GetAddressOf()))) && f) {
+        f.As(&f2);
+        f.As(&f5);
+        f->GetGdiInterop(&g);
+        // 顺带预热系统字体集合连接（Windows FontCache 服务），避免主线程首帧排版冷等
+        ComPtr<IDWriteFontCollection> sys_coll;
+        (void)f->GetSystemFontCollection(&sys_coll, FALSE);
+    }
+    std::lock_guard<std::mutex> lock(boot.mutex);
+    boot.factory = std::move(f);
+    boot.factory2 = std::move(f2);
+    boot.factory5 = std::move(f5);
+    boot.gdi = std::move(g);
+    boot.finished = true;
 }
 
 std::wstring extract_first_family_name(IDWriteFontCollection* coll) {
@@ -333,12 +374,25 @@ private:
 class SystemTextEngine final : public ITextEngine {
 public:
     SystemTextEngine() : m_font(system_font()) {
-        if (SUCCEEDED(call_dwrite_create_factory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-            reinterpret_cast<IUnknown**>(m_factory.GetAddressOf()))) && m_factory) {
-            m_factory.As(&m_factory2);
-            m_factory.As(&m_factory5);
-            m_factory->GetGdiInterop(&m_gdi);
+        const auto& boot = dwrite_boot_state();
+        std::unique_lock<std::mutex> lock(boot->mutex);
+        if (boot->started) {
+            boot->cv.wait(lock, [&]() { return boot->finished; });
+            m_factory = boot->factory;
+            m_factory2 = boot->factory2;
+            m_factory5 = boot->factory5;
+            m_gdi = boot->gdi;
+            return;
         }
+        boot->started = true;
+        lock.unlock();
+        init_dwrite_boot_sync(*boot);
+        boot->cv.notify_all();
+        lock.lock();
+        m_factory = boot->factory;
+        m_factory2 = boot->factory2;
+        m_factory5 = boot->factory5;
+        m_gdi = boot->gdi;
     }
 
     ~SystemTextEngine() override {
@@ -1059,6 +1113,19 @@ private:
 
 std::unique_ptr<ITextEngine> create_directwrite_engine() { return std::make_unique<SystemTextEngine>(); }
 std::unique_ptr<ITextEngine> create_text_engine() { return create_directwrite_engine(); }
+
+void prewarm_text_engine_async() {
+    const auto& boot = dwrite_boot_state();
+    {
+        std::lock_guard<std::mutex> lock(boot->mutex);
+        if (boot->started) return;
+        boot->started = true;
+    }
+    std::thread([boot]() {
+        init_dwrite_boot_sync(*boot);
+        boot->cv.notify_all();
+    }).detach();
+}
 
 std::vector<size_t> grapheme_boundaries(std::string_view text) {
     const auto wide = utf16(text);

@@ -240,6 +240,9 @@ public:
                           bool italic = false, std::string_view font_family = "",
                           bool tabular_nums = false, bool font_gamma = true) override {
         if (!m_text_streamer || text.empty()) return;
+        font_family = kernetile::text::resolve_font_family(font_family);
+        font_size = kernetile::text::adjust_font_size(font_size);
+        font_weight = kernetile::text::adjust_font_weight(font_weight);
         uint16_t clip_idx = (m_clip_stack.depth() > 0) 
             ? static_cast<uint16_t>(m_clip_stack.current_clip_index()) 
             : core::INVALID_INDEX_U16;
