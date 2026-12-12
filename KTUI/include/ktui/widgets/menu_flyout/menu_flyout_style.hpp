@@ -29,6 +29,16 @@ struct ResolvedMenuFlyoutStyle {
     EdgeInsets padding{EdgeInsets(4.0f, 8.0f)};
 };
 
+// 右键菜单全局尺寸系数 (1.0 = Fluent 标准: 行高 29px, 字号 13px)
+// 所有几何量按同一系数等比缩放，行高、字号、图标、内边距、分隔线保持一致比例
+struct MenuFlyoutMetrics {
+    static constexpr float kMinScale = 0.7f;
+    static constexpr float kMaxScale = 2.0f;
+    static void set_scale(float scale) noexcept;
+    [[nodiscard]] static float scale() noexcept;
+    [[nodiscard]] static float px(float logical_px) noexcept;
+};
+
 // MenuFlyout 主题样式解析器 (Style Layer)
 class MenuFlyoutStyleResolver {
 public:

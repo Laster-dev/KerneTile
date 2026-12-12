@@ -161,6 +161,9 @@ private:
 
 // 静态便捷菜单弹出器 (MenuFlyout::show_at)
 struct MenuFlyout {
+    /// 全局缩放所有右键菜单的行高、字号与图标尺寸 (1.0 = Fluent 标准)
+    static void set_scale(float scale) noexcept { MenuFlyoutMetrics::set_scale(scale); }
+
     static uint64_t show_at(std::vector<MenuFlyoutItem> items,
                             Vec2 window_pos,
                             Fn<void()> on_dismiss = nullptr,
