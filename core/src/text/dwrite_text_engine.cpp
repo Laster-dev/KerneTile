@@ -727,6 +727,68 @@ public:
                 }
             }
 
+            // 小字号灰色抗锯齿不启用 grid-fit。grid-fit 把笔划吸附到整数像素，
+            // 在 125% / 150% 这类分数缩放下会产生 1px/2px 的硬台阶：细、且粗细不匀。
+            // 主流做法 (CoreText, Chrome/FreeType) 是光栅化真实几何覆盖率的灰阶蒙版，
+            // 这里用高分辨率光栅化 + 盒式降采样得到亚像素均匀的笔划。
+            const uint32_t ss = (size <= 12.0f) ? 3u : (size <= 30.0f) ? 2u : 1u;
+            if (ss > 1) {
+                DWRITE_GLYPH_RUN hi_run = run;
+                hi_run.fontEmSize = size * static_cast<float>(ss);
+                ComPtr<IDWriteGlyphRunAnalysis> hi_analysis;
+                if (SUCCEEDED(m_factory2->CreateGlyphRunAnalysis(
+                        &hi_run, nullptr, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                        DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED,
+                        DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                        subpixel_x * static_cast<float>(ss), 0.0f, &hi_analysis)) && hi_analysis) {
+                    RECT box{};
+                    if (SUCCEEDED(hi_analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &box)) &&
+                        box.right > box.left && box.bottom > box.top) {
+                        const int32_t ss_i = static_cast<int32_t>(ss);
+                        const int32_t bw = box.right - box.left;
+                        const int32_t bh = box.bottom - box.top;
+                        // 让采样网格左/上边缘与 ss 对齐，降采样用整数盒式平均，无相位误差
+                        const int32_t pad_l = ((box.left % ss_i) + ss_i) % ss_i;
+                        const int32_t pad_t = ((box.top % ss_i) + ss_i) % ss_i;
+                        const uint32_t hi_w = static_cast<uint32_t>((pad_l + bw + ss_i - 1) / ss_i * ss_i);
+                        const uint32_t hi_h = static_cast<uint32_t>((pad_t + bh + ss_i - 1) / ss_i * ss_i);
+                        std::vector<uint8_t> hi(size_t(hi_w) * hi_h, 0);
+                        {
+                            // CreateAlphaTexture 只写入 box 区域本身 (bw*bh)，再平移到对齐网格
+                            std::vector<uint8_t> tmp(size_t(bw) * bh, 0);
+                            if (SUCCEEDED(hi_analysis->CreateAlphaTexture(
+                                    DWRITE_TEXTURE_ALIASED_1x1, &box, tmp.data(),
+                                    static_cast<UINT32>(tmp.size())))) {
+                                std::fill(hi.begin(), hi.end(), uint8_t(0));
+                                for (int32_t y = 0; y < bh; ++y) {
+                                    std::memcpy(hi.data() + size_t(y + pad_t) * hi_w + size_t(pad_l),
+                                                tmp.data() + size_t(y) * bw, size_t(bw));
+                                }
+                                const uint32_t width = hi_w / ss;
+                                const uint32_t height = hi_h / ss;
+                                FontRasterResult result{
+                                    width, height,
+                                    (box.left - pad_l) / ss_i, -(box.top - pad_t) / ss_i,
+                                    std::vector<uint8_t>(size_t(width) * height, 0)};
+                                const float inv_n = 1.0f / static_cast<float>(ss * ss);
+                                for (uint32_t y = 0; y < height; ++y) {
+                                    for (uint32_t x = 0; x < width; ++x) {
+                                        uint32_t sum = 0;
+                                        for (uint32_t sy = 0; sy < ss; ++sy) {
+                                            const uint8_t* row = hi.data() + size_t(y * ss + sy) * hi_w + size_t(x * ss);
+                                            for (uint32_t sx = 0; sx < ss; ++sx) sum += row[sx];
+                                        }
+                                        result.r8_bitmap[size_t(y) * width + x] =
+                                            static_cast<uint8_t>(static_cast<float>(sum) * inv_n + 0.5f);
+                                    }
+                                }
+                                return result;
+                            }
+                        }
+                    }
+                }
+            }
+
             ComPtr<IDWriteGlyphRunAnalysis> analysis;
             if (SUCCEEDED(m_factory2->CreateGlyphRunAnalysis(
                     &run, nullptr, render_mode, DWRITE_MEASURING_MODE_NATURAL,

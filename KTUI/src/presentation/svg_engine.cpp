@@ -155,6 +155,15 @@ NSVGrasterizer* thread_svg_rasterizer() {
     return s_holder.ptr;
 }
 
+// 超采样倍数：NanoSVG 内置仅 5 次垂直子采样 (~20 级覆盖率)，小图标 (<=96px) 用 3x、
+// 中大图标用 2x 先高分辨率光栅化再盒式降采样，消除细描边粗细跳动与横线阶梯
+uint32_t svg_supersample_factor(uint32_t px_w, uint32_t px_h) noexcept {
+    const uint32_t area = px_w * px_h;
+    if (area <= 96u * 96u) return 3u;
+    if (area <= 256u * 256u) return 2u;
+    return 1u;
+}
+
 // 缓存未旋转的基础 NanoSVG 光栅化 R8 蒙版，返回 shared_ptr 杜绝并发扩容悬空引用
 std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key, std::string_view svg_xml,
                                                               uint32_t px_w, uint32_t px_h) {
@@ -179,19 +188,35 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_r8(uint64_t base_key,
         if (image->width > 0.0f && image->height > 0.0f) {
             NSVGrasterizer* rast = thread_svg_rasterizer();
             if (rast) {
-                std::vector<uint8_t> rgba(static_cast<size_t>(px_w) * px_h * 4, 0);
-                float scale_x = static_cast<float>(px_w) / image->width;
-                float scale_y = static_cast<float>(px_h) / image->height;
+                const uint32_t ss = svg_supersample_factor(px_w, px_h);
+                const uint32_t rw = px_w * ss;
+                const uint32_t rh = px_h * ss;
+                std::vector<uint8_t> rgba(static_cast<size_t>(rw) * rh * 4u, 0);
+                float scale_x = static_cast<float>(rw) / image->width;
+                float scale_y = static_cast<float>(rh) / image->height;
                 float scale = std::min(scale_x, scale_y);
-                float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
-                float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
+                float tx = (static_cast<float>(rw) - image->width * scale) * 0.5f;
+                float ty = (static_cast<float>(rh) - image->height * scale) * 0.5f;
 
                 nsvgRasterize(rast, image, tx, ty, scale, rgba.data(),
-                              static_cast<int>(px_w), static_cast<int>(px_h),
-                              static_cast<int>(px_w) * 4);
+                              static_cast<int>(rw), static_cast<int>(rh),
+                              static_cast<int>(rw) * 4);
 
-                for (size_t i = 0; i < alpha_mask->size(); ++i) {
-                    (*alpha_mask)[i] = rgba[i * 4 + 3];
+                // 超采样蒙版盒式降采样回目标像素尺寸 (alpha 平均值即正确覆盖率)
+                const uint32_t taps = ss * ss;
+                for (uint32_t y = 0; y < px_h; ++y) {
+                    for (uint32_t x = 0; x < px_w; ++x) {
+                        uint32_t acc = 0;
+                        for (uint32_t sy = 0; sy < ss; ++sy) {
+                            const uint8_t* row = rgba.data() +
+                                (static_cast<size_t>(y) * ss + sy) * rw * 4u;
+                            for (uint32_t sx = 0; sx < ss; ++sx) {
+                                acc += row[(static_cast<size_t>(x) * ss + sx) * 4u + 3u];
+                            }
+                        }
+                        (*alpha_mask)[static_cast<size_t>(y) * px_w + x] =
+                            static_cast<uint8_t>((acc + taps / 2u) / taps);
+                    }
                 }
                 ok = true;
             }
@@ -236,15 +261,46 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_k
         if (image->width > 0.0f && image->height > 0.0f) {
             NSVGrasterizer* rast = thread_svg_rasterizer();
             if (rast) {
-                float scale_x = static_cast<float>(px_w) / image->width;
-                float scale_y = static_cast<float>(px_h) / image->height;
+                const uint32_t ss = svg_supersample_factor(px_w, px_h);
+                const uint32_t rw = px_w * ss;
+                const uint32_t rh = px_h * ss;
+                std::vector<uint8_t> hi_res(static_cast<size_t>(rw) * rh * 4u, 0);
+                float scale_x = static_cast<float>(rw) / image->width;
+                float scale_y = static_cast<float>(rh) / image->height;
                 float scale = std::min(scale_x, scale_y);
-                float tx = (static_cast<float>(px_w) - image->width * scale) * 0.5f;
-                float ty = (static_cast<float>(px_h) - image->height * scale) * 0.5f;
+                float tx = (static_cast<float>(rw) - image->width * scale) * 0.5f;
+                float ty = (static_cast<float>(rh) - image->height * scale) * 0.5f;
 
-                nsvgRasterize(rast, image, tx, ty, scale, rgba->data(),
-                              static_cast<int>(px_w), static_cast<int>(px_h),
-                              static_cast<int>(px_w) * 4);
+                nsvgRasterize(rast, image, tx, ty, scale, hi_res.data(),
+                              static_cast<int>(rw), static_cast<int>(rh),
+                              static_cast<int>(rw) * 4);
+
+                // 超采样盒式降采样：按 alpha 加权累加非预乘 RGBA，避免边缘发暗
+                const uint32_t taps = ss * ss;
+                for (uint32_t y = 0; y < px_h; ++y) {
+                    for (uint32_t x = 0; x < px_w; ++x) {
+                        uint32_t sum_a = 0, sum_r = 0, sum_g = 0, sum_b = 0;
+                        for (uint32_t sy = 0; sy < ss; ++sy) {
+                            const uint8_t* row = hi_res.data() +
+                                (static_cast<size_t>(y) * ss + sy) * rw * 4u;
+                            for (uint32_t sx = 0; sx < ss; ++sx) {
+                                const uint8_t* px = row + (static_cast<size_t>(x) * ss + sx) * 4u;
+                                const uint32_t a = px[3];
+                                sum_a += a;
+                                sum_r += px[0] * a;
+                                sum_g += px[1] * a;
+                                sum_b += px[2] * a;
+                            }
+                        }
+                        const size_t out = (static_cast<size_t>(y) * px_w + x) * 4u;
+                        (*rgba)[out + 3u] = static_cast<uint8_t>((sum_a + taps / 2u) / taps);
+                        if (sum_a > 0) {
+                            (*rgba)[out + 0u] = static_cast<uint8_t>((sum_r + sum_a / 2u) / sum_a);
+                            (*rgba)[out + 1u] = static_cast<uint8_t>((sum_g + sum_a / 2u) / sum_a);
+                            (*rgba)[out + 2u] = static_cast<uint8_t>((sum_b + sum_a / 2u) / sum_a);
+                        }
+                    }
+                }
                 ok = true;
             }
         }
@@ -362,6 +418,16 @@ void SvgEngine::draw_svg_path(PaintContext& ctx,
                               bool fill,
                               float rotation_rad) {
     if (path_d.empty()) return;
+
+    // 细描边低于 1 个设备像素时 NanoSVG 覆盖率严重偏低 (断线/忽粗忽细)，抬到最小 1px
+    if (!fill && stroke_width > 0.0f && viewbox_w > 0.0f) {
+        const float device_px_per_unit = std::min(dst_rect.width(), dst_rect.height()) *
+            std::max(1.0f, ctx.render_scale()) / viewbox_w;
+        if (device_px_per_unit > 0.0f && stroke_width * device_px_per_unit < 1.0f) {
+            stroke_width = 1.0f / device_px_per_unit;
+        }
+    }
+
     char header[160];
     std::snprintf(header, sizeof(header),
                   "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 %.2f %.2f\" width=\"%.2f\" height=\"%.2f\"><path d=\"",

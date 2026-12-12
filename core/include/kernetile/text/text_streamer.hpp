@@ -172,8 +172,9 @@ public:
                     prim.color_g = color.g * color.a;
                     prim.color_b = color.b * color.a;
                     prim.color_a = color.a;
-                    // 在未使用的 border_width 槽位传入物理字号 (供光栅器按字号自适应光渗补偿)
-                    prim.border_width = raster_size;
+                    // 在未使用的 border_width 槽位传入逻辑字号 (供光栅器按感知字号自适应光渗补偿)；
+                    // 不能传 raster_size：高 DPI / App 缩放会把物理字号推到 28px 以上，导致浅色模式补偿完全失效
+                    prim.border_width = font_size;
                     prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
                         (enable_stem_darkening ? static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening) : 0u);
                 }
