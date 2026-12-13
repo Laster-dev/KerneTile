@@ -3,6 +3,7 @@
 #include "kernetile/hal/hal.hpp"
 #include "d3d12_common.hpp"
 #include "d3d12_texture.hpp"
+#include <dcomp.h>
 #include <vector>
 
 namespace kernetile::hal::d3d12 {
@@ -17,7 +18,8 @@ public:
         ID3D12CommandQueue* queue,
         HWND hwnd,
         uint32_t width,
-        uint32_t height)
+        uint32_t height,
+        bool transparent = false)
         : m_device(device), m_width(width), m_height(height)
     {
         DXGI_SWAP_CHAIN_DESC1 sd{};
@@ -34,10 +36,41 @@ public:
         sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 
         ComPtr<IDXGISwapChain1> swapchain1;
-        HRESULT hr = factory->CreateSwapChainForHwnd(queue, hwnd, &sd, nullptr, nullptr, &swapchain1);
+        HRESULT hr = E_FAIL;
+        if (transparent && hwnd) {
+            using DCompCreateDeviceFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+            static HMODULE s_dcomp_mod = LoadLibraryW(L"dcomp.dll");
+            static auto s_dcomp_create = s_dcomp_mod
+                ? reinterpret_cast<DCompCreateDeviceFn>(GetProcAddress(s_dcomp_mod, "DCompositionCreateDevice"))
+                : nullptr;
+            if (s_dcomp_create && SUCCEEDED(s_dcomp_create(nullptr, IID_PPV_ARGS(&m_dcomp_device))) && m_dcomp_device) {
+                sd.Scaling = DXGI_SCALING_STRETCH;
+                sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+                hr = factory->CreateSwapChainForComposition(queue, &sd, nullptr, &swapchain1);
+                if (SUCCEEDED(hr) && swapchain1 &&
+                    SUCCEEDED(m_dcomp_device->CreateTargetForHwnd(hwnd, TRUE, &m_dcomp_target)) &&
+                    SUCCEEDED(m_dcomp_device->CreateVisual(&m_dcomp_visual)) &&
+                    SUCCEEDED(m_dcomp_visual->SetContent(swapchain1.Get())) &&
+                    SUCCEEDED(m_dcomp_target->SetRoot(m_dcomp_visual.Get())) &&
+                    SUCCEEDED(m_dcomp_device->Commit())) {
+                    // DirectComposition 透明交换链绑定成功
+                } else {
+                    swapchain1.Reset();
+                    m_dcomp_visual.Reset();
+                    m_dcomp_target.Reset();
+                    m_dcomp_device.Reset();
+                    hr = E_FAIL;
+                }
+            }
+        }
         if (FAILED(hr)) {
-            sd.Scaling = DXGI_SCALING_STRETCH;
+            sd.Scaling = DXGI_SCALING_NONE;
+            sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
             hr = factory->CreateSwapChainForHwnd(queue, hwnd, &sd, nullptr, nullptr, &swapchain1);
+            if (FAILED(hr)) {
+                sd.Scaling = DXGI_SCALING_STRETCH;
+                hr = factory->CreateSwapChainForHwnd(queue, hwnd, &sd, nullptr, nullptr, &swapchain1);
+            }
         }
         if (!throw_if_failed(hr, "CreateSwapChainForHwnd failed") || !swapchain1) return;
         if (!throw_if_failed(swapchain1.As(&m_swapchain), "Query IDXGISwapChain3 failed") || !m_swapchain) return;
@@ -139,6 +172,9 @@ private:
     uint32_t m_rtv_descriptor_size{0};
     ComPtr<IDXGISwapChain3> m_swapchain;
     ComPtr<ID3D12DescriptorHeap> m_rtv_heap;
+    ComPtr<IDCompositionDevice> m_dcomp_device;
+    ComPtr<IDCompositionTarget> m_dcomp_target;
+    ComPtr<IDCompositionVisual> m_dcomp_visual;
     std::vector<std::unique_ptr<D3D12Texture>> m_back_buffers;
 };
 

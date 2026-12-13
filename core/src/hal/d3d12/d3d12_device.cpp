@@ -442,7 +442,7 @@ std::unique_ptr<CommandRecorder> D3D12Device::wrap_external_command_list(
     );
 }
 
-std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_handle, uint32_t width, uint32_t height) {
+std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_handle, uint32_t width, uint32_t height, bool transparent) {
     if (!m_factory || !m_queue) return nullptr;
     std::lock_guard<std::mutex> lock(m_queue_mutex);
     return std::make_unique<D3D12Swapchain>(
@@ -451,7 +451,8 @@ std::unique_ptr<Swapchain> D3D12Device::create_swapchain(void* native_window_han
         m_queue.Get(),
         static_cast<HWND>(native_window_handle),
         width,
-        height
+        height,
+        transparent
     );
 }
 

@@ -78,7 +78,7 @@ public:
     virtual void invalidate_device_objects() {}
 };
 
-std::unique_ptr<Backend> create(void* window, void* display, bool prefer_warp = false);
+std::unique_ptr<Backend> create(void* window, void* display, bool prefer_warp = false, bool transparent_swapchain = false);
 void prewarm(void* window, bool prefer_warp = false);
 std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target& target);
 std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target& target);

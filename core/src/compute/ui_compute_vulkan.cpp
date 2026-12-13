@@ -749,7 +749,7 @@ void prewarm(void*, bool) {
     }).detach();
 }
 
-std::unique_ptr<Backend> create(void* window, void* display, bool) {
+std::unique_ptr<Backend> create(void* window, void* display, bool, bool) {
 #if defined(__ANDROID__)
     if (!window) return nullptr;
 #else

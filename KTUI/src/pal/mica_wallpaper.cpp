@@ -360,7 +360,19 @@ bool MicaBackdropEngine::build_mica_grid(WindowBackdrop backdrop,
     float tint_opacity;
     float luminosity_opacity;
 
-    if (backdrop == WindowBackdrop::MicaAlt) {
+    if (backdrop == WindowBackdrop::Acrylic) {
+        if (is_dark) {
+            tint_r = tint_g = tint_b = 0x2C / 255.0f;
+            fallback_r = fallback_g = fallback_b = 0x2C / 255.0f;
+            tint_opacity = 0.65f;
+            luminosity_opacity = 0.96f;
+        } else {
+            tint_r = tint_g = tint_b = 0xFC / 255.0f;
+            fallback_r = fallback_g = fallback_b = 0xF3 / 255.0f;
+            tint_opacity = 0.65f;
+            luminosity_opacity = 0.96f;
+        }
+    } else if (backdrop == WindowBackdrop::MicaAlt) {
         if (is_dark) {
             tint_r = tint_g = tint_b = 0x0A / 255.0f;
             fallback_r = fallback_g = fallback_b = 0x20 / 255.0f;

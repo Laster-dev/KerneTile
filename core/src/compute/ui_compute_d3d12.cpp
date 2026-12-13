@@ -110,11 +110,12 @@ class D3D12Backend final : public Backend {
 public:
     static constexpr size_t kMaxFramesInFlight = 4;
 
-    explicit D3D12Backend(void* window, bool prefer_warp)
+    explicit D3D12Backend(void* window, bool prefer_warp, bool transparent_swapchain = false)
         : m_window(window),
           m_device(take_prewarmed_device(prefer_warp, window)),
           m_slot_count(2),
-          m_external(false) {
+          m_external(false),
+          m_transparent_swapchain(transparent_swapchain) {
         init_common(true);
         release_prewarm_pipeline_hold();
     }
@@ -520,7 +521,7 @@ private:
     void resize(const Frame& frame) {
         if (!m_external) {
             if (!m_swapchain) {
-                m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height);
+                m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height, m_transparent_swapchain);
             } else if (m_swapchain->get_width() != frame.width || m_swapchain->get_height() != frame.height) {
                 wait_all_frames();
                 m_swapchain->resize(frame.width, frame.height);
@@ -837,6 +838,7 @@ private:
     size_t m_frame_slot{0};
     uint32_t m_blur_idle_frames{0};
     bool m_external{false};
+    bool m_transparent_swapchain{false};
     DXGI_FORMAT m_external_rtv_format{DXGI_FORMAT_R8G8B8A8_UNORM};
     bool m_failed{false};
 };
@@ -867,9 +869,9 @@ void prewarm(void* window, bool prefer_warp) {
     }).detach();
 }
 
-std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
+std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp, bool transparent_swapchain) {
     if (!window) return nullptr;
-    auto backend = std::make_unique<D3D12Backend>(window, prefer_warp);
+    auto backend = std::make_unique<D3D12Backend>(window, prefer_warp, transparent_swapchain);
     return backend->ready() ? std::move(backend) : nullptr;
 }
 

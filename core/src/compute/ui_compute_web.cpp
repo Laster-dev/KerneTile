@@ -480,7 +480,7 @@ void prewarm(void*, bool) {
     prewarm_webgpu(shader_source);
 }
 
-std::unique_ptr<Backend> create(void* window, void*, bool) {
+std::unique_ptr<Backend> create(void* window, void*, bool, bool) {
     if (window) {
         if (int id = start_webgpu(shader_source, static_cast<int>(reinterpret_cast<uintptr_t>(window)))) {
             return std::make_unique<WebBackend>(id);

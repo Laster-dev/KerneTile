@@ -99,7 +99,8 @@ public:
     [[nodiscard]] virtual std::unique_ptr<Swapchain> create_swapchain(
         void* native_window_handle, 
         uint32_t width, 
-        uint32_t height) = 0;
+        uint32_t height,
+        bool transparent = false) = 0;
 
     virtual void submit(std::unique_ptr<CommandRecorder> recorder) = 0;
     virtual void wait_idle() = 0;

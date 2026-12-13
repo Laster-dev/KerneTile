@@ -80,6 +80,8 @@ public:
     float render_scale() const override { return m_dpi_scale; }
     void* get_compute_display() const override { return nullptr; }
     void* get_native_handle() const override { return static_cast<void*>(m_hwnd); }
+    bool supports_native_backdrop() const noexcept override;
+    bool set_native_backdrop(uint8_t backdrop_type, bool is_dark) override;
 
     void present_rgba8(const uint8_t* rgba, uint32_t width, uint32_t height) override;
     void present_rgba8_region(const uint8_t* rgba, uint32_t width, uint32_t height,
@@ -151,6 +153,10 @@ private:
     bool m_decorated = true;
     bool m_is_popup = false;
     bool m_transparent = false;
+    bool m_has_no_redirection_bitmap = false;
+    bool m_native_backdrop_active = false;
+    bool m_native_backdrop_dark = true;
+    uint8_t m_native_backdrop_type = 0;
     float m_opacity = 1.0f;
     float m_dpi_scale = 1.0f;
     uint32_t m_refresh_rate = 60;

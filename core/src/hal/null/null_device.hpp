@@ -105,7 +105,7 @@ public:
         return std::make_unique<NullCommandRecorder>();
     }
 
-    std::unique_ptr<Swapchain> create_swapchain(void* /*native_window_handle*/, uint32_t width, uint32_t height) override {
+    std::unique_ptr<Swapchain> create_swapchain(void* /*native_window_handle*/, uint32_t width, uint32_t height, bool /*transparent*/ = false) override {
         return std::make_unique<NullSwapchain>(width, height);
     }
 

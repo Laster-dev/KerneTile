@@ -6,11 +6,12 @@
 
 namespace ktui {
 
-// 窗口自算材质类型 (严格对齐 Windows 11 WinUI 3 MicaController 官方规范)
+// 窗口材质类型 (Windows 11 22H2+ 优先直调 DWM 原生材质，其余平台/旧版系统自动回退到自算壁纸材质)
 enum class WindowBackdrop : uint8_t {
     None = 0,     // 纯色背景
     Mica = 1,     // 标准云母 (Base)：D2D1 Luminosity Blend (1.0) + TintOpacity (暗 #202020 80% / 亮 #F3F3F3 50%)，失焦平滑退化为 Fallback 纯色
-    MicaAlt = 2   // 深层云母 (Tabbed)：D2D1 Luminosity Blend (暗 0.96 / 亮 1.0) + TintOpacity (暗 #0A0A0A 0% / 亮 #DADADA 50%)
+    MicaAlt = 2,  // 深层云母 (Tabbed)：D2D1 Luminosity Blend (暗 0.96 / 亮 1.0) + TintOpacity (暗 #0A0A0A 0% / 亮 #DADADA 50%)
+    Acrylic = 3   // 亚克力 (Acrylic / Transient)：Windows 11+ 直调 DWMSBT_TRANSIENTWINDOW，其余平台回退自算壁纸亚克力色场
 };
 
 // 自算云母壁纸缓存与 4x4 屏幕空间色场采样器

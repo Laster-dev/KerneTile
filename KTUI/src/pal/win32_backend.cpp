@@ -121,7 +121,7 @@ void query_frameless_resize_insets(float dpi_scale, int& out_x, int& out_y) noex
     }
 }
 
-void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enabled) {
+void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enabled, bool full_client_backdrop = false) {
     if (!hwnd) return;
     HMODULE dwm = get_dwm_module();
     if (!dwm) return;
@@ -140,11 +140,29 @@ void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enable
     }
     if (auto extend_fn = reinterpret_cast<DwmExtendFrameFn>(GetProcAddress(dwm, "DwmExtendFrameIntoClientArea"))) {
         // 对齐 CUI.Core Window::UpdateDwmChrome():
-        // 非最大化时仅延伸底部 1px {0,0,0,1} 保留 DWM 原生阴影，避免顶部延伸触发 Win10 Aero Caption 裁切
-        DwmMargins margins = maximized ? DwmMargins{0, 0, 0, 0} : DwmMargins{0, 0, 0, 1};
+        // 非最大化时仅延伸底部 1px {0,0,0,1} 保留 DWM 原生阴影，避免顶部延伸触发 Win10 Aero Caption 裁切；
+        // 启用 Win11 原生系统背景材质 (Mica / MicaAlt / Acrylic) 时需全客户区延伸 {-1,-1,-1,-1}。
+        DwmMargins margins = full_client_backdrop
+            ? DwmMargins{-1, -1, -1, -1}
+            : (maximized ? DwmMargins{0, 0, 0, 0} : DwmMargins{0, 0, 0, 1});
         extend_fn(hwnd, &margins);
     }
     SetWindowRgn(hwnd, nullptr, FALSE);
+}
+
+bool is_win11_22h2_or_newer() noexcept {
+    static const bool s_supported = []() noexcept -> bool {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll) return false;
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+        if (!rtl_get_version) return false;
+        OSVERSIONINFOW osvi{};
+        osvi.dwOSVersionInfoSize = sizeof(osvi);
+        if (rtl_get_version(&osvi) != 0) return false;
+        return (osvi.dwMajorVersion > 10) || (osvi.dwMajorVersion == 10 && osvi.dwBuildNumber >= 22621);
+    }();
+    return s_supported;
 }
 } // namespace
 
@@ -202,6 +220,15 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
         ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
         if (m_transparent) {
             ex_style |= WS_EX_LAYERED;
+        }
+    }
+    if (desc.use_composition && desc.type != WindowType::Popup && !m_transparent && is_win11_22h2_or_newer()) {
+        // DirectComposition 透明合成交换链必须关闭 HWND GDI 重定向位图，否则背景会被白色 GDI 表面遮挡
+        ex_style |= 0x00200000L; // WS_EX_NOREDIRECTIONBITMAP
+        m_has_no_redirection_bitmap = true;
+        if (!m_decorated) {
+            // 无边框自绘标题栏模式下移除 WS_SYSMENU，防止 DWM 在全客户区透明框架下绘制原生控制按钮与自绘按钮重叠
+            style &= ~WS_SYSMENU;
         }
     }
 
@@ -652,13 +679,93 @@ void Win32Window::update_dwm_chrome() {
     if (!m_hwnd || m_decorated || m_transparent) return;
     const bool maximized = IsZoomed(m_hwnd) != FALSE;
     m_last_maximized = maximized;
-    apply_frameless_dwm_chrome(m_hwnd, maximized, true);
+    if (m_native_backdrop_active) {
+        // 原生材质已全客户区延伸 {-1,-1,-1,-1}，最大化/还原切换时仅更新圆角偏好，避免重复调用 DwmExtendFrameIntoClientArea 触发 DWM 重建材质表面导致卡顿
+        if (HMODULE dwm = get_dwm_module()) {
+            if (auto set_attr = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+                constexpr DWORD kDwmwaWindowCornerPreference = 33;
+                constexpr DWORD kDwmwcpDoNotRound = 1;
+                constexpr DWORD kDwmwcpRound = 2;
+                DWORD pref = maximized ? kDwmwcpDoNotRound : kDwmwcpRound;
+                set_attr(m_hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
+            }
+        }
+        return;
+    }
+    apply_frameless_dwm_chrome(m_hwnd, maximized, m_native_backdrop_dark, false);
+}
+
+bool Win32Window::supports_native_backdrop() const noexcept {
+    if (m_transparent || !m_has_no_redirection_bitmap) return false;
+    return is_win11_22h2_or_newer() && get_dwm_module() != nullptr;
+}
+
+bool Win32Window::set_native_backdrop(uint8_t backdrop_type, bool is_dark) {
+    m_native_backdrop_dark = is_dark;
+    m_native_backdrop_type = backdrop_type;
+    if (!m_hwnd || m_transparent || !supports_native_backdrop()) {
+        m_native_backdrop_active = false;
+        return false;
+    }
+    HMODULE dwm = get_dwm_module();
+    if (!dwm) {
+        m_native_backdrop_active = false;
+        return false;
+    }
+    auto set_attr = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    auto extend_fn = reinterpret_cast<DwmExtendFrameFn>(GetProcAddress(dwm, "DwmExtendFrameIntoClientArea"));
+    if (!set_attr || !extend_fn) {
+        m_native_backdrop_active = false;
+        return false;
+    }
+
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    constexpr DWORD kDwmwaSystemBackdropType = 38;
+    constexpr DWORD kDwmsbtNone = 1;
+    constexpr DWORD kDwmsbtMainWindow = 2;      // Mica
+    constexpr DWORD kDwmsbtTransientWindow = 3; // Acrylic
+    constexpr DWORD kDwmsbtTabbedWindow = 4;    // MicaAlt
+
+    BOOL dark_mode = is_dark ? TRUE : FALSE;
+    set_attr(m_hwnd, kDwmwaUseImmersiveDarkMode, &dark_mode, sizeof(dark_mode));
+
+    DWORD dwm_backdrop = kDwmsbtNone;
+    switch (backdrop_type) {
+        case 1: dwm_backdrop = kDwmsbtMainWindow; break;
+        case 2: dwm_backdrop = kDwmsbtTabbedWindow; break;
+        case 3: dwm_backdrop = kDwmsbtTransientWindow; break;
+        default: dwm_backdrop = kDwmsbtNone; break;
+    }
+
+    const HRESULT hr = set_attr(m_hwnd, kDwmwaSystemBackdropType, &dwm_backdrop, sizeof(dwm_backdrop));
+    if (FAILED(hr) || backdrop_type == 0) {
+        m_native_backdrop_active = false;
+        if (!m_decorated) {
+            update_dwm_chrome();
+        } else {
+            DwmMargins margins{0, 0, 0, 0};
+            extend_fn(m_hwnd, &margins);
+        }
+        return false;
+    }
+
+    m_native_backdrop_active = true;
+    if (!m_decorated) {
+        update_dwm_chrome();
+    } else {
+        DwmMargins margins{-1, -1, -1, -1};
+        extend_fn(m_hwnd, &margins);
+    }
+    return true;
 }
 
 void Win32Window::update_window_style() {
     DWORD style = WS_OVERLAPPEDWINDOW;
     if (!m_resizable) {
         style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    }
+    if (!m_decorated && m_has_no_redirection_bitmap) {
+        style &= ~WS_SYSMENU;
     }
     SetWindowLongW(m_hwnd, GWL_STYLE, style);
     if (!m_decorated) {
@@ -1438,10 +1545,13 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                 TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE | TME_NONCLIENT, m_hwnd, 0};
                 TrackMouseEvent(&tme);
 
-                // 窄范围交由 DwmDefWindowProc 处理，启用 Win11 最大化按钮悬停分屏布局 (Snap Layouts)
-                LRESULT dwm_res = 0;
-                if (call_dwm_def_window_proc(m_hwnd, msg, wparam, lparam, &dwm_res)) {
-                    return dwm_res;
+                if (!m_native_backdrop_active) {
+                    // 窄范围交由 DwmDefWindowProc 处理，启用 Win11 最大化按钮悬停分屏布局 (Snap Layouts)
+                    // 注意：开启全客户区透明材质时调用 DwmDefWindowProc 会让 DWM 在右上角绘制原生控制按钮与自绘按钮重叠
+                    LRESULT dwm_res = 0;
+                    if (call_dwm_def_window_proc(m_hwnd, msg, wparam, lparam, &dwm_res)) {
+                        return dwm_res;
+                    }
                 }
             }
             break;

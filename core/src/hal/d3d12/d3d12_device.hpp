@@ -34,7 +34,8 @@ public:
     [[nodiscard]] std::unique_ptr<Swapchain> create_swapchain(
         void* native_window_handle, 
         uint32_t width, 
-        uint32_t height) override;
+        uint32_t height,
+        bool transparent = false) override;
 
     void submit(std::unique_ptr<CommandRecorder> recorder) override;
     void wait_idle() override;

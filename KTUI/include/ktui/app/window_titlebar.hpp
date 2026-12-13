@@ -398,12 +398,14 @@ public:
 
             const float cx = r.min_x + r.width() * 0.5f;
             if (is_dark) {
-                // 弯月图标 (外圆 + 右上遮挡圆)
-                const Color cut_bg = (m_pressed_region == kRegionTheme) ? Color{0.24f, 0.25f, 0.28f, 1.0f}
-                                   : (m_hover_region == kRegionTheme) ? Color{0.20f, 0.21f, 0.24f, 1.0f}
-                                   : bar_bg;
-                ctx.draw_rect(Rect::from_xywh(cx - 5.5f, cy - 5.5f, 11.0f, 11.0f), text_primary, 5.5f, 0.0f);
-                ctx.draw_rect(Rect::from_xywh(cx - 2.0f, cy - 7.0f, 9.5f, 9.5f), cut_bg, 4.75f, 0.0f);
+                // 矢量弯月图标 (真实路径填充，避免在透明亚克力/云母标题栏上露出实心遮挡圆)
+                Path moon;
+                moon.move_to(cx + 0.8f, cy - 5.2f);
+                moon.cubic_to(cx - 3.6f, cy - 5.2f, cx - 5.8f, cy - 1.2f, cx - 4.4f, cy + 2.4f);
+                moon.cubic_to(cx - 2.8f, cy + 5.6f, cx + 2.2f, cy + 5.6f, cx + 5.2f, cy + 1.8f);
+                moon.cubic_to(cx + 1.6f, cy + 3.0f, cx - 1.6f, cy - 0.6f, cx + 0.8f, cy - 5.2f);
+                moon.close();
+                ctx.draw_path_fill(moon, text_primary);
             } else {
                 // 太阳图标 (中心圆 + 8 向光芒)
                 ctx.draw_rect(Rect::from_xywh(cx - 3.2f, cy - 3.2f, 6.4f, 6.4f), text_primary, 3.2f, 1.2f);

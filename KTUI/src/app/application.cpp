@@ -398,7 +398,12 @@ void Application::step(float dt) {
 std::shared_ptr<Window> Application::create_window(const WindowDesc& desc) {
     if (!m_backend) return nullptr;
 
-    auto plat_win = m_backend->create_window(desc);
+    WindowDesc effective_desc = desc;
+    if (!effective_desc.transparent && effective_desc.type != WindowType::Popup &&
+        Window::hardware_acceleration_enabled()) {
+        effective_desc.use_composition = true;
+    }
+    auto plat_win = m_backend->create_window(effective_desc);
     if (!plat_win) return nullptr;
 
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)

@@ -17,6 +17,7 @@
 
 #include <d3d11.h>
 #include <dxgi1_6.h>
+#include <dcomp.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -265,8 +266,8 @@ std::shared_ptr<SharedD3D11Device> take_prewarmed_d3d11_device(bool prefer_warp,
 
 class D3D11Backend final : public Backend {
 public:
-    explicit D3D11Backend(void* window, bool prefer_warp)
-        : m_hwnd(static_cast<HWND>(window)), m_external(false) {
+    explicit D3D11Backend(void* window, bool prefer_warp, bool transparent_swapchain = false)
+        : m_hwnd(static_cast<HWND>(window)), m_external(false), m_transparent_swapchain(transparent_swapchain) {
         if (!m_hwnd || !IsWindow(m_hwnd)) return;
         m_shared = take_prewarmed_d3d11_device(prefer_warp, window);
         if (!m_shared) return;
@@ -564,13 +565,45 @@ private:
                 sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                 sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
                 ComPtr<IDXGISwapChain1> sc1;
-                HRESULT hr = m_shared->factory2->CreateSwapChainForHwnd(
-                    m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
+                HRESULT hr = E_FAIL;
+                if (m_transparent_swapchain) {
+                    using DCompCreateDeviceFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+                    static HMODULE s_dcomp_mod = LoadLibraryW(L"dcomp.dll");
+                    static auto s_dcomp_create = s_dcomp_mod
+                        ? reinterpret_cast<DCompCreateDeviceFn>(GetProcAddress(s_dcomp_mod, "DCompositionCreateDevice"))
+                        : nullptr;
+                    if (s_dcomp_create && SUCCEEDED(s_dcomp_create(nullptr, IID_PPV_ARGS(&m_dcomp_device))) && m_dcomp_device) {
+                        sd.Scaling = DXGI_SCALING_STRETCH;
+                        sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+                        hr = m_shared->factory2->CreateSwapChainForComposition(
+                            m_device.Get(), &sd, nullptr, &sc1);
+                        if (SUCCEEDED(hr) && sc1 &&
+                            SUCCEEDED(m_dcomp_device->CreateTargetForHwnd(m_hwnd, TRUE, &m_dcomp_target)) &&
+                            SUCCEEDED(m_dcomp_device->CreateVisual(&m_dcomp_visual)) &&
+                            SUCCEEDED(m_dcomp_visual->SetContent(sc1.Get())) &&
+                            SUCCEEDED(m_dcomp_target->SetRoot(m_dcomp_visual.Get())) &&
+                            SUCCEEDED(m_dcomp_device->Commit())) {
+                            // DirectComposition 透明交换链绑定成功
+                        } else {
+                            sc1.Reset();
+                            m_dcomp_visual.Reset();
+                            m_dcomp_target.Reset();
+                            m_dcomp_device.Reset();
+                            hr = E_FAIL;
+                        }
+                    }
+                }
                 if (FAILED(hr)) {
-                    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-                    sd.Scaling = DXGI_SCALING_STRETCH;
+                    sd.Scaling = DXGI_SCALING_NONE;
+                    sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
                     hr = m_shared->factory2->CreateSwapChainForHwnd(
                         m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
+                    if (FAILED(hr)) {
+                        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+                        sd.Scaling = DXGI_SCALING_STRETCH;
+                        hr = m_shared->factory2->CreateSwapChainForHwnd(
+                            m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
+                    }
                 }
                 if (SUCCEEDED(hr) && sc1) {
                     m_swapchain = sc1;
@@ -999,8 +1032,12 @@ private:
 
     HWND m_hwnd{nullptr};
     bool m_external{true};
+    bool m_transparent_swapchain{false};
     std::shared_ptr<SharedD3D11Device> m_shared;
     ComPtr<IDXGISwapChain> m_swapchain;
+    ComPtr<IDCompositionDevice> m_dcomp_device;
+    ComPtr<IDCompositionTarget> m_dcomp_target;
+    ComPtr<IDCompositionVisual> m_dcomp_visual;
     uint32_t m_sc_w{0}, m_sc_h{0};
     bool m_trimmed_after_init{false};
     bool m_pending_trim{false};
@@ -1063,9 +1100,9 @@ void prewarm(void* window, bool prefer_warp) {
     }).detach();
 }
 
-std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp) {
+std::unique_ptr<Backend> create(void* window, void*, bool prefer_warp, bool transparent_swapchain) {
     if (!window) return nullptr;
-    auto backend = std::make_unique<D3D11Backend>(window, prefer_warp);
+    auto backend = std::make_unique<D3D11Backend>(window, prefer_warp, transparent_swapchain);
     return backend->ready() ? std::move(backend) : nullptr;
 }
 

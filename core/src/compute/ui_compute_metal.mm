@@ -651,7 +651,7 @@ void prewarm(void*, bool) {
     });
 }
 
-std::unique_ptr<Backend> create(void* window, void* display, bool) {
+std::unique_ptr<Backend> create(void* window, void* display, bool, bool) {
     if (!window && !display) return nullptr;
     auto backend = std::make_unique<MetalBackend>();
     if (backend->setup(window, display)) {

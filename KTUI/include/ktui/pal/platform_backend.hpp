@@ -94,6 +94,16 @@ public:
     virtual bool is_decorated() const = 0;
     virtual void set_titlebar_hit_test_callback(Fn<TitlebarHitTest(PointF local_pos)> cb) = 0;
 
+    // 原生系统级窗口背景材质 (Windows 11 22H2+ DWMWA_SYSTEMBACKDROP_TYPE)
+    // backdrop_type: 0=None, 1=Mica, 2=MicaAlt, 3=Acrylic
+    // 返回 true 表示原生系统已接管背景材质（配合透明交换链）；返回 false 表示回退到内置自算材质
+    [[nodiscard]] virtual bool supports_native_backdrop() const noexcept { return false; }
+    [[nodiscard]] virtual bool set_native_backdrop(uint8_t backdrop_type, bool is_dark) {
+        (void)backdrop_type;
+        (void)is_dark;
+        return false;
+    }
+
     // ==================== 显示器与 DPI ====================
     virtual float dpi_scale() const = 0;
     virtual float render_scale() const = 0;

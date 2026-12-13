@@ -74,6 +74,7 @@ struct RendererConfig {
     bool enable_pixel_snapping{true};    // R2: 是否启用分数 DPI 物理像素网格对齐 (默认开启，可手动关闭)
     bool enable_font_gamma{true};        // 暗色/亮色文字光渗补偿 (Irradiation Illusion Compensation，默认开启，可手动关闭)
     bool enable_acrylic_grain{false};    // 零纹理亚克力微颗粒噪点 (Zero-Texture Acrylic Micro-Grain，按需开启)
+    bool transparent_swapchain{false};   // 透明合成交换链 (Windows DirectComposition 预乘 Alpha，用于系统原生 Mica/Acrylic)
 };
 
 struct FrameStats {

@@ -664,13 +664,28 @@ void Window::ensure_renderer() {
         // 逐像素透明 OS 浮窗或关闭硬件加速时统一走轻量 CPU 瓦片光栅器
         cfg.force_cpu_fallback = true;
     }
+    if (!m_external_d3d12_mode && !is_transparent_os_popup && !m_transparent_background &&
+        !m_owner_window && s_hardware_acceleration_enabled &&
+        m_platform_window && m_platform_window->supports_native_backdrop()) {
+        cfg.transparent_swapchain = true;
+    }
     m_renderer = kernetile::KerneTileRenderer::create(cfg);
     if (!m_external_d3d12_mode && !is_transparent_os_popup) {
         m_last_native_handle = m_platform_window->get_native_handle();
         m_renderer->set_compute_target(m_last_native_handle,
                                        m_platform_window->get_compute_display());
+        if (m_renderer->compute_ready() && !m_transparent_background && !m_owner_window) {
+            const bool is_dark = ThemeContext::current().is_dark;
+            m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                static_cast<uint8_t>(m_backdrop), is_dark);
+            m_native_backdrop_synced_type = m_backdrop;
+            m_native_backdrop_synced_dark = is_dark;
+        } else {
+            m_native_backdrop_active = false;
+        }
     } else if (is_transparent_os_popup) {
         m_last_native_handle = m_platform_window->get_native_handle();
+        m_native_backdrop_active = false;
     }
     m_renderer_w = w;
     m_renderer_h = h;
@@ -752,7 +767,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
     if (m_owner_window != nullptr && m_transparent_background) {
         ctx.set_os_popup_surface(true);
     }
-    if (!mica_flag && !m_transparent_background) {
+    if (!mica_flag && !m_transparent_background && !m_native_backdrop_active) {
         const Theme& t = ThemeContext::current();
         const Color base_bg = m_owner_window
             ? Color{t.colors.flyout_surface.r, t.colors.flyout_surface.g, t.colors.flyout_surface.b, 1.0f}
@@ -768,7 +783,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
             m_root_render_box->paint(ctx);
         }
         ctx.pop_clip();
-        m_titlebar.paint(ctx, sz, title(), m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), mica_flag);
+        m_titlebar.paint(ctx, sz, title(), m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), mica_flag || m_native_backdrop_active);
         if (m_titlebar_center_box) {
             const float avail_left = 152.0f;
             const float avail_right = m_titlebar.buttons_left(sz, is_resizable()) - 12.0f;
@@ -995,17 +1010,26 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         const Theme& old_theme = m_transition_ctrl.crossfade_old_theme();
         const Theme& new_theme = m_transition_ctrl.crossfade_new_theme();
 
-        const bool mica_active = MaterialPainter::blend_window_backdrop(
-            m_backdrop,
-            old_theme.is_dark,
-            new_theme.is_dark,
-            old_theme.colors.background,
-            new_theme.colors.background,
-            focus_progress,
-            monitor_uv,
-            ease,
-            m_transparent_background,
-            mica_grid);
+        if (m_renderer->compute_ready() && !m_owner_window &&
+            (m_native_backdrop_synced_type != m_backdrop || m_native_backdrop_synced_dark != new_theme.is_dark)) {
+            m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                static_cast<uint8_t>(m_backdrop), new_theme.is_dark);
+            m_native_backdrop_synced_type = m_backdrop;
+            m_native_backdrop_synced_dark = new_theme.is_dark;
+        }
+        const bool mica_active = m_native_backdrop_active
+            ? false
+            : MaterialPainter::blend_window_backdrop(
+                m_backdrop,
+                old_theme.is_dark,
+                new_theme.is_dark,
+                old_theme.colors.background,
+                new_theme.colors.background,
+                focus_progress,
+                monitor_uv,
+                ease,
+                m_transparent_background,
+                mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
         Theme blended = Theme::lerp(old_theme, new_theme, ease);
@@ -1019,9 +1043,19 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         m_transition_ctrl.settle_completed_transitions();
         request_redraw();
     } else {
-        const bool mica_active = MaterialPainter::sample_window_backdrop(
-            m_backdrop, ThemeContext::current().is_dark, focus_progress, monitor_uv,
-            m_transparent_background, mica_grid);
+        const bool cur_dark = ThemeContext::current().is_dark;
+        if (m_renderer->compute_ready() && !m_transparent_background && !m_owner_window &&
+            (m_native_backdrop_synced_type != m_backdrop || m_native_backdrop_synced_dark != cur_dark)) {
+            m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                static_cast<uint8_t>(m_backdrop), cur_dark);
+            m_native_backdrop_synced_type = m_backdrop;
+            m_native_backdrop_synced_dark = cur_dark;
+        }
+        const bool mica_active = m_native_backdrop_active
+            ? false
+            : MaterialPainter::sample_window_backdrop(
+                m_backdrop, cur_dark, focus_progress, monitor_uv,
+                m_transparent_background, mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
         m_renderer->begin_frame();
@@ -2547,7 +2581,7 @@ void Window::init_internal_hooks() {
 
     m_platform_window->on_moved([this](Vec2) {
         dismiss_auto_os_popups();
-        if (m_backdrop != WindowBackdrop::None) {
+        if (m_backdrop != WindowBackdrop::None && !m_native_backdrop_active) {
             request_redraw();
         }
     });

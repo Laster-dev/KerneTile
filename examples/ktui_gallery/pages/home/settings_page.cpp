@@ -40,6 +40,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
     if (app.window) {
         if (app.window->backdrop() == WindowBackdrop::None) cur_backdrop_idx = 0;
         else if (app.window->backdrop() == WindowBackdrop::MicaAlt) cur_backdrop_idx = 2;
+        else if (app.window->backdrop() == WindowBackdrop::Acrylic) cur_backdrop_idx = 3;
     }
 
     static constexpr float kUiScales[] = {0.75f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f};
@@ -85,16 +86,17 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                     }
                 })),
         SettingsCard("窗口背景材质 (Backdrop)")
-            .description("实时切换 Windows 11 自算云母 (Mica / Mica Alt) 或无材质纯底")
+            .description("实时切换 Windows 11 原生/回退背景材质 (Mica / Mica Alt / Acrylic) 或无材质纯底")
             .header_icon_svg(kIconLayers)
-            .child(ComboBox { "无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)" }
+            .child(ComboBox { "无材质 (None)", "云母 (Mica)", "深层云母 (Mica Alt)", "亚克力 (Acrylic)" }
                 .selected_index(cur_backdrop_idx)
                 .width(180.0f)
                 .on_change([&app](int idx, const std::string&) {
                     if (!app.window) return;
                     if (idx == 0) app.window->set_backdrop(WindowBackdrop::None);
                     else if (idx == 1) app.window->set_backdrop(WindowBackdrop::Mica);
-                    else app.window->set_backdrop(WindowBackdrop::MicaAlt);
+                    else if (idx == 2) app.window->set_backdrop(WindowBackdrop::MicaAlt);
+                    else app.window->set_backdrop(WindowBackdrop::Acrylic);
                 })),
         SettingsCard("8-bit IGN 抖动去色带")
             .description("为云母背景与柔和渐变叠加 ±0.5 LSB 无纹理噪声抖动，消除暗色阶梯色带")

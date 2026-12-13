@@ -948,7 +948,7 @@ public:
         m_compute_window = window;
         m_compute_display = display;
         m_external_mode = ExternalOverlayMode::None;
-        m_backend = m_config.force_cpu_fallback ? nullptr : compute::create(window, display, m_config.prefer_warp);
+        m_backend = m_config.force_cpu_fallback ? nullptr : compute::create(window, display, m_config.prefer_warp, m_config.transparent_swapchain);
         m_gpu_full_frame = true;
         m_gpu_active = false;
     }

@@ -101,6 +101,7 @@ struct WindowDesc {
     bool pixel_snapping_enabled = true;
     bool font_gamma_enabled = true;
     bool acrylic_grain_enabled = false;
+    bool use_composition = false;    // 是否启用 DirectComposition 无重定向位图窗口 (Windows 11 原生材质必需)
 };
 
 // 键盘修饰键状态

@@ -161,10 +161,11 @@ public:
         return had;
     }
 
-    // ==================== 自算云母背景材质与主题切换动画 ====================
+    // ==================== 窗口背景材质与主题切换动画 ====================
     void set_backdrop(WindowBackdrop backdrop) {
         if (m_backdrop != backdrop) {
             m_backdrop = backdrop;
+            m_native_backdrop_synced_dark = !m_native_backdrop_synced_dark; // 触发下帧重同步原生 DWM 材质
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
         }
@@ -426,6 +427,9 @@ private:
     bool m_font_gamma_enabled{true};
     bool m_acrylic_grain_enabled{false};
     WindowBackdrop m_backdrop{WindowBackdrop::Mica};
+    bool m_native_backdrop_active{false};
+    WindowBackdrop m_native_backdrop_synced_type{WindowBackdrop::None};
+    bool m_native_backdrop_synced_dark{true};
 
     Vec2 m_last_pointer_pos{0.0f, 0.0f};
     bool m_has_last_pointer{false};
