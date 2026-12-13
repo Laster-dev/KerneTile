@@ -346,19 +346,28 @@ void SvgEngine::draw_svg_xml(PaintContext& ctx,
     uint64_t base_key = combine_hash(combine_hash(xml_hash, px_w), px_h);
     uint64_t atlas_key = combine_hash(base_key, static_cast<uint64_t>(angle_bucket) + 0x517cc1b727220a95ULL);
 
+    Rect aligned_dst = dst_rect;
+    if (ctx.pixel_snapping() && angle_bucket == 0) {
+        const float inv_s = 1.0f / scale;
+        aligned_dst.min_x = std::round(dst_rect.min_x * scale) * inv_s;
+        aligned_dst.min_y = std::round(dst_rect.min_y * scale) * inv_s;
+        aligned_dst.max_x = aligned_dst.min_x + static_cast<float>(px_w) * inv_s;
+        aligned_dst.max_y = aligned_dst.min_y + static_cast<float>(px_h) * inv_s;
+    }
+
     if (ctx.has_cached_mask(atlas_key)) {
-        ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, nullptr, tint);
+        ctx.draw_alpha_mask(atlas_key, aligned_dst, px_w, px_h, nullptr, tint);
         return;
     }
 
     auto base_mask = rasterize_base_r8(base_key, svg_xml, px_w, px_h);
     if (angle_bucket == 0) {
-        ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, base_mask->data(), tint);
+        ctx.draw_alpha_mask(atlas_key, aligned_dst, px_w, px_h, base_mask->data(), tint);
     } else {
         std::vector<uint8_t> rotated(static_cast<size_t>(px_w) * px_h, 0);
         float quant_rad = (static_cast<float>(angle_bucket) / 120.0f) * kTwoPi;
         rotate_r8_bilinear(base_mask->data(), px_w, px_h, quant_rad, rotated.data());
-        ctx.draw_alpha_mask(atlas_key, dst_rect, px_w, px_h, rotated.data(), tint);
+        ctx.draw_alpha_mask(atlas_key, aligned_dst, px_w, px_h, rotated.data(), tint);
     }
 }
 
@@ -379,9 +388,18 @@ void SvgEngine::draw_svg_xml_color(PaintContext& ctx,
     const uint64_t base_key = combine_hash(combine_hash(xml_hash, px_w), px_h);
     const uint64_t color_key = combine_hash(base_key, 0x535647434F4C4F52ULL); // "SVGCOLOR"
 
+    Rect aligned_dst = dst_rect;
+    if (ctx.pixel_snapping()) {
+        const float inv_s = 1.0f / scale;
+        aligned_dst.min_x = std::round(dst_rect.min_x * scale) * inv_s;
+        aligned_dst.min_y = std::round(dst_rect.min_y * scale) * inv_s;
+        aligned_dst.max_x = aligned_dst.min_x + static_cast<float>(px_w) * inv_s;
+        aligned_dst.max_y = aligned_dst.min_y + static_cast<float>(px_h) * inv_s;
+    }
+
     auto rgba = rasterize_base_rgba8(base_key, svg_xml, px_w, px_h);
     if (rgba && !rgba->empty()) {
-        ctx.draw_image(color_key, dst_rect, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
+        ctx.draw_image(color_key, aligned_dst, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
     }
 }
 

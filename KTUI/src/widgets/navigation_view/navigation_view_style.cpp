@@ -13,8 +13,8 @@ ResolvedNavigationViewStyle NavigationViewStyleResolver::resolve(const Theme& th
         s.pane_overlay_bg        = Color{36.0f / 255.0f, 38.0f / 255.0f, 44.0f / 255.0f, 0.82f};
         s.pane_overlay_border    = Color{1.0f, 1.0f, 1.0f, 0.09f};
         s.pane_overlay_shadow    = Color{0.0f, 0.0f, 0.0f, 0.42f};
-        s.content_surface_bg     = Color{1.0f, 1.0f, 1.0f, 0.032f};
-        s.content_surface_border = Color{1.0f, 1.0f, 1.0f, 0.065f};
+        s.content_surface_bg     = theme.colors.layer_surface;
+        s.content_surface_border = theme.colors.layer_stroke;
 
         s.item_hover_bg          = Color{1.0f, 1.0f, 1.0f, 0.0605f};
         s.item_pressed_bg        = Color{1.0f, 1.0f, 1.0f, 0.0419f};
@@ -35,8 +35,8 @@ ResolvedNavigationViewStyle NavigationViewStyleResolver::resolve(const Theme& th
         s.pane_overlay_bg        = Color{248.0f / 255.0f, 249.0f / 255.0f, 252.0f / 255.0f, 0.84f};
         s.pane_overlay_border    = Color{0.0f, 0.0f, 0.0f, 0.09f};
         s.pane_overlay_shadow    = Color{0.0f, 0.0f, 0.0f, 0.16f};
-        s.content_surface_bg     = Color{1.0f, 1.0f, 1.0f, 0.10f};
-        s.content_surface_border = Color{0.0f, 0.0f, 0.0f, 0.05f};
+        s.content_surface_bg     = theme.colors.layer_surface;
+        s.content_surface_border = theme.colors.layer_stroke;
 
         s.item_hover_bg          = Color{0.0f, 0.0f, 0.0f, 0.038f};
         s.item_pressed_bg        = Color{0.0f, 0.0f, 0.0f, 0.025f};
@@ -410,13 +410,9 @@ void FluentNavigationViewStyle::paint_left_row(PaintContext& ctx,
     paint_item_pointer_reveal(ctx, state, theme, r, style.item_radius, !item.disabled(), (row.depth > 0) ? label_alpha : 1.0f);
 
     const float indent = static_cast<float>(row.depth) * 24.0f;
-    const float rscale = (ctx.render_scale() > 0.01f) ? ctx.render_scale() : 1.0f;
-    const float inv_r = 1.0f / rscale;
     const float icon_cx = r.min_x + 20.0f + indent;
     const float icon_cy = r.min_y + r.height() * 0.5f;
-    const float icon_x0 = std::round((icon_cx - 8.0f) * rscale) * inv_r;
-    const float icon_y0 = std::round((icon_cy - 8.0f) * rscale) * inv_r;
-    Rect icon_rect = Rect::from_xywh(icon_x0, icon_y0, 16.0f, 16.0f);
+    Rect icon_rect = Rect::from_xywh(icon_cx - 8.0f, icon_cy - 8.0f, 16.0f, 16.0f);
     Color ic = item.disabled() ? style.item_disabled_text
              : (is_selected ? style.icon_selected_color : style.icon_color);
 
@@ -770,18 +766,16 @@ void FluentNavigationViewStyle::paint_top_nav(PaintContext& ctx,
 
         Color ic = item.disabled() ? style.item_disabled_text
                  : (is_sel ? style.icon_selected_color : style.icon_color);
-        const float rscale = (ctx.render_scale() > 0.01f) ? ctx.render_scale() : 1.0f;
-        const float inv_r = 1.0f / rscale;
         if (tl.is_settings) {
-            Rect ir = Rect::from_xywh(std::round((tl.rect.min_x + (tl.rect.width() - 16.0f) * 0.5f) * rscale) * inv_r,
-                                      std::round((tl.rect.min_y + (tl.rect.height() - 16.0f) * 0.5f) * rscale) * inv_r,
+            Rect ir = Rect::from_xywh(tl.rect.min_x + (tl.rect.width() - 16.0f) * 0.5f,
+                                      tl.rect.min_y + (tl.rect.height() - 16.0f) * 0.5f,
                                       16.0f, 16.0f);
             NavigationViewStyleResolver::paint_settings_gear(ctx, ir, ic, m_settings_gear_angle, is_prs ? 0.90f : 1.0f);
         } else {
             float tx = tl.rect.min_x + 12.0f;
             if (item.icon() != NavigationIcon::None || item.icon_painter()) {
-                Rect ir = Rect::from_xywh(std::round(tx * rscale) * inv_r,
-                                          std::round((tl.rect.min_y + (tl.rect.height() - 16.0f) * 0.5f) * rscale) * inv_r,
+                Rect ir = Rect::from_xywh(tx,
+                                          tl.rect.min_y + (tl.rect.height() - 16.0f) * 0.5f,
                                           16.0f, 16.0f);
                 if (item.icon_painter()) item.icon_painter()(ctx, ir, ic);
                 else NavigationViewStyleResolver::paint_builtin_icon(ctx, item.icon(), ir, ic);

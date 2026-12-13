@@ -751,7 +751,9 @@ bool Win32Window::set_native_backdrop(uint8_t backdrop_type, bool is_dark) {
 
     m_native_backdrop_active = true;
     if (!m_decorated) {
-        update_dwm_chrome();
+        apply_frameless_dwm_chrome(m_hwnd, IsZoomed(m_hwnd) != FALSE, is_dark, true);
+        SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     } else {
         DwmMargins margins{-1, -1, -1, -1};
         extend_fn(m_hwnd, &margins);

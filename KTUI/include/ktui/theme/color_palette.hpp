@@ -57,7 +57,12 @@ struct ColorPalette {
     Color flyout_surface;            // Flyout / Menu / Calendar 浮层底板
     Color flyout_stroke;             // Flyout 浮层 1px 描边
     Color card_surface;              // 卡片容器背景
+    Color card_surface_hover;        // 卡片容器悬停背景
+    Color card_surface_pressed;      // 卡片容器按下背景
     Color card_stroke;               // 卡片容器 1px 描边
+    Color card_stroke_hover;         // 卡片容器悬停 1px 描边
+    Color layer_surface;             // 内容区/展开体次级分层底板
+    Color layer_stroke;              // 内容区/展开体次级分层描边
     Color subtle_fill_secondary;     // 透明列表项/导航项悬停底色
     Color subtle_fill_tertiary;      // 透明列表项/导航项按下底色
     Color divider_stroke;            // 细分隔线
@@ -107,7 +112,12 @@ struct ColorPalette {
         out.flyout_surface            = mix_c(a.flyout_surface, b.flyout_surface);
         out.flyout_stroke             = mix_c(a.flyout_stroke, b.flyout_stroke);
         out.card_surface              = mix_c(a.card_surface, b.card_surface);
+        out.card_surface_hover        = mix_c(a.card_surface_hover, b.card_surface_hover);
+        out.card_surface_pressed      = mix_c(a.card_surface_pressed, b.card_surface_pressed);
         out.card_stroke               = mix_c(a.card_stroke, b.card_stroke);
+        out.card_stroke_hover         = mix_c(a.card_stroke_hover, b.card_stroke_hover);
+        out.layer_surface             = mix_c(a.layer_surface, b.layer_surface);
+        out.layer_stroke              = mix_c(a.layer_stroke, b.layer_stroke);
         out.subtle_fill_secondary     = mix_c(a.subtle_fill_secondary, b.subtle_fill_secondary);
         out.subtle_fill_tertiary      = mix_c(a.subtle_fill_tertiary, b.subtle_fill_tertiary);
         out.divider_stroke            = mix_c(a.divider_stroke, b.divider_stroke);

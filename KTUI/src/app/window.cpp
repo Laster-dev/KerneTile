@@ -47,6 +47,9 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
       m_platform_window(std::move(platform_window)),
       m_show_titlebar(show_titlebar) {
     s_live_windows.push_back(this);
+    if (!s_active_window && !is_popup) {
+        s_active_window = this;
+    }
     RenderBox::s_destroy_hook = &Window::on_render_box_destroyed;
     m_event_dispatcher.set_on_cursor_changed([this](CursorShape cursor) {
         if (m_platform_window) {
@@ -90,6 +93,13 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
         if (!is_popup) {
             kernetile::text::prewarm_text_engine_async();
             if (s_hardware_acceleration_enabled) {
+                if (m_platform_window->supports_native_backdrop()) {
+                    const bool is_dark = ThemeContext::current().is_dark;
+                    m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                        static_cast<uint8_t>(m_backdrop), is_dark);
+                    m_native_backdrop_synced_type = m_backdrop;
+                    m_native_backdrop_synced_dark = is_dark;
+                }
                 if (void* native = m_platform_window->get_native_handle()) {
                     kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
                 }
@@ -2632,6 +2642,9 @@ void Window::init_internal_hooks() {
 
     m_platform_window->on_focus_changed([this](bool focused) {
         m_window_focused = focused;
+        if (focused && !m_owner_window) {
+            s_active_window = this;
+        }
         m_transition_ctrl.reset_clock();
         if (!focused) {
             m_touch_lp_active = false;

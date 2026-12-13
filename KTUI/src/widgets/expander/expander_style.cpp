@@ -87,21 +87,20 @@ void FluentExpanderStyle::paint_frame_and_header(PaintContext& ctx,
 
     Color hdr_bg, body_bg, border, divider, title_col, sub_col, chev_col;
     if (theme.is_dark) {
-        hdr_bg = state.is_pressed ? Color{1.0f, 1.0f, 1.0f, 0.035f}
-               : (state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.068f} : Color{1.0f, 1.0f, 1.0f, 0.048f});
-        body_bg = Color{1.0f, 1.0f, 1.0f, 0.028f};
+        hdr_bg = state.is_pressed ? theme.colors.card_surface_pressed
+               : (state.is_hovered ? theme.colors.card_surface_hover : theme.colors.card_surface);
+        body_bg = theme.colors.layer_surface;
         border = Color{1.0f, 1.0f, 1.0f, 0.075f};
         divider = Color{1.0f, 1.0f, 1.0f, 0.07f};
         title_col = Color{1.0f, 1.0f, 1.0f, data.disabled ? 0.36f : 0.96f};
         sub_col = Color{1.0f, 1.0f, 1.0f, data.disabled ? 0.28f : 0.64f};
         chev_col = Color{1.0f, 1.0f, 1.0f, data.disabled ? 0.30f : 0.80f};
     } else {
-        hdr_bg = state.is_pressed ? Color{1.0f, 1.0f, 1.0f, 0.14f}
-               : (state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.28f}
-                                   : theme.colors.card_surface);
-        body_bg = Color{1.0f, 1.0f, 1.0f, 0.10f};
-        border = Color{0.0f, 0.0f, 0.0f, 0.075f};
-        divider = Color{0.0f, 0.0f, 0.0f, 0.07f};
+        hdr_bg = state.is_pressed ? theme.colors.card_surface_pressed
+               : (state.is_hovered ? theme.colors.card_surface_hover : theme.colors.card_surface);
+        body_bg = theme.colors.layer_surface;
+        border = theme.colors.card_stroke;
+        divider = theme.colors.divider_stroke;
         title_col = Color{0.0f, 0.0f, 0.0f, data.disabled ? 0.36f : 0.90f};
         sub_col = Color{0.0f, 0.0f, 0.0f, data.disabled ? 0.28f : 0.58f};
         chev_col = Color{0.0f, 0.0f, 0.0f, data.disabled ? 0.30f : 0.72f};

@@ -106,7 +106,12 @@ struct Theme {
         t.colors.flyout_surface            = Color{44.0f / 255.0f, 44.0f / 255.0f, 44.0f / 255.0f, 0.74f};
         t.colors.flyout_stroke             = Color{1.0f, 1.0f, 1.0f, 0.09f};
         t.colors.card_surface              = Color{1.0f, 1.0f, 1.0f, 0.0512f};
+        t.colors.card_surface_hover        = Color{1.0f, 1.0f, 1.0f, 0.075f};
+        t.colors.card_surface_pressed      = Color{1.0f, 1.0f, 1.0f, 0.035f};
         t.colors.card_stroke               = Color{0.0f, 0.0f, 0.0f, 0.10f};
+        t.colors.card_stroke_hover         = Color{1.0f, 1.0f, 1.0f, 0.126f};
+        t.colors.layer_surface             = Color{1.0f, 1.0f, 1.0f, 0.030f};
+        t.colors.layer_stroke              = Color{1.0f, 1.0f, 1.0f, 0.065f};
         t.colors.subtle_fill_secondary     = Color{1.0f, 1.0f, 1.0f, 0.0605f};
         t.colors.subtle_fill_tertiary      = Color{1.0f, 1.0f, 1.0f, 0.0419f};
         t.colors.divider_stroke            = Color{1.0f, 1.0f, 1.0f, 0.0837f};
@@ -167,7 +172,12 @@ struct Theme {
         t.colors.flyout_surface            = Color{252.0f / 255.0f, 252.0f / 255.0f, 252.0f / 255.0f, 0.80f};
         t.colors.flyout_stroke             = Color{0.0f, 0.0f, 0.0f, 0.08f};
         t.colors.card_surface              = Color{1.0f, 1.0f, 1.0f, 0.18f};
+        t.colors.card_surface_hover        = Color{1.0f, 1.0f, 1.0f, 0.28f};
+        t.colors.card_surface_pressed      = Color{1.0f, 1.0f, 1.0f, 0.14f};
         t.colors.card_stroke               = Color{0.0f, 0.0f, 0.0f, 0.055f};
+        t.colors.card_stroke_hover         = Color{0.0f, 0.0f, 0.0f, 0.099f};
+        t.colors.layer_surface             = Color{1.0f, 1.0f, 1.0f, 0.10f};
+        t.colors.layer_stroke              = Color{0.0f, 0.0f, 0.0f, 0.05f};
         t.colors.subtle_fill_secondary     = Color{0.0f, 0.0f, 0.0f, 0.0373f};
         t.colors.subtle_fill_tertiary      = Color{0.0f, 0.0f, 0.0f, 0.0241f};
         t.colors.divider_stroke            = Color{0.0f, 0.0f, 0.0f, 0.0578f};

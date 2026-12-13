@@ -161,17 +161,17 @@ BoxPaintResult FluentBoxStyle::paint_background(
     Color bg = data.background_color;
     Color bd = data.border_color;
     if (data.theme_card) {
-        if (theme.is_dark) {
-            const float bg_a = std::clamp(0.046f + 0.032f * hover_k - 0.014f * press_k, 0.028f, 0.10f);
-            const float bd_a = std::clamp(0.068f + 0.058f * hover_k, 0.055f, 0.16f);
-            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
-            bd = Color{1.0f, 1.0f, 1.0f, bd_a};
-        } else {
-            const float bg_a = std::clamp(theme.colors.card_surface.a + 0.10f * hover_k - 0.04f * press_k, 0.12f, 0.34f);
-            const float bd_a = std::clamp(0.055f + 0.044f * hover_k, 0.045f, 0.13f);
-            bg = Color{1.0f, 1.0f, 1.0f, bg_a};
-            bd = Color{0.0f, 0.0f, 0.0f, bd_a};
-        }
+        const float rest_a = theme.colors.card_surface.a;
+        const float hover_a = theme.colors.card_surface_hover.a;
+        const float press_a = theme.colors.card_surface_pressed.a;
+        const float bg_a = press_k > 0.0f
+            ? (rest_a + (press_a - rest_a) * press_k + (hover_a - rest_a) * hover_k * (1.0f - press_k))
+            : (rest_a + (hover_a - rest_a) * hover_k);
+        const float bd_rest = theme.colors.card_stroke.a;
+        const float bd_hov = theme.colors.card_stroke_hover.a;
+        const float bd_a = bd_rest + (bd_hov - bd_rest) * hover_k;
+        bg = Color{1.0f, 1.0f, 1.0f, bg_a};
+        bd = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, bd_a} : Color{0.0f, 0.0f, 0.0f, bd_a};
     }
 
     if (data.acrylic_grain) {

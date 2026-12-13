@@ -165,7 +165,16 @@ public:
     void set_backdrop(WindowBackdrop backdrop) {
         if (m_backdrop != backdrop) {
             m_backdrop = backdrop;
-            m_native_backdrop_synced_dark = !m_native_backdrop_synced_dark; // 触发下帧重同步原生 DWM 材质
+            if (m_platform_window && !m_owner_window && !m_transparent_background &&
+                s_hardware_acceleration_enabled && m_platform_window->supports_native_backdrop()) {
+                const bool is_dark = ThemeContext::current().is_dark;
+                m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                    static_cast<uint8_t>(m_backdrop), is_dark);
+                m_native_backdrop_synced_type = m_backdrop;
+                m_native_backdrop_synced_dark = is_dark;
+            } else {
+                m_native_backdrop_synced_dark = !m_native_backdrop_synced_dark; // 触发下帧重同步原生 DWM 材质
+            }
             request_redraw();
             if (m_platform_window) m_platform_window->invalidate();
         }

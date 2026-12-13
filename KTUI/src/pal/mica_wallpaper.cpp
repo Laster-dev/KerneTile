@@ -264,6 +264,9 @@ void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& ho
         }
         if (Window* win = Window::active_window(); win && Window::is_live_window(win) && !win->is_closed()) {
             win->request_redraw();
+            if (auto* pw = win->platform_window()) {
+                pw->invalidate();
+            }
         }
     }).detach();
 }
