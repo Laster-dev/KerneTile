@@ -93,7 +93,7 @@ void FluentInfoBarStyle::resolve_colors(InfoBarSeverity sev, const Theme& theme,
                 break;
             case InfoBarSeverity::Informational:
             default:
-                bg       = Color{244.0f / 255.0f, 244.0f / 255.0f, 244.0f / 255.0f, 0.95f};
+                bg       = Color{1.0f, 1.0f, 1.0f, 0.24f};
                 icon_col = Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};
                 break;
         }

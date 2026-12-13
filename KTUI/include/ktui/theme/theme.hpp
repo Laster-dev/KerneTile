@@ -157,17 +157,17 @@ struct Theme {
         t.colors.focus_ring = Color{0.0f, 0.0f, 0.0f, 0.8956f};                                     // FocusStrokeColorOuter (Light)
 
         // WinUI 3 / Fluent 2 Light 精细语义令牌
-        t.colors.control_fill_default      = Color{1.0f, 1.0f, 1.0f, 0.70f};
-        t.colors.control_fill_secondary    = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.50f};
-        t.colors.control_fill_tertiary     = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.30f};
-        t.colors.control_fill_input_active = Color{1.0f, 1.0f, 1.0f, 1.0f};
-        t.colors.control_fill_disabled     = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.30f};
+        t.colors.control_fill_default      = Color{1.0f, 1.0f, 1.0f, 0.35f};
+        t.colors.control_fill_secondary    = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.25f};
+        t.colors.control_fill_tertiary     = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.16f};
+        t.colors.control_fill_input_active = Color{1.0f, 1.0f, 1.0f, 0.65f};
+        t.colors.control_fill_disabled     = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.16f};
         t.colors.control_stroke_default    = Color{0.0f, 0.0f, 0.0f, 0.0578f};
         t.colors.control_stroke_bottom     = Color{0.0f, 0.0f, 0.0f, 0.4458f};
         t.colors.flyout_surface            = Color{252.0f / 255.0f, 252.0f / 255.0f, 252.0f / 255.0f, 0.80f};
         t.colors.flyout_stroke             = Color{0.0f, 0.0f, 0.0f, 0.08f};
-        t.colors.card_surface              = Color{1.0f, 1.0f, 1.0f, 0.70f};
-        t.colors.card_stroke               = Color{0.0f, 0.0f, 0.0f, 0.0578f};
+        t.colors.card_surface              = Color{1.0f, 1.0f, 1.0f, 0.18f};
+        t.colors.card_stroke               = Color{0.0f, 0.0f, 0.0f, 0.055f};
         t.colors.subtle_fill_secondary     = Color{0.0f, 0.0f, 0.0f, 0.0373f};
         t.colors.subtle_fill_tertiary      = Color{0.0f, 0.0f, 0.0f, 0.0241f};
         t.colors.divider_stroke            = Color{0.0f, 0.0f, 0.0f, 0.0578f};

@@ -78,14 +78,6 @@ public:
     }
 
     void set_theme(const Theme& t) {
-        Theme old_t = theme.get();
-        if (old_t.is_dark != t.is_dark) {
-            for (auto& win : m_windows) {
-                if (win && !win->is_closed()) {
-                    win->start_theme_ripple(old_t, t, win->last_pointer_pos());
-                }
-            }
-        }
         theme.set(t);
     }
 

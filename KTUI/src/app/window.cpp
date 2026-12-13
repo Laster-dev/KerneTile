@@ -967,8 +967,17 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         const Theme& old_theme = m_transition_ctrl.ripple_old_theme();
         const Theme& new_theme = m_transition_ctrl.ripple_new_theme();
 
-        const bool old_mica = MaterialPainter::sample_window_backdrop(
-            m_backdrop, old_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, mica_grid);
+        if (m_renderer->compute_ready() && !m_owner_window &&
+            (m_native_backdrop_synced_type != m_backdrop || m_native_backdrop_synced_dark != new_theme.is_dark)) {
+            m_native_backdrop_active = m_platform_window->set_native_backdrop(
+                static_cast<uint8_t>(m_backdrop), new_theme.is_dark);
+            m_native_backdrop_synced_type = m_backdrop;
+            m_native_backdrop_synced_dark = new_theme.is_dark;
+        }
+        const bool old_mica = m_native_backdrop_active
+            ? false
+            : MaterialPainter::sample_window_backdrop(
+                m_backdrop, old_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, mica_grid);
         m_renderer->set_mica_backdrop(old_mica, mica_grid);
 
         m_renderer->begin_frame();
@@ -984,21 +993,25 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
             ctx.push_clip(circle_bounds, radius);
 
             std::array<uint32_t, 16> new_mica_grid{};
-            const bool new_mica = MaterialPainter::sample_window_backdrop(
-                m_backdrop, new_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, new_mica_grid);
-            Color ripple_bg = new_theme.is_dark
-                ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
-                : Color{0xEA / 255.0f, 0xED / 255.0f, 0xF1 / 255.0f, 1.0f};
-            if (new_mica) {
-                float ar = 0.0f, ag = 0.0f, ab = 0.0f;
-                for (uint32_t packed : new_mica_grid) {
-                    ar += static_cast<float>(packed & 255u) / 255.0f;
-                    ag += static_cast<float>((packed >> 8u) & 255u) / 255.0f;
-                    ab += static_cast<float>((packed >> 16u) & 255u) / 255.0f;
+            const bool new_mica = m_native_backdrop_active
+                ? false
+                : MaterialPainter::sample_window_backdrop(
+                    m_backdrop, new_theme.is_dark, focus_progress, monitor_uv, m_transparent_background, new_mica_grid);
+            if (!m_native_backdrop_active) {
+                Color ripple_bg = new_theme.is_dark
+                    ? Color{0x20 / 255.0f, 0x20 / 255.0f, 0x20 / 255.0f, 1.0f}
+                    : Color{0xEA / 255.0f, 0xED / 255.0f, 0xF1 / 255.0f, 1.0f};
+                if (new_mica) {
+                    float ar = 0.0f, ag = 0.0f, ab = 0.0f;
+                    for (uint32_t packed : new_mica_grid) {
+                        ar += static_cast<float>(packed & 255u) / 255.0f;
+                        ag += static_cast<float>((packed >> 8u) & 255u) / 255.0f;
+                        ab += static_cast<float>((packed >> 16u) & 255u) / 255.0f;
+                    }
+                    ripple_bg = Color{ar / 16.0f, ag / 16.0f, ab / 16.0f, 1.0f};
                 }
-                ripple_bg = Color{ar / 16.0f, ag / 16.0f, ab / 16.0f, 1.0f};
+                ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y), ripple_bg, 0.0f, 0.0f);
             }
-            ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y), ripple_bg, 0.0f, 0.0f);
             paint_scene(ctx, sz, client_sz, tb_h, new_mica);
             ctx.pop_clip();
         }

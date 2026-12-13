@@ -96,10 +96,10 @@ void FluentExpanderStyle::paint_frame_and_header(PaintContext& ctx,
         sub_col = Color{1.0f, 1.0f, 1.0f, data.disabled ? 0.28f : 0.64f};
         chev_col = Color{1.0f, 1.0f, 1.0f, data.disabled ? 0.30f : 0.80f};
     } else {
-        hdr_bg = state.is_pressed ? Color{0.96f, 0.96f, 0.96f, 0.72f}
-               : (state.is_hovered ? Color{252.0f / 255.0f, 252.0f / 255.0f, 252.0f / 255.0f, 0.88f}
-                                   : Color{1.0f, 1.0f, 1.0f, 0.72f});
-        body_bg = Color{1.0f, 1.0f, 1.0f, 0.45f};
+        hdr_bg = state.is_pressed ? Color{1.0f, 1.0f, 1.0f, 0.14f}
+               : (state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.28f}
+                                   : theme.colors.card_surface);
+        body_bg = Color{1.0f, 1.0f, 1.0f, 0.10f};
         border = Color{0.0f, 0.0f, 0.0f, 0.075f};
         divider = Color{0.0f, 0.0f, 0.0f, 0.07f};
         title_col = Color{0.0f, 0.0f, 0.0f, data.disabled ? 0.36f : 0.90f};

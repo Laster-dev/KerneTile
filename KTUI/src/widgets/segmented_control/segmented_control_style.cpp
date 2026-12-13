@@ -246,8 +246,8 @@ void FluentSegmentedControlStyle::paint(PaintContext& ctx,
     const Color pill_bg = theme.is_dark
         ? (state.is_disabled ? Color{1.0f, 1.0f, 1.0f, 0.06f}
                              : (state.pressed_index == data.selected_index ? Color{1.0f, 1.0f, 1.0f, 0.095f} : Color{1.0f, 1.0f, 1.0f, 0.125f}))
-        : (state.is_disabled ? Color{1.0f, 1.0f, 1.0f, 0.55f}
-                             : (state.pressed_index == data.selected_index ? Color{1.0f, 1.0f, 1.0f, 0.90f} : Color{1.0f, 1.0f, 1.0f, 0.99f}));
+        : (state.is_disabled ? Color{1.0f, 1.0f, 1.0f, 0.22f}
+                             : (state.pressed_index == data.selected_index ? Color{1.0f, 1.0f, 1.0f, 0.48f} : Color{1.0f, 1.0f, 1.0f, 0.58f}));
     const Color pill_border = theme.is_dark
         ? Color{1.0f, 1.0f, 1.0f, state.is_disabled ? 0.04f : 0.08f}
         : Color{0.0f, 0.0f, 0.0f, state.is_disabled ? 0.04f : 0.06f};

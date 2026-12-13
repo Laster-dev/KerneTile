@@ -63,10 +63,10 @@ void FluentTextAreaStyle::paint(PaintContext& ctx,
         border      = Color{1.0f, 1.0f, 1.0f, state.is_disabled ? 0.05f : 0.08f};
         bottom_line = Color{1.0f, 1.0f, 1.0f, state.is_disabled ? 0.06f : 0.54f};
     } else {
-        bg = state.is_disabled ? Color{0.96f, 0.96f, 0.96f, 0.55f}
-           : (state.is_focused ? Color{1.0f, 1.0f, 1.0f, 1.0f}
-                               : (state.is_hovered ? Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.65f}
-                                                   : Color{1.0f, 1.0f, 1.0f, 0.72f}));
+        bg = state.is_disabled ? Color{0.96f, 0.96f, 0.96f, 0.16f}
+           : (state.is_focused ? Color{1.0f, 1.0f, 1.0f, 0.65f}
+                               : (state.is_hovered ? Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.25f}
+                                                   : Color{1.0f, 1.0f, 1.0f, 0.35f}));
         border      = Color{0.0f, 0.0f, 0.0f, state.is_disabled ? 0.05f : 0.08f};
         bottom_line = Color{0.0f, 0.0f, 0.0f, state.is_disabled ? 0.06f : 0.45f};
     }

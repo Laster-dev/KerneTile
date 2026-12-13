@@ -233,8 +233,8 @@ ResolvedButtonStyle ButtonStyleResolver::resolve(const ButtonStyleConfig& cfg,
                 break;
             case ButtonVariant::Standard:
             default:
-                idle_bg         = Color{1.0f, 1.0f, 1.0f, 0.70f};
-                hover_bg        = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.50f};
+                idle_bg         = Color{1.0f, 1.0f, 1.0f, 0.35f};
+                hover_bg        = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.25f};
                 pressed_bg      = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.30f};
                 idle_border     = Color{0.0f, 0.0f, 0.0f, 0.058f};
                 hover_border    = Color{0.0f, 0.0f, 0.0f, 0.058f};

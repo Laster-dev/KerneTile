@@ -194,9 +194,9 @@ void FluentSettingsCardStyle::paint(PaintContext& ctx,
             bd = Color::transparent();
         } else {
             bg = (data.is_click_enabled && !data.disabled)
-                ? (state.is_pressed ? Color{0.96f, 0.96f, 0.96f, 0.72f}
-                   : (state.is_hovered ? Color{252.0f / 255.0f, 252.0f / 255.0f, 252.0f / 255.0f, 0.90f} : Color{1, 1, 1, 0.72f}))
-                : Color{1, 1, 1, 0.72f};
+                ? (state.is_pressed ? Color{1.0f, 1.0f, 1.0f, 0.14f}
+                   : (state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.28f} : t.colors.card_surface))
+                : t.colors.card_surface;
             bd = Color{0, 0, 0, 0.075f};
         }
         title_col = Color{0, 0, 0, data.disabled ? 0.36f : 0.90f};
@@ -417,9 +417,9 @@ void FluentSettingsExpanderStyle::paint(PaintContext& ctx,
         desc_col  = Color{1, 1, 1, data.disabled ? 0.28f : 0.62f};
         icon_col  = Color{1, 1, 1, data.disabled ? 0.32f : 0.88f};
     } else {
-        hdr_bg = state.is_pressed ? Color{0.96f, 0.96f, 0.96f, 0.72f}
-               : (state.is_hovered ? Color{252.0f / 255.0f, 252.0f / 255.0f, 252.0f / 255.0f, 0.90f} : Color{1, 1, 1, 0.72f});
-        body_bg = Color{1, 1, 1, 0.44f};
+        hdr_bg = state.is_pressed ? Color{1.0f, 1.0f, 1.0f, 0.14f}
+               : (state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.28f} : t.colors.card_surface);
+        body_bg = Color{1, 1, 1, 0.10f};
         bd = Color{0, 0, 0, 0.075f};
         div_col = Color{0, 0, 0, 0.065f};
         title_col = Color{0, 0, 0, data.disabled ? 0.36f : 0.90f};

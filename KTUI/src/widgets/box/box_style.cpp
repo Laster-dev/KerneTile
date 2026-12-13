@@ -167,15 +167,15 @@ BoxPaintResult FluentBoxStyle::paint_background(
             bg = Color{1.0f, 1.0f, 1.0f, bg_a};
             bd = Color{1.0f, 1.0f, 1.0f, bd_a};
         } else {
-            const float bg_a = std::clamp(0.72f + 0.22f * hover_k - 0.08f * press_k, 0.62f, 0.96f);
-            const float bd_a = std::clamp(0.058f + 0.044f * hover_k, 0.045f, 0.13f);
+            const float bg_a = std::clamp(theme.colors.card_surface.a + 0.10f * hover_k - 0.04f * press_k, 0.12f, 0.34f);
+            const float bd_a = std::clamp(0.055f + 0.044f * hover_k, 0.045f, 0.13f);
             bg = Color{1.0f, 1.0f, 1.0f, bg_a};
             bd = Color{0.0f, 0.0f, 0.0f, bd_a};
         }
     }
 
     if (data.acrylic_grain) {
-        Color grain_bg = (bg.a > 0.001f) ? bg : (theme.is_dark ? Color{0.12f, 0.14f, 0.18f, 0.56f} : Color{0.96f, 0.97f, 0.99f, 0.64f});
+        Color grain_bg = (bg.a > 0.001f) ? bg : (theme.is_dark ? Color{0.12f, 0.14f, 0.18f, 0.56f} : Color{0.96f, 0.97f, 0.99f, 0.28f});
         context.draw_acrylic_panel(paint_rect, grain_bg, clip_radius, data.grain_amount, data.grain_scale);
     } else if (bg.a > 0.001f) {
         if (data.corner_radii) {

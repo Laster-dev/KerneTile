@@ -261,7 +261,7 @@ ResolvedRadioStyle RadioStyleResolver::resolve(const RadioCardStyleConfig& cfg,
         style.icon_idle = Color{0.82f, 0.84f, 0.88f, 1.0f};
         style.label_idle = Color{0.76f, 0.79f, 0.84f, 1.0f};
     } else {
-        style.background = state.is_hovered ? Color{0.0f, 0.0f, 0.0f, 0.045f} : Color{1.0f, 1.0f, 1.0f, 0.75f};
+        style.background = state.is_hovered ? Color{0.0f, 0.0f, 0.0f, 0.045f} : theme.colors.card_surface;
         style.border_idle = Color{0.0f, 0.0f, 0.0f, 0.14f};
         style.accent = Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};
         style.dot_bg = Color::white();

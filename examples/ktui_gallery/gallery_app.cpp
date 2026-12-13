@@ -194,12 +194,16 @@ public:
             context.draw_line(PointF{cx - 1.2f, cy + 3.8f}, PointF{cx + 5.0f, cy - 3.5f}, ok, 1.6f);
         } else {
             Color ic = m_hovered ? t.colors.primary : t.colors.text_secondary;
-            // 后方纸张轮廓 + 前方纸张轮廓（Fluent 2 标准 Copy 图标）
-            context.draw_rect(Rect::from_xywh(cx - 2.5f, cy - 5.5f, 8.5f, 9.5f), ic, 1.5f, 1.1f);
-            Color fill_bg = is_dark ? Color{0x22 / 255.0f, 0x23 / 255.0f, 0x26 / 255.0f, 1.0f}
-                                    : Color{0xF5 / 255.0f, 0xF7 / 255.0f, 0xFA / 255.0f, 1.0f};
-            context.draw_rect(Rect::from_xywh(cx - 5.5f, cy - 2.5f, 8.5f, 9.5f), fill_bg, 1.5f, 0.0f);
-            context.draw_rect(Rect::from_xywh(cx - 5.5f, cy - 2.5f, 8.5f, 9.5f), ic, 1.5f, 1.1f);
+            static constexpr const char* kCopyIconPath =
+                "M3.5 5H9.5C10.33 5 11 5.67 11 6.5V13.5C11 14.33 10.33 15 9.5 15H3.5C2.67 15 2 14.33 2 13.5V6.5C2 5.67 2.67 5 3.5 5Z"
+                "M3.5 6C3.22 6 3 6.22 3 6.5V13.5C3 13.78 3.22 14 3.5 14H9.5C9.78 14 10 13.78 10 13.5V6.5C10 6.22 9.78 6 9.5 6H3.5Z"
+                "M5 4V3.5C5 2.67 5.67 2 6.5 2H12.5C13.33 2 14 2.67 14 3.5V10.5C14 11.33 13.33 12 12.5 12H12V11H12.5C12.78 11 13 10.78 13 10.5V3.5C13 3.22 12.78 3 12.5 3H6.5C6.22 3 6 3.22 6 3.5V4H5Z";
+            const float rscale = (context.render_scale() > 0.01f) ? context.render_scale() : 1.0f;
+            const float inv_r = 1.0f / rscale;
+            const float x0 = std::round((cx - 8.0f) * rscale) * inv_r;
+            const float y0 = std::round((cy - 8.0f) * rscale) * inv_r;
+            SvgEngine::draw_svg_path(context, kCopyIconPath, 16.0f, 16.0f,
+                                     Rect::from_xywh(x0, y0, 16.0f, 16.0f), ic);
         }
     }
 
@@ -343,7 +347,7 @@ void GalleryApp::setup(Application& application, std::shared_ptr<Window> win) {
             theme_btn_text.set("切换浅色主题");
         } else {
             window_bg.set(Color::transparent());
-            card_bg.set(Color{1.0f, 1.0f, 1.0f, 0.65f});
+            card_bg.set(t.colors.card_surface);
             card_border.set(Color{0.0f, 0.0f, 0.0f, 0.07f});
             muted_text.set(Color{0x59 / 255.0f, 0x60 / 255.0f, 0x6A / 255.0f, 1.0f});
             accent_text.set(Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f});

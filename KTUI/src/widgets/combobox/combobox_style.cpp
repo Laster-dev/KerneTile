@@ -43,11 +43,11 @@ ResolvedComboBoxStyle ComboBoxStyleResolver::resolve(const ComboBoxStyleConfig& 
         style.scrollbar_thumb    = Color{1.0f, 1.0f, 1.0f, 0.38f};
     } else {
         if (state.is_pressed || state.is_open) {
-            style.background = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.35f};
+            style.background = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.22f};
         } else if (state.is_hovered) {
-            style.background = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.58f};
+            style.background = Color{249.0f / 255.0f, 249.0f / 255.0f, 249.0f / 255.0f, 0.45f};
         } else {
-            style.background = Color{1.0f, 1.0f, 1.0f, 0.75f};
+            style.background = Color{1.0f, 1.0f, 1.0f, 0.35f};
         }
 
         style.border             = Color{0.0f, 0.0f, 0.0f, 0.08f};
