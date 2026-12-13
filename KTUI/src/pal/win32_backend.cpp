@@ -17,6 +17,70 @@
 
 namespace ktui {
 
+SystemAccentPalette query_system_accent_palette() noexcept {
+    static SystemAccentPalette s_cached{};
+    static ULONGLONG s_last_query_tick = 0;
+    const ULONGLONG now = ::GetTickCount64();
+    if (s_last_query_tick != 0 && (now - s_last_query_tick) < 1000ULL) {
+        return s_cached;
+    }
+    s_last_query_tick = now;
+
+    SystemAccentPalette out{};
+    BYTE palette[32]{};
+    DWORD cb = sizeof(palette);
+    if (::RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+            L"AccentPalette",
+            RRF_RT_REG_BINARY,
+            nullptr,
+            palette,
+            &cb) == ERROR_SUCCESS &&
+        cb >= 20) {
+        auto from_rgb = [](const BYTE* p) noexcept -> Color {
+            return Color{
+                static_cast<float>(p[0]) / 255.0f,
+                static_cast<float>(p[1]) / 255.0f,
+                static_cast<float>(p[2]) / 255.0f,
+                1.0f
+            };
+        };
+        out.light2 = from_rgb(palette + 4);   // index 1: SystemAccentColorLight2
+        out.base   = from_rgb(palette + 12);  // index 3: SystemAccentColor
+        out.dark1  = from_rgb(palette + 16);  // index 4: SystemAccentColorDark1
+        out.valid  = true;
+        s_cached = out;
+        return s_cached;
+    }
+
+    DWORD abgr = 0;
+    DWORD dw_cb = sizeof(abgr);
+    if (::RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\DWM",
+            L"AccentColor",
+            RRF_RT_REG_DWORD,
+            nullptr,
+            &abgr,
+            &dw_cb) == ERROR_SUCCESS) {
+        const float r = static_cast<float>(abgr & 0xFFu) / 255.0f;
+        const float g = static_cast<float>((abgr >> 8) & 0xFFu) / 255.0f;
+        const float b = static_cast<float>((abgr >> 16) & 0xFFu) / 255.0f;
+        out.base = Color{r, g, b, 1.0f};
+        out.light2 = Color{
+            r + (1.0f - r) * 0.28f,
+            g + (1.0f - g) * 0.28f,
+            b + (1.0f - b) * 0.28f,
+            1.0f
+        };
+        out.dark1 = Color{r * 0.80f, g * 0.80f, b * 0.80f, 1.0f};
+        out.valid = true;
+    }
+    s_cached = out;
+    return s_cached;
+}
+
 namespace {
 struct DwmMargins { int left, right, top, bottom; };
 using DwmExtendFrameFn = HRESULT(WINAPI*)(HWND, const DwmMargins*);
@@ -246,13 +310,18 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
 
     std::wstring wtitle = utf8_to_wstring(m_title);
 
+    HWND owner_hwnd = static_cast<HWND>(desc.parent_handle);
+    if (desc.type == WindowType::Popup && owner_hwnd && ::GetForegroundWindow() != owner_hwnd) {
+        owner_hwnd = nullptr;
+    }
+
     m_hwnd = CreateWindowExW(
         ex_style,
         kWin32ClassName,
         wtitle.c_str(),
         style,
         x, y, w, h,
-        static_cast<HWND>(desc.parent_handle),
+        owner_hwnd,
         nullptr,
         m_hinstance,
         this
@@ -428,7 +497,14 @@ Rect Win32Window::monitor_work_area_in_client_dip() const {
     if (!m_hwnd) return Rect::from_xywh(0.0f, 0.0f, m_size.x, m_size.y);
     POINT pt{0, 0};
     ClientToScreen(m_hwnd, &pt);
-    HMONITOR hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    HMONITOR hmon = nullptr;
+    if (::IsIconic(m_hwnd)) {
+        POINT cur{};
+        ::GetCursorPos(&cur);
+        hmon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
+    } else {
+        hmon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    }
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(hmon, &mi)) {
         return Rect::from_xywh(0.0f, 0.0f, m_size.x, m_size.y);

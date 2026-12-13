@@ -85,6 +85,10 @@ public:
         }
     }
 
+    void set_nested_in_expander(bool nested) noexcept override {
+        set_nested(nested);
+    }
+
     void perform_layout() override;
 
     bool hit_test(HitTestResult& result, PointF local_position) override;

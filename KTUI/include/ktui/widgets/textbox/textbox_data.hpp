@@ -36,6 +36,7 @@ struct TextBoxData {
     bool accepts_return{false};
     bool text_wrapping{false};
     bool show_reveal_button{false};   // 密码模式下是否显示右侧显示/隐藏明文眼睛按钮
+    bool show_clear_button{false};    // 非空时是否在右侧显示清空按钮 (×)
     float font_size{13.0f};
 
     Fn<void(const std::string&)> on_change{nullptr};

@@ -3,6 +3,12 @@
 
 namespace ktui {
 
+#if !defined(_WIN32)
+SystemAccentPalette query_system_accent_palette() noexcept {
+    return SystemAccentPalette{};
+}
+#endif
+
 // ==================== HeadlessDispatcher ====================
 
 void HeadlessDispatcher::post_task(Fn<void()> task) {

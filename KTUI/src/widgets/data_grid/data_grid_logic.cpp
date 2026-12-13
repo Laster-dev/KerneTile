@@ -403,13 +403,15 @@ void RenderDataGrid::flatten_tree_rows(bool preserve_selection) {
             vis.collapsing = parent_collapsing;
             vis.row_id = r.id();
             vis.icon_svg = r.icon_svg();
+            vis.group_badge = r.group_badge();
+            vis.group_accent = r.group_accent();
             vis.cell_meta = r.cell_meta();
             m_row_visuals.push_back(std::move(vis));
             m_row_paths.push_back(path);
 
             if (!r.children().empty() && (r.is_expanded() || anim > 0.01f)) {
-                // 分组集合头本身不增加子项缩进深度（其一级子进程仍保持 depth 0）
-                const uint16_t child_depth = r.is_group_header() ? depth : static_cast<uint16_t>(depth + 1);
+                // 分组集合头下的子进程第 0 列向右缩进一级，右侧各数据列仍保持对齐
+                const uint16_t child_depth = static_cast<uint16_t>(depth + 1);
                 const float child_scale = parent_scale * (r.is_expanded() ? std::max(0.02f, anim) : anim);
                 self(self, r.children(), child_depth, path, child_scale, parent_collapsing || !r.is_expanded());
             }
@@ -973,6 +975,47 @@ int RenderDataGrid::hit_body_col(Vec2 local) const noexcept {
     return -1;
 }
 
+int RenderDataGrid::hit_sticky_group_header_orig(Vec2 local) const noexcept {
+    const float hh = header_height();
+    const float rh = m_style_config.row_height;
+    const float top_y = 1.0f + hh;
+    if (local.y < top_y || local.y >= top_y + rh || local.y >= size().y - 1.0f) return -1;
+    const float scroll_y = std::round(m_scroll.offset());
+    if (scroll_y <= 0.5f || m_order.empty() || m_row_visuals.empty()) return -1;
+
+    const bool has_tops = (!m_row_tops.empty() && m_row_tops.size() == m_order.size() + 1);
+    int sticky_vi = -1;
+    int next_vi = -1;
+    for (size_t vi = 0; vi < m_order.size(); ++vi) {
+        const size_t orig = m_order[vi];
+        if (orig >= m_row_visuals.size() || !m_row_visuals[orig].is_group_header) continue;
+        const float y0 = has_tops ? m_row_tops[vi] : static_cast<float>(vi) * rh;
+        if (std::round(y0) < scroll_y) {
+            sticky_vi = static_cast<int>(vi);
+        } else {
+            next_vi = static_cast<int>(vi);
+            break;
+        }
+    }
+    if (sticky_vi < 0) return -1;
+    const size_t sticky_orig = m_order[static_cast<size_t>(sticky_vi)];
+    const auto& rv = m_row_visuals[sticky_orig];
+    if (!rv.has_children || rv.expand_anim <= 0.01f) return -1;
+
+    float sticky_y = top_y;
+    if (next_vi >= 0) {
+        const float next_y0 = has_tops ? m_row_tops[static_cast<size_t>(next_vi)] : static_cast<float>(next_vi) * rh;
+        const float next_ry = top_y + std::round(next_y0) - scroll_y;
+        if (next_ry < top_y + rh) {
+            sticky_y = next_ry - rh;
+        }
+    }
+    if (local.y >= sticky_y && local.y < sticky_y + rh) {
+        return static_cast<int>(sticky_orig);
+    }
+    return -1;
+}
+
 int RenderDataGrid::compute_drop_vis_slot(float local_x) const noexcept {
     auto vis_cols = visible_col_indices();
     float x = 1.0f - std::round(m_hscroll.offset());
@@ -1236,6 +1279,13 @@ void RenderDataGrid::setup_behavior() {
         if (hc >= 0) {
             sort_by_column(static_cast<size_t>(hc));
             mark_needs_paint();
+            return;
+        }
+        if (int sticky_orig = hit_sticky_group_header_orig(e.local_position); sticky_orig >= 0) {
+            if (static_cast<size_t>(sticky_orig) < m_row_visuals.size() &&
+                m_row_visuals[static_cast<size_t>(sticky_orig)].has_children) {
+                toggle_row_expanded(static_cast<size_t>(sticky_orig));
+            }
             return;
         }
         int hr = hit_body_row(e.local_position);

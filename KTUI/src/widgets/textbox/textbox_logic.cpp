@@ -222,11 +222,24 @@ void RenderTextBox::setup_behavior() {
         if (m_state.is_disabled) return;
 
         // 密码显示/隐藏眼睛按钮命中测试
+        const float reveal_w = (m_data.is_password && m_data.show_reveal_button) ? 40.0f : 0.0f;
         if (m_data.is_password && m_data.show_reveal_button) {
             float eye_x = bounds().max_x - 40.0f;
             if (ev.local_position.x >= eye_x) {
                 m_data.is_password_revealed = !m_data.is_password_revealed;
                 mark_needs_paint();
+                return;
+            }
+        }
+        // 右侧清空 (×) 按钮命中测试
+        if (m_data.show_clear_button && !m_data.text.empty() && !m_data.is_read_only) {
+            const float clear_right = bounds().max_x - reveal_w;
+            const float clear_left = clear_right - 36.0f;
+            if (ev.local_position.x >= clear_left && ev.local_position.x < clear_right) {
+                set_text("", true);
+                if (Window* win = Window::active_window()) {
+                    win->focus_manager().request_focus(this);
+                }
                 return;
             }
         }
@@ -346,11 +359,26 @@ void RenderTextBox::setup_behavior() {
         m_last_click_pos = ev.local_position;
 
         // 密码显示/隐藏眼睛按钮命中测试
+        const float reveal_hit_w = (m_data.is_password && m_data.show_reveal_button) ? (ev.is_touch() ? 40.0f : 24.0f) : 0.0f;
         if (m_data.is_password && m_data.show_reveal_button) {
-            float eye_x = bounds().max_x - (ev.is_touch() ? 40.0f : 24.0f);
+            float eye_x = bounds().max_x - reveal_hit_w;
             if (ev.local_position.x >= eye_x) {
                 m_data.is_password_revealed = !m_data.is_password_revealed;
                 mark_needs_paint();
+                ev.stop_propagation();
+                return;
+            }
+        }
+        // 右侧清空 (×) 按钮命中测试
+        if (m_data.show_clear_button && !m_data.text.empty() && !m_data.is_read_only) {
+            const float clear_w = ev.is_touch() ? 36.0f : 24.0f;
+            const float clear_right = bounds().max_x - reveal_hit_w;
+            const float clear_left = clear_right - clear_w;
+            if (ev.local_position.x >= clear_left && ev.local_position.x < clear_right) {
+                set_text("", true);
+                if (Window* win = Window::active_window()) {
+                    win->focus_manager().request_focus(this);
+                }
                 ev.stop_propagation();
                 return;
             }
@@ -989,7 +1017,8 @@ void RenderTextBox::ensure_cursor_visible() {
     if (m_size.x <= 1.0f) { m_scroll_offset_x = 0.0f; return; }
     float font_sz = style.font_size;
     float reveal_btn_w = (m_data.is_password && m_data.show_reveal_button) ? 22.0f : 0.0f;
-    float avail_w = std::max(10.0f, m_size.x - style.padding.horizontal() - reveal_btn_w);
+    float clear_btn_w = (m_data.show_clear_button && !m_data.text.empty() && !m_data.is_read_only) ? 22.0f : 0.0f;
+    float avail_w = std::max(10.0f, m_size.x - style.padding.horizontal() - reveal_btn_w - clear_btn_w);
 
     const auto display_text = composed_display_text();
     const size_t cursor = to_display_offset(m_cursor_index) + std::min(m_ime_preedit_cursor, m_ime_preedit.size());
@@ -1057,10 +1086,11 @@ TouchSelectionHandlesState RenderTextBox::query_touch_handles_state() const {
 
     auto style = resolve_current_style();
     float reveal_btn_w = (m_data.is_password && m_data.show_reveal_button) ? 22.0f : 0.0f;
+    float clear_btn_w = (m_data.show_clear_button && !m_data.text.empty() && !m_data.is_read_only) ? 22.0f : 0.0f;
     Rect content_rect = Rect::from_xywh(
         bounds().min_x + style.padding.left,
         bounds().min_y + style.padding.top,
-        std::max(0.0f, bounds().width() - style.padding.horizontal() - reveal_btn_w),
+        std::max(0.0f, bounds().width() - style.padding.horizontal() - reveal_btn_w - clear_btn_w),
         std::max(0.0f, bounds().height() - style.padding.vertical())
     );
     const std::string_view display_text = get_display_text();

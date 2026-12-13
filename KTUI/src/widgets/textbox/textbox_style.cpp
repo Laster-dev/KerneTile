@@ -89,13 +89,17 @@ ResolvedTextBoxStyle TextBoxStyleResolver::resolve(const TextBoxData& data,
 }
 
 Color FluentTextBoxStyle::lerp_color(const Color& a, const Color& b, float t) noexcept {
-    float c = std::clamp(t, 0.0f, 1.0f);
-    return Color{
-        a.r + (b.r - a.r) * c,
-        a.g + (b.g - a.g) * c,
-        a.b + (b.b - a.b) * c,
-        a.a + (b.a - a.a) * c
-    };
+    const float c = std::clamp(t, 0.0f, 1.0f);
+    const float aa = a.a;
+    const float ba = b.a;
+    const float out_a = aa + (ba - aa) * c;
+    if (out_a <= 0.0001f) {
+        return Color{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    const float pr = a.r * aa + (b.r * ba - a.r * aa) * c;
+    const float pg = a.g * aa + (b.g * ba - a.g * aa) * c;
+    const float pb = a.b * aa + (b.b * ba - a.b * aa) * c;
+    return Color{pr / out_a, pg / out_a, pb / out_a, out_a};
 }
 
 Vec2 FluentTextBoxStyle::measure(const TextBoxData& /*data*/,
@@ -256,10 +260,11 @@ void FluentTextBoxStyle::paint(PaintContext& context,
 
     // 文本内容区域裁剪
     float reveal_btn_w = (data.is_password && data.show_reveal_button) ? 22.0f : 0.0f;
+    float clear_btn_w = (data.show_clear_button && !data.text.empty() && !data.is_read_only && !state.is_disabled) ? 22.0f : 0.0f;
     Rect content_rect = Rect::from_xywh(
         bounds.min_x + style.padding.left,
         bounds.min_y + style.padding.top,
-        std::max(0.0f, bounds.width() - style.padding.horizontal() - reveal_btn_w),
+        std::max(0.0f, bounds.width() - style.padding.horizontal() - reveal_btn_w - clear_btn_w),
         std::max(0.0f, bounds.height() - style.padding.vertical())
     );
 
@@ -364,6 +369,15 @@ void FluentTextBoxStyle::paint(PaintContext& context,
         float cx = bounds.max_x - 11.0f;
         float cy = bounds.min_y + bounds.height() * 0.5f;
         context.draw_rect(Rect::from_xywh(cx - r, cy - r, r * 2.0f, r * 2.0f), ps.status_dot_color, r, 0.0f);
+    }
+
+    // 右侧清空 (×) 按钮
+    if (data.show_clear_button && !data.text.empty() && !data.is_read_only && !state.is_disabled) {
+        const float cx = bounds.max_x - reveal_btn_w - 13.0f;
+        const float cy = bounds.min_y + bounds.height() * 0.5f;
+        const Color x_col = state.is_hovered ? style.text : style.placeholder;
+        context.draw_line(PointF{cx - 3.5f, cy - 3.5f}, PointF{cx + 3.5f, cy + 3.5f}, x_col, 1.35f);
+        context.draw_line(PointF{cx + 3.5f, cy - 3.5f}, PointF{cx - 3.5f, cy + 3.5f}, x_col, 1.35f);
     }
 
     // 密码模式显隐切换眼睛图标

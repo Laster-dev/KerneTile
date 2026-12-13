@@ -105,6 +105,7 @@ public:
     [[nodiscard]] const std::vector<DataGridRowVisual>& row_visuals() const noexcept { return m_row_visuals; }
     [[nodiscard]] const std::vector<size_t>& row_order() const noexcept { return m_order; }
     [[nodiscard]] int hit_body_col(Vec2 local) const noexcept;
+    [[nodiscard]] int hit_sticky_group_header_orig(Vec2 local) const noexcept;
     [[nodiscard]] int hit_body_row(Vec2 local) const noexcept {
         const float hh = header_height();
         if (local.y <= hh || local.y >= size().y - 1.0f) return -1;

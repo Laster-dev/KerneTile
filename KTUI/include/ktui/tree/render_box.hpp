@@ -89,6 +89,8 @@ public:
         return -1.0f;
     }
 
+    virtual void set_nested_in_expander(bool) noexcept {}
+
     // ==================== 命中测试 (Hit Testing, 对齐 Flutter HitTestBehavior) ====================
     [[nodiscard]] virtual HitTestBehavior get_hit_test_behavior() const noexcept {
         return hit_test_behavior;

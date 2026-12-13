@@ -37,7 +37,7 @@ enum class DataGridCellOverflow : uint8_t {
 
 // 单元格富视觉元数据（任务管理器级热力图底色 + 单元格图标，如效率模式绿叶）
 struct DataGridCellMeta {
-    float heat{0.0f};                    ///< 热力图强度（0.0 = 无底色，0.01~1.0 按梯度绘制主题强调色热力底色）
+    float heat{-1.0f};                   ///< 热力图强度（< 0 = 无底色，0.0~1.0 按梯度绘制系统强调色热力底色）
     std::string icon_svg;                ///< 可选单元格内嵌 SVG 图标路径
     std::optional<Color> icon_tint;      ///< 可选图标自定义着色（未指定时默认跟随正文色）
 };
@@ -53,6 +53,8 @@ public:
     KTUI_FLUENT_PROP(DataGridRow, m_props.cells, cells, std::vector<std::string>) ///< 各列文本内容
     KTUI_FLUENT_PROP(DataGridRow, m_props.icon_svg, icon_svg, std::string) ///< 第 0 列前置 SVG 图标路径
     KTUI_FLUENT_PROP_NOEXCEPT(DataGridRow, m_props.is_group_header, is_group_header, bool) ///< 是否作为跨列分组标题行（如 "应用 (14)"）
+    KTUI_FLUENT_PROP(DataGridRow, m_props.group_badge, group_badge, std::string) ///< 分组标题右侧药丸计数徽章（如 "15"）
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGridRow, m_props.group_accent, group_accent, Color) ///< 分组标题左侧竖条强调色（a==0 时使用主题色）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGridRow, m_props.is_expanded, is_expanded, bool) ///< 树形父行当前是否展开
     KTUI_FLUENT_PROP(DataGridRow, m_props.cell_meta, cell_meta, std::vector<DataGridCellMeta>) ///< 可选单元格热力图与图标元数据
     KTUI_FLUENT_PROP(DataGridRow, m_props.children, children, std::vector<DataGridRow>) ///< 可展开嵌套子行列表
@@ -80,6 +82,8 @@ public:
     [[nodiscard]] std::vector<std::string>& cells_mut() noexcept { return m_props.cells; }
     [[nodiscard]] const std::string& icon_svg() const noexcept { return m_props.icon_svg; }
     [[nodiscard]] bool is_group_header() const noexcept { return m_props.is_group_header; }
+    [[nodiscard]] const std::string& group_badge() const noexcept { return m_props.group_badge; }
+    [[nodiscard]] Color group_accent() const noexcept { return m_props.group_accent; }
     [[nodiscard]] bool is_expanded() const noexcept { return m_props.is_expanded; }
     void set_expanded(bool v) noexcept { m_props.is_expanded = v; }
     [[nodiscard]] const std::vector<DataGridCellMeta>& cell_meta() const noexcept { return m_props.cell_meta; }
@@ -92,6 +96,8 @@ private:
         std::vector<std::string> cells;
         std::string icon_svg;
         bool is_group_header{false};
+        std::string group_badge;
+        Color group_accent{0, 0, 0, 0};
         bool is_expanded{false};
         std::vector<DataGridCellMeta> cell_meta;
         std::vector<DataGridRow> children;
@@ -109,6 +115,8 @@ struct DataGridRowVisual {
     bool collapsing{false};
     std::string row_id;
     std::string icon_svg;
+    std::string group_badge;
+    Color group_accent{0, 0, 0, 0};
     std::vector<DataGridCellMeta> cell_meta;
 };
 
