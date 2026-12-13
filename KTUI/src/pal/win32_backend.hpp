@@ -12,6 +12,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <atomic>
 #include <vector>
 
 namespace ktui {
@@ -228,6 +229,7 @@ private:
     DefaultFontResolver m_font_resolver;
     Fn<void(const PlatformEvent&)> m_event_callback;
     std::vector<std::pair<HWND, Win32Window*>> m_window_map;
+    std::atomic<HWND> m_primary_hwnd{nullptr};
     HANDLE m_wait_timer = nullptr;
     DWORD m_ui_thread_id = 0;
     bool m_class_registered = false;

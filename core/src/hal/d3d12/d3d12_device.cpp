@@ -484,7 +484,7 @@ void D3D12Device::wait_fence(uint64_t value) {
             if (!throw_if_failed(m_fence->SetEventOnCompletion(value, m_fence_event), "SetEventOnCompletion failed")) {
                 return;
             }
-            const DWORD wait_res = WaitForSingleObject(m_fence_event, 5000);
+            const DWORD wait_res = WaitForSingleObject(m_fence_event, 2000);
             if (wait_res != WAIT_OBJECT_0) {
                 const HRESULT removed = m_device ? m_device->GetDeviceRemovedReason() : E_FAIL;
                 KT_LOG_ERR("D3D12: wait_fence timeout/error (res=%lu, removed=0x%08lX)",
