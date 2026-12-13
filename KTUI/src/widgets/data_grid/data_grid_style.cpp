@@ -137,9 +137,12 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     const float w = size.x;
     const float h = size.y;
 
+    const float inset = config.show_border ? 1.0f : 0.0f;
     Rect panel = Rect::from_xywh(0.0f, 0.0f, w, h);
     ctx.draw_rect(panel, theme.colors.card_surface, 0.0f, 0.0f);
-    ctx.draw_rect(panel, theme.colors.card_stroke, 0.0f, 1.0f);
+    if (config.show_border) {
+        ctx.draw_rect(panel, theme.colors.card_stroke, 0.0f, 1.0f);
+    }
 
     Color text_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.94f} : Color{0.0f, 0.0f, 0.0f, 0.90f};
     Color default_head_c = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.78f} : Color{0.0f, 0.0f, 0.0f, 0.72f};
@@ -156,15 +159,15 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     // 1. 固定表头
     const auto& vis_cols = state.vis_cols;
     const auto& inter = state.interactive;
-    ctx.push_clip(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), 0.0f);
-    ctx.draw_rect(Rect::from_xywh(1.0f, 1.0f, std::max(0.0f, w - 2.0f), kHeaderH), head_bg, 0.0f, 0.0f);
+    ctx.push_clip(Rect::from_xywh(inset, inset, std::max(0.0f, w - inset * 2.0f), kHeaderH), 0.0f);
+    ctx.draw_rect(Rect::from_xywh(inset, inset, std::max(0.0f, w - inset * 2.0f), kHeaderH), head_bg, 0.0f, 0.0f);
 
     const float scroll_x = std::round(state.scroll_x);
-    float cx = 1.0f - scroll_x;
+    float cx = inset - scroll_x;
     for (size_t vc = 0; vc < vis_cols.size(); ++vc) {
         size_t c = vis_cols[vc];
         float cw = (c < state.col_widths.size()) ? state.col_widths[c] : 120.0f;
-        Rect hr = Rect::from_xywh(cx, 1.0f, cw, kHeaderH - 1.0f);
+        Rect hr = Rect::from_xywh(cx, inset, cw, kHeaderH - inset);
         bool is_drag_src = (inter.dragging_col == static_cast<int>(c));
         if (is_drag_src) {
             Color drag_dim = resolved_style.accent;
@@ -254,7 +257,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
     // 表头拖拽重排时的 2px 强调色插入指示线 + 跟随鼠标的浮动幽灵表头
     if (inter.dragging_col >= 0 && inter.dragging_col < static_cast<int>(state.columns.size())) {
         if (inter.drop_vis_slot >= 0 && inter.drop_vis_slot <= static_cast<int>(vis_cols.size())) {
-            float ix = 1.0f - scroll_x;
+            float ix = inset - scroll_x;
             for (int s = 0; s < inter.drop_vis_slot && s < static_cast<int>(vis_cols.size()); ++s) {
                 size_t col_i = vis_cols[static_cast<size_t>(s)];
                 ix += (col_i < state.col_widths.size()) ? state.col_widths[col_i] : 120.0f;
@@ -279,7 +282,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
         ctx.pop_clip();
     }
     ctx.pop_clip();
-    ctx.draw_rect(Rect::from_xywh(1.0f, kHeaderH, std::max(0.0f, w - 2.0f), 1.0f),
+    ctx.draw_rect(Rect::from_xywh(inset, kHeaderH, std::max(0.0f, w - inset * 2.0f), 1.0f),
                   theme.colors.divider_stroke, 0.0f, 0.0f);
 
     // 2. O(1)/O(log N) 视口虚拟化数据行绘制

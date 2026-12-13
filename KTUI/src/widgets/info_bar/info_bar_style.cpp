@@ -139,9 +139,7 @@ void FluentInfoBarStyle::paint(PaintContext& ctx,
         float aw = std::ceil(asz.x + 22.0f);
         float ah = 28.0f;
         out_hits.action_rect = Rect::from_xywh(right_x - aw, std::round((r.height() - ah) * 0.5f), aw, ah);
-        Color abg = theme.is_dark
-            ? (state.action_hovered ? Color{1.0f, 1.0f, 1.0f, 0.11f} : Color{1.0f, 1.0f, 1.0f, 0.06f})
-            : (state.action_hovered ? Color{0.0f, 0.0f, 0.0f, 0.06f} : Color{1.0f, 1.0f, 1.0f, 0.85f});
+        Color abg = state.action_hovered ? theme.colors.control_fill_secondary : theme.colors.control_fill_default;
         Color abd = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.12f} : Color{0.0f, 0.0f, 0.0f, 0.12f};
         ctx.draw_rect(out_hits.action_rect, abg, 4.0f, 0.0f);
         ctx.draw_rect(out_hits.action_rect, abd, 4.0f, 1.0f);

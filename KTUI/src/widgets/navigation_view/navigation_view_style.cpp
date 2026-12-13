@@ -283,21 +283,6 @@ void FluentNavigationViewStyle::paint_content_area(PaintContext& ctx,
         ? 0.0f : style.content_radius;
     ctx.draw_rounded_rect(surf, style.content_surface_bg, tl_rad, 0.0f, 0.0f, 0.0f);
 
-    if (style.content_surface_border.a > 0.001f) {
-        if (tl_rad > 0.0f) {
-            ctx.push_clip(surf, 0.0f);
-            ctx.draw_rounded_rect(
-                Rect::from_xywh(surf.min_x, surf.min_y, surf.width() + 4.0f, surf.height() + 4.0f),
-                style.content_surface_border,
-                tl_rad, 0.0f, 0.0f, 0.0f,
-                0.0f, Vec2{0.0f, 0.0f}, 1.0f);
-            ctx.pop_clip();
-        } else {
-            ctx.draw_rect(Rect::from_xywh(surf.min_x, surf.min_y, surf.width(), 1.0f),
-                          style.content_surface_border, 0.0f, 0.0f);
-        }
-    }
-
     if (!state.data.header.empty()) {
         ctx.draw_text(state.data.header, PointF{std::round(surf.min_x + 24.0f), std::round(surf.min_y + 14.0f)},
                       style.page_header_font_size, style.page_header_text, FontWeight::SemiBold);
@@ -321,6 +306,21 @@ void FluentNavigationViewStyle::paint_content_area(PaintContext& ctx,
             ctx.pop_clip();
         }
         ctx.pop_clip();
+    }
+
+    if (style.content_surface_border.a > 0.001f) {
+        if (tl_rad > 0.0f) {
+            ctx.push_clip(surf, 0.0f);
+            ctx.draw_rounded_rect(
+                Rect::from_xywh(surf.min_x, surf.min_y, surf.width() + 4.0f, surf.height() + 4.0f),
+                style.content_surface_border,
+                tl_rad, 0.0f, 0.0f, 0.0f,
+                0.0f, Vec2{0.0f, 0.0f}, 1.0f);
+            ctx.pop_clip();
+        } else {
+            ctx.draw_rect(Rect::from_xywh(surf.min_x, surf.min_y, surf.width(), 1.0f),
+                          style.content_surface_border, 0.0f, 0.0f);
+        }
     }
 }
 

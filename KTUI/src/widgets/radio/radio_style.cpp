@@ -254,14 +254,14 @@ ResolvedRadioStyle RadioStyleResolver::resolve(const RadioCardStyleConfig& cfg,
     style.font_size = cfg.font_size > 0.0f ? cfg.font_size : 13.0f;
 
     if (theme.is_dark) {
-        style.background = state.is_hovered ? Color{1.0f, 1.0f, 1.0f, 0.075f} : Color{1.0f, 1.0f, 1.0f, 0.045f};
+        style.background = state.is_hovered ? theme.colors.card_surface_hover : theme.colors.card_surface;
         style.border_idle = Color{1.0f, 1.0f, 1.0f, 0.14f};
         style.accent = Color{96.0f / 255.0f, 205.0f / 255.0f, 255.0f / 255.0f, 1.0f};
         style.dot_bg = Color{0.18f, 0.19f, 0.22f, 1.0f};
         style.icon_idle = Color{0.82f, 0.84f, 0.88f, 1.0f};
         style.label_idle = Color{0.76f, 0.79f, 0.84f, 1.0f};
     } else {
-        style.background = state.is_hovered ? Color{0.0f, 0.0f, 0.0f, 0.045f} : theme.colors.card_surface;
+        style.background = state.is_hovered ? theme.colors.card_surface_hover : theme.colors.card_surface;
         style.border_idle = Color{0.0f, 0.0f, 0.0f, 0.14f};
         style.accent = Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};
         style.dot_bg = Color::white();

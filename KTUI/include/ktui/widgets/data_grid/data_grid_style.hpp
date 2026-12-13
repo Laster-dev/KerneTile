@@ -53,6 +53,7 @@ struct DataGridStyleConfig {
     float feather_size{20.0f};
     ScrollBarLayoutMode scrollbar_mode{ScrollBarLayoutMode::Overlay};
     bool tabular_nums{false};
+    bool show_border{true};
     std::optional<Color> header_background{};
     std::optional<Color> header_text_color{};
     float header_font_size{0.0f};

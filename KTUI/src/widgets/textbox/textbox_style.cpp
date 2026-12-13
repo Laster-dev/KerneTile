@@ -30,46 +30,21 @@ ResolvedTextBoxStyle TextBoxStyleResolver::resolve(const TextBoxData& data,
     style.caret_width = 1.5f;
     style.caret_blink_ms = 530;
 
-    Color idle_bg, hover_bg, focus_bg, disabled_bg;
-    Color idle_text, disabled_text;
+    Color idle_bg       = theme.colors.control_fill_default;
+    Color hover_bg      = theme.colors.control_fill_secondary;
+    Color focus_bg      = theme.colors.control_fill_input_active;
+    Color disabled_bg   = theme.colors.control_fill_disabled;
 
-    if (theme.is_dark) {
-        // 暗色模式 (半透明通透底色)
-        idle_bg         = Color{1.0f, 1.0f, 1.0f, 0.05f};
-        hover_bg        = Color{1.0f, 1.0f, 1.0f, 0.08f};
-        focus_bg        = Color{1.0f, 1.0f, 1.0f, 0.11f};
-        disabled_bg     = Color{1.0f, 1.0f, 1.0f, 0.025f};
+    Color idle_text     = theme.colors.text_primary;
+    Color disabled_text = theme.colors.text_disabled;
 
-        style.border           = Color::transparent();                // 无边框
-        style.underline        = Color{1.0f, 1.0f, 1.0f, 0.12f};     // 底部 1px 静止底线
-        style.focus_indicator  = Color{0.0f, 0.525f, 0.941f, 1.0f};  // 底部 2px 活动高亮线 (#0086F0)
-
-        idle_text       = Color{0.95f, 0.95f, 0.98f, 1.0f};
-        disabled_text   = Color{0.50f, 0.50f, 0.53f, 0.60f};
-        style.placeholder = Color{0.50f, 0.50f, 0.55f, 1.0f};
-
-        style.caret            = Color{0.0f, 0.525f, 0.941f, 1.0f};
-        style.selection        = Color{0.0f, 120.0f / 255.0f, 212.0f / 255.0f, 1.0f}; // WinUI 3 Dark #0078D4
-        style.selection_text   = Color{1.0f, 1.0f, 1.0f, 1.0f};
-    } else {
-        // 浅色模式 (半透明通透底色)
-        idle_bg         = Color{0.0f, 0.0f, 0.0f, 0.04f};
-        hover_bg        = Color{0.0f, 0.0f, 0.0f, 0.065f};
-        focus_bg        = Color{0.0f, 0.0f, 0.0f, 0.085f};
-        disabled_bg     = Color{0.0f, 0.0f, 0.0f, 0.02f};
-
-        style.border           = Color::transparent();                // 默认绝无四周描边
-        style.underline        = Color{0.0f, 0.0f, 0.0f, 0.10f};     // CUI Light InputBorder (10% 黑色半透底线)
-        style.focus_indicator  = Color{0.0f, 0.47f, 0.84f, 1.0f};
-
-        idle_text       = Color{0.12f, 0.12f, 0.15f, 1.0f};
-        disabled_text   = Color{0.65f, 0.65f, 0.70f, 0.65f};
-        style.placeholder = Color{0.52f, 0.52f, 0.56f, 1.0f};
-
-        style.caret            = Color{0.0f, 0.47f, 0.84f, 1.0f};
-        style.selection        = Color{0.0f, 95.0f / 255.0f, 184.0f / 255.0f, 1.0f};  // WinUI 3 Light #005FB8
-        style.selection_text   = Color{1.0f, 1.0f, 1.0f, 1.0f};
-    }
+    style.border           = Color::transparent();
+    style.underline        = theme.colors.control_stroke_bottom;
+    style.focus_indicator  = theme.colors.primary;
+    style.placeholder      = theme.colors.text_muted;
+    style.caret            = theme.colors.primary;
+    style.selection        = theme.colors.primary;
+    style.selection_text   = theme.colors.on_primary;
 
     // 覆盖自定义显式参数 (若外部显式传入边框，才启用四周描边)
     if (custom_bg) {
@@ -105,11 +80,6 @@ ResolvedTextBoxStyle TextBoxStyleResolver::resolve(const TextBoxData& data,
     } else if (state.is_hovered) {
         style.background = hover_bg;
         style.text = idle_text;
-        if (theme.is_dark) {
-            style.underline = Color{1.0f, 1.0f, 1.0f, 0.14f};
-        } else {
-            style.underline = Color{0.0f, 0.0f, 0.0f, 0.16f};
-        }
     } else {
         style.background = idle_bg;
         style.text = idle_text;
