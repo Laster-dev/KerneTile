@@ -715,8 +715,8 @@ void RenderTextBox::set_properties(std::string text, std::string placeholder,
                         Fn<void(const std::string&)> on_sub) {
     if (m_data.text != text) {
         m_data.text = std::move(text);
-        m_cursor_index = std::min(m_cursor_index, m_data.text.length());
-        m_selection_anchor = std::min(m_selection_anchor, m_data.text.length());
+        m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, m_cursor_index);
+        m_selection_anchor = SingleLineTextEditCore::clamp_utf8(m_data.text, m_selection_anchor);
     }
     m_data.placeholder = std::move(placeholder);
     m_custom_height = (h > 0.0f) ? std::optional<float>(h) : std::nullopt;
@@ -752,8 +752,8 @@ bool RenderTextBox::perform_a11y_action(const A11yAction& action) {
         return true;
     }
     if (action.kind == A11yActionKind::SetSelection) {
-        m_selection_anchor = std::min(action.selection_start, m_data.text.size());
-        m_cursor_index = std::min(action.selection_end, m_data.text.size());
+        m_selection_anchor = SingleLineTextEditCore::clamp_utf8(m_data.text, action.selection_start);
+        m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, action.selection_end);
         ensure_cursor_visible();
         mark_needs_paint();
         return true;
@@ -764,7 +764,7 @@ bool RenderTextBox::perform_a11y_action(const A11yAction& action) {
 void RenderTextBox::set_text(std::string text, bool notify) {
     if (m_data.text != text) {
         m_data.text = std::move(text);
-        m_cursor_index = std::min(m_cursor_index, m_data.text.length());
+        m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, m_cursor_index);
         m_selection_anchor = m_cursor_index;
         ensure_cursor_visible();
         if (m_show_touch_handles) sync_touch_handles();
@@ -828,8 +828,8 @@ void RenderTextBox::undo() {
     m_undo_stack.pop_back();
 
     m_data.text = state.text;
-    m_cursor_index = std::min(state.cursor_pos, m_data.text.length());
-    m_selection_anchor = std::min(state.selection_anchor, m_data.text.length());
+    m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, state.cursor_pos);
+    m_selection_anchor = SingleLineTextEditCore::clamp_utf8(m_data.text, state.selection_anchor);
     m_is_undoing = false;
 
     notify_changed();
@@ -846,8 +846,8 @@ void RenderTextBox::redo() {
     m_redo_stack.pop_back();
 
     m_data.text = state.text;
-    m_cursor_index = std::min(state.cursor_pos, m_data.text.length());
-    m_selection_anchor = std::min(state.selection_anchor, m_data.text.length());
+    m_cursor_index = SingleLineTextEditCore::clamp_utf8(m_data.text, state.cursor_pos);
+    m_selection_anchor = SingleLineTextEditCore::clamp_utf8(m_data.text, state.selection_anchor);
     m_is_undoing = false;
 
     notify_changed();
@@ -886,9 +886,9 @@ void RenderTextBox::update_editing_value(const TextEditingValue& value) {
     m_data.text = value.text;
     const size_t n = m_data.text.size();
     m_selection_anchor = value.selection.is_valid()
-        ? std::min(static_cast<size_t>(value.selection.base_offset), n) : n;
+        ? SingleLineTextEditCore::clamp_utf8(m_data.text, static_cast<size_t>(std::max<int32_t>(0, value.selection.base_offset))) : n;
     m_cursor_index = value.selection.is_valid()
-        ? std::min(static_cast<size_t>(value.selection.extent_offset), n) : n;
+        ? SingleLineTextEditCore::clamp_utf8(m_data.text, static_cast<size_t>(std::max<int32_t>(0, value.selection.extent_offset))) : n;
     m_blink_visible = true;
     m_last_blink_time = std::chrono::steady_clock::now();
     if (m_style) m_style->on_caret_activity();

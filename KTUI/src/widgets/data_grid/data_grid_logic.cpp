@@ -1101,12 +1101,15 @@ void RenderDataGrid::show_header_column_menu(Vec2 local_pos, PointF global_pos) 
 
     std::vector<MenuFlyoutItem> items;
     if (m_header_context_menu_builder) {
-        const int vis_col = (local_pos.y >= 0.0f) ? hit_header_col(local_pos) : -1;
-        int orig_col = -1;
-        if (vis_col >= 0) {
+        const int orig_col = (local_pos.y >= 0.0f) ? hit_header_col(local_pos) : -1;
+        int vis_col = -1;
+        if (orig_col >= 0) {
             const auto vis_cols = visible_col_indices();
-            if (static_cast<size_t>(vis_col) < vis_cols.size()) {
-                orig_col = static_cast<int>(vis_cols[static_cast<size_t>(vis_col)]);
+            for (size_t vi = 0; vi < vis_cols.size(); ++vi) {
+                if (static_cast<int>(vis_cols[vi]) == orig_col) {
+                    vis_col = static_cast<int>(vi);
+                    break;
+                }
             }
         }
         DataGridHeaderContextMenuEvent ev{

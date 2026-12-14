@@ -1945,6 +1945,7 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
     }
 
     if (win) {
+        auto alive = win->alive_token();
         const bool is_forwarded_msg =
             (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) ||
             msg == WM_MOUSELEAVE || msg == WM_CAPTURECHANGED ||
@@ -2230,6 +2231,9 @@ LRESULT CALLBACK Win32Backend::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
                 default:
                     break;
             }
+        }
+        if (!alive || !*alive) {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         return win->handle_message(msg, wparam, lparam);
     }

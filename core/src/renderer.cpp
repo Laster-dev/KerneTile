@@ -1098,7 +1098,7 @@ public:
             // 若 GPU 设备发生异常重置/TDR，立即原地重建 D3D12 后端并重试，绝不让旧交换链冻结卡死在窗口上
             if (m_compute_window && !m_config.force_cpu_fallback) {
                 m_backend.reset();
-                m_backend = compute::create(m_compute_window, m_compute_display, m_config.prefer_warp);
+                m_backend = compute::create(m_compute_window, m_compute_display, m_config.prefer_warp, m_config.transparent_swapchain);
                 m_gpu_full_frame = true;
                 if (m_backend && m_backend->ready()) {
                     const compute::Frame retry_frame = build_compute_frame(true, true);

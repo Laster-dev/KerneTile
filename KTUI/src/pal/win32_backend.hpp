@@ -183,6 +183,7 @@ private:
 public:
     void set_mouse_leave_tracked(bool v) noexcept { m_mouse_leave_tracked = v; }
     [[nodiscard]] bool mouse_leave_tracked() const noexcept { return m_mouse_leave_tracked; }
+    [[nodiscard]] std::shared_ptr<bool> alive_token() const noexcept { return m_alive; }
 };
 
 // Windows 原生 PAL 平台后端
