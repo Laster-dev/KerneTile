@@ -422,27 +422,30 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                         cov3 = color_atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0).rgb;
                     }
                     if (max(cov3.r, max(cov3.g, cov3.b)) > 0.0001) {
-                        if (color.a < 0.95) {
-                            // 透明背景/Win11 原生云母 SwapChain 仅含单通道 Alpha，退化为灰度预乘合成避免双倍预乘暗边与彩边
-                            float cov_gray = (cov3.r + cov3.g + cov3.b) * (1.0 / 3.0);
-                            color = blend_glyph_linear_premul(prim.color, color, cov_gray * clip_a);
-                        } else {
-                            float3 fg_srgb = (prim.color.a > 1e-4) ? saturate(prim.color.rgb / prim.color.a) : float3(0.0, 0.0, 0.0);
-                            float3 bg_srgb = saturate(color.rgb / color.a);
-                            if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0100u) != 0u) {
-                                float fg_luma = dot(fg_srgb, float3(0.2126, 0.7152, 0.0722));
-                                float bg_luma = dot(bg_srgb, float3(0.2126, 0.7152, 0.0722));
-                                if (fg_luma < bg_luma) {
-                                    cov3 = (cov3 * 1.5) / (cov3 * 0.5 + 1.0);
-                                }
+                        float3 fg_srgb = (prim.color.a > 1e-4) ? saturate(prim.color.rgb / prim.color.a) : float3(0.0, 0.0, 0.0);
+                        float3 bg_srgb = (color.a > 1e-4) ? saturate(color.rgb / color.a) : float3(0.0, 0.0, 0.0);
+                        float fg_luma = dot(fg_srgb, float3(0.2126, 0.7152, 0.0722));
+                        if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0100u) != 0u) {
+                            float bg_luma = (color.a > 1e-4) ? dot(bg_srgb, float3(0.2126, 0.7152, 0.0722)) : 0.5;
+                            if (fg_luma < bg_luma) {
+                                cov3 = (cov3 * 1.5) / (cov3 * 0.5 + 1.0);
                             }
-                            cov3 *= clip_a;
-                            float3 sa3 = saturate(prim.color.a * cov3);
-                            float3 fg_g = pow(max(fg_srgb, 1e-6), 1.8);
-                            float3 bg_g = pow(max(bg_srgb, 1e-6), 1.8);
-                            float3 out_g = lerp(bg_g, fg_g, sa3);
-                            float3 out_srgb = pow(max(out_g, 0.0), 1.0 / 1.8);
-                            color = float4(out_srgb, 1.0);
+                        }
+                        cov3 *= clip_a;
+                        float3 sa3 = saturate(prim.color.a * cov3);
+                        float3 fg_g = pow(max(fg_srgb, 1e-6), 1.8);
+                        float3 bg_g = pow(max(bg_srgb, 1e-6), 1.8);
+                        // 预乘 Gamma 1.8 次像素 Over 合成：
+                        // - 不透明表面 (color.a == 1): 精确等价于 Direct2D lerp(bg_g, fg_g, sa3)
+                        // - 半透明云母/卡片 (color.a < 1): 保留 3x1 RGB 次像素覆盖且消除双重预乘暗边
+                        float3 out_pm_g = fg_g * sa3 + bg_g * (color.a * (1.0 - sa3));
+                        float sa_max = max(sa3.r, max(sa3.g, sa3.b));
+                        float sa_avg = (sa3.r + sa3.g + sa3.b) * (1.0 / 3.0);
+                        float eff_sa = lerp(sa_avg, sa_max, fg_luma);
+                        float out_a = saturate(max(eff_sa + color.a * (1.0 - eff_sa), max(out_pm_g.r, max(out_pm_g.g, out_pm_g.b))));
+                        if (out_a > 1e-5) {
+                            float3 out_srgb = pow(saturate(out_pm_g / out_a), 1.0 / 1.8);
+                            color = float4(out_srgb * out_a, out_a);
                         }
                     }
                 }

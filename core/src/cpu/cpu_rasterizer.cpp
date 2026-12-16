@@ -1222,9 +1222,6 @@ void render_tile_range(
                     const uint32_t fg_b_lin = kCt18.to_lin[fg_b_s];
                     const uint32_t fg_a = static_cast<uint32_t>(std::clamp(prim.color_a * 255.0f + 0.5f, 0.0f, 255.0f));
                     const uint32_t fg_luma_u8 = static_cast<uint32_t>(std::clamp(fp.fg_luma * 255.0f + 0.5f, 0.0f, 255.0f));
-                    const uint32_t fg_r_pm = static_cast<uint32_t>(std::clamp(prim.color_r * 255.0f + 0.5f, 0.0f, 255.0f));
-                    const uint32_t fg_g_pm = static_cast<uint32_t>(std::clamp(prim.color_g * 255.0f + 0.5f, 0.0f, 255.0f));
-                    const uint32_t fg_b_pm = static_cast<uint32_t>(std::clamp(prim.color_b * 255.0f + 0.5f, 0.0f, 255.0f));
                     for (int32_t ly = iy0; ly < iy1; ++ly) {
                         const int32_t sy = std::clamp(base_sy + (ly - iy0), 0, ah_m1);
                         const uint8_t* arow = color_atlas_pixels + static_cast<size_t>(sy) * color_atlas_width * 4u;
@@ -1239,17 +1236,6 @@ void render_tile_range(
                             const uint32_t dg = (dst >> 8) & 255u;
                             const uint32_t dr = (dst >> 16) & 255u;
                             const uint32_t da = (dst >> 24) & 255u;
-                            if (da < 245u) {
-                                const uint32_t m_gray = (mr + mg + mb + 1u) / 3u;
-                                const uint32_t sa = (fg_a * m_gray + 128u) * 257u >> 16;
-                                const uint32_t inv_sa = 255u - sa;
-                                const uint32_t or_ = ((fg_r_pm * m_gray + dr * inv_sa + 128u) * 257u) >> 16;
-                                const uint32_t og_ = ((fg_g_pm * m_gray + dg * inv_sa + 128u) * 257u) >> 16;
-                                const uint32_t ob_ = ((fg_b_pm * m_gray + db * inv_sa + 128u) * 257u) >> 16;
-                                const uint32_t oa_ = sa + (((da * inv_sa + 128u) * 257u) >> 16);
-                                drow[lx] = std::min(ob_, 255u) | (std::min(og_, 255u) << 8) | (std::min(or_, 255u) << 16) | (std::min(oa_, 255u) << 24);
-                                continue;
-                            }
                             if (fp.apply_font_gamma) {
                                 const uint32_t bg_luma_u8 = (dr * 54u + dg * 183u + db * 19u) >> 8;
                                 if (fg_luma_u8 < bg_luma_u8) {
@@ -1267,7 +1253,9 @@ void render_tile_range(
                             const uint32_t or_ = kCt18.to_srgb[std::min(out_r_lin, 4095u)];
                             const uint32_t og_ = kCt18.to_srgb[std::min(out_g_lin, 4095u)];
                             const uint32_t ob_ = kCt18.to_srgb[std::min(out_b_lin, 4095u)];
-                            drow[lx] = ob_ | (og_ << 8) | (or_ << 16) | (255u << 24);
+                            const uint32_t amax = std::max(ar, std::max(ag, ab));
+                            const uint32_t oa_ = amax + (((da * (255u - amax) + 128u) * 257u) >> 16);
+                            drow[lx] = ob_ | (og_ << 8) | (or_ << 16) | (std::min(oa_, 255u) << 24);
                         }
                     }
                     continue;
@@ -1688,22 +1676,14 @@ void render_tile_range(
 
             auto blend_ct_px = [&](uint32_t idx, float cov_r, float cov_g, float cov_b, float clip_a) noexcept {
                 const float dst_a = std::clamp(tile_a[idx], 0.0f, 1.0f);
-                if (dst_a < 0.95f) {
-                    const float cov_gray = (cov_r + cov_g + cov_b) * (1.0f / 3.0f) * clip_a;
-                    const float sa = std::clamp(ca * cov_gray, 0.0f, 1.0f);
-                    const float inv_sa = 1.0f - sa;
-                    tile_r[idx] = cr * cov_gray + tile_r[idx] * inv_sa;
-                    tile_g[idx] = cg * cov_gray + tile_g[idx] * inv_sa;
-                    tile_b[idx] = cb * cov_gray + tile_b[idx] * inv_sa;
-                    tile_a[idx] = sa + dst_a * inv_sa;
-                    return;
-                }
-                const float inv_da = 1.0f / dst_a;
+                const float inv_da = (dst_a > 1e-4f) ? (1.0f / dst_a) : 0.0f;
                 const float bg_rs = std::clamp(tile_r[idx] * inv_da, 0.0f, 1.0f);
                 const float bg_gs = std::clamp(tile_g[idx] * inv_da, 0.0f, 1.0f);
                 const float bg_bs = std::clamp(tile_b[idx] * inv_da, 0.0f, 1.0f);
                 if (prep.apply_font_gamma) {
-                    const float bg_luma = 0.2126f * bg_rs + 0.7152f * bg_gs + 0.0722f * bg_bs;
+                    const float bg_luma = (dst_a > 1e-4f)
+                        ? (0.2126f * bg_rs + 0.7152f * bg_gs + 0.0722f * bg_bs)
+                        : 0.5f;
                     if (prep.fg_luma < bg_luma) {
                         cov_r = (cov_r * 1.5f) / (cov_r * 0.5f + 1.0f);
                         cov_g = (cov_g * 1.5f) / (cov_g * 0.5f + 1.0f);
@@ -1720,13 +1700,19 @@ void render_tile_range(
                 const float fg_rs = std::clamp(cr * inv_fa, 0.0f, 1.0f);
                 const float fg_gs = std::clamp(cg * inv_fa, 0.0f, 1.0f);
                 const float fg_bs = std::clamp(cb * inv_fa, 0.0f, 1.0f);
-                const float or_lin = fast_pow_unit(fg_rs, 1.8f) * sa_r + fast_pow_unit(bg_rs, 1.8f) * (1.0f - sa_r);
-                const float og_lin = fast_pow_unit(fg_gs, 1.8f) * sa_g + fast_pow_unit(bg_gs, 1.8f) * (1.0f - sa_g);
-                const float ob_lin = fast_pow_unit(fg_bs, 1.8f) * sa_b + fast_pow_unit(bg_bs, 1.8f) * (1.0f - sa_b);
-                tile_r[idx] = fast_pow_unit(std::clamp(or_lin, 0.0f, 1.0f), 1.0f / 1.8f);
-                tile_g[idx] = fast_pow_unit(std::clamp(og_lin, 0.0f, 1.0f), 1.0f / 1.8f);
-                tile_b[idx] = fast_pow_unit(std::clamp(ob_lin, 0.0f, 1.0f), 1.0f / 1.8f);
-                tile_a[idx] = 1.0f;
+                const float or_pm = fast_pow_unit(fg_rs, 1.8f) * sa_r + fast_pow_unit(bg_rs, 1.8f) * (dst_a * (1.0f - sa_r));
+                const float og_pm = fast_pow_unit(fg_gs, 1.8f) * sa_g + fast_pow_unit(bg_gs, 1.8f) * (dst_a * (1.0f - sa_g));
+                const float ob_pm = fast_pow_unit(fg_bs, 1.8f) * sa_b + fast_pow_unit(bg_bs, 1.8f) * (dst_a * (1.0f - sa_b));
+                const float sa_max = std::max(sa_r, std::max(sa_g, sa_b));
+                const float sa_avg = (sa_r + sa_g + sa_b) * (1.0f / 3.0f);
+                const float eff_sa = sa_avg + (sa_max - sa_avg) * prep.fg_luma;
+                const float out_a = std::clamp(std::max(eff_sa + dst_a * (1.0f - eff_sa), std::max(or_pm, std::max(og_pm, ob_pm))), 0.0f, 1.0f);
+                if (out_a <= 1e-5f) return;
+                const float inv_oa = 1.0f / out_a;
+                tile_r[idx] = fast_pow_unit(std::clamp(or_pm * inv_oa, 0.0f, 1.0f), 1.0f / 1.8f) * out_a;
+                tile_g[idx] = fast_pow_unit(std::clamp(og_pm * inv_oa, 0.0f, 1.0f), 1.0f / 1.8f) * out_a;
+                tile_b[idx] = fast_pow_unit(std::clamp(ob_pm * inv_oa, 0.0f, 1.0f), 1.0f / 1.8f) * out_a;
+                tile_a[idx] = out_a;
             };
 
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
