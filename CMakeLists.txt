@@ -301,7 +301,7 @@ if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
     endfunction()
 
     # KTUI 核心自动化守护测试套件
-    add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   kernetile_core)
+    add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_widgets_unit     tests/test_ktui_widgets_unit.cpp     ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
