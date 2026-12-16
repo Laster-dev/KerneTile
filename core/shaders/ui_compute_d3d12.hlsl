@@ -389,7 +389,7 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                 float alpha = prim.color.a * amount.x * amount.y * clip_a;
                 color = float4(0, 0, 0, alpha) + color * (1.0 - alpha);
             }
-            float4 source;
+            float4 source = float4(0, 0, 0, 0);
             [branch]
             if ((prim.flags_clip & 0x7662u) == 0u) {
                 // 最热快路径 (占 UI 图元 >95%): 普通矩形/圆角矩形/描边/字形
@@ -404,6 +404,49 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                     continue;
                 }
                 source = prim.color * cov;
+            } else [branch] if ((prim.flags_clip & 0x4000u) != 0u) {
+                float2 size = prim.bounds.zw - prim.bounds.xy;
+                if (all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw) && all(size > 0)) {
+                    float2 uv0 = float2(prim.uv_min & 65535u, prim.uv_min >> 16u);
+                    float2 uv1 = float2(prim.uv_max & 65535u, prim.uv_max >> 16u);
+                    uint cw, ch;
+                    color_atlas.GetDimensions(cw, ch);
+                    float2 cdim = float2(cw, ch);
+                    float2 a0 = (uv0 / 65535.0) * cdim;
+                    float2 a1 = (uv1 / 65535.0) * cdim;
+                    float3 cov3;
+                    if (all(abs((a1 - a0) - size) < 0.08) && all(abs(prim.bounds.xy - round(prim.bounds.xy)) < 0.02)) {
+                        int2 tc = clamp(int2(round(a0)) + int2(floor(p - prim.bounds.xy)), int2(0, 0), int2(int(cw) - 1, int(ch) - 1));
+                        cov3 = color_atlas.Load(int3(tc, 0)).rgb;
+                    } else {
+                        cov3 = color_atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0).rgb;
+                    }
+                    if (max(cov3.r, max(cov3.g, cov3.b)) > 0.0001) {
+                        if (color.a < 0.95) {
+                            // 透明背景/Win11 原生云母 SwapChain 仅含单通道 Alpha，退化为灰度预乘合成避免双倍预乘暗边与彩边
+                            float cov_gray = (cov3.r + cov3.g + cov3.b) * (1.0 / 3.0);
+                            color = blend_glyph_linear_premul(prim.color, color, cov_gray * clip_a);
+                        } else {
+                            float3 fg_srgb = (prim.color.a > 1e-4) ? saturate(prim.color.rgb / prim.color.a) : float3(0.0, 0.0, 0.0);
+                            float3 bg_srgb = saturate(color.rgb / color.a);
+                            if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0100u) != 0u) {
+                                float fg_luma = dot(fg_srgb, float3(0.2126, 0.7152, 0.0722));
+                                float bg_luma = dot(bg_srgb, float3(0.2126, 0.7152, 0.0722));
+                                if (fg_luma < bg_luma) {
+                                    cov3 = (cov3 * 1.5) / (cov3 * 0.5 + 1.0);
+                                }
+                            }
+                            cov3 *= clip_a;
+                            float3 sa3 = saturate(prim.color.a * cov3);
+                            float3 fg_g = pow(max(fg_srgb, 1e-6), 1.8);
+                            float3 bg_g = pow(max(bg_srgb, 1e-6), 1.8);
+                            float3 out_g = lerp(bg_g, fg_g, sa3);
+                            float3 out_srgb = pow(max(out_g, 0.0), 1.0 / 1.8);
+                            color = float4(out_srgb, 1.0);
+                        }
+                    }
+                }
+                continue;
             } else [branch] if (prim.flags_clip & 32u) {
                 float2 size = prim.bounds.zw - prim.bounds.xy;
                 float cov = saturate(0.5 - box_distance(p, prim.bounds, prim.radii));

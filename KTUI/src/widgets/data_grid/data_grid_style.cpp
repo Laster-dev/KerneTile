@@ -385,7 +385,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
         if (!gtitle.empty()) {
             Vec2 ts = TextMeasure::measure(gtitle, 16.0f, FontWeight::Bold);
             ctx.draw_text(gtitle,
-                          PointF{title_x, std::round(gr.min_y + (gh - ts.y) * 0.5f)},
+                          PointF{title_x, gr.min_y + std::round((gh - ts.y) * 0.5f)},
                           16.0f, opaque_text, FontWeight::Bold);
             title_x += ts.x + 8.0f;
         }
@@ -394,13 +394,13 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
             const float bw = std::max(22.0f, bs.x + 12.0f);
             const float bh = std::min(19.0f, std::max(14.0f, gh - 7.0f));
             const float bx = title_x;
-            const float by = std::round(gr.min_y + (gh - bh) * 0.5f);
+            const float by = gr.min_y + std::round((gh - bh) * 0.5f);
             const Color badge_bg = theme.is_dark
                 ? Color{1.0f, 1.0f, 1.0f, 0.12f}
                 : Color{0.0f, 0.0f, 0.0f, 0.08f};
             ctx.draw_rect(Rect::from_xywh(bx, by, bw, bh), badge_bg, bh * 0.5f, 0.0f);
             ctx.draw_text(grv.group_badge,
-                          PointF{std::round(bx + (bw - bs.x) * 0.5f), std::round(by + (bh - bs.y) * 0.5f)},
+                          PointF{std::round(bx + (bw - bs.x) * 0.5f), by + std::round((bh - bs.y) * 0.5f)},
                           12.0f, opaque_text, FontWeight::SemiBold);
         }
 
@@ -416,7 +416,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
                     ? std::max(g_cell_x + 6.0f, g_cell_x + cw - 12.0f - as.x)
                     : (g_cell_x + 12.0f);
                 ctx.draw_text(agg,
-                              PointF{ax, std::round(gr.min_y + (gh - as.y) * 0.5f)},
+                              PointF{ax, gr.min_y + std::round((gh - as.y) * 0.5f)},
                               12.5f, opaque_text, FontWeight::SemiBold);
             }
             g_cell_x += cw;
@@ -517,7 +517,7 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
                     ? std::max(text_left, cell_x + cw - right_pad - ts.x)
                     : text_left;
                 ctx.draw_text(ctext,
-                              PointF{draw_x, std::round(ry + (row_h - ts.y) * 0.5f)},
+                              PointF{draw_x, ry + std::round((row_h - ts.y) * 0.5f)},
                               13.0f, text_c, FontWeight::Regular, false, "", config.tabular_nums);
                 ctx.pop_clip();
             }

@@ -655,6 +655,8 @@ void Window::ensure_renderer() {
     // 仅多窗口场景的辅助/浮动子窗采用紧凑图集；透明 OS 浮窗（右键菜单/下拉/Tooltip）无需大彩色图集，大幅降低首帧分配耗时
     const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
     const bool is_aux_window = (s_live_windows.size() > 1);
+    const float phys_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
+    const bool want_cleartype = (!m_transparent_background && !is_transparent_os_popup && phys_dpi_s < 1.99f);
     if (is_transparent_os_popup) {
         cfg.atlas_size = (m_render_scale >= 2.0f) ? 512u : 256u;
         cfg.color_atlas_size = 64u;
@@ -662,7 +664,9 @@ void Window::ensure_renderer() {
         cfg.atlas_size = is_aux_window
             ? (m_render_scale >= 2.0f ? 1024u : 512u)
             : (m_render_scale >= 2.0f ? 2048u : 1024u);
-        cfg.color_atlas_size = is_aux_window ? 256u : 512u;
+        cfg.color_atlas_size = is_aux_window
+            ? 256u
+            : (want_cleartype ? 768u : 512u);
     }
     cfg.enable_dithering = m_dithering_enabled;
     cfg.enable_pixel_snapping = m_pixel_snapping_enabled;
@@ -678,6 +682,7 @@ void Window::ensure_renderer() {
         cfg.transparent_swapchain = true;
     }
     m_renderer = kernetile::KerneTileRenderer::create(cfg);
+    m_renderer->set_cleartype_enabled(want_cleartype);
     if (!m_external_d3d12_mode && !is_transparent_os_popup) {
         m_last_native_handle = m_platform_window->get_native_handle();
         m_renderer->set_compute_target(m_last_native_handle,
@@ -1204,9 +1209,17 @@ bool Window::prepare_external_frame() {
                        m_root_render_box->needs_paint() ||
                        m_root_render_box->needs_layout() ||
                        m_root_render_box->child_needs_layout();
+    {
+        const float cur_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
+        const bool is_tr_popup = (m_owner_window != nullptr && m_transparent_background);
+        m_renderer->set_cleartype_enabled(!m_transparent_background && !is_tr_popup && cur_dpi_s < 1.99f);
+    }
     if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
         if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
             m_overlay_manager.dismiss_non_modal();
+        }
+        if (m_render_scale != scale) {
+            m_renderer->reset_text_atlases();
         }
         m_render_scale = scale;
         m_renderer->resize(w, h);
@@ -1302,9 +1315,17 @@ void Window::render_frame(bool force_full_present) {
         }
     }
 
+    {
+        const float cur_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
+        const bool is_tr_popup = (m_owner_window != nullptr && m_transparent_background);
+        m_renderer->set_cleartype_enabled(!m_transparent_background && !is_tr_popup && cur_dpi_s < 1.99f);
+    }
     if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
         if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
             m_overlay_manager.dismiss_non_modal();
+        }
+        if (m_render_scale != scale) {
+            m_renderer->reset_text_atlases();
         }
         m_render_scale = scale;
         m_renderer->resize(w, h);

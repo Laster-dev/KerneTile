@@ -45,7 +45,24 @@ public:
     }
 
     [[nodiscard]] bool has_atlas_overflowed() const noexcept override {
-        return m_atlas.has_overflowed();
+        return m_atlas.has_overflowed() ||
+               (m_color_atlas && m_color_atlas->has_overflowed()) ||
+               m_color_atlas_rebuilt_this_frame;
+    }
+
+    void reset_text_atlases() override {
+        m_atlas.reset();
+        if (m_color_atlas) {
+            m_color_atlas->reset();
+        }
+        m_mask_cache.clear();
+        m_image_cache.clear();
+        m_text_run_cache.clear();
+        if (m_text_streamer) {
+            m_text_streamer->clear_cache();
+        }
+        m_dirty_tracker.reset();
+        m_gpu_full_frame = true;
     }
 
     void begin_frame() override {
@@ -58,6 +75,7 @@ public:
                 m_atlas = atlas::DynamicAtlas(next_sz, next_sz, atlas::AtlasFormat::R8_UNORM);
                 m_text_streamer = std::make_unique<text::TextStreamer>(
                     text::shared_text_engine(), m_atlas, &KerneTileRendererImpl::provide_color_atlas, this);
+                m_text_streamer->set_cleartype_enabled(m_cleartype_enabled);
             } else {
                 m_atlas.reset();
                 if (m_text_streamer) {
@@ -72,8 +90,8 @@ public:
         if (m_color_atlas && (m_color_atlas->has_overflowed() || m_color_atlas->get_utilization() >= 0.92)) {
             const bool overflowed = m_color_atlas->has_overflowed();
             const uint32_t cur_sz = m_color_atlas->get_width();
-            if (overflowed && cur_sz < 2048u) {
-                const uint32_t next_sz = std::min(2048u, cur_sz * 2u);
+            if (overflowed && cur_sz < 1024u) {
+                const uint32_t next_sz = 1024u;
                 m_color_atlas = std::make_unique<atlas::DynamicAtlas>(next_sz, next_sz, atlas::AtlasFormat::RGBA8_UNORM);
             } else {
                 m_color_atlas->reset();
@@ -86,6 +104,7 @@ public:
             m_dirty_tracker.reset();
             m_gpu_full_frame = true;
         }
+        m_color_atlas_rebuilt_this_frame = false;
         m_primitives.clear();
         m_direct_images.clear();
         m_dirty_tile_ids.clear();
@@ -312,7 +331,8 @@ public:
                 text, x, y, font_size, color,
                 m_primitives, clip_idx, scale, font_weight, italic, font_family, tabular_nums, font_gamma);
             const size_t count = m_primitives.size() - before;
-            if (count > 0u && count <= 128u && !m_atlas.has_overflowed()) {
+            const bool color_overflow = (m_color_atlas && m_color_atlas->has_overflowed()) || m_color_atlas_rebuilt_this_frame;
+            if (count > 0u && count <= 128u && !m_atlas.has_overflowed() && !color_overflow) {
                 if (m_text_run_cache.size() >= 512u) {
                     m_text_run_cache.clear();
                 }
@@ -380,6 +400,22 @@ public:
 
     bool is_font_gamma_enabled() const noexcept override {
         return m_config.enable_font_gamma;
+    }
+
+    void set_cleartype_enabled(bool enabled) override {
+        if (m_cleartype_enabled != enabled) {
+            m_cleartype_enabled = enabled;
+            if (m_text_streamer) {
+                m_text_streamer->set_cleartype_enabled(enabled);
+            }
+            m_text_run_cache.clear();
+            m_dirty_tracker.reset();
+            m_gpu_full_frame = true;
+        }
+    }
+
+    bool is_cleartype_enabled() const noexcept override {
+        return m_cleartype_enabled;
     }
 
     void set_acrylic_grain_enabled(bool enabled) override {
@@ -781,6 +817,7 @@ public:
                 }
                 m_dirty_tracker.reset();
                 m_gpu_full_frame = true;
+                m_color_atlas_rebuilt_this_frame = true;
                 reg = m_color_atlas->allocate_and_upload(img_width, img_height, rgba8_pixels,
                                                          static_cast<size_t>(img_width) * 4u, true);
                 if (!reg.has_value()) return;
@@ -1838,6 +1875,8 @@ private:
     fx::ClipStack m_clip_stack{};
     atlas::DynamicAtlas m_atlas;
     std::unique_ptr<atlas::DynamicAtlas> m_color_atlas{};
+    bool m_color_atlas_rebuilt_this_frame{false};
+    bool m_cleartype_enabled{false};
     struct CachedImageEntry {
         atlas::AtlasRegion region;
         uint32_t revision{0};

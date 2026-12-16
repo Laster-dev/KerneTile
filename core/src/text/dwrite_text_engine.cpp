@@ -378,21 +378,26 @@ public:
         std::unique_lock<std::mutex> lock(boot->mutex);
         if (boot->started) {
             boot->cv.wait(lock, [&]() { return boot->finished; });
-            m_factory = boot->factory;
-            m_factory2 = boot->factory2;
-            m_factory5 = boot->factory5;
-            m_gdi = boot->gdi;
-            return;
+        } else {
+            boot->started = true;
+            lock.unlock();
+            init_dwrite_boot_sync(*boot);
+            boot->cv.notify_all();
+            lock.lock();
         }
-        boot->started = true;
-        lock.unlock();
-        init_dwrite_boot_sync(*boot);
-        boot->cv.notify_all();
-        lock.lock();
         m_factory = boot->factory;
         m_factory2 = boot->factory2;
         m_factory5 = boot->factory5;
         m_gdi = boot->gdi;
+        if (m_factory) {
+            ComPtr<IDWriteRenderingParams> rp;
+            if (SUCCEEDED(m_factory->CreateRenderingParams(&rp)) && rp) {
+                const DWRITE_PIXEL_GEOMETRY geom = rp->GetPixelGeometry();
+                const float ct_level = rp->GetClearTypeLevel();
+                m_cleartype_supported = (geom != DWRITE_PIXEL_GEOMETRY_FLAT && ct_level > 0.01f);
+                m_cleartype_bgr = (geom == DWRITE_PIXEL_GEOMETRY_BGR);
+            }
+        }
     }
 
     ~SystemTextEngine() override {
@@ -626,7 +631,7 @@ public:
         // 优先走 IDWriteFactory2：先检测 COLR/CPAL 彩色 Emoji 图层，再走原生 8-bit 灰度抗锯齿
         if (m_factory2) {
             const DWRITE_RENDERING_MODE render_mode =
-                (size <= 16.5f) ? DWRITE_RENDERING_MODE_NATURAL : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+                (size <= 20.5f) ? DWRITE_RENDERING_MODE_NATURAL : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
 
             ComPtr<IDWriteColorGlyphRunEnumerator> color_enum;
             if (SUCCEEDED(m_factory2->TranslateColorGlyphRun(
@@ -825,6 +830,103 @@ public:
         FontRasterResult result{width, height, box.left, -box.top, std::vector<uint8_t>(size_t(width) * height)};
         for (size_t i = 0; i < result.r8_bitmap.size(); ++i) {
             result.r8_bitmap[i] = coverage[i * 3 + 1];
+        }
+        return result;
+    }
+
+    [[nodiscard]] bool supports_cleartype() const noexcept override {
+        return m_cleartype_supported;
+    }
+
+    FontRasterResult rasterize_glyph_cleartype(
+        uint32_t glyph_id, float font_size, float subpixel_x = 0.0f,
+        bool enable_stem_darkening = true) override
+    {
+        if (glyph_id == 0 || font_size <= 0.0f) return {};
+        const float size = std::max(1.0f, font_size);
+        Glyph glyph{};
+        if (glyph_id >= glyph_marker) {
+            if (glyph_id - glyph_marker >= m_glyphs.size()) return {};
+            glyph = m_glyphs[glyph_id - glyph_marker];
+        } else {
+            ComPtr<IDWriteFont> font;
+            if (!m_gdi || FAILED(m_gdi->CreateFontFromLOGFONT(&m_font, &font)) ||
+                FAILED(font->CreateFontFace(&glyph.face))) return {};
+            glyph.face->GetGlyphIndices(&glyph_id, 1, &glyph.index);
+        }
+        if (!glyph.face) return {};
+
+        DWRITE_GLYPH_RUN run{};
+        run.fontFace = glyph.face.Get();
+        run.fontEmSize = size;
+        run.glyphCount = 1;
+        run.glyphIndices = &glyph.index;
+
+        // 彩色 Emoji (COLR/CPAL) 仍优先走彩色图层路径
+        if (m_factory2) {
+            ComPtr<IDWriteColorGlyphRunEnumerator> color_enum;
+            if (SUCCEEDED(m_factory2->TranslateColorGlyphRun(
+                    subpixel_x, 0.0f, &run, nullptr, DWRITE_MEASURING_MODE_NATURAL,
+                    nullptr, 0, &color_enum)) && color_enum) {
+                return rasterize_glyph_subpixel(glyph_id, font_size, subpixel_x, enable_stem_darkening);
+            }
+        }
+
+        ComPtr<IDWriteGlyphRunAnalysis> analysis;
+        const DWRITE_RENDERING_MODE ct_mode =
+            (size <= 20.5f) ? DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL : DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC;
+        bool ok = false;
+        if (m_factory2) {
+            ok = SUCCEEDED(m_factory2->CreateGlyphRunAnalysis(
+                     &run, nullptr, ct_mode, DWRITE_MEASURING_MODE_NATURAL,
+                     DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                     subpixel_x, 0.0f, &analysis)) && analysis;
+        }
+        if (!ok && m_factory) {
+            ok = SUCCEEDED(m_factory->CreateGlyphRunAnalysis(
+                     &run, 1.0f, nullptr, ct_mode, DWRITE_MEASURING_MODE_NATURAL,
+                     subpixel_x, 0.0f, &analysis)) && analysis;
+        }
+        if (!ok || !analysis) {
+            return rasterize_glyph_subpixel(glyph_id, font_size, subpixel_x, enable_stem_darkening);
+        }
+
+        RECT box{};
+        if (FAILED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &box)) ||
+            box.right <= box.left || box.bottom <= box.top) {
+            return {};
+        }
+        const auto width = static_cast<uint32_t>(box.right - box.left);
+        const auto height = static_cast<uint32_t>(box.bottom - box.top);
+        std::vector<uint8_t> cov3(size_t(width) * height * 3u);
+        if (FAILED(analysis->CreateAlphaTexture(
+                DWRITE_TEXTURE_CLEARTYPE_3x1, &box,
+                cov3.data(), static_cast<UINT32>(cov3.size())))) {
+            return {};
+        }
+
+        FontRasterResult result{};
+        result.width = width;
+        result.height = height;
+        result.bearing_x = box.left;
+        result.bearing_y = -box.top;
+        result.is_subpixel = true;
+        result.rgba8_bitmap.resize(size_t(width) * height * 4u);
+        const size_t px_count = size_t(width) * height;
+        if (m_cleartype_bgr) {
+            for (size_t i = 0; i < px_count; ++i) {
+                result.rgba8_bitmap[i * 4u + 0u] = cov3[i * 3u + 2u];
+                result.rgba8_bitmap[i * 4u + 1u] = cov3[i * 3u + 1u];
+                result.rgba8_bitmap[i * 4u + 2u] = cov3[i * 3u + 0u];
+                result.rgba8_bitmap[i * 4u + 3u] = 255u;
+            }
+        } else {
+            for (size_t i = 0; i < px_count; ++i) {
+                result.rgba8_bitmap[i * 4u + 0u] = cov3[i * 3u + 0u];
+                result.rgba8_bitmap[i * 4u + 1u] = cov3[i * 3u + 1u];
+                result.rgba8_bitmap[i * 4u + 2u] = cov3[i * 3u + 2u];
+                result.rgba8_bitmap[i * 4u + 3u] = 255u;
+            }
         }
         return result;
     }
@@ -1167,6 +1269,8 @@ private:
     std::vector<ComPtr<IDWriteFontFile>> m_custom_font_files;
     std::unordered_map<std::string, std::wstring> m_custom_family_aliases;
     ComPtr<IDWriteGdiInterop> m_gdi;
+    bool m_cleartype_supported{false};
+    bool m_cleartype_bgr{false};
     std::vector<Glyph> m_glyphs;
     std::unordered_map<uint64_t, uint32_t> m_glyph_lookup;
     std::vector<TabularDigitCacheEntry> m_tabular_advances;

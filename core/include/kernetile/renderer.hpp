@@ -103,6 +103,7 @@ public:
     virtual void begin_frame() = 0;
     virtual void end_frame() = 0;
     [[nodiscard]] virtual bool has_atlas_overflowed() const noexcept { return false; }
+    virtual void reset_text_atlases() {}
 
     // 绘制命令录入
     virtual void push_primitive(const core::UiPrimitive& prim) = 0;
@@ -158,6 +159,8 @@ public:
 
     virtual void set_font_gamma_enabled(bool enabled) { (void)enabled; }
     [[nodiscard]] virtual bool is_font_gamma_enabled() const noexcept { return true; }
+    virtual void set_cleartype_enabled(bool enabled) { (void)enabled; }
+    [[nodiscard]] virtual bool is_cleartype_enabled() const noexcept { return false; }
 
     virtual void set_acrylic_grain_enabled(bool enabled) { (void)enabled; }
     [[nodiscard]] virtual bool is_acrylic_grain_enabled() const noexcept { return false; }

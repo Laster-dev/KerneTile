@@ -428,6 +428,7 @@ struct FramePrim {
     float s_min_x{0.0f}, s_min_y{0.0f}, s_max_x{0.0f}, s_max_y{0.0f};
     float inv_sigma{0.0f};
     bool is_glyph{false};
+    bool is_subpixel_glyph{false};
     bool is_icon{false};
     bool is_gradient{false};
     bool is_oklab_gradient{false};
@@ -477,6 +478,7 @@ inline void prepare_frame_prim(
     p.has_border = (prim.border_width > 0.0f);
 
     const bool is_glyph = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph)) != 0;
+    const bool is_subpixel_glyph = is_glyph && ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsSubpixelGlyph)) != 0);
     const bool is_icon = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsIcon)) != 0;
     const bool is_reveal = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal)) != 0;
     const bool is_rim = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasDirectionalRim)) != 0;
@@ -490,6 +492,7 @@ inline void prepare_frame_prim(
                              !is_glyph && !is_icon && !is_reveal && !is_rim &&
                              !is_acrylic && !is_backdrop && !is_inset;
     p.is_glyph = is_glyph;
+    p.is_subpixel_glyph = is_subpixel_glyph;
     p.is_icon = is_icon;
     p.is_reveal = is_reveal;
     p.is_rim = is_rim;
@@ -542,9 +545,9 @@ inline void prepare_frame_prim(
         }
         const float pw = prim.max_x - prim.min_x;
         const float ph = prim.max_y - prim.min_y;
-        const uint8_t* src_atlas = is_icon ? color_atlas_pixels : atlas_pixels;
-        uint32_t src_w = is_icon ? color_atlas_width : atlas_width;
-        uint32_t src_h = is_icon ? color_atlas_height : atlas_height;
+        const uint8_t* src_atlas = (is_icon || is_subpixel_glyph) ? color_atlas_pixels : atlas_pixels;
+        uint32_t src_w = (is_icon || is_subpixel_glyph) ? color_atlas_width : atlas_width;
+        uint32_t src_h = (is_icon || is_subpixel_glyph) ? color_atlas_height : atlas_height;
         if (is_icon && prim.shadow_spread == -2.0f) {
             const uint32_t dir_idx = static_cast<uint32_t>(std::max(0, static_cast<int>(prim.shadow_offset_x + 0.5f)));
             if (dir_idx < direct_images.size() && direct_images[dir_idx].rgba8_pixels) {
@@ -932,6 +935,7 @@ void render_tile_range(
             constexpr uint16_t kFast8AllowedFlags =
                 static_cast<uint16_t>(core::PrimitiveFlags::IsIcon) |
                 static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
+                static_cast<uint16_t>(core::PrimitiveFlags::IsSubpixelGlyph) |
                 static_cast<uint16_t>(core::PrimitiveFlags::StemDarkening) |
                 static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal) |
                 static_cast<uint16_t>(core::PrimitiveFlags::HasBorder);
@@ -961,7 +965,10 @@ void render_tile_range(
                     break;
                 }
             } else if (fp.is_glyph) {
-                if (!atlas_pixels || atlas_width == 0 || atlas_height == 0 || fp.inv_pw <= 0.0f) {
+                const uint8_t* g_pix = fp.is_subpixel_glyph ? color_atlas_pixels : atlas_pixels;
+                const uint32_t g_w = fp.is_subpixel_glyph ? color_atlas_width : atlas_width;
+                const uint32_t g_h = fp.is_subpixel_glyph ? color_atlas_height : atlas_height;
+                if (!g_pix || g_w == 0 || g_h == 0 || fp.inv_pw <= 0.0f) {
                     can_fast8 = false;
                     break;
                 }
@@ -1180,6 +1187,91 @@ void render_tile_range(
                 const int32_t ix1 = std::min<int32_t>(static_cast<int32_t>(ref.clip_x1), static_cast<int32_t>(std::ceil(prim.max_x - tile_f_start_x)));
                 const int32_t iy1 = std::min<int32_t>(static_cast<int32_t>(ref.clip_y1), static_cast<int32_t>(std::ceil(prim.max_y - tile_f_start_y)));
                 if (ix0 >= ix1 || iy0 >= iy1) continue;
+
+                if (fp.is_subpixel_glyph) {
+                    // Direct2D / Skia 标准 Gamma 1.8 + Enhanced Contrast ClearType 查找表 (常驻 L1，无双重 Gamma)
+                    struct CtGamma18Luts {
+                        uint16_t to_lin[256];
+                        uint8_t to_srgb[4096];
+                        uint8_t contrast_dark[256];
+                        CtGamma18Luts() noexcept {
+                            for (int i = 0; i < 256; ++i) {
+                                const double u = static_cast<double>(i) / 255.0;
+                                to_lin[i] = static_cast<uint16_t>(std::lround(std::pow(u, 1.8) * 4095.0));
+                                const double ec = (u * 1.5) / (u * 0.5 + 1.0);
+                                contrast_dark[i] = static_cast<uint8_t>(std::clamp<long>(std::lround(ec * 255.0), 0, 255));
+                            }
+                            for (int i = 0; i < 4096; ++i) {
+                                const double u = static_cast<double>(i) / 4095.0;
+                                to_srgb[i] = static_cast<uint8_t>(std::clamp<long>(std::lround(std::pow(u, 1.0 / 1.8) * 255.0), 0, 255));
+                            }
+                        }
+                    };
+                    static const CtGamma18Luts kCt18;
+
+                    const int32_t aw_m1 = static_cast<int32_t>(color_atlas_width) - 1;
+                    const int32_t ah_m1 = static_cast<int32_t>(color_atlas_height) - 1;
+                    const int32_t base_sx = static_cast<int32_t>(std::lround(fp.ax0 + (tile_f_start_x + static_cast<float>(ix0) + 0.5f - prim.min_x) - 0.5f));
+                    const int32_t base_sy = static_cast<int32_t>(std::lround(fp.ay0 + (tile_f_start_y + static_cast<float>(iy0) + 0.5f - prim.min_y) - 0.5f));
+                    const float inv_fa = (prim.color_a > 1e-4f) ? (1.0f / prim.color_a) : 0.0f;
+                    const uint32_t fg_r_s = static_cast<uint32_t>(std::clamp(prim.color_r * inv_fa * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_g_s = static_cast<uint32_t>(std::clamp(prim.color_g * inv_fa * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_b_s = static_cast<uint32_t>(std::clamp(prim.color_b * inv_fa * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_r_lin = kCt18.to_lin[fg_r_s];
+                    const uint32_t fg_g_lin = kCt18.to_lin[fg_g_s];
+                    const uint32_t fg_b_lin = kCt18.to_lin[fg_b_s];
+                    const uint32_t fg_a = static_cast<uint32_t>(std::clamp(prim.color_a * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_luma_u8 = static_cast<uint32_t>(std::clamp(fp.fg_luma * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_r_pm = static_cast<uint32_t>(std::clamp(prim.color_r * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_g_pm = static_cast<uint32_t>(std::clamp(prim.color_g * 255.0f + 0.5f, 0.0f, 255.0f));
+                    const uint32_t fg_b_pm = static_cast<uint32_t>(std::clamp(prim.color_b * 255.0f + 0.5f, 0.0f, 255.0f));
+                    for (int32_t ly = iy0; ly < iy1; ++ly) {
+                        const int32_t sy = std::clamp(base_sy + (ly - iy0), 0, ah_m1);
+                        const uint8_t* arow = color_atlas_pixels + static_cast<size_t>(sy) * color_atlas_width * 4u;
+                        uint32_t* drow = tile_px + static_cast<uint32_t>(ly) * 16u;
+                        for (int32_t lx = ix0; lx < ix1; ++lx) {
+                            const int32_t sx = std::clamp(base_sx + (lx - ix0), 0, aw_m1);
+                            const uint8_t* cp = arow + static_cast<size_t>(sx) * 4u;
+                            uint32_t mr = cp[0], mg = cp[1], mb = cp[2];
+                            if ((mr | mg | mb) == 0u) continue;
+                            const uint32_t dst = drow[lx];
+                            const uint32_t db = dst & 255u;
+                            const uint32_t dg = (dst >> 8) & 255u;
+                            const uint32_t dr = (dst >> 16) & 255u;
+                            const uint32_t da = (dst >> 24) & 255u;
+                            if (da < 245u) {
+                                const uint32_t m_gray = (mr + mg + mb + 1u) / 3u;
+                                const uint32_t sa = (fg_a * m_gray + 128u) * 257u >> 16;
+                                const uint32_t inv_sa = 255u - sa;
+                                const uint32_t or_ = ((fg_r_pm * m_gray + dr * inv_sa + 128u) * 257u) >> 16;
+                                const uint32_t og_ = ((fg_g_pm * m_gray + dg * inv_sa + 128u) * 257u) >> 16;
+                                const uint32_t ob_ = ((fg_b_pm * m_gray + db * inv_sa + 128u) * 257u) >> 16;
+                                const uint32_t oa_ = sa + (((da * inv_sa + 128u) * 257u) >> 16);
+                                drow[lx] = std::min(ob_, 255u) | (std::min(og_, 255u) << 8) | (std::min(or_, 255u) << 16) | (std::min(oa_, 255u) << 24);
+                                continue;
+                            }
+                            if (fp.apply_font_gamma) {
+                                const uint32_t bg_luma_u8 = (dr * 54u + dg * 183u + db * 19u) >> 8;
+                                if (fg_luma_u8 < bg_luma_u8) {
+                                    mr = kCt18.contrast_dark[mr];
+                                    mg = kCt18.contrast_dark[mg];
+                                    mb = kCt18.contrast_dark[mb];
+                                }
+                            }
+                            const uint32_t ar = (fg_a * mr + 128u) * 257u >> 16;
+                            const uint32_t ag = (fg_a * mg + 128u) * 257u >> 16;
+                            const uint32_t ab = (fg_a * mb + 128u) * 257u >> 16;
+                            const uint32_t out_r_lin = (fg_r_lin * ar + kCt18.to_lin[dr] * (255u - ar) + 128u) * 257u >> 16;
+                            const uint32_t out_g_lin = (fg_g_lin * ag + kCt18.to_lin[dg] * (255u - ag) + 128u) * 257u >> 16;
+                            const uint32_t out_b_lin = (fg_b_lin * ab + kCt18.to_lin[db] * (255u - ab) + 128u) * 257u >> 16;
+                            const uint32_t or_ = kCt18.to_srgb[std::min(out_r_lin, 4095u)];
+                            const uint32_t og_ = kCt18.to_srgb[std::min(out_g_lin, 4095u)];
+                            const uint32_t ob_ = kCt18.to_srgb[std::min(out_b_lin, 4095u)];
+                            drow[lx] = ob_ | (og_ << 8) | (or_ << 16) | (255u << 24);
+                        }
+                    }
+                    continue;
+                }
 
                 if (fp.is_glyph) {
                     const int32_t aw_m1 = static_cast<int32_t>(atlas_width) - 1;
@@ -1584,6 +1676,82 @@ void render_tile_range(
         const uint32_t lx1 = static_cast<uint32_t>(ix1);
         const uint32_t ly1 = static_cast<uint32_t>(iy1);
         const bool need_clip = (ref.clip_mode != 0);
+
+        // 通道 B-CT: ClearType 3x1 RGB LCD 次像素字形光栅化 (存储于 color_atlas RGBA8)
+        if (prep.is_subpixel_glyph) {
+            if (prep.inv_pw <= 0.0f || !color_atlas_pixels || color_atlas_width == 0 || color_atlas_height == 0) continue;
+            const float step_x = prep.inv_pw * prep.dax;
+            const float step_y = prep.inv_ph * prep.day;
+            const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
+            const int32_t aw_m1 = static_cast<int32_t>(color_atlas_width) - 1;
+            const int32_t ah_m1 = static_cast<int32_t>(color_atlas_height) - 1;
+
+            auto blend_ct_px = [&](uint32_t idx, float cov_r, float cov_g, float cov_b, float clip_a) noexcept {
+                const float dst_a = std::clamp(tile_a[idx], 0.0f, 1.0f);
+                if (dst_a < 0.95f) {
+                    const float cov_gray = (cov_r + cov_g + cov_b) * (1.0f / 3.0f) * clip_a;
+                    const float sa = std::clamp(ca * cov_gray, 0.0f, 1.0f);
+                    const float inv_sa = 1.0f - sa;
+                    tile_r[idx] = cr * cov_gray + tile_r[idx] * inv_sa;
+                    tile_g[idx] = cg * cov_gray + tile_g[idx] * inv_sa;
+                    tile_b[idx] = cb * cov_gray + tile_b[idx] * inv_sa;
+                    tile_a[idx] = sa + dst_a * inv_sa;
+                    return;
+                }
+                const float inv_da = 1.0f / dst_a;
+                const float bg_rs = std::clamp(tile_r[idx] * inv_da, 0.0f, 1.0f);
+                const float bg_gs = std::clamp(tile_g[idx] * inv_da, 0.0f, 1.0f);
+                const float bg_bs = std::clamp(tile_b[idx] * inv_da, 0.0f, 1.0f);
+                if (prep.apply_font_gamma) {
+                    const float bg_luma = 0.2126f * bg_rs + 0.7152f * bg_gs + 0.0722f * bg_bs;
+                    if (prep.fg_luma < bg_luma) {
+                        cov_r = (cov_r * 1.5f) / (cov_r * 0.5f + 1.0f);
+                        cov_g = (cov_g * 1.5f) / (cov_g * 0.5f + 1.0f);
+                        cov_b = (cov_b * 1.5f) / (cov_b * 0.5f + 1.0f);
+                    }
+                }
+                cov_r *= clip_a;
+                cov_g *= clip_a;
+                cov_b *= clip_a;
+                const float sa_r = std::clamp(ca * cov_r, 0.0f, 1.0f);
+                const float sa_g = std::clamp(ca * cov_g, 0.0f, 1.0f);
+                const float sa_b = std::clamp(ca * cov_b, 0.0f, 1.0f);
+                const float inv_fa = (ca > 1e-4f) ? (1.0f / ca) : 0.0f;
+                const float fg_rs = std::clamp(cr * inv_fa, 0.0f, 1.0f);
+                const float fg_gs = std::clamp(cg * inv_fa, 0.0f, 1.0f);
+                const float fg_bs = std::clamp(cb * inv_fa, 0.0f, 1.0f);
+                const float or_lin = fast_pow_unit(fg_rs, 1.8f) * sa_r + fast_pow_unit(bg_rs, 1.8f) * (1.0f - sa_r);
+                const float og_lin = fast_pow_unit(fg_gs, 1.8f) * sa_g + fast_pow_unit(bg_gs, 1.8f) * (1.0f - sa_g);
+                const float ob_lin = fast_pow_unit(fg_bs, 1.8f) * sa_b + fast_pow_unit(bg_bs, 1.8f) * (1.0f - sa_b);
+                tile_r[idx] = fast_pow_unit(std::clamp(or_lin, 0.0f, 1.0f), 1.0f / 1.8f);
+                tile_g[idx] = fast_pow_unit(std::clamp(og_lin, 0.0f, 1.0f), 1.0f / 1.8f);
+                tile_b[idx] = fast_pow_unit(std::clamp(ob_lin, 0.0f, 1.0f), 1.0f / 1.8f);
+                tile_a[idx] = 1.0f;
+            };
+
+            for (uint32_t ly = ly0; ly < ly1; ++ly) {
+                const float p_y = tile_f_start_y + static_cast<float>(ly) + 0.5f;
+                if (p_y < prim.min_y || p_y > prim.max_y) continue;
+                const uint32_t row_off = ly * 16u;
+                const int32_t sy = std::clamp(static_cast<int32_t>(std::lround(prep.ay0 + (p_y - prim.min_y) * step_y - 0.5f)), 0, ah_m1);
+                const uint8_t* arow = color_atlas_pixels + static_cast<size_t>(sy) * color_atlas_width * 4u;
+                for (uint32_t lx = lx0; lx < lx1; ++lx) {
+                    const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
+                    if (p_x < prim.min_x || p_x > prim.max_x) continue;
+                    const float clip_a = need_clip ? eval_clip_alpha(p_x, p_y, prim.clip_index, clip_rects) : 1.0f;
+                    if (clip_a <= 0.0001f) continue;
+                    const int32_t sx = std::clamp(static_cast<int32_t>(std::lround(prep.ax0 + (p_x - prim.min_x) * step_x - 0.5f)), 0, aw_m1);
+                    const uint8_t* cp = arow + static_cast<size_t>(sx) * 4u;
+                    if ((cp[0] | cp[1] | cp[2]) == 0u) continue;
+                    blend_ct_px(row_off + lx,
+                                static_cast<float>(cp[0]) * (1.0f / 255.0f),
+                                static_cast<float>(cp[1]) * (1.0f / 255.0f),
+                                static_cast<float>(cp[2]) * (1.0f / 255.0f),
+                                clip_a);
+                }
+            }
+            continue;
+        }
 
         // 通道 B: 字形 R8 蒙版极速光栅化 (完全跳过 SDF 计算，外提行级 fy 与 1:1 极速采样路径)
         if (prep.is_glyph) {

@@ -32,7 +32,8 @@ enum class PrimitiveFlags : uint16_t {
     HasDirectionalRim = 0x0400, // 方向性玻璃高光内描边 (Directional Fresnel Rim Highlight)
     OkLabGradient     = 0x0800, // OkLab 感知均匀色彩空间渐变插值
     HasAcrylicGrain   = 0x1000, // 零纹理亚克力物理微颗粒噪点
-    HasInsetShadow    = 0x2000  // 解析高斯内阴影 (Analytic SDF Inset Shadow)
+    HasInsetShadow    = 0x2000, // 解析高斯内阴影 (Analytic SDF Inset Shadow)
+    IsSubpixelGlyph   = 0x4000  // ClearType 3x1 RGB LCD 次像素字形 (存储于 color_atlas RGBA8)
 };
 
 // ClipRect::flags 位掩码定义

@@ -38,6 +38,20 @@ public:
         return rasterize_glyph(glyph_id, font_size, enable_stem_darkening);
     }
 
+    // ClearType 3x1 RGB/BGR LCD 次像素字形光栅化 (遵循系统 ClearType 开关与子像素几何排列)
+    [[nodiscard]] virtual bool supports_cleartype() const noexcept { return false; }
+
+    [[nodiscard]] virtual FontRasterResult rasterize_glyph_cleartype(
+        uint32_t glyph_id,
+        float font_size,
+        float subpixel_x = 0.0f,
+        bool enable_stem_darkening = true)
+    {
+        return (subpixel_x != 0.0f)
+            ? rasterize_glyph_subpixel(glyph_id, font_size, subpixel_x, enable_stem_darkening)
+            : rasterize_glyph(glyph_id, font_size, enable_stem_darkening);
+    }
+
     // 获取特定字号的基线与行度规参数
     [[nodiscard]] virtual FontMetrics get_metrics(
         float font_size, 
