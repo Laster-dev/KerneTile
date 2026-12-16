@@ -1275,7 +1275,9 @@ bool Window::hit_test_ui(Vec2 logical_pos) const {
 
 void Window::render_frame(bool force_full_present) {
     if (!m_root_render_box || !m_platform_window) return;
-    FrameClock::global().begin_frame();
+    if (!FrameClock::global().is_app_tick_active()) {
+        FrameClock::global().begin_frame();
+    }
     Vec2 sz = size();
     if (sz.x <= 0 || sz.y <= 0) return;
     const float scale = effective_render_scale();

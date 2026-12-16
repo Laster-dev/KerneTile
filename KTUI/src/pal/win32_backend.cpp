@@ -1806,10 +1806,14 @@ void Win32Backend::poll_events() {
 }
 
 void Win32Backend::wait_events(uint32_t timeout_ms) {
+    wait_events_us(static_cast<uint64_t>(timeout_ms) * 1000ULL);
+}
+
+void Win32Backend::wait_events_us(uint64_t timeout_us) {
     m_dispatcher.process_tasks();
     if (m_quit_requested) return;
 
-    if (timeout_ms == 0) {
+    if (timeout_us == 0) {
         MSG msg;
         BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
         if (ret <= 0) {
@@ -1829,18 +1833,19 @@ void Win32Backend::wait_events(uint32_t timeout_ms) {
     } else {
         // 仅在短帧间隔休眠（<=20ms）期间忽略纯 WM_MOUSEMOVE 唤醒（避免高回报率鼠标每帧反复打断）；
         // 长超时休眠（如光标闪烁 530ms）保留 QS_MOUSEMOVE，确保鼠标移动立即响应。
-        const DWORD wake_mask = (timeout_ms <= 20u) ? (QS_ALLINPUT & ~QS_MOUSEMOVE) : QS_ALLINPUT;
+        const DWORD wake_mask = (timeout_us <= 20000ULL) ? (QS_ALLINPUT & ~QS_MOUSEMOVE) : QS_ALLINPUT;
         bool waited = false;
         if (m_wait_timer) {
             LARGE_INTEGER due_time{};
-            due_time.QuadPart = -static_cast<LONGLONG>(timeout_ms) * 10000LL;
+            due_time.QuadPart = -static_cast<LONGLONG>(timeout_us) * 10LL;
             if (SetWaitableTimer(m_wait_timer, &due_time, 0, nullptr, nullptr, FALSE)) {
                 MsgWaitForMultipleObjectsEx(1, &m_wait_timer, INFINITE, wake_mask, MWMO_INPUTAVAILABLE);
                 waited = true;
             }
         }
         if (!waited) {
-            MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, wake_mask, MWMO_INPUTAVAILABLE);
+            const DWORD fallback_ms = static_cast<DWORD>(std::max<uint64_t>(1ULL, (timeout_us + 999ULL) / 1000ULL));
+            MsgWaitForMultipleObjectsEx(0, nullptr, fallback_ms, wake_mask, MWMO_INPUTAVAILABLE);
         }
         poll_events();
     }

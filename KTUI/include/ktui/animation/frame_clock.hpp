@@ -59,6 +59,8 @@ public:
         ++m_frame_index;
     }
 
+    void set_app_tick_active(bool active) noexcept { m_app_tick_active = active; }
+    [[nodiscard]] bool is_app_tick_active() const noexcept { return m_app_tick_active; }
     [[nodiscard]] double frame_time_sec() const noexcept { return m_time_sec; }
     [[nodiscard]] float dt() const noexcept { return m_dt_sec; }
     [[nodiscard]] uint64_t frame_index() const noexcept { return m_frame_index; }
@@ -69,6 +71,7 @@ private:
 
     bool m_started{false};
     bool m_virtual_mode{false};
+    bool m_app_tick_active{false};
     std::chrono::steady_clock::time_point m_origin{};
     std::chrono::steady_clock::time_point m_last{};
     double m_time_sec{0.0};

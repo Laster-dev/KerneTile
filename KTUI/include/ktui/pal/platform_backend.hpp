@@ -168,6 +168,9 @@ public:
     virtual bool init() = 0;
     virtual void poll_events() = 0;
     virtual void wait_events(uint32_t timeout_ms = 0) = 0;
+    virtual void wait_events_us(uint64_t timeout_us) {
+        wait_events(timeout_us == 0 ? 0u : static_cast<uint32_t>((timeout_us + 999u) / 1000u));
+    }
     virtual void wake() {}
     virtual bool quit_requested() const noexcept { return false; }
     virtual void post_quit(int exit_code = 0) { (void)exit_code; wake(); }

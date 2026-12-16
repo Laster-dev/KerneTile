@@ -195,6 +195,7 @@ public:
     bool init() override;
     void poll_events() override;
     void wait_events(uint32_t timeout_ms = 0) override;
+    void wait_events_us(uint64_t timeout_us) override;
     void wake() override;
     bool quit_requested() const noexcept override { return m_quit_requested; }
     void post_quit(int exit_code = 0) override;

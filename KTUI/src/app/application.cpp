@@ -139,6 +139,8 @@ Application::~Application() {
 
 void Application::step_frame() {
     pump_events(false, 0);
+    FrameClock::global().begin_frame();
+    FrameClock::global().set_app_tick_active(true);
     AnimationManager::instance().tick_all(FrameClock::global().dt());
 
     {
@@ -170,6 +172,7 @@ void Application::step_frame() {
             }
         }
     }
+    FrameClock::global().set_app_tick_active(false);
 
     cleanup_closed_windows();
 
@@ -230,27 +233,35 @@ int Application::run() {
         auto now = std::chrono::steady_clock::now();
         auto elapsed_since_render = now - last_render_time;
 
-        bool has_pending_render = false;
-        for (const auto& win : m_windows) {
-            if (win && !win->is_closed() && win->root_render_box()) {
-                if (win->needs_redraw() ||
-                    win->root_render_box()->needs_paint() ||
-                    win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout() ||
-                    win->has_dirty_os_popups()) {
-                    has_pending_render = true;
-                    break;
+        auto check_pending_render = [this]() -> bool {
+            if (AnimationManager::instance().has_active_animations()) {
+                return true;
+            }
+            for (const auto& win : m_windows) {
+                if (win && !win->is_closed() && win->root_render_box()) {
+                    if (win->needs_redraw() ||
+                        win->root_render_box()->needs_paint() ||
+                        win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout() ||
+                        win->has_dirty_os_popups()) {
+                        return true;
+                    }
                 }
             }
-        }
+            return false;
+        };
+
+        bool has_pending_render = check_pending_render();
 
         if (has_pending_render) {
             if (elapsed_since_render + kFrameJitterTolerance >= frame_interval) {
-                // 到达显示器原生刷新周期，按固定相位步进推进（防止 MsgWait 毫秒截断引入累积帧间隔抖动）
+                // 到达显示器原生刷新周期，按固定相位步进推进（防止等待截断引入累积帧间隔抖动）
                 if (elapsed_since_render > frame_interval * 2) {
                     last_render_time = now;
                 } else {
                     last_render_time += frame_interval;
                 }
+                FrameClock::global().begin_frame();
+                FrameClock::global().set_app_tick_active(true);
                 AnimationManager::instance().tick_all(FrameClock::global().dt());
                 auto wins = m_windows;
                 for (auto& win : wins) {
@@ -264,20 +275,25 @@ int Application::run() {
                         win->render_dirty_os_popups();
                     }
                 }
+                FrameClock::global().set_app_tick_active(false);
+                // 渲染完成后重新检查是否仍有后续动画/脏标：单帧交互完毕后立刻进入空闲等待，避免多余 6ms 鼠移盲区
+                has_pending_render = check_pending_render();
             }
         }
 
         uint32_t wait_ms = compute_wait_timeout();
-        // 若有待渲染帧但未到原生帧节拍，精准休眠到下一帧周期
+        bool wait_needed = true;
+        uint64_t wait_us = static_cast<uint64_t>(wait_ms) * 1000ULL;
+        // 若仍有待渲染帧（连续滚动/动效）但未到原生帧节拍，按微秒级高精度定时器精准休眠到下一帧周期
         if (has_pending_render) {
             now = std::chrono::steady_clock::now();
             auto remaining = frame_interval - (now - last_render_time);
-            if (remaining > std::chrono::microseconds(500)) {
-                uint32_t rem_ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count());
-                if (rem_ms == 0) rem_ms = 1;
-                wait_ms = (wait_ms == 0) ? rem_ms : std::min(wait_ms, rem_ms);
+            if (remaining > std::chrono::microseconds(250)) {
+                const uint64_t rem_us = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::microseconds>(remaining).count());
+                wait_us = (wait_us == 0) ? rem_us : std::min(wait_us, rem_us);
             } else {
-                wait_ms = 1;
+                wait_needed = false;
             }
         }
 
@@ -287,7 +303,14 @@ int Application::run() {
             break;
         }
 
-        pump_events(true, wait_ms);
+        if (wait_needed) {
+            if (m_backend) {
+                m_backend->wait_events_us(wait_us);
+            }
+            m_dispatcher.process_tasks();
+        } else {
+            pump_events(false, 0);
+        }
         if (m_backend && m_backend->quit_requested()) {
             quit(0);
             break;
@@ -350,7 +373,7 @@ uint32_t Application::compute_wait_timeout() const {
         }
     }
     if (m_dispatcher.has_pending_tasks()) return 1;
-    if (has_dirty) return 8; // 120 FPS 高刷平滑推进连续动效 (进度条、滑块拖拽、加载圈等)
+    if (has_dirty || AnimationManager::instance().has_active_animations()) return 8; // 连续动效兜底，run() 中会按微秒级原生帧周期精确收窄
     if (min_blink_wait > 0) return min_blink_wait; // 精确休眠直到下次光标闪烁，0% CPU！
     return 0; // 完全闲置，平台消息队列彻底挂起休眠，0% CPU！
 }

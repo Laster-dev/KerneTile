@@ -215,6 +215,11 @@ std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp,
         return nullptr;
     }
 
+    ComPtr<IDXGIDevice1> dxgi_dev1;
+    if (SUCCEEDED(shared->device.As(&dxgi_dev1)) && dxgi_dev1) {
+        dxgi_dev1->SetMaximumFrameLatency(1);
+    }
+
     ComPtr<IDXGIDevice> dxgi_dev;
     ComPtr<IDXGIAdapter> adapter;
     if (SUCCEEDED(shared->device.As(&dxgi_dev)) && dxgi_dev &&
