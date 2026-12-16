@@ -399,7 +399,7 @@ void SvgEngine::draw_svg_xml_color(PaintContext& ctx,
 
     auto rgba = rasterize_base_rgba8(base_key, svg_xml, px_w, px_h);
     if (rgba && !rgba->empty()) {
-        ctx.draw_image(color_key, aligned_dst, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
+        ctx.draw_direct_image(color_key, aligned_dst, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
     }
 }
 
