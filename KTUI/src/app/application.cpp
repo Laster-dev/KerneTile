@@ -209,9 +209,10 @@ int Application::run() {
             }
         }
         if (max_hz == 0) max_hz = 60;
-        // 纯 CPU/GDI 软件渲染模式将帧率上限钳制在 60Hz，避免 144~240Hz 高刷屏下软件光栅化与 GDI BitBlt 成倍放大 CPU 占用
-        const uint32_t cap_hz = all_cpu_sw ? 60u : 240u;
-        return std::clamp(max_hz, 30u, cap_hz);
+        // 纯 CPU/GDI 软件渲染同样按显示器原生刷新率驱动（最高 240Hz）：空闲时 0 帧 0 占用，
+        // 交互/滚动时已走局部直通与 Scroll-Blit，避免硬锁 60Hz 在 144Hz/165Hz 高刷屏上产生 2-3-2-3 抽帧卡顿。
+        (void)all_cpu_sw;
+        return std::clamp(max_hz, 30u, 240u);
     };
 
     constexpr auto kFrameJitterTolerance = std::chrono::microseconds(500);

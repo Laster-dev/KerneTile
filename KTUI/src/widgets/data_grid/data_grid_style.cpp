@@ -292,7 +292,8 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
         body_vp.min_y,
         std::max(0.0f, body_vp.width() - state.reserved_right),
         std::max(0.0f, body_vp.height() - state.reserved_bottom));
-    float scroll_y = state.scroll ? std::round(state.scroll->offset()) : 0.0f;
+    const float scroll_rs = std::max(0.5f, ctx.render_scale());
+    float scroll_y = state.scroll ? (static_cast<float>(std::lround(state.scroll->offset() * scroll_rs)) / scroll_rs) : 0.0f;
 
     // 预先计算吸顶分组头位置：通过裁剪区下移让滚动行不画到吸顶栏下方，
     // 从而无需不透明底色遮挡，100% 保留窗口原生的 Mica / Acrylic 材质渐变。

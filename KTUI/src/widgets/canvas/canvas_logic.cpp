@@ -45,6 +45,7 @@ void RenderCanvas::paint(PaintContext& ctx) {
     const Rect r = bounds();
     if (r.is_empty()) return;
 
+    const uint32_t pre_prims = ctx.recorded_primitive_count();
     const Color bg = CanvasStyle::resolve_background(m_data.background_color, theme);
     const Color bd = CanvasStyle::resolve_border(m_data.border_color, theme);
 
@@ -63,6 +64,7 @@ void RenderCanvas::paint(PaintContext& ctx) {
     if (m_data.border_width > 0.0f && bd.a > 0.001f) {
         ctx.draw_rect(r, bd, m_data.corner_radius, m_data.border_width);
     }
+    ctx.register_local_widget_repaint(this, r, pre_prims, ctx.recorded_primitive_count());
 }
 
 void RenderCanvas::setup_handlers() {

@@ -660,8 +660,8 @@ void Window::ensure_renderer() {
         cfg.color_atlas_size = 64u;
     } else {
         cfg.atlas_size = is_aux_window
-            ? 512u
-            : (m_render_scale >= 2.0f ? 1024u : 512u);
+            ? (m_render_scale >= 2.0f ? 1024u : 512u)
+            : (m_render_scale >= 2.0f ? 2048u : 1024u);
         cfg.color_atlas_size = is_aux_window ? 256u : 512u;
     }
     cfg.enable_dithering = m_dithering_enabled;
@@ -1087,11 +1087,14 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         paint_scene(ctx, sz, client_sz, tb_h, mica_active);
         m_renderer->end_frame();
         m_last_scroll_blit = ctx.scroll_blit_hint();
-        if (m_last_scroll_blit.valid && !m_transparent_background && !m_overlay_manager.has_active_overlay()) {
+        const auto& dr = ctx.direct_repaint_candidate();
+        const bool wants_scroll_blit =
+            m_last_scroll_blit.valid || (dr.valid && !dr.multiple && dr.is_scroll_view);
+        if (wants_scroll_blit && !m_transparent_background && !m_overlay_manager.has_active_overlay()) {
             if (!mica_active) {
                 m_last_scroll_blit_safe_bg = true;
             } else {
-                // 检查 4x4 Mica 色场垂直梯度是否足够平缓 (最大通道差 <= 12 时滚动搬移误差 < 0.25 LSB，肉眼不可辨)
+                // 检查 4x4 Mica 色场垂直梯度是否足够平缓 (单步滚动仅占窗高 2%~4%，总差 <= 28 时单步误差 < 1 LSB，肉眼不可辨)
                 int max_v_diff = 0;
                 for (int col = 0; col < 4; ++col) {
                     const uint32_t top_c = mica_grid[static_cast<size_t>(col)];
@@ -1101,10 +1104,9 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
                     const int d_b = std::abs(static_cast<int>((top_c >> 16u) & 255u) - static_cast<int>((bot_c >> 16u) & 255u));
                     max_v_diff = std::max({max_v_diff, d_r, d_g, d_b});
                 }
-                m_last_scroll_blit_safe_bg = (max_v_diff <= 12);
+                m_last_scroll_blit_safe_bg = (max_v_diff <= 28);
             }
         }
-        const auto& dr = ctx.direct_repaint_candidate();
         if (dr.valid && !dr.multiple && dr.box_ptr) {
             if (dr.is_generic_widget) {
                 const kernetile::math::Rect reg_px{

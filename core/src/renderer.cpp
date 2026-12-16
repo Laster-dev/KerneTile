@@ -882,9 +882,18 @@ public:
         prim.atlas_v1 = atlas::AtlasRegion::to_fixed_uv(sub_v1);
         prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsIcon);
         // shadow_spread == -2.0f 标识纯 CPU 直通外部图像 (免 DynamicAtlas 1MB 拷贝)
+        // 将图像内容标识 (cache_key + 像素指针 + 尺寸 + revision) 混入未使用的 shadow_offset_y / border_width，
+        // 确保 FNV-1a 脏瓦片追踪能立即感知行重排或异步图标就绪后的内容变化（即使 dir_idx 恰好相同）。
+        uint64_t img_sig = cache_key ^ (reinterpret_cast<uintptr_t>(rgba8_pixels) * 0x9E3779B97F4A7C15ULL);
+        img_sig ^= (static_cast<uint64_t>(img_width) << 32) | static_cast<uint64_t>(img_height);
+        img_sig ^= static_cast<uint64_t>(frame_revision) * 0xBF58476D1CE4E5B9ULL;
+        img_sig ^= (img_sig >> 30);
+        img_sig *= 0xBF58476D1CE4E5B9ULL;
+        img_sig ^= (img_sig >> 27);
         prim.shadow_spread = -2.0f;
         prim.shadow_offset_x = static_cast<float>(dir_idx);
-        prim.shadow_offset_y = static_cast<float>(frame_revision & 0xFFFFu);
+        prim.shadow_offset_y = static_cast<float>(img_sig & 0xFFFFFFu);
+        prim.border_width = static_cast<float>((img_sig >> 24) & 0xFFFFFFu);
 
         push_primitive(prim);
     }
