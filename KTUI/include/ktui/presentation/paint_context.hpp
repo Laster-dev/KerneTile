@@ -937,16 +937,17 @@ public:
             return;
         }
 
-        // 斜向线段高质量圆角胶囊采样 (完全规避锯齿)
-        float step = std::max(0.6f, stroke_width * 0.45f);
-        int steps = std::max(1, static_cast<int>(std::ceil(len / step)));
-        float rad = stroke_width * 0.5f;
-        for (int i = 0; i <= steps; ++i) {
-            float t = static_cast<float>(i) / static_cast<float>(steps);
-            float cx = p1.x + dx * t;
-            float cy = p1.y + dy * t;
-            draw_rect(Rect::from_xywh(cx - rad, cy - rad, stroke_width, stroke_width), color, rad, 0.0f);
+        // 原生解析抗锯齿胶囊线段 (单图元替代每 0.6px 圆点采样，消除折线/图表图元爆炸)
+        if (m_renderer) {
+            Color eff_c = color;
+            eff_c.a *= m_opacity;
+            const kernetile::math::Vec2 p1_px{(p1.x + m_current_offset.x) * m_render_scale,
+                                              (p1.y + m_current_offset.y) * m_render_scale};
+            const kernetile::math::Vec2 p2_px{(p2.x + m_current_offset.x) * m_render_scale,
+                                              (p2.y + m_current_offset.y) * m_render_scale};
+            m_renderer->draw_line(p1_px, p2_px, eff_c, stroke_width * m_render_scale);
         }
+        m_primitive_count++;
     }
 
     // 推入局部裁剪矩形 (与父级裁剪矩形实时求交，供大页面视口剔除 O(1) 判定)

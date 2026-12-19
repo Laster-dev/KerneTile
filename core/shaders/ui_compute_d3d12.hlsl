@@ -381,7 +381,7 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
             float clip_a = clip_coverage(p, prim.flags_clip >> 16u);
             if (clip_a <= 0.0001) continue;
             [branch]
-            if ((prim.flags_clip & 0x7672u) == 0u && prim.effects.y > 0) {
+            if ((prim.flags_clip & 0xF672u) == 0u && prim.effects.y > 0) {
                 float2 origin = float2(prim.effects.w, prim.shadow_y);
                 float spread = prim.effects.z, sigma = prim.effects.y * sqrt(2.0);
                 float2 amount = (erf_approx((p - prim.bounds.xy - origin + spread) / sigma) -
@@ -391,7 +391,7 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
             }
             float4 source = float4(0, 0, 0, 0);
             [branch]
-            if ((prim.flags_clip & 0x7662u) == 0u) {
+            if ((prim.flags_clip & 0xF662u) == 0u) {
                 // 最热快路径 (占 UI 图元 >95%): 普通矩形/圆角矩形/描边/字形
                 float cov = coverage(p, prim);
                 [branch]
@@ -404,6 +404,14 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                     continue;
                 }
                 source = prim.color * cov;
+            } else [branch] if ((prim.flags_clip & 0x8000u) != 0u) {
+                float2 a = prim.radii.xy;
+                float2 b = prim.radii.zw;
+                float2 pa = p - a;
+                float2 ba = b - a;
+                float h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6));
+                float d = length(pa - ba * h) - prim.effects.x;
+                source = prim.color * saturate(0.5 - d);
             } else [branch] if ((prim.flags_clip & 0x4000u) != 0u) {
                 float2 size = prim.bounds.zw - prim.bounds.xy;
                 if (all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw) && all(size > 0)) {

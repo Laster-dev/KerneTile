@@ -635,6 +635,33 @@ public:
         push_primitive(prim);
     }
 
+    void draw_line(
+        math::Vec2 p1,
+        math::Vec2 p2,
+        math::Color color,
+        float stroke_width = 1.0f) override
+    {
+        if (color.a <= 0.0005f || stroke_width <= 0.0f) return;
+        const float half_w = std::max(0.25f, stroke_width * 0.5f);
+        const float pad = half_w + 1.0f;
+        core::UiPrimitive prim{};
+        prim.min_x = std::min(p1.x, p2.x) - pad;
+        prim.min_y = std::min(p1.y, p2.y) - pad;
+        prim.max_x = std::max(p1.x, p2.x) + pad;
+        prim.max_y = std::max(p1.y, p2.y) + pad;
+        prim.radius_top_left = p1.x;
+        prim.radius_top_right = p1.y;
+        prim.radius_bottom_right = p2.x;
+        prim.radius_bottom_left = p2.y;
+        prim.color_r = color.r * color.a;
+        prim.color_g = color.g * color.a;
+        prim.color_b = color.b * color.a;
+        prim.color_a = color.a;
+        prim.border_width = half_w;
+        prim.flags = static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment);
+        push_primitive(prim);
+    }
+
     void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,
@@ -1362,7 +1389,7 @@ public:
 
             // 空心边框内部瓦片剔除（与全屏 TileBinner 保持一致）
             if (p.border_width > 0.0f && !is_glyph_or_icon && !is_reveal && p.shadow_blur <= 0.0f &&
-                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow)) == 0u) {
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow | core::PrimitiveFlags::IsLineSegment)) == 0u) {
                 const float cap_r = std::min((p.max_x - p.min_x) * 0.5f, (p.max_y - p.min_y) * 0.5f);
                 const float max_r = std::max({p.radius_top_left, p.radius_top_right, p.radius_bottom_right, p.radius_bottom_left});
                 const float corner_reach = std::min(cap_r, std::min(max_r, cap_r) * 1.36f);
@@ -1509,7 +1536,8 @@ public:
             // 若 region_px 严格位于空心内部，不构成遮挡！
             if (p.border_width > 0.0f && p.shadow_blur <= 0.0f &&
                 (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph | core::PrimitiveFlags::IsIcon |
-                                                 core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow)) == 0u) {
+                                                 core::PrimitiveFlags::IsBackdropFilter | core::PrimitiveFlags::HasInsetShadow |
+                                                 core::PrimitiveFlags::IsLineSegment)) == 0u) {
                 const float max_r = std::max({p.radius_top_left, p.radius_top_right, p.radius_bottom_right, p.radius_bottom_left});
                 const float inset = p.border_width + max_r + 1.0f;
                 if (p.min_x + inset <= region_px.min_x && p.max_x - inset >= region_px.max_x &&
@@ -1817,7 +1845,8 @@ private:
         constexpr uint16_t kSkipMask =
             static_cast<uint16_t>(core::PrimitiveFlags::IsGlyph) |
             static_cast<uint16_t>(core::PrimitiveFlags::IsIcon) |
-            static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal);
+            static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal) |
+            static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment);
         if ((p.flags & kSkipMask) != 0) return;
 
         const bool is_gradient = (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasLinearGradient)) != 0;

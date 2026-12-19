@@ -221,6 +221,15 @@ public:
         (void)rect; (void)shadow_color; (void)corner_radius; (void)blur_sigma; (void)spread; (void)offset;
     }
 
+    // 原生解析抗锯齿胶囊线段 (物理像素坐标，单图元免千级圆点采样)
+    virtual void draw_line(
+        math::Vec2 p1,
+        math::Vec2 p2,
+        math::Color color,
+        float stroke_width = 1.0f) {
+        (void)p1; (void)p2; (void)color; (void)stroke_width;
+    }
+
     virtual void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,

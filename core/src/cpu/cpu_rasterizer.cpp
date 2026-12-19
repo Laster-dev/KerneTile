@@ -436,6 +436,7 @@ struct FramePrim {
     bool is_rim{false};
     bool is_acrylic{false};
     bool is_inset{false};
+    bool is_line{false};
     bool apply_font_gamma{false};
     bool has_border{false};
     float inv_pw{0.0f}, inv_ph{0.0f};
@@ -488,9 +489,11 @@ inline void prepare_frame_prim(
                              !is_glyph && !is_icon;
     const bool is_inset = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow)) != 0) &&
                           !is_glyph && !is_icon;
+    const bool is_line = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment)) != 0) &&
+                         !is_glyph && !is_icon;
     const bool is_gradient = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasLinearGradient)) != 0) &&
                              !is_glyph && !is_icon && !is_reveal && !is_rim &&
-                             !is_acrylic && !is_backdrop && !is_inset;
+                             !is_acrylic && !is_backdrop && !is_inset && !is_line;
     p.is_glyph = is_glyph;
     p.is_subpixel_glyph = is_subpixel_glyph;
     p.is_icon = is_icon;
@@ -498,6 +501,7 @@ inline void prepare_frame_prim(
     p.is_rim = is_rim;
     p.is_acrylic = is_acrylic;
     p.is_inset = is_inset;
+    p.is_line = is_line;
     p.is_gradient = is_gradient;
     p.is_oklab_gradient = is_gradient &&
                           ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::OkLabGradient)) != 0);
@@ -524,7 +528,7 @@ inline void prepare_frame_prim(
     }
 
     if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
-        !is_acrylic && !is_backdrop && !is_inset && prim.shadow_blur > 0.0f) {
+        !is_acrylic && !is_backdrop && !is_inset && !is_line && prim.shadow_blur > 0.0f) {
         p.has_shadow = true;
         p.s_min_x = prim.min_x - prim.shadow_spread + prim.shadow_offset_x;
         p.s_min_y = prim.min_y - prim.shadow_spread + prim.shadow_offset_y;
@@ -738,7 +742,7 @@ void render_tile_range(
 
         // 空心描边整瓦片剔除：当瓦片严格落在描边内接空心矩形内时 100% 不可见，零像素计算
         if (fp->has_border && !fp->has_shadow && !fp->is_reveal && !fp->is_rim &&
-            !fp->is_glyph && !fp->is_icon && !fp->is_inset) {
+            !fp->is_glyph && !fp->is_icon && !fp->is_inset && !fp->is_line) {
             const float inner_inset = prim.border_width + fp->corner_reach + 1.0f;
             if (prim.min_x + inner_inset <= tile_f_start_x &&
                 prim.max_x - inner_inset >= tile_f_end_x &&
@@ -862,7 +866,7 @@ void render_tile_range(
 
         uint8_t full_cover = 0;
         if (!fp->is_glyph && !fp->is_icon && !fp->is_gradient && !fp->is_reveal && !fp->is_rim &&
-            !fp->is_acrylic && !fp->is_inset && clip_mode == 0 && !fp->has_border &&
+            !fp->is_acrylic && !fp->is_inset && !fp->is_line && clip_mode == 0 && !fp->has_border &&
             (!fp->has_shadow || prim.color_a >= 0.999f)) {
             // 判定是否完全覆盖本 16x16 瓦片 (带阴影但不透明的卡片内部同样 100% 盖住底层与自身阴影)
             const float margin = fp->max_r + 0.5f;
@@ -940,7 +944,7 @@ void render_tile_range(
                 static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal) |
                 static_cast<uint16_t>(core::PrimitiveFlags::HasBorder);
             if (ref.clip_mode > 1 || fp.is_gradient || fp.is_rim ||
-                fp.is_acrylic || fp.is_inset || fp.has_shadow ||
+                fp.is_acrylic || fp.is_inset || fp.is_line || fp.has_shadow ||
                 (fp.prim->flags & ~kFast8AllowedFlags) != 0u) {
                 can_fast8 = false;
                 break;
@@ -1984,7 +1988,7 @@ void render_tile_range(
 
         // 通道 D: 无圆角无描边无阴影轴对齐矩形极速通道 (零 sqrt、零四象限分支)
         if (!prep.is_gradient && !prep.is_reveal && !prep.is_rim &&
-            !prep.is_acrylic && !prep.is_inset &&
+            !prep.is_acrylic && !prep.is_inset && !prep.is_line &&
             prep.max_r <= 0.0f && prim.border_width <= 0.0f && !prep.has_shadow) {
             const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
@@ -2189,6 +2193,48 @@ void render_tile_range(
                     tile_g[idx] = src_g + tile_g[idx] * one_minus_sa;
                     tile_b[idx] = src_b + tile_b[idx] * one_minus_sa;
                     tile_a[idx] = src_a + tile_a[idx] * one_minus_sa;
+                }
+            }
+            continue;
+        }
+
+        // 通道 LineSegment: 原生解析抗锯齿胶囊线段 (Analytic 2D Capsule SDF)
+        if (prep.is_line) {
+            const float ax = prim.radius_top_left;
+            const float ay = prim.radius_top_right;
+            const float bx = prim.radius_bottom_right;
+            const float by = prim.radius_bottom_left;
+            const float bax = bx - ax;
+            const float bay = by - ay;
+            const float ba_dot = bax * bax + bay * bay;
+            const float inv_ba = (ba_dot > 1e-6f) ? (1.0f / ba_dot) : 0.0f;
+            const float half_w = prim.border_width;
+            const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
+
+            for (uint32_t ly = ly0; ly < ly1; ++ly) {
+                const float py = tile_f_start_y + static_cast<float>(ly) + 0.5f;
+                const float pay = py - ay;
+                const uint32_t row_off = ly * 16u;
+                for (uint32_t lx = lx0; lx < lx1; ++lx) {
+                    const float px = tile_f_start_x + static_cast<float>(lx) + 0.5f;
+                    const float clip_a = need_clip ? eval_clip_alpha(px, py, prim.clip_index, clip_rects) : 1.0f;
+                    if (clip_a <= 0.0001f) continue;
+
+                    const float pax = px - ax;
+                    const float h = std::clamp((pax * bax + pay * bay) * inv_ba, 0.0f, 1.0f);
+                    const float dx = pax - bax * h;
+                    const float dy = pay - bay * h;
+                    const float dist = std::sqrt(dx * dx + dy * dy) - half_w;
+                    const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f) * clip_a;
+                    if (cov <= 0.0001f) continue;
+
+                    const float sa = ca * cov;
+                    const float one_minus_sa = 1.0f - sa;
+                    const uint32_t idx = row_off + lx;
+                    tile_r[idx] = cr * cov + tile_r[idx] * one_minus_sa;
+                    tile_g[idx] = cg * cov + tile_g[idx] * one_minus_sa;
+                    tile_b[idx] = cb * cov + tile_b[idx] * one_minus_sa;
+                    tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
                 }
             }
             continue;

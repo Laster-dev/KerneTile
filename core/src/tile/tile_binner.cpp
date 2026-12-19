@@ -67,6 +67,7 @@ const BinningResult& TileBinner::bin_primitives(
         const bool is_acrylic = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasAcrylicGrain)) != 0;
         const bool is_backdrop = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0;
         const bool is_inset = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow)) != 0;
+        const bool is_line = (prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment)) != 0;
         float max_alpha = prim.color_a;
         if (is_gradient || is_rim) {
             max_alpha = std::max(prim.color_a, static_cast<float>(prim.atlas_v1) * (1.0f / 65535.0f));
@@ -97,7 +98,7 @@ const BinningResult& TileBinner::bin_primitives(
 
         // 若包含软阴影，外扩 3 倍 sigma + spread (跳过复用效果字段的特殊图元，避免触发误扩)
         if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
-            !is_acrylic && !is_backdrop && !is_inset &&
+            !is_acrylic && !is_backdrop && !is_inset && !is_line &&
             (prim.shadow_blur > 0.0f || prim.shadow_spread > 0.0f)) {
             float pad = prim.shadow_blur * 3.0f + prim.shadow_spread;
             effective_min_x = std::min(effective_min_x, prim.min_x + prim.shadow_offset_x - pad);
@@ -141,7 +142,8 @@ const BinningResult& TileBinner::bin_primitives(
                             static_cast<uint16_t>(core::PrimitiveFlags::HasDirectionalRim) |
                             static_cast<uint16_t>(core::PrimitiveFlags::HasAcrylicGrain) |
                             static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter) |
-                            static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow))) &&
+                            static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow) |
+                            static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment))) &&
             !clip_has_radius &&
             prim.color_a >= 0.999f &&
             prim.border_width <= 0.0f &&
@@ -156,7 +158,7 @@ const BinningResult& TileBinner::bin_primitives(
 
         // 空心描边瓦片级内部剔除：全屏外框/大表格边框/大卡片边框仅分箱到四条边缘瓦片，跳过数千个纯内部空瓦片
         if (prim.border_width > 0.0f && prim.shadow_blur <= 0.0f &&
-            !is_glyph && !is_icon && !is_inset && !is_backdrop && !is_rim) {
+            !is_glyph && !is_icon && !is_inset && !is_backdrop && !is_rim && !is_line) {
             const float half_w = (prim.max_x - prim.min_x) * 0.5f;
             const float half_h = (prim.max_y - prim.min_y) * 0.5f;
             const float cap_r = std::min(half_w, half_h);

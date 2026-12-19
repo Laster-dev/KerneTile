@@ -349,7 +349,7 @@ kernel void compose(
             float clip_a = clip_coverage(p, prim.flags_clip >> 16u, clips, frame.clip_count);
             if (clip_a <= 0.0001f) continue;
 
-            if ((prim.flags_clip & 0x7672u) == 0u && prim.effects.y > 0.0f) {
+            if ((prim.flags_clip & 0xF672u) == 0u && prim.effects.y > 0.0f) {
                 float2 origin = float2(prim.effects.w, prim.shadow_y);
                 float spread = prim.effects.z;
                 float sigma = prim.effects.y * sqrt(2.0f);
@@ -360,7 +360,15 @@ kernel void compose(
             }
 
             float4 source = float4(0.0f);
-            if ((prim.flags_clip & 32u) != 0u) {
+            if ((prim.flags_clip & 0x8000u) != 0u) {
+                float2 a = prim.radii.xy;
+                float2 b = prim.radii.zw;
+                float2 pa = p - a;
+                float2 ba = b - a;
+                float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6f), 0.0f, 1.0f);
+                float d = length(pa - ba * h) - prim.effects.x;
+                source = prim.color * clamp(0.5f - d, 0.0f, 1.0f);
+            } else if ((prim.flags_clip & 32u) != 0u) {
                 float2 extent = prim.bounds.zw - prim.bounds.xy;
                 float cov = clamp(0.5f - box_distance(p, prim.bounds, prim.radii), 0.0f, 1.0f);
                 if (cov > 0.0f && all(extent > float2(0.0f))) {

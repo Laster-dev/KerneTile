@@ -33,7 +33,8 @@ enum class PrimitiveFlags : uint16_t {
     OkLabGradient     = 0x0800, // OkLab 感知均匀色彩空间渐变插值
     HasAcrylicGrain   = 0x1000, // 零纹理亚克力物理微颗粒噪点
     HasInsetShadow    = 0x2000, // 解析高斯内阴影 (Analytic SDF Inset Shadow)
-    IsSubpixelGlyph   = 0x4000  // ClearType 3x1 RGB LCD 次像素字形 (存储于 color_atlas RGBA8)
+    IsSubpixelGlyph   = 0x4000, // ClearType 3x1 RGB LCD 次像素字形 (存储于 color_atlas RGBA8)
+    IsLineSegment     = 0x8000  // 原生解析抗锯齿胶囊线段 (radii=端点x0,y0,x1,y1, border_width=半宽)
 };
 
 // ClipRect::flags 位掩码定义

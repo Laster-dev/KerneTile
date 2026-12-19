@@ -64,7 +64,8 @@ struct alignas(16) UiPrimitive {
             static_cast<uint16_t>(PrimitiveFlags::HasDirectionalRim) |
             static_cast<uint16_t>(PrimitiveFlags::HasAcrylicGrain) |
             static_cast<uint16_t>(PrimitiveFlags::IsBackdropFilter) |
-            static_cast<uint16_t>(PrimitiveFlags::HasInsetShadow);
+            static_cast<uint16_t>(PrimitiveFlags::HasInsetShadow) |
+            static_cast<uint16_t>(PrimitiveFlags::IsLineSegment);
         return (flags & kAliasedMask) == 0;
     }
 };

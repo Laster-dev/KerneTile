@@ -345,7 +345,7 @@ fn compose(@builtin(workgroup_id) group: vec3u,
             if (clip_a <= 0.0001) {
                 continue;
             }
-            if ((prim.flags_clip & 0x7672u) == 0u && prim.effects.y > 0.0) {
+            if ((prim.flags_clip & 0xF672u) == 0u && prim.effects.y > 0.0) {
                 let origin = vec2f(prim.effects.w, prim.shadow_y);
                 let spread = prim.effects.z;
                 let sigma = prim.effects.y * sqrt(2.0);
@@ -355,7 +355,15 @@ fn compose(@builtin(workgroup_id) group: vec3u,
                 color = vec4f(0.0, 0.0, 0.0, alpha) + color * (1.0 - alpha);
             }
             var source: vec4f;
-            if ((prim.flags_clip & 32u) != 0u) {
+            if ((prim.flags_clip & 0x8000u) != 0u) {
+                let a = prim.radii.xy;
+                let b = prim.radii.zw;
+                let pa = p - a;
+                let ba = b - a;
+                let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+                let d = length(pa - ba * h) - prim.effects.x;
+                source = prim.color * clamp(0.5 - d, 0.0, 1.0);
+            } else if ((prim.flags_clip & 32u) != 0u) {
                 let extent = prim.bounds.zw - prim.bounds.xy;
                 let cov = clamp(0.5 - box_distance(p, prim.bounds, prim.radii), 0.0, 1.0);
                 if (cov > 0.0 && all(extent > vec2f(0.0))) {
