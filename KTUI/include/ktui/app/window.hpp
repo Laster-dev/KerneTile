@@ -246,6 +246,7 @@ public:
     [[nodiscard]] bool supports_os_popup() const noexcept;
     [[nodiscard]] bool should_use_os_popup(PopupPresentationMode entry_mode = PopupPresentationMode::Auto) const noexcept;
     [[nodiscard]] Rect monitor_work_area_in_window_coords() const;
+    [[nodiscard]] Rect monitor_work_area_in_window_coords_at(Vec2 window_pos) const;
     [[nodiscard]] bool find_os_popup_host_offset(const RenderBox* content, Vec2& out_host_pos) const noexcept;
     [[nodiscard]] bool has_dirty_os_popups() const noexcept;
     void render_dirty_os_popups();

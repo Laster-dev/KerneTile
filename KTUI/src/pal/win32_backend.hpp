@@ -35,6 +35,7 @@ public:
     Rect screen_bounds() const override;
     Vec2 client_to_screen_pos(Vec2 local_dip) const override;
     Rect monitor_work_area_in_client_dip() const override;
+    Rect monitor_work_area_for_client_dip(Vec2 local_dip) const override;
     Rect monitor_uv_rect() const override;
 
     void show() override;

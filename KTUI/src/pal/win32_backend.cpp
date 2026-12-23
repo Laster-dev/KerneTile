@@ -517,6 +517,28 @@ Rect Win32Window::monitor_work_area_in_client_dip() const {
     return Rect{left, top, right, bottom};
 }
 
+Rect Win32Window::monitor_work_area_for_client_dip(Vec2 local_dip) const {
+    if (!m_hwnd) return Rect::from_xywh(0.0f, 0.0f, m_size.x, m_size.y);
+    POINT pt{0, 0};
+    ClientToScreen(m_hwnd, &pt);
+    const float scale = (m_dpi_scale > 0.0f) ? m_dpi_scale : 1.0f;
+    POINT target_pt{
+        pt.x + static_cast<LONG>(std::lround(local_dip.x * scale)),
+        pt.y + static_cast<LONG>(std::lround(local_dip.y * scale))
+    };
+    HMONITOR hmon = MonitorFromPoint(target_pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(hmon, &mi)) {
+        return monitor_work_area_in_client_dip();
+    }
+    const float inv_scale = 1.0f / scale;
+    const float left   = static_cast<float>(mi.rcWork.left   - pt.x) * inv_scale;
+    const float top    = static_cast<float>(mi.rcWork.top    - pt.y) * inv_scale;
+    const float right  = static_cast<float>(mi.rcWork.right  - pt.x) * inv_scale;
+    const float bottom = static_cast<float>(mi.rcWork.bottom - pt.y) * inv_scale;
+    return Rect{left, top, right, bottom};
+}
+
 Rect Win32Window::monitor_uv_rect() const {
     if (!m_hwnd) return Rect::from_xywh(0.0f, 0.0f, 1.0f, 1.0f);
     POINT pt_client{0, 0};

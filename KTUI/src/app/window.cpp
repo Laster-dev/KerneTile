@@ -175,6 +175,23 @@ Rect Window::monitor_work_area_in_window_coords() const {
     return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
 }
 
+Rect Window::monitor_work_area_in_window_coords_at(Vec2 window_pos) const {
+    if (m_platform_window) {
+        Rect r = m_platform_window->monitor_work_area_for_client_dip(
+            Vec2{window_pos.x * m_ui_scale, window_pos.y * m_ui_scale});
+        if (m_ui_scale != 1.0f) {
+            const float inv_s = 1.0f / m_ui_scale;
+            r.min_x *= inv_s;
+            r.min_y *= inv_s;
+            r.max_x *= inv_s;
+            r.max_y *= inv_s;
+        }
+        return r;
+    }
+    const Vec2 sz = size();
+    return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
+}
+
 bool Window::find_os_popup_host_offset(const RenderBox* content, Vec2& out_host_pos) const noexcept {
     if (!content) return false;
     for (const auto& p : m_os_popups) {
@@ -656,10 +673,10 @@ void Window::ensure_renderer() {
     const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
     const bool is_aux_window = (s_live_windows.size() > 1);
     const float phys_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
-    const bool want_cleartype = (!m_transparent_background && !is_transparent_os_popup && phys_dpi_s < 1.99f);
+    const bool want_cleartype = ((!m_transparent_background || is_transparent_os_popup) && phys_dpi_s < 1.99f);
     if (is_transparent_os_popup) {
         cfg.atlas_size = (m_render_scale >= 2.0f) ? 512u : 256u;
-        cfg.color_atlas_size = 64u;
+        cfg.color_atlas_size = want_cleartype ? 512u : 64u;
     } else {
         cfg.atlas_size = is_aux_window
             ? (m_render_scale >= 2.0f ? 1024u : 512u)
@@ -1212,7 +1229,7 @@ bool Window::prepare_external_frame() {
     {
         const float cur_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
         const bool is_tr_popup = (m_owner_window != nullptr && m_transparent_background);
-        m_renderer->set_cleartype_enabled(!m_transparent_background && !is_tr_popup && cur_dpi_s < 1.99f);
+        m_renderer->set_cleartype_enabled((!m_transparent_background || is_tr_popup) && cur_dpi_s < 1.99f);
     }
     if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
         if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {
@@ -1320,7 +1337,7 @@ void Window::render_frame(bool force_full_present) {
     {
         const float cur_dpi_s = m_platform_window ? m_platform_window->dpi_scale() : 1.0f;
         const bool is_tr_popup = (m_owner_window != nullptr && m_transparent_background);
-        m_renderer->set_cleartype_enabled(!m_transparent_background && !is_tr_popup && cur_dpi_s < 1.99f);
+        m_renderer->set_cleartype_enabled((!m_transparent_background || is_tr_popup) && cur_dpi_s < 1.99f);
     }
     if (m_renderer_w != w || m_renderer_h != h || m_render_scale != scale) {
         if (m_renderer_w != 0 && (m_renderer_w != w || m_renderer_h != h)) {

@@ -206,7 +206,7 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     float gx = my_pos.x + size().x - 4.0f;
     float gy = my_pos.y + (in_os_popup ? 0.0f : win->titlebar_height()) + row_y - 4.0f;
     if (use_os) {
-        const Rect bounds = win->monitor_work_area_in_window_coords();
+        const Rect bounds = win->monitor_work_area_in_window_coords_at(my_pos);
         if (gx + sub_sz.x > bounds.max_x - 4.0f) {
             gx = std::max(bounds.min_x + 4.0f, my_pos.x - sub_sz.x + 4.0f);
         }

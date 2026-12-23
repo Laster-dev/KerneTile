@@ -194,7 +194,7 @@ struct MenuFlyout {
         float gx = window_pos.x;
         float gy = window_pos.y;
         if (use_os) {
-            const Rect sb = win->monitor_work_area_in_window_coords();
+            const Rect sb = win->monitor_work_area_in_window_coords_at(window_pos);
             gx = (window_pos.x + sz.x > sb.max_x - 4.0f) ? (window_pos.x - sz.x) : window_pos.x;
             gy = (window_pos.y + sz.y > sb.max_y - 4.0f) ? (window_pos.y - sz.y) : window_pos.y;
             gx = std::clamp(gx, sb.min_x + 4.0f, std::max(sb.min_x + 4.0f, sb.max_x - sz.x - 4.0f));

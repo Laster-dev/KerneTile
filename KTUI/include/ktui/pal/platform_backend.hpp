@@ -46,6 +46,11 @@ public:
         return Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y);
     }
 
+    // 获取指定客户区逻辑 DIP 坐标所在显示器的可用工作区边界（用于托盘菜单等跨屏弹出场景）
+    virtual Rect monitor_work_area_for_client_dip(Vec2 /*local_dip*/) const {
+        return monitor_work_area_in_client_dip();
+    }
+
     // 窗口客户区在当前显示器上的归一化坐标 [0..1]，用于自算云母 (Mica) 屏幕空间壁纸采样
     virtual Rect monitor_uv_rect() const {
         Rect sb = screen_bounds();
