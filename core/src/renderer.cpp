@@ -96,8 +96,8 @@ public:
         if (m_color_atlas && (m_color_atlas->has_overflowed() || m_color_atlas->get_utilization() >= 0.92)) {
             const bool overflowed = m_color_atlas->has_overflowed();
             const uint32_t cur_sz = m_color_atlas->get_width();
-            if (overflowed && cur_sz < 1024u) {
-                const uint32_t next_sz = 1024u;
+            if (overflowed && cur_sz < 2048u) {
+                const uint32_t next_sz = std::min(2048u, std::max(512u, cur_sz * 2u));
                 m_color_atlas = std::make_unique<atlas::DynamicAtlas>(next_sz, next_sz, atlas::AtlasFormat::RGBA8_UNORM);
             } else {
                 m_color_atlas->reset();
@@ -110,7 +110,13 @@ public:
             m_dirty_tracker.reset();
             m_gpu_full_frame = true;
         }
-        m_color_atlas_rebuilt_this_frame = false;
+        if (m_color_atlas_rebuilt_this_frame) {
+            // 上一帧中途发生了彩色图集扩容/重置，前序已提交字形/图标 UV 在上一帧呈现为空白；
+            // 本帧必须强制清空脏瓦片哈希并全帧重绘，避免未变瓦片永久残留丢字花屏。
+            m_dirty_tracker.reset();
+            m_gpu_full_frame = true;
+            m_color_atlas_rebuilt_this_frame = false;
+        }
         m_primitives.clear();
         m_direct_images.clear();
         m_waveform_data.clear();
@@ -966,7 +972,7 @@ public:
         math::Rect uv_rect,
         uint32_t frame_revision) override
     {
-        if (m_gpu_active || m_external_mode != ExternalOverlayMode::None || !rgba8_pixels) {
+        if (m_gpu_active || compute_ready() || m_external_mode != ExternalOverlayMode::None || !rgba8_pixels) {
             draw_image(cache_key, dst_rect_px, img_width, img_height, rgba8_pixels,
                        corner_radius, tint, uv_rect, frame_revision);
             return;
@@ -1098,6 +1104,18 @@ public:
             m_waveform_data);
 
         // 记录性能与帧指标
+        // 累积尚未被 GPU 呈现消费的脏瓦片：同一次 present 之前若发生多次 end_frame()，
+        // DirtyTracker 的签名已被前一次推进，后一次结果只含增量；仅取最后一次会永久丢失前序脏瓦片 (花屏/残缺)。
+        {
+            const uint32_t total_t = m_grid.get_total_tiles();
+            if (m_pending_dirty_mask.size() != total_t) {
+                m_pending_dirty_mask.assign(total_t, 1u);
+            }
+            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+                if (dt.tile_id < total_t) m_pending_dirty_mask[dt.tile_id] = 1u;
+            }
+        }
+
         m_last_stats.frame_index = m_frame_index;
         m_last_stats.total_primitives = static_cast<uint32_t>(m_primitives.size());
         m_last_stats.total_tiles = m_grid.get_total_tiles();
@@ -1402,7 +1420,8 @@ public:
                 };
                 const bool has_extra_dirty = has_skip_rect && extra_count > 0;
                 uint32_t dbg_kept_outside = 0, dbg_kept_straddle = 0, dbg_kept_reveal = 0, dbg_skipped = 0;
-                for (const auto& tile : m_last_dirty_result.dirty_tiles) {
+                const std::vector<tile::DirtyTileInfo> pending_dirty = collect_pending_dirty_tiles();
+                for (const auto& tile : pending_dirty) {
                     const uint32_t px0 = tile.tx * 16u;
                     const uint32_t py0 = tile.ty * 16u;
                     const uint32_t px1 = std::min(px0 + 16u, m_config.width);
@@ -1513,7 +1532,7 @@ public:
 
     bool present_computed_frame(bool force_present) override {
         if (compute_ready()) {
-            const auto& dirty = m_last_dirty_result.dirty_tiles;
+            const std::vector<tile::DirtyTileInfo> dirty = collect_pending_dirty_tiles();
             if (!m_gpu_full_frame && dirty.empty() && !force_present) {
                 m_pending_gpu_scroll_blit = {};
                 m_pending_chart_scroll_blits.clear();
@@ -1524,6 +1543,7 @@ public:
             if (m_backend->submit(frame)) {
                 m_atlas.clear_dirty_rects();
                 if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+                clear_pending_dirty_tiles();
                 m_gpu_full_frame = false;
                 m_has_pending_gpu_frame = false;
                 m_gpu_active = true;
@@ -1544,6 +1564,7 @@ public:
                     if (m_backend->submit(retry_frame)) {
                         m_atlas.clear_dirty_rects();
                         if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+                        clear_pending_dirty_tiles();
                         m_gpu_full_frame = false;
                         m_has_pending_gpu_frame = false;
                         m_gpu_active = true;
@@ -1575,6 +1596,7 @@ public:
             if (m_has_pending_gpu_frame || m_gpu_full_frame) {
                 m_atlas.clear_dirty_rects();
                 if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+                clear_pending_dirty_tiles();
                 if (!m_compute_tiles.empty()) {
                     m_gpu_full_frame = false;
                 }
@@ -2336,6 +2358,22 @@ private:
     uint32_t m_skip_x{0}, m_skip_y{0}, m_skip_w{0}, m_skip_h{0};
     tile::BinningResult m_last_binning{};
     tile::DirtyTrackingResult m_last_dirty_result{};
+    std::vector<uint8_t> m_pending_dirty_mask;
+
+    [[nodiscard]] std::vector<tile::DirtyTileInfo> collect_pending_dirty_tiles() const {
+        std::vector<tile::DirtyTileInfo> out;
+        const uint32_t total_t = m_grid.get_total_tiles();
+        for (uint32_t t = 0; t < total_t && t < m_pending_dirty_mask.size(); ++t) {
+            if (m_pending_dirty_mask[t]) {
+                const auto c = m_grid.get_tile_coord(t);
+                out.push_back(tile::DirtyTileInfo{c.x, c.y, t, 0u});
+            }
+        }
+        return out;
+    }
+    void clear_pending_dirty_tiles() noexcept {
+        std::fill(m_pending_dirty_mask.begin(), m_pending_dirty_mask.end(), uint8_t{0});
+    }
 #if !defined(NDEBUG)
     tile::DirtyTrackingResult m_last_scene_dirty_result{};
     size_t m_scene_prim_count{SIZE_MAX};

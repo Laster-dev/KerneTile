@@ -150,6 +150,10 @@ public:
     // 标记当前节点排版已脏
     // 核心契约：当抵达重排边界 (Relayout Boundary) 时，严格阻断向上冒泡，不打扰上层祖先！
     virtual void mark_needs_layout() {
+        ++m_dirty_gen;
+        for (RenderNode* p = m_parent; p != nullptr; p = p->m_parent) {
+            ++p->m_dirty_gen;
+        }
         if (m_needs_layout) return;
         m_needs_layout = true;
 
@@ -168,6 +172,10 @@ public:
     // 标记当前节点视觉绘制已脏 (不引发重新布局排版)
     // RepaintBoundary 阻断机制：抵达重绘边界时停止标脏祖先 m_needs_paint，仅向上设置轻量级 m_child_needs_paint
     virtual void mark_needs_paint() {
+        ++m_dirty_gen;
+        for (RenderNode* p = m_parent; p != nullptr; p = p->m_parent) {
+            ++p->m_dirty_gen;
+        }
         if (m_needs_paint) return;
         m_needs_paint = true;
         if (m_is_repaint_boundary || m_parent == nullptr) {
@@ -180,6 +188,8 @@ public:
             m_parent->mark_needs_paint();
         }
     }
+
+    [[nodiscard]] uint64_t dirty_gen() const noexcept { return m_dirty_gen; }
 
     [[nodiscard]] bool needs_layout() const noexcept { return m_needs_layout; }
     [[nodiscard]] bool child_needs_layout() const noexcept { return m_child_needs_layout; }
@@ -225,6 +235,7 @@ protected:
     size_t m_child_count{0};
 
     mutable std::shared_ptr<bool> m_alive;
+    uint64_t m_dirty_gen{0};
 
     bool m_needs_layout{true};
     bool m_child_needs_layout{false};

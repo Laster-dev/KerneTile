@@ -35,11 +35,12 @@ enum class DataGridCellOverflow : uint8_t {
     Clip     = 1  // 列宽不足时直接硬裁剪
 };
 
-// 单元格富视觉元数据（任务管理器级热力图底色 + 单元格图标，如效率模式绿叶）
+// 单元格富视觉元数据（任务管理器级热力图底色 + 单元格图标，如效率模式绿叶 + 自定义文本色）
 struct DataGridCellMeta {
     float heat{-1.0f};                   ///< 热力图强度（< 0 = 无底色，0.0~1.0 按梯度绘制系统强调色热力底色）
     std::string icon_svg;                ///< 可选单元格内嵌 SVG 图标路径
     std::optional<Color> icon_tint;      ///< 可选图标自定义着色（未指定时默认跟随正文色）
+    std::optional<Color> text_color;     ///< 可选单元格文本自定义颜色（未指定时默认跟随正文色）
 };
 
 // 树形多列行描述符（TreeDataGrid / 任务管理器进程树行模型）

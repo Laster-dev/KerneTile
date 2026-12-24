@@ -358,10 +358,13 @@ private:
     std::vector<std::pair<std::string, std::string>> m_search_map;
     std::chrono::steady_clock::time_point m_last_anim_time;
     float m_last_render_scale{1.0f};
+    bool m_has_painted_once{false};
     bool m_pane_slide_active{false};
     bool m_pane_slide_can_blit{false};
     float m_pane_slide_locked_w{0.0f};
     int32_t m_prev_content_left_px{-1};
+    uint64_t m_last_content_dirty_gen{0};
+    bool m_has_last_content_dirty_gen{false};
 };
 
 } // namespace ktui

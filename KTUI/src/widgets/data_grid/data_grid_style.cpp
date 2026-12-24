@@ -516,9 +516,10 @@ void FluentDataGridStyle::paint(PaintContext& ctx,
                 const float draw_x = is_num
                     ? std::max(text_left, cell_x + cw - right_pad - ts.x)
                     : text_left;
+                const Color cell_text_c = (cmeta && cmeta->text_color) ? *cmeta->text_color : text_c;
                 ctx.draw_text(ctext,
                               PointF{draw_x, ry + std::round((row_h - ts.y) * 0.5f)},
-                              13.0f, text_c, FontWeight::Regular, false, "", config.tabular_nums);
+                              13.0f, cell_text_c, FontWeight::Regular, false, "", config.tabular_nums);
                 ctx.pop_clip();
             }
             cell_x += cw;

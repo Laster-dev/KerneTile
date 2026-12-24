@@ -41,15 +41,17 @@ void RenderNavigationView::paint(PaintContext& ctx) {
         m_had_prev_reveal_y = false;
     }
 
+    m_has_painted_once = true;
     const float rscale = (ctx.render_scale() > 0.01f) ? ctx.render_scale() : 1.0f;
     if (std::abs(m_last_render_scale - rscale) > 0.001f) {
         m_last_render_scale = rscale;
         m_prev_content_left_px = -1;
+        m_has_last_content_dirty_gen = false;
     }
 
-    const bool content_was_clean = m_content_box &&
-        !m_content_box->needs_paint() && !m_content_box->child_needs_paint() &&
-        !m_content_box->needs_layout() && !m_content_box->child_needs_layout();
+    const uint64_t pre_content_gen = m_content_box ? m_content_box->dirty_gen() : 0u;
+    const bool content_was_clean = m_content_box && m_has_last_content_dirty_gen &&
+        (pre_content_gen == m_last_content_dirty_gen);
 
     update_animations();
 
@@ -140,8 +142,11 @@ void RenderNavigationView::paint(PaintContext& ctx) {
                 }
             }
             m_prev_content_left_px = m_pane_slide_active ? cur_left_px : -1;
+            m_last_content_dirty_gen = m_content_box->dirty_gen();
+            m_has_last_content_dirty_gen = true;
         } else {
             m_prev_content_left_px = -1;
+            m_has_last_content_dirty_gen = false;
         }
     }
 
@@ -1099,6 +1104,12 @@ void RenderNavigationView::set_pane_open(bool open, bool notify) {
             m_restore_expanded_scroll = true;
         }
         m_data.is_pane_open = open;
+        if (!m_has_painted_once) {
+            m_pane_open_anim = open ? 1.0f : 0.0f;
+            m_pane_slide_active = false;
+            m_pane_slide_can_blit = false;
+            m_prev_content_left_px = -1;
+        }
         m_last_anim_time = std::chrono::steady_clock::now();
         if (notify && m_data.on_pane_toggled) {
             m_data.on_pane_toggled(open);
@@ -1133,6 +1144,7 @@ void RenderNavigationView::set_content_box(std::shared_ptr<RenderBox> box) {
     m_pane_slide_active = false;
     m_pane_slide_can_blit = false;
     m_prev_content_left_px = -1;
+    m_has_last_content_dirty_gen = false;
     if (m_content_box) {
         remove_child(m_content_box.get());
     }
@@ -1147,6 +1159,7 @@ void RenderNavigationView::perform_layout() {
     m_pane_slide_active = false;
     m_pane_slide_can_blit = false;
     m_prev_content_left_px = -1;
+    m_has_last_content_dirty_gen = false;
     float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 800.0f;
     float h = std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 600.0f;
     set_size(Vec2{w, h});
