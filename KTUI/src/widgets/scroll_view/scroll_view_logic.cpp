@@ -209,8 +209,8 @@ void RenderScrollView::paint(PaintContext& ctx) {
             const int32_t dpy = phys_y - m_last_paint_phys_y;
             if (dpx == 0 && dpy != 0 && m_hscroll.max_scroll() <= 0.5f) {
                 const float sb_reserve = (m_scroll.max_scroll() > 0.5f) ? (WinUIScrollBar::kTrackWidth + 6.0f) : 0.0f;
-                const float top_pad = (m_edge_feather && m_scroll.offset() > 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
-                const float bot_pad = (m_edge_feather && m_scroll.offset() < m_scroll.max_scroll() - 0.5f) ? (m_feather_size + 2.0f) : 0.0f;
+                const float top_pad = m_edge_feather ? (m_feather_size + 2.0f) : 0.0f;
+                const float bot_pad = m_edge_feather ? (m_feather_size + 2.0f) : 0.0f;
                 Rect safe_vp{
                     vp.min_x,
                     vp.min_y + top_pad,

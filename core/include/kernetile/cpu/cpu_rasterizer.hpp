@@ -49,6 +49,7 @@ public:
         uint32_t                           color_atlas_width{0};
         uint32_t                           color_atlas_height{0};
         std::span<const DirectImageRef>    direct_images{};
+        std::span<const float>             waveform_data{}; // 原生波形图元的 1D 归一化高度数据
         uint32_t                           thread_count{0}; // 0 代表自适应计算
         bool                               mica_enabled{false};
         std::array<uint32_t, 16>           mica_grid{};
@@ -85,7 +86,8 @@ public:
         uint32_t color_atlas_height = 0,
         bool enable_dithering = false,
         bool enable_font_gamma = true,
-        bool enable_acrylic_grain = false);
+        bool enable_acrylic_grain = false,
+        const float* waveform_data = nullptr);
 
     // 数学内核 (与 Slang / DXIL 着色器完全相同的 Abramowitz & Stegun 系数)
     static float erf_approx(float x) noexcept;

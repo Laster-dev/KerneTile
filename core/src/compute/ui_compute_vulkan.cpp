@@ -98,7 +98,7 @@ public:
         VkFence in_flight{};
         VkSemaphore acquired{};
         VkDescriptorSet descriptors{};
-        std::array<Buffer, 7> buffers{};
+        std::array<Buffer, 8> buffers{};
         std::vector<Image> retired_images;
     };
 
@@ -297,12 +297,12 @@ public:
 
 private:
     static constexpr VkFormat output_format = VK_FORMAT_R8G8B8A8_UNORM;
-    static constexpr std::array<VkDescriptorType, 9> descriptor_types{
+    static constexpr std::array<VkDescriptorType, 10> descriptor_types{
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
 
     void pick_device() {
         uint32_t count = 0;
@@ -337,7 +337,7 @@ private:
     }
 
     void create_pipeline() {
-        std::array<VkDescriptorSetLayoutBinding, 9> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)
             bindings[i] = {i, descriptor_types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -345,7 +345,7 @@ private:
         set.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(m_device, &set, nullptr, &m_set_layout), "Vulkan descriptor layout");
         const VkDescriptorPoolSize sizes[] = {
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(4 * kFramesInFlight)},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(5 * kFramesInFlight)},
             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<uint32_t>(2 * kFramesInFlight)},
             {VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<uint32_t>(kFramesInFlight)},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, static_cast<uint32_t>(kFramesInFlight)},
@@ -666,11 +666,11 @@ private:
         params[5] = frame.mica_enabled ? 1u : 0u;
         params[6] = frame.render_flags;
         for (size_t i = 0; i < 16; ++i) params[8 + i] = frame.mica_grid[i];
-        const std::array<std::span<const std::byte>, 5> input{std::as_bytes(frame.primitives),
+        const std::array<std::span<const std::byte>, 6> input{std::as_bytes(frame.primitives),
             std::as_bytes(frame.indices), std::as_bytes(frame.tiles), std::as_bytes(frame.clips),
-            std::as_bytes(std::span(params))};
-        std::array<VkDescriptorBufferInfo, 5> buffers{};
-        std::array<VkWriteDescriptorSet, 9> writes{};
+            std::as_bytes(std::span(params)), std::as_bytes(frame.waveform_data)};
+        std::array<VkDescriptorBufferInfo, 6> buffers{};
+        std::array<VkWriteDescriptorSet, 10> writes{};
         for (uint32_t i = 0; i < writes.size(); ++i) {
             writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             writes[i].dstSet = slot.descriptors;
@@ -685,7 +685,8 @@ private:
             if (!buffer.bytes) return;
             if (!input[i].empty()) std::memcpy(buffer.bytes, input[i].data(), input[i].size());
             buffers[i] = {buffer.handle, 0, required};
-            writes[uniform ? 7 : i].pBufferInfo = &buffers[i];
+            // 0..3 -> binding 0..3, params(4) -> binding 7, waveform(5) -> binding 9
+            writes[(i == 4u) ? 7u : ((i == 5u) ? 9u : i)].pBufferInfo = &buffers[i];
         }
         transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
         m_output.layout = VK_IMAGE_LAYOUT_GENERAL;

@@ -33,13 +33,14 @@ public:
         m_prev_signatures.resize(initial_tile_capacity, 0);
     }
 
-    // 更新帧图元并检测脏瓦片 (支持传入裁剪栈以精确追踪局部裁剪变化，避免全屏失效)
+    // 更新帧图元并检测脏瓦片 (支持传入裁剪栈与波形高度数据以精确追踪局部变化，避免漏标脏或全屏失效)
     [[nodiscard]] const DirtyTrackingResult& update(
         const TileGrid& grid,
         std::span<const core::TileHeader> headers,
         std::span<const uint32_t> indices,
         std::span<const core::UiPrimitive> primitives,
-        std::span<const core::ClipRect> clips = {});
+        std::span<const core::ClipRect> clips = {},
+        std::span<const float> waveform_data = {});
 
     [[nodiscard]] const DirtyTrackingResult& get_result() const noexcept {
         return m_result;

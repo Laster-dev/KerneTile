@@ -211,7 +211,7 @@ void D3D12Device::init_root_signatures(bool init_blit) {
     // 参数 3: Root SRV (t3: DirtyTiles)
     // 参数 4: Descriptor Table (1 UAV: u0 OutputStorage)
     // 参数 5: Descriptor Table (1 SRV: t4 Atlas Texture)
-    D3D12_ROOT_PARAMETER root_params[7]{};
+    D3D12_ROOT_PARAMETER root_params[8]{};
 
     // t0
     root_params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -266,6 +266,12 @@ void D3D12Device::init_root_signatures(bool init_blit) {
     root_params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     root_params[6].Constants.Num32BitValues = 24;
     root_params[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    // t8 (Waveform 1D Heights StructuredBuffer)
+    root_params[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    root_params[7].Descriptor.ShaderRegister = 8;
+    root_params[7].Descriptor.RegisterSpace = 0;
+    root_params[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
     // 静态采样器 (Clamp s0)
     D3D12_STATIC_SAMPLER_DESC sampler{};

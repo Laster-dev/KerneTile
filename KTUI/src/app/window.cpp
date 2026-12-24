@@ -987,6 +987,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const float focus_progress = m_transition_ctrl.mica_focus_progress();
     const Rect monitor_uv = m_platform_window->monitor_uv_rect();
     m_last_scroll_blit = {};
+    m_last_chart_blit = {};
     m_last_scroll_blit_safe_bg = false;
     m_direct_repaint_box = nullptr;
     m_direct_repaint_is_generic = false;
@@ -1109,6 +1110,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         paint_scene(ctx, sz, client_sz, tb_h, mica_active);
         m_renderer->end_frame();
         m_last_scroll_blit = ctx.scroll_blit_hint();
+        m_last_chart_blit = ctx.chart_scroll_blit_hint();
         const auto& dr = ctx.direct_repaint_candidate();
         const bool wants_scroll_blit =
             m_last_scroll_blit.valid || (dr.valid && !dr.multiple && dr.is_scroll_view);
@@ -1910,6 +1912,76 @@ void Window::render_frame(bool force_full_present) {
     }
 
     // 5. GPU 计算呈现或 CPU 软件回退呈现
+    if (m_compute_was_ready && !force_full_present && m_last_scroll_blit_safe_bg &&
+        m_last_scroll_blit.valid && !m_last_scroll_blit.blocked && m_last_scroll_blit.dy_px != 0 &&
+        !m_transparent_background &&
+        !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
+        !(m_window_focused && m_focus_manager.is_focus_visible())) {
+        int32_t vx0 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.min_x), 0, static_cast<int32_t>(w));
+        int32_t vy0 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.min_y), 0, static_cast<int32_t>(h));
+        int32_t vx1 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.max_x), vx0, static_cast<int32_t>(w));
+        int32_t vy1 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.max_y), vy0, static_cast<int32_t>(h));
+        // 保护无边框主窗 1px 外框不被 Scroll-Blit 搬移破坏
+        if (!is_decorated() && !m_owner_window) {
+            const int32_t border_guard = std::max<int32_t>(2, static_cast<int32_t>(std::ceil(scale * 1.5f)));
+            vx0 = std::min(vx1, std::max(vx0, border_guard));
+            vx1 = std::max(vx0, std::min(vx1, static_cast<int32_t>(w) - border_guard));
+            vy1 = std::max(vy0, std::min(vy1, static_cast<int32_t>(h) - border_guard));
+        }
+        const int32_t vw = vx1 - vx0;
+        const int32_t vh = vy1 - vy0;
+        const int32_t shift = std::abs(m_last_scroll_blit.dy_px);
+        if (vw >= 64 && vh >= 64 && shift > 0 && shift < (vh / 2)) {
+            m_renderer->set_gpu_scroll_blit(
+                static_cast<uint32_t>(vx0), static_cast<uint32_t>(vy0),
+                static_cast<uint32_t>(vx1), static_cast<uint32_t>(vy1),
+                m_last_scroll_blit.dy_px,
+                m_last_scroll_blit.extra_dirty_count > 0 ? &m_last_scroll_blit.extra_dirty_px[0].min_x : nullptr,
+                m_last_scroll_blit.extra_dirty_count);
+        }
+    }
+    {
+        kernetile::KerneTileRenderer::ChartScrollRegionPx regs[PaintContext::ChartScrollBlitHint::kMaxRegions];
+        uint32_t extra_buf[PaintContext::ChartScrollBlitHint::kMaxExtraDirty * 4];
+        size_t reg_count = 0;
+        size_t extra_used = 0;
+        if (m_compute_was_ready && !force_full_present && !m_transparent_background &&
+            !m_overlay_manager.has_active_overlay() && !m_last_chart_blit.blocked &&
+            !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
+            !(m_window_focused && m_focus_manager.is_focus_visible())) {
+            for (int i = 0; i < m_last_chart_blit.region_count; ++i) {
+                const auto& r = m_last_chart_blit.regions[i];
+                const int32_t rx0 = std::clamp<int32_t>(static_cast<int32_t>(r.rect_px.min_x), 0, static_cast<int32_t>(w));
+                const int32_t ry0 = std::clamp<int32_t>(static_cast<int32_t>(r.rect_px.min_y), 0, static_cast<int32_t>(h));
+                const int32_t rx1 = std::clamp<int32_t>(static_cast<int32_t>(r.rect_px.max_x), rx0, static_cast<int32_t>(w));
+                const int32_t ry1 = std::clamp<int32_t>(static_cast<int32_t>(r.rect_px.max_y), ry0, static_cast<int32_t>(h));
+                if (rx1 - rx0 < 32 || ry1 - ry0 < 32 || r.dx_px == 0) continue;
+                auto& out = regs[reg_count];
+                out.x0 = static_cast<uint32_t>(rx0);
+                out.y0 = static_cast<uint32_t>(ry0);
+                out.x1 = static_cast<uint32_t>(rx1);
+                out.y1 = static_cast<uint32_t>(ry1);
+                out.dx_px = r.dx_px;
+                const size_t ec = std::min<size_t>(r.extra_count,
+                    m_last_chart_blit.extra_dirty_count > r.extra_begin
+                        ? m_last_chart_blit.extra_dirty_count - r.extra_begin : 0u);
+                const size_t efit = std::min<size_t>(ec,
+                    (PaintContext::ChartScrollBlitHint::kMaxExtraDirty - extra_used));
+                for (size_t j = 0; j < efit; ++j) {
+                    const auto& er = m_last_chart_blit.extra_dirty_px[r.extra_begin + j];
+                    extra_buf[(extra_used + j) * 4 + 0] = static_cast<uint32_t>(std::max(0.0f, std::floor(er.min_x)));
+                    extra_buf[(extra_used + j) * 4 + 1] = static_cast<uint32_t>(std::max(0.0f, std::floor(er.min_y)));
+                    extra_buf[(extra_used + j) * 4 + 2] = static_cast<uint32_t>(std::max(0.0f, std::ceil(er.max_x)));
+                    extra_buf[(extra_used + j) * 4 + 3] = static_cast<uint32_t>(std::max(0.0f, std::ceil(er.max_y)));
+                }
+                out.extra_ltrb = efit > 0 ? &extra_buf[extra_used * 4] : nullptr;
+                out.extra_count = static_cast<uint32_t>(efit);
+                extra_used += efit;
+                ++reg_count;
+            }
+        }
+        m_renderer->set_gpu_chart_scroll_blits(regs, reg_count);
+    }
     if (m_renderer->present_computed_frame(force_full_present)) {
         m_framebuffer.clear();
         return;
@@ -1933,7 +2005,8 @@ void Window::render_frame(bool force_full_present) {
     bool did_scroll_blit = false;
     uint32_t sb_x = 0, sb_y = 0, sb_w = 0, sb_h = 0;
     if (!force_full_present && m_last_scroll_blit_safe_bg &&
-        m_last_scroll_blit.valid && !m_last_scroll_blit.blocked && m_last_scroll_blit.dy_px != 0) {
+        m_last_scroll_blit.valid && !m_last_scroll_blit.blocked && m_last_scroll_blit.dy_px != 0 &&
+        m_last_scroll_blit.extra_dirty_count == 0) {
         const int32_t vx0 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.min_x), 0, static_cast<int32_t>(w));
         const int32_t vy0 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.min_y), 0, static_cast<int32_t>(h));
         const int32_t vx1 = std::clamp<int32_t>(static_cast<int32_t>(m_last_scroll_blit.viewport_px.max_x), vx0, static_cast<int32_t>(w));

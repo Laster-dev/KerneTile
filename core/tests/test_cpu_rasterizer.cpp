@@ -829,6 +829,117 @@ void test_dark_theme_mixed_ui_perf() {
     std::cout << "  -> Dark Theme Mixed UI Perf PASSED." << std::endl;
 }
 
+// 原生波形/面积带图元逐像素验证：1 图元覆盖面积填充 + 折线描边 + 虚线
+void test_waveform_primitive_cpu() {
+    std::cout << "[Test] Testing Native Waveform Primitive..." << std::endl;
+    const uint32_t width = 64, height = 64;
+    std::vector<uint8_t> fb(width * height * 4, 0);
+
+    // 5 个采样点，归一化高度形成一条先升后降的曲线
+    const std::vector<float> heights = {0.2f, 0.6f, 0.9f, 0.5f, 0.2f};
+    const uint32_t base = 0, count = 5;
+    const float x0 = 8.0f, dx = 12.0f;      // 采样点 x = 8,20,32,44,56
+    const float y_base = 56.0f, y_scale = -48.0f; // 高度 0 -> y=56, 高度 1 -> y=8
+    const float stroke_half = 0.75f, fill_alpha = 0.5f;
+    const float dash_period = 0.0f, dash_duty = 0.5f;
+
+    UiPrimitive prim{};
+    prim.min_x = x0 - 2.0f; prim.min_y = 4.0f;
+    prim.max_x = x0 + dx * (count - 1) + 2.0f; prim.max_y = y_base + 1.0f;
+    prim.radius_top_left = x0; prim.radius_top_right = dx;
+    prim.radius_bottom_right = y_base; prim.radius_bottom_left = y_scale;
+    prim.color_r = 1.0f; prim.color_g = 0.2f; prim.color_b = 0.2f; prim.color_a = 1.0f;
+    prim.border_width = stroke_half;
+    prim.shadow_blur = fill_alpha;
+    prim.shadow_spread = dash_period;
+    prim.shadow_offset_x = dash_duty;
+    prim.atlas_u0 = static_cast<uint16_t>(base & 0xFFFFu);
+    prim.atlas_v0 = static_cast<uint16_t>((base >> 16u) & 0xFFFFu);
+    prim.atlas_u1 = static_cast<uint16_t>(count & 0xFFFFu);
+    prim.atlas_v1 = static_cast<uint16_t>((count >> 16u) & 0xFFFFu);
+    prim.flags = kWaveformFlagBits;
+
+    std::vector<UiPrimitive> primitives = {prim};
+    TileGrid grid(width, height);
+    TileBinner binner;
+    BinningResult bin_res = binner.bin_primitives(grid, primitives);
+    std::vector<uint32_t> dirty_tiles;
+    for (uint32_t i = 0; i < grid.get_total_tiles(); ++i) {
+        if (bin_res.headers[i].primitive_count > 0) dirty_tiles.push_back(i);
+    }
+    KT_CHECK(!dirty_tiles.empty());
+
+    CpuTileRasterizer::RenderParams params{};
+    params.width = width; params.height = height;
+    params.primitives = primitives;
+    params.tile_indices = bin_res.indices;
+    params.tile_headers = bin_res.headers;
+    params.dirty_tiles = dirty_tiles;
+    params.waveform_data = heights;
+    params.thread_count = 1;
+    CpuTileRasterizer::render(params, fb.data());
+
+    // 顶点 x=32 (i=2, h=0.9) -> y_top = 56 - 0.9*48 = 12.8
+    // 曲线正下方 (32, 40) 应为半透明面积填充：fill_alpha=0.5 -> 预乘 R≈128, A≈128
+    const size_t fill_idx = (40u * width + 32u) * 4u;
+    std::cout << "  Fill pixel RGBA: (" << int(fb[fill_idx]) << "," << int(fb[fill_idx + 1])
+              << "," << int(fb[fill_idx + 2]) << "," << int(fb[fill_idx + 3]) << ")" << std::endl;
+    KT_CHECK(fb[fill_idx + 0] > 110 && fb[fill_idx + 0] < 150 &&
+             fb[fill_idx + 3] > 110 && fb[fill_idx + 3] < 150);
+
+    // 曲线正上方 (32, 6) 应完全透明（高于 y_top=12.8）
+    const size_t above_idx = (6u * width + 32u) * 4u;
+    KT_CHECK(fb[above_idx + 3] == 0);
+
+    // 描边点 (32, 13) 应接近实心红 (stroke_cov≈1 覆盖 fill)
+    const size_t stroke_idx = (13u * width + 32u) * 4u;
+    std::cout << "  Stroke pixel RGBA: (" << int(fb[stroke_idx]) << "," << int(fb[stroke_idx + 1])
+              << "," << int(fb[stroke_idx + 2]) << "," << int(fb[stroke_idx + 3]) << ")" << std::endl;
+    KT_CHECK(fb[stroke_idx + 0] > 230 && fb[stroke_idx + 3] > 230);
+
+    // 陡坡描边连续性：斜率为 -9.6 的线段，像素与同 x 曲线点纵向差 5.3px，
+    // 但到折线段的法向距离仅 0.55px，应被描边点亮（修复前按纵向距离会断成离散点）
+    {
+        std::vector<uint8_t> fb2(width * height * 4, 0);
+        const std::vector<float> steep = {0.1f, 0.9f};
+        UiPrimitive p2 = prim;
+        p2.min_x = 6.0f; p2.min_y = 8.0f;
+        p2.max_x = 14.0f; p2.max_y = 56.0f;
+        p2.radius_top_right = 4.0f; // 采样点 x = 8, 12，形成斜率 -9.6 的陡坡
+        p2.atlas_u0 = 0u; p2.atlas_v0 = 0u;
+        p2.atlas_u1 = 2u; p2.atlas_v1 = 0u;
+        p2.shadow_blur = 0.0f; // 仅验证描边，关闭面积填充
+        std::vector<UiPrimitive> prims2 = {p2};
+        BinningResult bin2 = binner.bin_primitives(grid, prims2);
+        std::vector<uint32_t> dirty2;
+        for (uint32_t i = 0; i < grid.get_total_tiles(); ++i) {
+            if (bin2.headers[i].primitive_count > 0) dirty2.push_back(i);
+        }
+        CpuTileRasterizer::RenderParams params2{};
+        params2.width = width; params2.height = height;
+        params2.primitives = prims2;
+        params2.tile_indices = bin2.indices;
+        params2.tile_headers = bin2.headers;
+        params2.dirty_tiles = dirty2;
+        params2.waveform_data = steep;
+        params2.thread_count = 1;
+        CpuTileRasterizer::render(params2, fb2.data());
+
+        // 像素中心 (10.5, 32.5)：到线段的法向距离 ≈ 0.55px -> stroke_cov ≈ 0.70
+        const size_t steep_idx = (32u * width + 10u) * 4u;
+        std::cout << "  Steep stroke pixel RGBA: (" << int(fb2[steep_idx]) << "," << int(fb2[steep_idx + 1])
+                  << "," << int(fb2[steep_idx + 2]) << "," << int(fb2[steep_idx + 3]) << ")" << std::endl;
+        KT_CHECK(fb2[steep_idx + 3] > 150);
+        // 线段正上方/正下方足够远的像素应为透明
+        KT_CHECK(fb2[(4u * width + 10u) * 4u + 3] == 0);
+        KT_CHECK(fb2[(60u * width + 10u) * 4u + 3] == 0);
+    }
+
+    // 图元数断言：1 序列 = 1 图元
+    KT_CHECK(primitives.size() == 1);
+    std::cout << "  -> Native Waveform Primitive PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 9 CPU Rasterizer Unit Tests ===" << std::endl;
@@ -843,6 +954,7 @@ int main() {
     test_many_primitives_per_tile_with_rounded_clip();
     test_multi_backdrop_blur_stacking_and_perf();
     test_dark_theme_mixed_ui_perf();
+    test_waveform_primitive_cpu();
 
     std::cout << "=== All CPU Rasterizer Tests PASSED (100%) ===" << std::endl;
     return 0;

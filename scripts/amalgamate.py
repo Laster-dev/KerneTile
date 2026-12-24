@@ -336,15 +336,33 @@ def find_precompiled_dxbc_dir(core_root: Path) -> Path | None:
         "ui_overlay_vs_dxbc.hpp",
         "ui_overlay_ps_dxbc.hpp",
     )
+    hlsl_src = core_root / "shaders" / "ui_compute_d3d12.hlsl"
+    hlsl_mtime = hlsl_src.stat().st_mtime if hlsl_src.is_file() else 0.0
     candidates = [
         ROOT / "build-d3d11" / "core" / "generated",
         ROOT / "build" / "core" / "generated",
         core_root / "build" / "generated",
+        *(p / "core" / "generated" for p in sorted(ROOT.glob("build*")) if p.is_dir()),
     ]
+    best_dir: Path | None = None
+    best_mtime = -1.0
+    seen: set[Path] = set()
     for cand in candidates:
-        if cand.is_dir() and all((cand / f).is_file() for f in required):
-            return cand
-    return None
+        if cand in seen or not cand.is_dir():
+            continue
+        seen.add(cand)
+        if not all((cand / f).is_file() for f in required):
+            continue
+        cs_mtime = min(
+            (cand / "ui_compute_dxbc.hpp").stat().st_mtime,
+            (cand / "ui_compute_cs50_dxbc.hpp").stat().st_mtime,
+        )
+        if cs_mtime < hlsl_mtime:
+            continue
+        if cs_mtime > best_mtime:
+            best_mtime = cs_mtime
+            best_dir = cand
+    return best_dir
 
 
 def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> str:

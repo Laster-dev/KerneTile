@@ -708,12 +708,13 @@ private:
 
         commands.set_compute_pipeline(*m_pipeline);
         const std::array input{std::as_bytes(frame.primitives), std::as_bytes(frame.indices),
-                               std::as_bytes(frame.tiles), std::as_bytes(frame.clips)};
-        std::array<size_t, 4> offsets{};
+                               std::as_bytes(frame.tiles), std::as_bytes(frame.clips),
+                               std::as_bytes(frame.waveform_data)};
+        std::array<size_t, 5> offsets{};
         size_t total_upload = 0;
         for (size_t i = 0; i < input.size(); ++i) {
             offsets[i] = total_upload;
-            const size_t sz = std::max<size_t>(sizeof(core::UiPrimitive), input[i].size());
+            const size_t sz = std::max<size_t>(sizeof(float), input[i].size());
             total_upload += (sz + 255u) & ~size_t(255u);
         }
         auto& merged_buf = ensure_upload_buf(slot, total_upload);
@@ -724,7 +725,9 @@ private:
             if (!input[i].empty()) {
                 std::memcpy(mapped_base + offsets[i], input[i].data(), input[i].size());
             }
-            commands.get_native_list()->SetComputeRootShaderResourceView(i, gpu_base + offsets[i]);
+            // t0..t3 占根参数 0..3，波形 t8 占根参数 7
+            commands.get_native_list()->SetComputeRootShaderResourceView(
+                (i == 4u) ? 7u : i, gpu_base + offsets[i]);
         }
         const auto count = static_cast<uint32_t>(frame.tiles.size());
         const auto groups_x = std::min(count, 1024u);

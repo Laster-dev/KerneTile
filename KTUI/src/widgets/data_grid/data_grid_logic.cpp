@@ -834,8 +834,7 @@ void RenderDataGrid::paint(PaintContext& ctx) {
 
     if (pure_vscroll &&
         m_selected_orig_row == m_last_paint_selected_orig_row &&
-        m_selected_count == m_last_paint_selected_count &&
-        m_hovered_vis_row == m_last_paint_hovered_vis_row) {
+        m_selected_count == m_last_paint_selected_count) {
         const float row_h = std::max(24.0f, m_style_config.row_height);
         bool has_group_headers = false;
         for (const auto& rv : m_row_visuals) {
@@ -857,6 +856,21 @@ void RenderDataGrid::paint(PaintContext& ctx) {
         };
         if (safe_vp.width() >= 64.0f && safe_vp.height() >= 64.0f) {
             ctx.report_scroll_blit(safe_vp, -dpy_paint);
+            if (m_hovered_vis_row != m_last_paint_hovered_vis_row && ctx.scroll_blit_hint().valid) {
+                const float cur_scroll_log = m_scroll.offset();
+                auto mark_row_dirty = [&](int vi) {
+                    if (vi < 0 || static_cast<size_t>(vi) >= m_order.size()) return;
+                    const float top_log = row_top_y(static_cast<size_t>(vi));
+                    const float bot_log = row_bottom_y(static_cast<size_t>(vi));
+                    const float ry0 = std::max(safe_vp.min_y, body_vp.min_y + top_log - cur_scroll_log - 2.0f);
+                    const float ry1 = std::min(safe_vp.max_y, body_vp.min_y + bot_log - cur_scroll_log + 2.0f);
+                    if (ry1 > ry0) {
+                        ctx.add_scroll_blit_extra_dirty(Rect{safe_vp.min_x, ry0, safe_vp.max_x, ry1});
+                    }
+                };
+                mark_row_dirty(m_last_paint_hovered_vis_row);
+                mark_row_dirty(m_hovered_vis_row);
+            }
         }
     }
 

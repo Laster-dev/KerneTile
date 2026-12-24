@@ -42,6 +42,9 @@ public:
         m_scene_dirty_tracker.reset();
 #endif
         m_gpu_full_frame = true;
+        m_pending_gpu_scroll_blit = {};
+        m_pending_chart_scroll_blits.clear();
+        m_prev_reveal_boxes.clear();
     }
 
     [[nodiscard]] bool has_atlas_overflowed() const noexcept override {
@@ -63,6 +66,9 @@ public:
         }
         m_dirty_tracker.reset();
         m_gpu_full_frame = true;
+        m_pending_gpu_scroll_blit = {};
+        m_pending_chart_scroll_blits.clear();
+        m_prev_reveal_boxes.clear();
     }
 
     void begin_frame() override {
@@ -107,6 +113,7 @@ public:
         m_color_atlas_rebuilt_this_frame = false;
         m_primitives.clear();
         m_direct_images.clear();
+        m_waveform_data.clear();
         m_dirty_tile_ids.clear();
         m_clip_stack.clear();
 #if !defined(NDEBUG)
@@ -662,6 +669,58 @@ public:
         push_primitive(prim);
     }
 
+    void draw_waveform(
+        math::Rect bounds,
+        float x0, float dx,
+        float y_base, float y_scale,
+        std::span<const float> heights,
+        math::Color stroke_color,
+        float stroke_width,
+        float fill_alpha,
+        float dash_period = 0.0f,
+        float dash_duty = 0.5f) override
+    {
+        if (heights.size() < 2 || dx <= 0.0f || stroke_color.a <= 0.0005f) return;
+        const uint32_t base = static_cast<uint32_t>(m_waveform_data.size());
+        const uint32_t count = static_cast<uint32_t>(heights.size());
+        m_waveform_data.reserve(m_waveform_data.size() + (dash_period > 0.0f ? count * 2u : count));
+        m_waveform_data.insert(m_waveform_data.end(), heights.begin(), heights.end());
+        if (dash_period > 0.0f) {
+            // 紧随高度采样追加等长累积弧长表 (单位: 物理像素)，保证虚线在任意陡峭斜率下保持等长
+            float acc = 0.0f;
+            m_waveform_data.push_back(0.0f);
+            for (uint32_t i = 1u; i < count; ++i) {
+                const float dy = (heights[i] - heights[i - 1u]) * y_scale;
+                acc += std::hypot(dx, dy);
+                m_waveform_data.push_back(acc);
+            }
+        }
+
+        core::UiPrimitive prim{};
+        prim.min_x = bounds.min_x;
+        prim.min_y = bounds.min_y;
+        prim.max_x = bounds.max_x;
+        prim.max_y = bounds.max_y;
+        prim.radius_top_left = x0;
+        prim.radius_top_right = dx;
+        prim.radius_bottom_right = y_base;
+        prim.radius_bottom_left = y_scale;
+        prim.color_r = stroke_color.r * stroke_color.a;
+        prim.color_g = stroke_color.g * stroke_color.a;
+        prim.color_b = stroke_color.b * stroke_color.a;
+        prim.color_a = stroke_color.a;
+        prim.border_width = std::max(0.25f, stroke_width * 0.5f);
+        prim.shadow_blur = fill_alpha;
+        prim.shadow_spread = dash_period;
+        prim.shadow_offset_x = dash_duty;
+        prim.atlas_u0 = static_cast<uint16_t>(base & 0xFFFFu);
+        prim.atlas_v0 = static_cast<uint16_t>((base >> 16u) & 0xFFFFu);
+        prim.atlas_u1 = static_cast<uint16_t>(count & 0xFFFFu);
+        prim.atlas_v1 = static_cast<uint16_t>((count >> 16u) & 0xFFFFu);
+        prim.flags = core::kWaveformFlagBits;
+        push_primitive(prim);
+    }
+
     void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,
@@ -975,13 +1034,14 @@ public:
 
         auto t1 = std::chrono::high_resolution_clock::now();
 
-        // 2. FNV-1a 脏瓦片哈希追踪 (按图元内容与裁剪几何链精确局部标脏，避免 Clip 变动全屏失效)
+        // 2. FNV-1a 脏瓦片哈希追踪 (按图元内容、裁剪几何链与波形采样数据精确局部标脏)
         m_last_dirty_result = m_dirty_tracker.update(
             m_grid,
             m_last_binning.headers,
             m_last_binning.indices,
             m_primitives,
-            clips);
+            clips,
+            m_waveform_data);
 
         // 记录性能与帧指标
         m_last_stats.frame_index = m_frame_index;
@@ -1005,7 +1065,8 @@ public:
                 scene_bin.headers,
                 scene_bin.indices,
                 scene_prims,
-                clips);
+                clips,
+                m_waveform_data);
             m_last_scene_stats = m_last_stats;
             m_last_scene_stats.total_primitives = static_cast<uint32_t>(m_scene_prim_count);
             m_last_scene_stats.dirty_tiles = m_last_scene_dirty_result.dirty_count;
@@ -1017,6 +1078,65 @@ public:
         m_has_pending_gpu_frame = true;
     }
 
+    void set_gpu_scroll_blit(uint32_t vx0, uint32_t vy0, uint32_t vx1, uint32_t vy1, int32_t dy_px,
+                             const float* extra_dirty_ltrb = nullptr, uint32_t extra_dirty_count = 0) override {
+        if (vx1 > vx0 && vy1 > vy0 && dy_px != 0) {
+            compute::ScrollBlitOp op{};
+            op.vx0 = vx0; op.vy0 = vy0; op.vx1 = vx1; op.vy1 = vy1;
+            op.dy_px = dy_px; op.valid = true;
+            if (extra_dirty_ltrb && extra_dirty_count > 0) {
+                const uint32_t n = std::min<uint32_t>(extra_dirty_count, 2u);
+                for (uint32_t i = 0; i < n; ++i) {
+                    const float x0 = std::max(static_cast<float>(vx0), extra_dirty_ltrb[i * 4 + 0]);
+                    const float y0 = std::max(static_cast<float>(vy0), extra_dirty_ltrb[i * 4 + 1]);
+                    const float x1 = std::min(static_cast<float>(vx1), extra_dirty_ltrb[i * 4 + 2]);
+                    const float y1 = std::min(static_cast<float>(vy1), extra_dirty_ltrb[i * 4 + 3]);
+                    if (x1 > x0 && y1 > y0) {
+                        const uint8_t dst_idx = op.extra_dirty_count++;
+                        op.extra_dirty_ltrb.push_back(static_cast<uint32_t>(std::floor(x0)));
+                        op.extra_dirty_ltrb.push_back(static_cast<uint32_t>(std::floor(y0)));
+                        op.extra_dirty_ltrb.push_back(static_cast<uint32_t>(std::ceil(x1)));
+                        op.extra_dirty_ltrb.push_back(static_cast<uint32_t>(std::ceil(y1)));
+                        (void)dst_idx;
+                    }
+                }
+            }
+            m_pending_gpu_scroll_blit = std::move(op);
+        } else {
+            m_pending_gpu_scroll_blit = {};
+        }
+    }
+
+    void set_gpu_chart_scroll_blits(const ChartScrollRegionPx* regions, size_t count) override {
+        m_pending_chart_scroll_blits.clear();
+        if (!regions || count == 0) return;
+        const size_t n = std::min<size_t>(count, 8u);
+        for (size_t i = 0; i < n; ++i) {
+            const auto& r = regions[i];
+            if (r.x1 <= r.x0 || r.y1 <= r.y0 || r.dx_px == 0) continue;
+            compute::ScrollBlitOp op{};
+            op.vx0 = r.x0; op.vy0 = r.y0; op.vx1 = r.x1; op.vy1 = r.y1;
+            op.dx_px = r.dx_px;
+            op.valid = true;
+            if (r.extra_ltrb && r.extra_count > 0) {
+                const uint32_t ec = std::min<uint32_t>(r.extra_count, 16u);
+                for (uint32_t j = 0; j < ec; ++j) {
+                    const uint32_t ex0 = r.extra_ltrb[j * 4 + 0];
+                    const uint32_t ey0 = r.extra_ltrb[j * 4 + 1];
+                    const uint32_t ex1 = r.extra_ltrb[j * 4 + 2];
+                    const uint32_t ey1 = r.extra_ltrb[j * 4 + 3];
+                    if (ex1 <= ex0 || ey1 <= ey0) continue;
+                    op.extra_dirty_ltrb.push_back(ex0);
+                    op.extra_dirty_ltrb.push_back(ey0);
+                    op.extra_dirty_ltrb.push_back(ex1);
+                    op.extra_dirty_ltrb.push_back(ey1);
+                    op.extra_dirty_count++;
+                }
+            }
+            m_pending_chart_scroll_blits.push_back(std::move(op));
+        }
+    }
+
     void set_compute_target(void* window, void* display) override {
         m_compute_window = window;
         m_compute_display = display;
@@ -1024,6 +1144,9 @@ public:
         m_backend = m_config.force_cpu_fallback ? nullptr : compute::create(window, display, m_config.prefer_warp, m_config.transparent_swapchain);
         m_gpu_full_frame = true;
         m_gpu_active = false;
+        m_pending_gpu_scroll_blit = {};
+        m_pending_chart_scroll_blits.clear();
+        m_prev_reveal_boxes.clear();
     }
 
     bool compute_ready() const noexcept override {
@@ -1107,29 +1230,203 @@ public:
     compute::Frame build_compute_frame(bool force_all_tiles, bool consume_dirty) {
         m_compute_tiles.clear();
         const uint32_t total_tiles = m_grid.get_total_tiles();
+        bool has_backdrop_filter = false;
+        std::vector<math::Rect> cur_reveal_boxes;
+        for (const auto& p : m_primitives) {
+            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                has_backdrop_filter = true;
+            }
+            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal)) != 0 &&
+                p.shadow_blur > 0.001f) {
+                const float pad = p.shadow_blur + 2.0f;
+                cur_reveal_boxes.push_back(math::Rect{
+                    std::max(p.min_x, p.shadow_offset_x - pad),
+                    std::max(p.min_y, p.shadow_offset_y - pad),
+                    std::min(p.max_x, p.shadow_offset_x + pad),
+                    std::min(p.max_y, p.shadow_offset_y + pad)
+                });
+            }
+        }
+        const bool full_frame = force_all_tiles || m_gpu_full_frame || has_backdrop_filter;
+        compute::ScrollBlitOp active_scroll_blit{};
+        std::vector<compute::ScrollBlitOp> active_chart_ops;
+        if (!full_frame && consume_dirty && m_gpu_active && m_config.width > 0 && m_config.height > 0) {
+            if (m_pending_gpu_scroll_blit.valid) {
+                active_scroll_blit = std::move(m_pending_gpu_scroll_blit);
+            }
+            for (auto& op : m_pending_chart_scroll_blits) {
+                const uint32_t k = static_cast<uint32_t>(std::abs(op.dx_px));
+                if (op.valid && op.dx_px != 0 && op.vx1 > op.vx0 && op.vy1 > op.vy0 &&
+                    k > 0 && k < (op.vx1 - op.vx0) / 2) {
+                    active_chart_ops.push_back(std::move(op));
+                }
+            }
+        }
+        m_pending_gpu_scroll_blit = {};
+        m_pending_chart_scroll_blits.clear();
+
         if (m_last_binning.headers.size() == total_tiles) {
             auto append = [this](uint32_t x, uint32_t y, uint32_t id) {
                 const auto& tile = m_last_binning.headers[id];
                 m_compute_tiles.push_back({x, y, tile.primitive_offset, tile.primitive_count});
             };
-            bool has_backdrop_filter = false;
-            for (const auto& p : m_primitives) {
-                if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                    has_backdrop_filter = true;
-                    break;
-                }
-            }
-            if (force_all_tiles || m_gpu_full_frame || has_backdrop_filter) {
+            if (full_frame) {
                 for (uint32_t id = 0; id < total_tiles; ++id) {
                     const auto coord = m_grid.get_tile_coord(id);
                     append(coord.x, coord.y, id);
                 }
             } else if (consume_dirty) {
+                struct SkipRect { uint32_t x0, y0, x1, y1; };
+                std::vector<SkipRect> skip_rects;
+                if (active_scroll_blit.valid) {
+                    const uint32_t shift = static_cast<uint32_t>(std::abs(active_scroll_blit.dy_px));
+                    const uint32_t vh = active_scroll_blit.vy1 - active_scroll_blit.vy0;
+                    if (shift > 0 && shift < vh) {
+                        SkipRect sr{active_scroll_blit.vx0, 0u, active_scroll_blit.vx1, 0u};
+                        if (active_scroll_blit.dy_px < 0) {
+                            sr.y0 = active_scroll_blit.vy0;
+                            sr.y1 = active_scroll_blit.vy1 - shift;
+                        } else {
+                            sr.y0 = active_scroll_blit.vy0 + shift;
+                            sr.y1 = active_scroll_blit.vy1;
+                        }
+                        if (sr.x1 > sr.x0 && sr.y1 > sr.y0) skip_rects.push_back(sr);
+                    } else {
+                        active_scroll_blit = {};
+                    }
+                }
+                for (auto& op : active_chart_ops) {
+                    const uint32_t k = static_cast<uint32_t>(std::abs(op.dx_px));
+                    SkipRect sr{};
+                    sr.y0 = op.vy0;
+                    sr.y1 = op.vy1;
+                    if (op.dx_px < 0) {
+                        sr.x0 = op.vx0;
+                        sr.x1 = op.vx1 - k;
+                    } else {
+                        sr.x0 = op.vx0 + k;
+                        sr.x1 = op.vx1;
+                    }
+                    if (sr.x1 > sr.x0 && sr.y1 > sr.y0) {
+                        skip_rects.push_back(sr);
+                    } else {
+                        op.valid = false;
+                    }
+                }
+                std::vector<uint32_t> all_extra_ltrb;
+                auto collect_extra = [&](const compute::ScrollBlitOp& op) {
+                    if (!op.valid || op.extra_dirty_count == 0) return;
+                    for (uint32_t i = 0; i < op.extra_dirty_count; ++i) {
+                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 0]);
+                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 1]);
+                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 2]);
+                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 3]);
+                    }
+                };
+                collect_extra(active_scroll_blit);
+                for (const auto& op : active_chart_ops) collect_extra(op);
+                const uint32_t extra_count = static_cast<uint32_t>(all_extra_ltrb.size() / 4u);
+                const bool has_skip_rect = !skip_rects.empty();
+                auto hits_reveal = [&](float px0, float py0, float px1, float py1) noexcept -> bool {
+                    for (const auto& rb : cur_reveal_boxes) {
+                        if (px1 > rb.min_x && px0 < rb.max_x && py1 > rb.min_y && py0 < rb.max_y) return true;
+                    }
+                    for (const auto& rb : m_prev_reveal_boxes) {
+                        if (px1 > rb.min_x && px0 < rb.max_x && py1 > rb.min_y && py0 < rb.max_y) return true;
+                    }
+                    return false;
+                };
+                auto hits_extra_dirty = [&](uint32_t px0, uint32_t py0, uint32_t px1, uint32_t py1) noexcept -> bool {
+                    for (uint32_t i = 0; i < extra_count; ++i) {
+                        const uint32_t ex0 = all_extra_ltrb[i * 4 + 0];
+                        const uint32_t ey0 = all_extra_ltrb[i * 4 + 1];
+                        const uint32_t ex1 = all_extra_ltrb[i * 4 + 2];
+                        const uint32_t ey1 = all_extra_ltrb[i * 4 + 3];
+                        if (px1 > ex0 && px0 < ex1 && py1 > ey0 && py0 < ey1) return true;
+                    }
+                    return false;
+                };
+                const bool has_extra_dirty = has_skip_rect && extra_count > 0;
+                uint32_t dbg_kept_outside = 0, dbg_kept_straddle = 0, dbg_kept_reveal = 0, dbg_skipped = 0;
                 for (const auto& tile : m_last_dirty_result.dirty_tiles) {
+                    const uint32_t px0 = tile.tx * 16u;
+                    const uint32_t py0 = tile.ty * 16u;
+                    const uint32_t px1 = std::min(px0 + 16u, m_config.width);
+                    const uint32_t py1 = std::min(py0 + 16u, m_config.height);
+                    if (has_extra_dirty && hits_extra_dirty(px0, py0, px1, py1)) {
+                        // 交由下方去重补发通道统一强制发射（确保搬移带入的空列旧悬停色也一并覆写）
+                        continue;
+                    }
+                    if (has_skip_rect) {
+                        bool fully_inside = false;
+                        bool intersects = false;
+                        for (const auto& sr : skip_rects) {
+                            if (px0 >= sr.x0 && py0 >= sr.y0 && px1 <= sr.x1 && py1 <= sr.y1) {
+                                fully_inside = true;
+                                break;
+                            }
+                            if (px1 > sr.x0 && px0 < sr.x1 && py1 > sr.y0 && py0 < sr.y1) {
+                                intersects = true;
+                            }
+                        }
+                        if (fully_inside) {
+                            if (!hits_reveal(static_cast<float>(px0), static_cast<float>(py0),
+                                             static_cast<float>(px1), static_cast<float>(py1))) {
+                                ++dbg_skipped;
+                                continue;
+                            } else {
+                                ++dbg_kept_reveal;
+                            }
+                        } else if (intersects) {
+                            ++dbg_kept_straddle;
+                        } else {
+                            ++dbg_kept_outside;
+                        }
+                    }
                     append(tile.tx, tile.ty, tile.tile_id);
+                }
+                uint64_t dbg_refs = 0, dbg_maxp = 0;
+                for (const auto& t : m_compute_tiles) {
+                    dbg_refs += t.count;
+                    if (t.count > dbg_maxp) dbg_maxp = t.count;
+                }
+                if (has_extra_dirty) {
+                    const uint32_t tiles_x = m_grid.get_num_tiles_x();
+                    const uint32_t tiles_y = m_grid.get_num_tiles_y();
+                    if (tiles_x > 0 && tiles_y > 0) {
+                        std::vector<uint32_t> extra_tile_ids;
+                        for (uint32_t i = 0; i < extra_count; ++i) {
+                            const uint32_t ex0 = all_extra_ltrb[i * 4 + 0];
+                            const uint32_t ey0 = all_extra_ltrb[i * 4 + 1];
+                            const uint32_t ex1 = std::min(m_config.width, all_extra_ltrb[i * 4 + 2]);
+                            const uint32_t ey1 = std::min(m_config.height, all_extra_ltrb[i * 4 + 3]);
+                            if (ex1 <= ex0 || ey1 <= ey0) continue;
+                            const uint32_t tx0 = std::min(ex0 / 16u, tiles_x - 1u);
+                            const uint32_t ty0 = std::min(ey0 / 16u, tiles_y - 1u);
+                            const uint32_t tx1 = std::min((ex1 + 15u) / 16u, tiles_x);
+                            const uint32_t ty1 = std::min((ey1 + 15u) / 16u, tiles_y);
+                            for (uint32_t ty = ty0; ty < ty1; ++ty) {
+                                for (uint32_t tx = tx0; tx < tx1; ++tx) {
+                                    extra_tile_ids.push_back(ty * tiles_x + tx);
+                                }
+                            }
+                        }
+                        if (!extra_tile_ids.empty()) {
+                            std::sort(extra_tile_ids.begin(), extra_tile_ids.end());
+                            extra_tile_ids.erase(std::unique(extra_tile_ids.begin(), extra_tile_ids.end()), extra_tile_ids.end());
+                            for (uint32_t id : extra_tile_ids) {
+                                if (id < total_tiles) {
+                                    const uint32_t tx = id % tiles_x;
+                                    const uint32_t ty = id / tiles_x;
+                                    append(tx, ty, id);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        m_prev_reveal_boxes = std::move(cur_reveal_boxes);
         const uint32_t atlas_width = m_atlas.get_width();
         const uint32_t atlas_height = m_atlas.get_height();
         const uint32_t color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
@@ -1144,18 +1441,30 @@ public:
             (m_config.enable_dithering ? compute::kRenderFlagIgnDithering : 0u) |
             (m_config.enable_font_gamma ? compute::kRenderFlagFontGamma : 0u) |
             (m_config.enable_acrylic_grain ? compute::kRenderFlagAcrylicGrain : 0u);
+        uint64_t waveform_hash = 0xcbf29ce484222325ULL;
+        for (float v : m_waveform_data) {
+            uint32_t bits;
+            std::memcpy(&bits, &v, sizeof(bits));
+            waveform_hash ^= bits;
+            waveform_hash *= 0x100000001b3ULL;
+        }
         return compute::Frame{m_config.width, m_config.height, m_primitives,
             m_last_binning.indices, m_compute_tiles, m_clip_stack.get_clips(),
             {m_atlas.get_pixels(), size_t(atlas_width) * atlas_height}, atlas_width,
             atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
             color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
-            render_flags};
+            render_flags, m_waveform_data, waveform_hash, active_scroll_blit, full_frame,
+            std::move(active_chart_ops)};
     }
 
     bool present_computed_frame(bool force_present) override {
         if (compute_ready()) {
             const auto& dirty = m_last_dirty_result.dirty_tiles;
-            if (!m_gpu_full_frame && dirty.empty() && !force_present) return m_gpu_active;
+            if (!m_gpu_full_frame && dirty.empty() && !force_present) {
+                m_pending_gpu_scroll_blit = {};
+                m_pending_chart_scroll_blits.clear();
+                return m_gpu_active;
+            }
             const compute::Frame frame = build_compute_frame(false, true);
             const auto start = std::chrono::steady_clock::now();
             if (m_backend->submit(frame)) {
@@ -1173,6 +1482,9 @@ public:
                 m_backend.reset();
                 m_backend = compute::create(m_compute_window, m_compute_display, m_config.prefer_warp, m_config.transparent_swapchain);
                 m_gpu_full_frame = true;
+                m_pending_gpu_scroll_blit = {};
+                m_pending_chart_scroll_blits.clear();
+                m_prev_reveal_boxes.clear();
                 if (m_backend && m_backend->ready()) {
                     const compute::Frame retry_frame = build_compute_frame(true, true);
                     if (m_backend->submit(retry_frame)) {
@@ -1186,10 +1498,13 @@ public:
                 }
             }
         }
+        m_pending_gpu_scroll_blit = {};
+        m_pending_chart_scroll_blits.clear();
+        m_prev_reveal_boxes.clear();
         if (m_gpu_active) {
             m_dirty_tracker.reset();
             m_last_dirty_result = m_dirty_tracker.update(m_grid, m_last_binning.headers,
-                m_last_binning.indices, m_primitives, m_clip_stack.get_clips());
+                m_last_binning.indices, m_primitives, m_clip_stack.get_clips(), m_waveform_data);
             m_last_stats.dirty_tiles = m_last_dirty_result.dirty_count;
         }
         m_gpu_full_frame = true;
@@ -1482,6 +1797,7 @@ public:
         params.color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
         params.color_atlas_height = m_color_atlas ? m_color_atlas->get_height() : 0u;
         params.direct_images = m_direct_images;
+        params.waveform_data = m_waveform_data;
         params.mica_enabled = mica_enabled;
         params.mica_grid = mica_grid;
         params.enable_dithering = m_config.enable_dithering;
@@ -1754,6 +2070,7 @@ public:
         params.color_atlas_width = m_color_atlas ? m_color_atlas->get_width() : 0u;
         params.color_atlas_height = m_color_atlas ? m_color_atlas->get_height() : 0u;
         params.direct_images = m_direct_images;
+        params.waveform_data = m_waveform_data;
         params.mica_enabled = m_mica_enabled;
         params.mica_grid = m_mica_grid;
         params.enable_dithering = m_config.enable_dithering;
@@ -1926,6 +2243,7 @@ private:
     };
     std::unordered_map<uint64_t, TextRunCacheEntry> m_text_run_cache{};
     std::vector<cpu::CpuTileRasterizer::DirectImageRef> m_direct_images{};
+    std::vector<float> m_waveform_data{};
 
     std::unique_ptr<text::TextStreamer> m_text_streamer{};
     mutable std::unique_ptr<hal::GraphicsDevice> m_device;
@@ -1935,6 +2253,9 @@ private:
     enum class ExternalOverlayMode { None, D3D12, D3D11, D3D9 };
 
     std::vector<compute::Tile> m_compute_tiles;
+    compute::ScrollBlitOp m_pending_gpu_scroll_blit{};
+    std::vector<compute::ScrollBlitOp> m_pending_chart_scroll_blits{};
+    std::vector<math::Rect> m_prev_reveal_boxes{};
     std::vector<uint8_t> m_d3d9_rgba_buffer;
     bool m_gpu_full_frame = true;
     bool m_has_pending_gpu_frame = false;

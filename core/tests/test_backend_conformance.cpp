@@ -200,7 +200,14 @@ void test_static_cross_backend_shader_parity() {
         KT_CHECK(hlsl.find(vk_b) != std::string::npos);
         KT_CHECK(wgsl.find(wg_b) != std::string::npos);
     }
-    KT_CHECK(vulkan_cpp.find("std::array<VkDescriptorType, 9>") != std::string::npos);
+    KT_CHECK(vulkan_cpp.find("std::array<VkDescriptorType, 10>") != std::string::npos);
+
+    // 原生波形图元 ABI: 组合标志 0xC000 + 1D 高度缓冲绑定
+    KT_CHECK(hlsl.find("KT_BINDING(9) StructuredBuffer<float> waveform_data : register(t8);") != std::string::npos);
+    KT_CHECK(wgsl.find("@group(0) @binding(11) var<storage, read> waveform_data: array<f32>;") != std::string::npos);
+    KT_CHECK(hlsl.find("(prim.flags_clip & 0xC000u) == 0xC000u") != std::string::npos);
+    KT_CHECK(wgsl.find("(prim.flags_clip & 0xC000u) == 0xC000u") != std::string::npos);
+    KT_CHECK(cpu_cpp.find("kWaveformFlagBits") != std::string::npos);
 
     // IGN 3-instruction arithmetic constants across CPU, HLSL, WGSL
     for (const char* k : {"52.9829189", "0.06711056", "0.00583715"}) {

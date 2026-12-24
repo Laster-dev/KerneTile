@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include "kernetile/core/primitives.hpp"
 #include "kernetile/atlas/atlas_types.hpp"
@@ -31,6 +32,18 @@ struct Tile {
 };
 static_assert(sizeof(Tile) == 16);
 
+struct ScrollBlitOp {
+    uint32_t vx0{0};
+    uint32_t vy0{0};
+    uint32_t vx1{0};
+    uint32_t vy1{0};
+    int32_t dx_px{0};
+    int32_t dy_px{0};
+    bool valid{false};
+    std::vector<uint32_t> extra_dirty_ltrb{};
+    uint8_t extra_dirty_count{0};
+};
+
 struct Frame {
     uint32_t width;
     uint32_t height;
@@ -49,6 +62,13 @@ struct Frame {
     uint32_t color_atlas_height{0};
     std::span<const atlas::RectU32> color_atlas_updates{};
     uint32_t render_flags{0};
+    // 原生波形图元的 1D 归一化高度数据 (所有序列扁平拼接，值的范围 [0,1])
+    std::span<const float> waveform_data{};
+    uint64_t waveform_hash{0}; // 数据内容签名，用于后端跳过未变化的 GPU 上传
+    ScrollBlitOp scroll_blit{};
+    bool full_frame{false};
+    // 图表水平增量滚动：多区域整数像素平移 + 每区域额外强制重绘矩形
+    std::vector<ScrollBlitOp> chart_scroll_blits{};
 };
 
 class Backend {

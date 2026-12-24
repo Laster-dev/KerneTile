@@ -29,6 +29,7 @@ KT_BINDING(7) cbuffer Frame : register(b0) {
     uint4 mica_grid[4];
 };
 KT_BINDING(8) Texture2D<float4> color_atlas : register(t5);
+KT_BINDING(9) StructuredBuffer<float> waveform_data : register(t8);
 #if !defined(KT_VULKAN)
 Texture2D<float4> scene_tex : register(t6);
 Texture2D<float4> blur_tex : register(t7);
@@ -205,6 +206,14 @@ float eval_acrylic_grain(float2 p, float scale) {
     float u0 = float(h & 65535u) / 65535.0;
     float u1 = float((h >> 16u) & 65535u) / 65535.0;
     return (u0 + u1) - 1.0;
+}
+
+float2 kt_seg_dist_s(float2 p, float2 a, float2 b) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float len2 = max(dot(ba, ba), 1e-6);
+    float t = saturate(dot(pa, ba) / len2);
+    return float2(length(pa - ba * t), t * sqrt(len2));
 }
 
 float coverage(float2 p, Primitive prim) {
@@ -404,6 +413,62 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                     continue;
                 }
                 source = prim.color * cov;
+            } else [branch] if ((prim.flags_clip & 0xC000u) == 0xC000u) {
+                // 原生波形/面积带图元：1 序列 = 1 图元，逐像素按 1D 高度数据求填充 + 描边 + 虚线
+                uint base = prim.uv_min;
+                uint count = prim.uv_max;
+                if (count >= 2u && prim.radii.y > 0.0 && all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw)) {
+                    float x0 = prim.radii.x;
+                    float dx = prim.radii.y;
+                    float y_base = prim.radii.z;
+                    float y_scale = prim.radii.w;
+                    float fidx = clamp((p.x - x0) / dx, 0.0, float(count - 1u));
+                    uint i0 = min(uint(fidx), count - 2u);
+                    float frac = fidx - float(i0);
+                    float h0 = waveform_data[base + i0];
+                    float h1 = waveform_data[base + i0 + 1u];
+                    float h = lerp(h0, h1, frac);
+                    float y_top = y_base + h * y_scale;
+                    float stroke_half = prim.effects.x;
+                    float fill_alpha = prim.effects.y;
+                    float dash_period = prim.effects.z;
+                    float dash_duty = prim.effects.w;
+                    float slope = (h1 - h0) * y_scale / dx;
+                    float inv_len = rsqrt(1.0 + slope * slope);
+                    float fill_cov = saturate((p.y - y_top) * inv_len + 0.5) * fill_alpha;
+                    float stroke_cov = 0.0;
+                    if (stroke_half > 0.0) {
+                        float2 pa = float2(x0 + float(i0) * dx, y_base + h0 * y_scale);
+                        float2 pb = float2(pa.x + dx, y_base + h1 * y_scale);
+                        float2 best = kt_seg_dist_s(p, pa, pb);
+                        uint best_seg = i0;
+                        float reach = stroke_half + 0.5;
+                        if (i0 > 0u && frac * dx <= reach) {
+                            float hp = waveform_data[base + i0 - 1u];
+                            float2 cand = kt_seg_dist_s(p, float2(pa.x - dx, y_base + hp * y_scale), pa);
+                            if (cand.x < best.x) { best = cand; best_seg = i0 - 1u; }
+                        }
+                        if (i0 + 2u < count && (1.0 - frac) * dx <= reach) {
+                            float hn = waveform_data[base + i0 + 2u];
+                            float2 cand = kt_seg_dist_s(p, pb, float2(pb.x + dx, y_base + hn * y_scale));
+                            if (cand.x < best.x) { best = cand; best_seg = i0 + 1u; }
+                        }
+                        stroke_cov = saturate(0.5 - (best.x - stroke_half));
+                        if (dash_period > 0.0 && stroke_cov > 0.0) {
+                            float s = waveform_data[base + count + best_seg] + best.y;
+                            float dash_len = dash_period * dash_duty;
+                            float phase = s - floor(s / dash_period) * dash_period;
+                            float dash_sdf = (phase < dash_len)
+                                ? min(phase, dash_len - phase)
+                                : max(dash_len - phase, phase - dash_period);
+                            stroke_cov *= saturate(dash_sdf + 0.5);
+                        }
+                    }
+                    float4 fill = prim.color * fill_cov;
+                    float4 stroke = prim.color * stroke_cov;
+                    source = stroke + fill * (1.0 - stroke.a);
+                    source.a = saturate(source.a);
+                }
             } else [branch] if ((prim.flags_clip & 0x8000u) != 0u) {
                 float2 a = prim.radii.xy;
                 float2 b = prim.radii.zw;

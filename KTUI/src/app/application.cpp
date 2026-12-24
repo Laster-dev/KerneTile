@@ -212,10 +212,15 @@ int Application::run() {
             }
         }
         if (max_hz == 0) max_hz = 60;
-        // 纯 CPU/GDI 软件渲染同样按显示器原生刷新率驱动（最高 240Hz）：空闲时 0 帧 0 占用，
-        // 交互/滚动时已走局部直通与 Scroll-Blit，避免硬锁 60Hz 在 144Hz/165Hz 高刷屏上产生 2-3-2-3 抽帧卡顿。
-        (void)all_cpu_sw;
-        return std::clamp(max_hz, 30u, 240u);
+        uint32_t clamped = std::clamp(max_hz, 30u, 240u);
+        if (!all_cpu_sw && clamped > 75u) {
+            // 硬件加速模式在 120-240Hz 高刷屏下按整分频（<=75Hz，如 144->72Hz、120->60Hz、165->55Hz、240->60Hz）步进，
+            // 在不引入撕裂/抽帧的前提下把滚动与连续动画期间的 GPU 帧率与提交带宽压低 2~4 倍；CPU 模式仍保持原生高刷直通。
+            uint32_t div = 2;
+            while (clamped / div > 75u) ++div;
+            clamped = std::max(30u, clamped / div);
+        }
+        return clamped;
     };
 
     constexpr auto kFrameJitterTolerance = std::chrono::microseconds(500);
@@ -234,11 +239,10 @@ int Application::run() {
         auto elapsed_since_render = now - last_render_time;
 
         auto check_pending_render = [this]() -> bool {
-            if (AnimationManager::instance().has_active_animations()) {
-                return true;
-            }
+            bool any_visible = false;
             for (const auto& win : m_windows) {
-                if (win && !win->is_closed() && win->root_render_box()) {
+                if (win && !win->is_closed() && !win->is_minimized() && win->root_render_box()) {
+                    any_visible = true;
                     if (win->needs_redraw() ||
                         win->root_render_box()->needs_paint() ||
                         win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout() ||
@@ -247,7 +251,7 @@ int Application::run() {
                     }
                 }
             }
-            return false;
+            return any_visible && AnimationManager::instance().has_active_animations();
         };
 
         bool has_pending_render = check_pending_render();
@@ -265,7 +269,7 @@ int Application::run() {
                 AnimationManager::instance().tick_all(FrameClock::global().dt());
                 auto wins = m_windows;
                 for (auto& win : wins) {
-                    if (win && !win->is_closed() && win->root_render_box()) {
+                    if (win && !win->is_closed() && !win->is_minimized() && win->root_render_box()) {
                         bool needs_paint = win->needs_redraw() ||
                             win->root_render_box()->needs_paint() ||
                             win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout();
@@ -347,9 +351,11 @@ int Application::run() {
 
 uint32_t Application::compute_wait_timeout() const {
     bool has_dirty = false;
+    bool any_visible = false;
     uint32_t min_blink_wait = 0;
     for (const auto& win : m_windows) {
-        if (win && !win->is_closed()) {
+        if (win && !win->is_closed() && !win->is_minimized()) {
+            any_visible = true;
             if (win->needs_redraw()) {
                 has_dirty = true;
                 break;
@@ -373,7 +379,7 @@ uint32_t Application::compute_wait_timeout() const {
         }
     }
     if (m_dispatcher.has_pending_tasks()) return 1;
-    if (has_dirty || AnimationManager::instance().has_active_animations()) return 8; // 连续动效兜底，run() 中会按微秒级原生帧周期精确收窄
+    if (has_dirty || (any_visible && AnimationManager::instance().has_active_animations())) return 8; // 连续动效兜底，run() 中会按微秒级原生帧周期精确收窄
     if (min_blink_wait > 0) return min_blink_wait; // 精确休眠直到下次光标闪烁，0% CPU！
     return 0; // 完全闲置，平台消息队列彻底挂起休眠，0% CPU！
 }

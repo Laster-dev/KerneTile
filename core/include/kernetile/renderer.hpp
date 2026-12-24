@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -230,6 +231,24 @@ public:
         (void)p1; (void)p2; (void)color; (void)stroke_width;
     }
 
+    // 原生波形/面积带图元 (物理像素坐标，1 序列 = 1 图元)
+    // bounds 为图元覆盖盒；采样点 i 的坐标 x = x0 + i*dx, y = y_base + h[i]*y_scale
+    // heights 为归一化高度 [0,1]，内部追加到 1D 高度缓冲并返回起始下标
+    virtual void draw_waveform(
+        math::Rect bounds,
+        float x0, float dx,
+        float y_base, float y_scale,
+        std::span<const float> heights,
+        math::Color stroke_color,
+        float stroke_width,
+        float fill_alpha,
+        float dash_period = 0.0f,
+        float dash_duty = 0.5f) {
+        (void)bounds; (void)x0; (void)dx; (void)y_base; (void)y_scale;
+        (void)heights; (void)stroke_color; (void)stroke_width;
+        (void)fill_alpha; (void)dash_period; (void)dash_duty;
+    }
+
     virtual void draw_pointer_reveal(
         math::Rect widget_bounds,
         math::Vec2 cursor_pos,
@@ -380,6 +399,27 @@ public:
     // 通知本帧 CPU 光栅化跳过已由 Scroll-Blit 搬移的完整安全矩形 (仅对下一次 render_to_* 生效)
     virtual void set_scroll_blit_skip_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
         (void)x; (void)y; (void)w; (void)h;
+    }
+
+    // 通知本帧 GPU 计算呈现执行局部 Scroll-Blit 并跳过安全内区瓦片重绘 (仅对下一次 present_computed_frame 生效)
+    virtual void set_gpu_scroll_blit(uint32_t vx0, uint32_t vy0, uint32_t vx1, uint32_t vy1, int32_t dy_px,
+                                     const float* extra_dirty_ltrb = nullptr, uint32_t extra_dirty_count = 0) {
+        (void)vx0; (void)vy0; (void)vx1; (void)vy1; (void)dy_px;
+        (void)extra_dirty_ltrb; (void)extra_dirty_count;
+    }
+
+    // 图表水平滚动增量搬移：多区域整数像素平移 + 每区域额外强制重绘矩形 (ltrb 以像素为单位)
+    struct ChartScrollRegionPx {
+        uint32_t x0{0};
+        uint32_t y0{0};
+        uint32_t x1{0};
+        uint32_t y1{0};
+        int32_t dx_px{0};
+        const uint32_t* extra_ltrb{nullptr};
+        uint32_t extra_count{0};
+    };
+    virtual void set_gpu_chart_scroll_blits(const ChartScrollRegionPx* regions, size_t count) {
+        (void)regions; (void)count;
     }
 
     virtual void set_compute_target(void* window, void* display = nullptr) { (void)window; (void)display; }

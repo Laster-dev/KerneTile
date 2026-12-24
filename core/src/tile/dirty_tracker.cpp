@@ -1,4 +1,5 @@
 #include "kernetile/tile/dirty_tracker.hpp"
+#include <algorithm>
 #include <cstring>
 
 namespace kernetile::tile {
@@ -15,7 +16,8 @@ const DirtyTrackingResult& DirtyTracker::update(
     std::span<const core::TileHeader> headers,
     std::span<const uint32_t> indices,
     std::span<const core::UiPrimitive> primitives,
-    std::span<const core::ClipRect> clips)
+    std::span<const core::ClipRect> clips,
+    std::span<const float> waveform_data)
 {
     uint32_t total_tiles = grid.get_total_tiles();
     if (m_prev_signatures.size() < total_tiles) {
@@ -60,6 +62,20 @@ const DirtyTrackingResult& DirtyTracker::update(
         // 剥离瞬时 clip_index 偏移，改为混入实际裁剪几何链签名
         normalized.clip_index = core::INVALID_INDEX_U16;
 
+        // 波形图元将实际高度采样存于外部 waveform_data 缓冲，图元内仅存起始下标与长度：
+        // 剥离瞬时起始下标 (atlas_u0/v0) 并混入实际高度数据，避免数据刷新/切页时漏标脏或前序增删误失效
+        const bool is_waveform = (normalized.flags & core::kWaveformFlagBits) == core::kWaveformFlagBits;
+        uint32_t wf_base = 0;
+        uint32_t wf_count = 0;
+        if (is_waveform) {
+            wf_base = static_cast<uint32_t>(normalized.atlas_u0) |
+                      (static_cast<uint32_t>(normalized.atlas_v0) << 16u);
+            wf_count = static_cast<uint32_t>(normalized.atlas_u1) |
+                       (static_cast<uint32_t>(normalized.atlas_v1) << 16u);
+            normalized.atlas_u0 = 0;
+            normalized.atlas_v0 = 0;
+        }
+
         uint64_t h = 0xcbf29ce484222325ULL;
         const auto* bytes = reinterpret_cast<const unsigned char*>(&normalized);
         for (size_t offset = 0; offset < sizeof(normalized); offset += sizeof(uint64_t)) {
@@ -69,6 +85,16 @@ const DirtyTrackingResult& DirtyTracker::update(
         }
         if (clip_idx != core::INVALID_INDEX_U16 && clip_idx < clip_count) {
             h = fnv1a_64_step(h, m_clip_signatures[clip_idx]);
+        }
+        if (is_waveform && wf_count > 0 && static_cast<size_t>(wf_base) < waveform_data.size()) {
+            const size_t avail = std::min<size_t>(
+                wf_count, waveform_data.size() - static_cast<size_t>(wf_base));
+            const float* src = waveform_data.data() + wf_base;
+            for (size_t i = 0; i < avail; ++i) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &src[i], sizeof(bits));
+                h = fnv1a_64_step(h, bits);
+            }
         }
         m_prim_signatures[p] = h;
     }

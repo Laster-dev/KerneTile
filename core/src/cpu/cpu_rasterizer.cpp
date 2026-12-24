@@ -437,6 +437,7 @@ struct FramePrim {
     bool is_acrylic{false};
     bool is_inset{false};
     bool is_line{false};
+    bool is_waveform{false};
     bool apply_font_gamma{false};
     bool has_border{false};
     float inv_pw{0.0f}, inv_ph{0.0f};
@@ -489,11 +490,13 @@ inline void prepare_frame_prim(
                              !is_glyph && !is_icon;
     const bool is_inset = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasInsetShadow)) != 0) &&
                           !is_glyph && !is_icon;
+    const bool is_waveform = (prim.flags & core::kWaveformFlagBits) == core::kWaveformFlagBits;
     const bool is_line = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsLineSegment)) != 0) &&
-                         !is_glyph && !is_icon;
+                         !is_glyph && !is_icon && !is_waveform;
     const bool is_gradient = ((prim.flags & static_cast<uint16_t>(core::PrimitiveFlags::HasLinearGradient)) != 0) &&
                              !is_glyph && !is_icon && !is_reveal && !is_rim &&
-                             !is_acrylic && !is_backdrop && !is_inset && !is_line;
+                             !is_acrylic && !is_backdrop && !is_inset && !is_line && !is_waveform;
+    p.is_waveform = is_waveform;
     p.is_glyph = is_glyph;
     p.is_subpixel_glyph = is_subpixel_glyph;
     p.is_icon = is_icon;
@@ -528,7 +531,7 @@ inline void prepare_frame_prim(
     }
 
     if (!is_gradient && !is_reveal && !is_glyph && !is_icon && !is_rim &&
-        !is_acrylic && !is_backdrop && !is_inset && !is_line && prim.shadow_blur > 0.0f) {
+        !is_acrylic && !is_backdrop && !is_inset && !is_line && !is_waveform && prim.shadow_blur > 0.0f) {
         p.has_shadow = true;
         p.s_min_x = prim.min_x - prim.shadow_spread + prim.shadow_offset_x;
         p.s_min_y = prim.min_y - prim.shadow_spread + prim.shadow_offset_y;
@@ -607,7 +610,8 @@ void render_tile_range(
     uint32_t max_prim_id,
     bool load_from_dst,
     const FramePrim* frame_prims = nullptr,
-    bool output_bgra8 = false)
+    bool output_bgra8 = false,
+    const float* waveform_data = nullptr)
 {
     if (tile_id >= tile_headers.size()) return;
     const uint32_t ch_r = output_bgra8 ? 2u : 0u;
@@ -742,7 +746,7 @@ void render_tile_range(
 
         // 空心描边整瓦片剔除：当瓦片严格落在描边内接空心矩形内时 100% 不可见，零像素计算
         if (fp->has_border && !fp->has_shadow && !fp->is_reveal && !fp->is_rim &&
-            !fp->is_glyph && !fp->is_icon && !fp->is_inset && !fp->is_line) {
+            !fp->is_glyph && !fp->is_icon && !fp->is_inset && !fp->is_line && !fp->is_waveform) {
             const float inner_inset = prim.border_width + fp->corner_reach + 1.0f;
             if (prim.min_x + inner_inset <= tile_f_start_x &&
                 prim.max_x - inner_inset >= tile_f_end_x &&
@@ -866,7 +870,7 @@ void render_tile_range(
 
         uint8_t full_cover = 0;
         if (!fp->is_glyph && !fp->is_icon && !fp->is_gradient && !fp->is_reveal && !fp->is_rim &&
-            !fp->is_acrylic && !fp->is_inset && !fp->is_line && clip_mode == 0 && !fp->has_border &&
+            !fp->is_acrylic && !fp->is_inset && !fp->is_line && !fp->is_waveform && clip_mode == 0 && !fp->has_border &&
             (!fp->has_shadow || prim.color_a >= 0.999f)) {
             // 判定是否完全覆盖本 16x16 瓦片 (带阴影但不透明的卡片内部同样 100% 盖住底层与自身阴影)
             const float margin = fp->max_r + 0.5f;
@@ -1988,7 +1992,7 @@ void render_tile_range(
 
         // 通道 D: 无圆角无描边无阴影轴对齐矩形极速通道 (零 sqrt、零四象限分支)
         if (!prep.is_gradient && !prep.is_reveal && !prep.is_rim &&
-            !prep.is_acrylic && !prep.is_inset && !prep.is_line &&
+            !prep.is_acrylic && !prep.is_inset && !prep.is_line && !prep.is_waveform &&
             prep.max_r <= 0.0f && prim.border_width <= 0.0f && !prep.has_shadow) {
             const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
@@ -2193,6 +2197,102 @@ void render_tile_range(
                     tile_g[idx] = src_g + tile_g[idx] * one_minus_sa;
                     tile_b[idx] = src_b + tile_b[idx] * one_minus_sa;
                     tile_a[idx] = src_a + tile_a[idx] * one_minus_sa;
+                }
+            }
+            continue;
+        }
+
+        // 通道 Waveform: 原生波形/面积带图元 (1 序列 = 1 图元，逐像素按 1D 高度数据求填充 + 描边 + 虚线)
+        if (prep.is_waveform) {
+            const uint32_t base = prim.atlas_u0 | (static_cast<uint32_t>(prim.atlas_v0) << 16u);
+            const uint32_t count = prim.atlas_u1 | (static_cast<uint32_t>(prim.atlas_v1) << 16u);
+            const float x0 = prim.radius_top_left;
+            const float dx = prim.radius_top_right;
+            const float y_base = prim.radius_bottom_right;
+            const float y_scale = prim.radius_bottom_left;
+            const float stroke_half = prim.border_width;
+            const float fill_alpha = prim.shadow_blur;
+            const float dash_period = prim.shadow_spread;
+            const float dash_duty = prim.shadow_offset_x;
+            const float cr = prim.color_r, cg = prim.color_g, cb = prim.color_b, ca = prim.color_a;
+            struct SegDistS { float d; float s; };
+            const auto seg_dist_s = [](float px, float py, float ax, float ay, float bx, float by) noexcept -> SegDistS {
+                const float pax = px - ax, pay = py - ay;
+                const float bax = bx - ax, bay = by - ay;
+                const float len2 = std::max(bax * bax + bay * bay, 1e-6f);
+                const float t = std::clamp((pax * bax + pay * bay) / len2, 0.0f, 1.0f);
+                const float rx = pax - bax * t, ry = pay - bay * t;
+                return SegDistS{std::sqrt(rx * rx + ry * ry), t * std::sqrt(len2)};
+            };
+            if (waveform_data && count >= 2u && dx > 0.0f &&
+                prim.min_x <= prim.max_x && prim.min_y <= prim.max_y) {
+                for (uint32_t ly = ly0; ly < ly1; ++ly) {
+                    const float py = tile_f_start_y + static_cast<float>(ly) + 0.5f;
+                    if (py < prim.min_y || py > prim.max_y) continue;
+                    const uint32_t row_off = ly * 16u;
+                    for (uint32_t lx = lx0; lx < lx1; ++lx) {
+                        const float px = tile_f_start_x + static_cast<float>(lx) + 0.5f;
+                        if (px < prim.min_x || px > prim.max_x) continue;
+                        const float clip_a = need_clip ? eval_clip_alpha(px, py, prim.clip_index, clip_rects) : 1.0f;
+                        if (clip_a <= 0.0001f) continue;
+
+                        const float fidx = std::clamp((px - x0) / dx, 0.0f, static_cast<float>(count - 1u));
+                        const uint32_t i0 = std::min(static_cast<uint32_t>(fidx), count - 2u);
+                        const float frac = fidx - static_cast<float>(i0);
+                        const float h0 = waveform_data[base + i0];
+                        const float h1 = waveform_data[base + i0 + 1u];
+                        const float h = h0 + (h1 - h0) * frac;
+                        const float y_top = y_base + h * y_scale;
+                        const float slope = (h1 - h0) * y_scale / dx;
+                        const float inv_len = 1.0f / std::sqrt(1.0f + slope * slope);
+                        const float fill_cov = std::clamp((py - y_top) * inv_len + 0.5f, 0.0f, 1.0f) * fill_alpha;
+                        float stroke_cov = 0.0f;
+                        if (stroke_half > 0.0f) {
+                            const float ax = x0 + static_cast<float>(i0) * dx;
+                            const float ay = y_base + h0 * y_scale;
+                            const float bx = ax + dx;
+                            const float by = y_base + h1 * y_scale;
+                            SegDistS best = seg_dist_s(px, py, ax, ay, bx, by);
+                            uint32_t best_seg = i0;
+                            const float reach = stroke_half + 0.5f;
+                            if (i0 > 0u && frac * dx <= reach) {
+                                const float hp = waveform_data[base + i0 - 1u];
+                                const SegDistS cand = seg_dist_s(px, py, ax - dx, y_base + hp * y_scale, ax, ay);
+                                if (cand.d < best.d) { best = cand; best_seg = i0 - 1u; }
+                            }
+                            if (i0 + 2u < count && (1.0f - frac) * dx <= reach) {
+                                const float hn = waveform_data[base + i0 + 2u];
+                                const SegDistS cand = seg_dist_s(px, py, bx, by, bx + dx, y_base + hn * y_scale);
+                                if (cand.d < best.d) { best = cand; best_seg = i0 + 1u; }
+                            }
+                            stroke_cov = std::clamp(0.5f - (best.d - stroke_half), 0.0f, 1.0f);
+                            if (dash_period > 0.0f && stroke_cov > 0.0f) {
+                                const float s = waveform_data[base + count + best_seg] + best.s;
+                                const float dash_len = dash_period * dash_duty;
+                                const float phase = s - std::floor(s / dash_period) * dash_period;
+                                const float dash_sdf = (phase < dash_len)
+                                    ? std::min(phase, dash_len - phase)
+                                    : std::max(dash_len - phase, phase - dash_period);
+                                stroke_cov *= std::clamp(dash_sdf + 0.5f, 0.0f, 1.0f);
+                            }
+                        }
+                        const float fill_a = ca * fill_cov;
+                        const float stroke_a = ca * stroke_cov;
+                        const float out_a = stroke_a + fill_a * (1.0f - stroke_a);
+                        if (out_a <= 0.0001f) continue;
+                        const float sa = out_a * clip_a;
+                        const float one_minus_sa = 1.0f - sa;
+                        // 预乘合成：stroke over fill (fill over 背景)，与四套着色器严格一致
+                        const float cov_rgb = stroke_cov + fill_cov * (1.0f - ca * stroke_cov);
+                        const float src_r = cr * cov_rgb;
+                        const float src_g = cg * cov_rgb;
+                        const float src_b = cb * cov_rgb;
+                        const uint32_t idx = row_off + lx;
+                        tile_r[idx] = src_r * clip_a + tile_r[idx] * one_minus_sa;
+                        tile_g[idx] = src_g * clip_a + tile_g[idx] * one_minus_sa;
+                        tile_b[idx] = src_b * clip_a + tile_b[idx] * one_minus_sa;
+                        tile_a[idx] = sa + tile_a[idx] * one_minus_sa;
+                    }
                 }
             }
             continue;
@@ -2986,7 +3086,8 @@ void CpuTileRasterizer::render_tile(
     uint32_t color_atlas_height,
     bool enable_dithering,
     bool enable_font_gamma,
-    bool enable_acrylic_grain)
+    bool enable_acrylic_grain,
+    const float* waveform_data)
 {
     render_tile_range(
         tile_x, tile_y, tile_id, width, height,
@@ -2994,7 +3095,7 @@ void CpuTileRasterizer::render_tile(
         atlas_pixels, atlas_width, atlas_height, mica_enabled, mica_grid,
         color_atlas_pixels, color_atlas_width, color_atlas_height,
         enable_dithering, enable_font_gamma, enable_acrylic_grain,
-        0u, UINT32_MAX, false);
+        0u, UINT32_MAX, false, nullptr, false, waveform_data);
 }
 
 void CpuTileRasterizer::render(
@@ -3079,7 +3180,8 @@ void CpuTileRasterizer::render(
                               params.mica_enabled, &params.mica_grid,
                               params.color_atlas_pixels, params.color_atlas_width, params.color_atlas_height,
                               params.enable_dithering, params.enable_font_gamma, params.enable_acrylic_grain,
-                              min_p, max_p, load_dst, frame_prims_ptr, params.output_bgra8);
+                              min_p, max_p, load_dst, frame_prims_ptr, params.output_bgra8,
+                              params.waveform_data.empty() ? nullptr : params.waveform_data.data());
         };
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
         for (uint32_t i = 0; i < list_count; ++i) {

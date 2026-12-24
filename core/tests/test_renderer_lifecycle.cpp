@@ -594,6 +594,87 @@ void test_d3d11_window_backend_runtime_smoke() {
 }
 #endif
 
+void test_waveform_dirty_tracking() {
+    std::cout << "[Test 5] Testing Waveform Data Dirty-Tile Tracking..." << std::endl;
+
+    RendererConfig cfg{};
+    cfg.width = 256;
+    cfg.height = 128;
+    cfg.force_cpu_fallback = true;
+    auto renderer = KerneTileRenderer::create(cfg);
+    KT_CHECK(renderer != nullptr);
+
+    std::vector<uint8_t> fb(static_cast<size_t>(cfg.width) * cfg.height * 4, 0);
+    const Rect wf1_box{16.0f, 16.0f, 96.0f, 64.0f};   // tx 1..5, ty 1..3 (15 tiles)
+    const Rect wf2_box{144.0f, 16.0f, 224.0f, 64.0f}; // tx 9..13, ty 1..3 (15 tiles)
+    const Color stroke(0.2f, 0.6f, 1.0f, 1.0f);
+    const std::array<float, 4> h_flat{0.0f, 0.0f, 0.0f, 0.0f};
+    const std::array<float, 4> h_spike{0.1f, 0.6f, 0.9f, 0.4f};
+
+    // Frame 0: initial draw
+    renderer->begin_frame();
+    renderer->draw_waveform(wf1_box, 16.0f, 26.0f, 63.5f, -46.0f, h_flat, stroke, 1.5f, 0.2f);
+    renderer->end_frame();
+    renderer->render_to_rgba8(fb.data());
+
+    // Frame 1: identical waveform data -> 0 dirty tiles
+    renderer->begin_frame();
+    renderer->draw_waveform(wf1_box, 16.0f, 26.0f, 63.5f, -46.0f, h_flat, stroke, 1.5f, 0.2f);
+    renderer->end_frame();
+    KT_CHECK(renderer->get_last_frame_stats().dirty_tiles == 0u);
+
+    // Frame 2: identical primitive geometry, only waveform height samples changed -> must mark wf1 tiles dirty
+    renderer->begin_frame();
+    renderer->draw_waveform(wf1_box, 16.0f, 26.0f, 63.5f, -46.0f, h_spike, stroke, 1.5f, 0.2f);
+    renderer->end_frame();
+    renderer->render_to_rgba8(fb.data());
+    KT_CHECK(renderer->get_last_frame_stats().dirty_tiles == 15u);
+
+    // Frame 3: settle -> 0 dirty tiles
+    renderer->begin_frame();
+    renderer->draw_waveform(wf1_box, 16.0f, 26.0f, 63.5f, -46.0f, h_spike, stroke, 1.5f, 0.2f);
+    renderer->end_frame();
+    KT_CHECK(renderer->get_last_frame_stats().dirty_tiles == 0u);
+
+    // Frame 4: insert wf2 BEFORE wf1 (shifts wf1's buffer base offset) -> only wf2's 15 tiles dirty, wf1 stays clean
+    renderer->begin_frame();
+    renderer->draw_waveform(wf2_box, 144.0f, 26.0f, 63.5f, -46.0f, h_flat, stroke, 1.5f, 0.2f);
+    renderer->draw_waveform(wf1_box, 16.0f, 26.0f, 63.5f, -46.0f, h_spike, stroke, 1.5f, 0.2f);
+    renderer->end_frame();
+    KT_CHECK(renderer->get_last_frame_stats().dirty_tiles == 15u);
+    for (const auto& dt : renderer->get_last_dirty_tiles()) {
+        KT_CHECK(dt.tx >= 9u && dt.tx <= 13u);
+    }
+
+    // Steep dashed waveform: dx=10, dy=-100 (arc length ~100.5px), dash_period=10, dash_duty=0.5
+    // Arc-length dashing must produce ~10 dash/gap transitions along Y, not 1 stretched horizontal dash!
+    {
+        std::vector<uint8_t> dash_fb(static_cast<size_t>(cfg.width) * cfg.height * 4, 0);
+        const std::array<float, 2> steep_h{0.0f, 1.0f};
+        renderer->begin_frame();
+        renderer->draw_waveform(
+            Rect{10.0f, 10.0f, 40.0f, 120.0f},
+            20.0f, 10.0f, 114.0f, -100.0f,
+            steep_h, Color(1.0f, 1.0f, 1.0f, 1.0f), 2.0f, 0.0f, 10.0f, 0.5f);
+        renderer->end_frame();
+        renderer->render_to_rgba8(dash_fb.data());
+
+        int transitions = 0;
+        bool prev_on = false;
+        for (int y = 16; y <= 112; ++y) {
+            const float t = static_cast<float>(114 - y) / 100.0f;
+            const int x = static_cast<int>(std::lround(20.0f + t * 10.0f));
+            const uint8_t a = dash_fb[(static_cast<size_t>(y) * cfg.width + static_cast<size_t>(x)) * 4 + 3];
+            const bool on = (a >= 128);
+            if (y > 16 && on != prev_on) ++transitions;
+            prev_on = on;
+        }
+        KT_CHECK(transitions >= 14);
+    }
+
+    std::cout << "  -> Waveform Data Dirty-Tile & Arc-Length Dash PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 10 Renderer Lifecycle Tests ===" << std::endl;
@@ -602,6 +683,7 @@ int main() {
     test_m1_2_opt_in_features();
     test_pointer_reveal_4k_dirty_tile_isolation();
     test_default_disabled_preservation_and_r2_r5();
+    test_waveform_dirty_tracking();
 #if defined(_WIN32) && defined(KERNETILE_D3D11)
     test_d3d11_window_backend_runtime_smoke();
 #endif

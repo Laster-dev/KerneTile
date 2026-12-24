@@ -37,6 +37,20 @@ enum class PrimitiveFlags : uint16_t {
     IsLineSegment     = 0x8000  // 原生解析抗锯齿胶囊线段 (radii=端点x0,y0,x1,y1, border_width=半宽)
 };
 
+// 原生波形/面积带图元标识：复用 IsLineSegment | IsSubpixelGlyph 组合位 (0xC000)。
+// 现有管线中一条解析线段不可能同时是次像素字形，该组合为保留语义，
+// 无需挤占已满的 16 位 PrimitiveFlags，也不改变 80B UiPrimitive 的 GPU 二进制布局。
+// 波形图元字段约定 (与 CPU 光栅化器及四套着色器严格一致)：
+//   bounds  = 图元物理包围盒 (供 tile binning 与 clip)
+//   radii   = (x0, dx, y_base, y_scale)  采样点 x 与高度→y 映射
+//   effects = (stroke_half, fill_alpha, dash_period, dash_duty) 描边/填充/虚线
+//   uv_min  = 波形 1D 高度数据在 StructuredBuffer 中的起始下标 (uint32)
+//   uv_max  = 采样点数 (uint32)
+//   color   = 描边颜色 (预乘线性光)，面积填充复用同色并乘以 fill_alpha
+inline constexpr uint16_t kWaveformFlagBits =
+    static_cast<uint16_t>(PrimitiveFlags::IsLineSegment) |
+    static_cast<uint16_t>(PrimitiveFlags::IsSubpixelGlyph);
+
 // ClipRect::flags 位掩码定义
 inline constexpr uint32_t kClipFlagRevealBounds  = 0x0001u; // 标记该裁剪节点为 PointerReveal 控件外边界
 inline constexpr uint32_t kClipFlagFeatherTop    = 0x0002u; // 顶部边缘渐隐羽化 (仅上下时 reserved 低 16 位 px*16；含左右时为 4x8bit px*2)

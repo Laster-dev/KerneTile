@@ -289,6 +289,7 @@ public:
                 id<MTLBuffer> idx_buf = upload_buffer(slot_idx, 1, std::as_bytes(frame.indices), 4);
                 id<MTLBuffer> tile_buf = upload_buffer(slot_idx, 2, std::as_bytes(frame.tiles), 16);
                 id<MTLBuffer> clip_buf = upload_buffer(slot_idx, 3, std::as_bytes(frame.clips), 32);
+                id<MTLBuffer> wf_buf = upload_buffer(slot_idx, 6, std::as_bytes(frame.waveform_data), 4);
 
                 MetalFrameUniform uniform{};
                 uniform.extent[0] = frame.width;
@@ -311,6 +312,7 @@ public:
                     [ce setBuffer:idx_buf offset:0 atIndex:1];
                     [ce setBuffer:tile_buf offset:0 atIndex:2];
                     [ce setBuffer:clip_buf offset:0 atIndex:3];
+                    [ce setBuffer:wf_buf offset:0 atIndex:5];
                     [ce setBytes:&uniform length:sizeof(uniform) atIndex:4];
                     [ce setTexture:atlas_tex atIndex:0];
                     [ce setTexture:m_output_tex atIndex:1];
@@ -331,6 +333,7 @@ public:
                         [ce setBuffer:idx_buf offset:0 atIndex:1];
                         [ce setBuffer:tile_buf offset:0 atIndex:2];
                         [ce setBuffer:clip_buf offset:0 atIndex:3];
+                        [ce setBuffer:wf_buf offset:0 atIndex:5];
                         [ce setBytes:&uniform length:sizeof(uniform) atIndex:4];
                         [ce setTexture:atlas_tex atIndex:0];
                         [ce setTexture:m_scene_tex atIndex:1];
@@ -372,6 +375,7 @@ public:
                         [ce setBuffer:idx_buf offset:0 atIndex:1];
                         [ce setBuffer:tile_buf offset:0 atIndex:2];
                         [ce setBuffer:clip_buf offset:0 atIndex:3];
+                        [ce setBuffer:wf_buf offset:0 atIndex:5];
                         [ce setBytes:&uniform length:sizeof(uniform) atIndex:4];
                         [ce setTexture:atlas_tex atIndex:0];
                         [ce setTexture:m_output_tex atIndex:1];
@@ -618,7 +622,7 @@ private:
     id<MTLTexture> m_blur_a_tex{nil};
     id<MTLTexture> m_blur_b_tex{nil};
 
-    std::array<std::array<id<MTLBuffer>, 6>, kFramesInFlight> m_slot_buffers{};
+    std::array<std::array<id<MTLBuffer>, 7>, kFramesInFlight> m_slot_buffers{};
     dispatch_semaphore_t m_inflight_sem{nil};
     size_t m_frame_slot{0};
 

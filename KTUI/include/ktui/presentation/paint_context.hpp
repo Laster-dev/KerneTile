@@ -8,7 +8,9 @@
 #include <kernetile/fx/vector_path.hpp>
 #include <kernetile/renderer.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <unordered_map>
 #include <vector>
 #include <string_view>
@@ -112,18 +114,21 @@ public:
     void set_os_popup_surface(bool enabled) noexcept { m_os_popup_surface = enabled; }
     [[nodiscard]] bool os_popup_surface() const noexcept { return m_os_popup_surface; }
 
-    // 视口级 Scroll-Blit 增量搬移提示 (供 CPU/GDI 后端在纯垂直滚动时通过 memmove 复用 95%+ 像素)
+    // 视口级 Scroll-Blit 增量搬移提示 (供 CPU/GDI 与 GPU 后端在纯垂直滚动时复用 95%+ 像素)
     struct ScrollBlitHint {
         Rect viewport_px{};
         int32_t dy_px{0};
         bool valid{false};
         bool blocked{false};
+        std::array<Rect, 2> extra_dirty_px{};
+        uint8_t extra_dirty_count{0};
     };
 
     void report_scroll_blit(Rect local_safe_viewport, int32_t dy_px) noexcept {
         if (m_scroll_blit.blocked || dy_px == 0 || m_has_transform || m_opacity < 0.999f) {
             m_scroll_blit.blocked = true;
             m_scroll_blit.valid = false;
+            m_scroll_blit.extra_dirty_count = 0;
             return;
         }
         if (m_scroll_blit.valid) {
@@ -153,17 +158,128 @@ public:
             std::floor(world.max_y * m_render_scale)
         };
         m_scroll_blit.dy_px = dy_px;
+        m_scroll_blit.extra_dirty_count = 0;
         m_scroll_blit.valid = (m_scroll_blit.viewport_px.max_x - m_scroll_blit.viewport_px.min_x >= 64.0f &&
                                m_scroll_blit.viewport_px.max_y - m_scroll_blit.viewport_px.min_y >= 64.0f);
+    }
+
+    void add_scroll_blit_extra_dirty(Rect local_dirty) noexcept {
+        if (!m_scroll_blit.valid || m_scroll_blit.blocked || m_scroll_blit.extra_dirty_count >= 2) return;
+        Rect world{
+            local_dirty.min_x + m_current_offset.x,
+            local_dirty.min_y + m_current_offset.y,
+            local_dirty.max_x + m_current_offset.x,
+            local_dirty.max_y + m_current_offset.y
+        };
+        if (!m_clip_stack.empty()) {
+            const Rect& c = m_clip_stack.back();
+            world.min_x = std::max(world.min_x, c.min_x);
+            world.min_y = std::max(world.min_y, c.min_y);
+            world.max_x = std::min(world.max_x, c.max_x);
+            world.max_y = std::min(world.max_y, c.max_y);
+        }
+        if (world.max_x <= world.min_x || world.max_y <= world.min_y) return;
+        m_scroll_blit.extra_dirty_px[m_scroll_blit.extra_dirty_count++] = Rect{
+            std::floor(world.min_x * m_render_scale),
+            std::floor(world.min_y * m_render_scale),
+            std::ceil(world.max_x * m_render_scale),
+            std::ceil(world.max_y * m_render_scale)
+        };
     }
 
     void disable_scroll_blit() noexcept {
         m_scroll_blit.blocked = true;
         m_scroll_blit.valid = false;
+        m_scroll_blit.extra_dirty_count = 0;
     }
 
     [[nodiscard]] const ScrollBlitHint& scroll_blit_hint() const noexcept {
         return m_scroll_blit;
+    }
+
+    // 图表水平增量滚动提示：对内容自包含的绘图区做整数像素平移，仅重绘少量瓦片 (网格竖线列 + 新露出的列 + 边界瓦片)
+    struct ChartScrollBlitHint {
+        struct Region {
+            Rect rect_px{};
+            int32_t dx_px{0};
+            uint8_t extra_begin{0};
+            uint8_t extra_count{0};
+        };
+        static constexpr int kMaxRegions = 4;
+        static constexpr int kMaxExtraDirty = 40;
+        Region regions[kMaxRegions]{};
+        uint8_t region_count{0};
+        Rect extra_dirty_px[kMaxExtraDirty]{};
+        uint8_t extra_dirty_count{0};
+        bool blocked{false};
+    };
+
+    void reset_chart_scroll_blit() noexcept { m_chart_blit = ChartScrollBlitHint{}; }
+
+    // 计算局部矩形对应的设备像素平移区域 (与 push_clip 相同的取整规则，并与当前裁剪栈求交)
+    [[nodiscard]] Rect chart_blit_rect_px(Rect local_rect) const noexcept {
+        Rect world = to_absolute_rect(local_rect);
+        if (!m_clip_stack.empty()) {
+            world = world.intersection(m_clip_stack.back());
+        }
+        Rect px = to_pixels(world);
+        px.min_x = std::round(px.min_x);
+        px.min_y = std::round(px.min_y);
+        px.max_x = std::round(px.max_x);
+        px.max_y = std::round(px.max_y);
+        return px;
+    }
+
+    // 报告一个水平平移区域 (local_rect 为局部坐标，必须落在当前裁剪栈内)；返回是否登记成功
+    bool report_chart_scroll_blit(Rect local_rect, int32_t dx_px) noexcept {
+        if (m_chart_blit.blocked || dx_px == 0 || m_has_transform || m_opacity < 0.999f) {
+            m_chart_blit.blocked = true;
+            return false;
+        }
+        if (m_chart_blit.region_count >= ChartScrollBlitHint::kMaxRegions) {
+            m_chart_blit.blocked = true;
+            return false;
+        }
+        Rect world = to_absolute_rect(local_rect);
+        if (!m_clip_stack.empty()) {
+            world = world.intersection(m_clip_stack.back());
+        }
+        if (world.width() < 32.0f || world.height() < 32.0f) return false;
+        Rect px = chart_blit_rect_px(local_rect);
+        if (px.max_x - px.min_x < 32.0f || px.max_y - px.min_y < 32.0f) return false;
+        if (std::abs(dx_px) >= static_cast<int32_t>(px.max_x - px.min_x)) return false;
+        auto& r = m_chart_blit.regions[m_chart_blit.region_count++];
+        r.rect_px = px;
+        r.dx_px = dx_px;
+        r.extra_begin = m_chart_blit.extra_dirty_count;
+        r.extra_count = 0;
+        return true;
+    }
+
+    // 为最近一次登记的区域追加必须重绘的矩形 (如竖向网格线所在的像素列)
+    void add_chart_scroll_blit_extra_dirty(Rect local_dirty) noexcept {
+        if (m_chart_blit.blocked || m_chart_blit.region_count == 0) return;
+        if (m_chart_blit.extra_dirty_count >= ChartScrollBlitHint::kMaxExtraDirty) {
+            m_chart_blit.blocked = true;
+            return;
+        }
+        Rect world = to_absolute_rect(local_dirty);
+        if (!m_clip_stack.empty()) {
+            world = world.intersection(m_clip_stack.back());
+        }
+        if (world.max_x <= world.min_x || world.max_y <= world.min_y) return;
+        Rect px = to_pixels(world);
+        Rect snapped{
+            std::floor(px.min_x), std::floor(px.min_y),
+            std::ceil(px.max_x), std::ceil(px.max_y)
+        };
+        if (snapped.max_x <= snapped.min_x || snapped.max_y <= snapped.min_y) return;
+        m_chart_blit.extra_dirty_px[m_chart_blit.extra_dirty_count++] = snapped;
+        m_chart_blit.regions[m_chart_blit.region_count - 1].extra_count++;
+    }
+
+    [[nodiscard]] const ChartScrollBlitHint& chart_scroll_blit_hint() const noexcept {
+        return m_chart_blit;
     }
 
     // 路线 1-A / 1-B: 高频控件或滚动视图直通刷新候选登记 (仅纯 CPU/GDI 模式下供 Window 绕过整树直写 DIB)
@@ -950,6 +1066,40 @@ public:
         m_primitive_count++;
     }
 
+    // 原生波形/面积带图元 (1 序列 = 1 图元，逻辑坐标)
+    // 采样点 i 位于 (x0 + i*dx, y_base + h[i]*y_scale)，heights 为归一化高度 [0,1]
+    // bounds 为覆盖盒；fill_alpha 为面积填充不透明度系数，dash_period<=0 为实线
+    KTUI_NOINLINE void draw_waveform(
+        Rect bounds,
+        float x0, float dx,
+        float y_base, float y_scale,
+        std::span<const float> heights,
+        Color stroke_color,
+        float stroke_width = 1.5f,
+        float fill_alpha = 0.22f,
+        float dash_period = 0.0f,
+        float dash_duty = 0.5f) {
+        if (!m_renderer || m_opacity <= 0.0005f || stroke_color.a <= 0.001f ||
+            heights.size() < 2 || dx <= 0.0f) return;
+        Color eff_c = stroke_color;
+        eff_c.a *= m_opacity;
+        const auto px = [&](float x, float y) -> kernetile::math::Vec2 {
+            return {(x + m_current_offset.x) * m_render_scale,
+                    (y + m_current_offset.y) * m_render_scale};
+        };
+        const Rect abs_b = to_absolute_rect(bounds);
+        const kernetile::math::Rect b_px = to_pixels(abs_b);
+        const kernetile::math::Vec2 p0 = px(x0, y_base);
+        const kernetile::math::Vec2 pu = px(x0 + dx, y_base + y_scale);
+        m_renderer->draw_waveform(
+            b_px,
+            p0.x, pu.x - p0.x,
+            p0.y, pu.y - p0.y,
+            heights, eff_c, stroke_width * m_render_scale,
+            fill_alpha, dash_period * m_render_scale, dash_duty);
+        m_primitive_count++;
+    }
+
     // 推入局部裁剪矩形 (与父级裁剪矩形实时求交，供大页面视口剔除 O(1) 判定)
     KTUI_NOINLINE void push_clip(Rect rect, float corner_radius = 0.0f) {
         Rect abs_rect = to_absolute_rect(rect);
@@ -1117,6 +1267,7 @@ private:
     std::vector<Rect> m_clip_stack;
     size_t m_primitive_count{0};
     ScrollBlitHint m_scroll_blit{};
+    ChartScrollBlitHint m_chart_blit{};
     DirectRepaintCandidate m_direct_repaint{};
     void* m_local_repaint_watch{nullptr};
 };

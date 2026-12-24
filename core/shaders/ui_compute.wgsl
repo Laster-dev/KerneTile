@@ -42,6 +42,7 @@ struct Frame {
 @group(0) @binding(8) var color_atlas: texture_2d<f32>;
 @group(0) @binding(9) var scene_tex: texture_2d<f32>;
 @group(0) @binding(10) var blur_tex: texture_2d<f32>;
+@group(0) @binding(11) var<storage, read> waveform_data: array<f32>;
 var<workgroup> tile_indices: array<u32, 64>;
 var<workgroup> tile_count_shared: u32;
 
@@ -236,6 +237,14 @@ fn eval_acrylic_grain(p: vec2f, scale: f32) -> f32 {
     return (u0 + u1) - 1.0;
 }
 
+fn kt_seg_dist_s(p: vec2f, a: vec2f, b: vec2f) -> vec2f {
+    let pa = p - a;
+    let ba = b - a;
+    let len2 = max(dot(ba, ba), 1e-6);
+    let t = clamp(dot(pa, ba) / len2, 0.0, 1.0);
+    return vec2f(length(pa - ba * t), t * sqrt(len2));
+}
+
 fn coverage(p: vec2f, prim: Primitive) -> f32 {
     if ((prim.flags_clip & 16u) != 0u) {
         let extent = prim.bounds.zw - prim.bounds.xy;
@@ -355,7 +364,66 @@ fn compose(@builtin(workgroup_id) group: vec3u,
                 color = vec4f(0.0, 0.0, 0.0, alpha) + color * (1.0 - alpha);
             }
             var source: vec4f;
-            if ((prim.flags_clip & 0x8000u) != 0u) {
+            if ((prim.flags_clip & 0xC000u) == 0xC000u) {
+                // 原生波形/面积带图元：1 序列 = 1 图元，逐像素按 1D 高度数据求填充 + 描边 + 虚线
+                let base = prim.uv_min;
+                let count = prim.uv_max;
+                if (count >= 2u && prim.radii.y > 0.0 && all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw)) {
+                    let x0 = prim.radii.x;
+                    let dx = prim.radii.y;
+                    let y_base = prim.radii.z;
+                    let y_scale = prim.radii.w;
+                    let fidx = clamp((p.x - x0) / dx, 0.0, f32(count - 1u));
+                    let i0 = min(u32(fidx), count - 2u);
+                    let frac = fidx - f32(i0);
+                    let h0 = waveform_data[base + i0];
+                    let h1 = waveform_data[base + i0 + 1u];
+                    let h = mix(h0, h1, frac);
+                    let y_top = y_base + h * y_scale;
+                    let stroke_half = prim.effects.x;
+                    let fill_alpha = prim.effects.y;
+                    let dash_period = prim.effects.z;
+                    let dash_duty = prim.effects.w;
+                    let slope = (h1 - h0) * y_scale / dx;
+                    let inv_len = inverseSqrt(1.0 + slope * slope);
+                    let fill_cov = clamp((p.y - y_top) * inv_len + 0.5, 0.0, 1.0) * fill_alpha;
+                    var stroke_cov = 0.0;
+                    if (stroke_half > 0.0) {
+                        let pa = vec2f(x0 + f32(i0) * dx, y_base + h0 * y_scale);
+                        let pb = vec2f(pa.x + dx, y_base + h1 * y_scale);
+                        var best = kt_seg_dist_s(p, pa, pb);
+                        var best_seg = i0;
+                        let reach = stroke_half + 0.5;
+                        if (i0 > 0u && frac * dx <= reach) {
+                            let hp = waveform_data[base + i0 - 1u];
+                            let cand = kt_seg_dist_s(p, vec2f(pa.x - dx, y_base + hp * y_scale), pa);
+                            if (cand.x < best.x) { best = cand; best_seg = i0 - 1u; }
+                        }
+                        if (i0 + 2u < count && (1.0 - frac) * dx <= reach) {
+                            let hn = waveform_data[base + i0 + 2u];
+                            let cand = kt_seg_dist_s(p, pb, vec2f(pb.x + dx, y_base + hn * y_scale));
+                            if (cand.x < best.x) { best = cand; best_seg = i0 + 1u; }
+                        }
+                        stroke_cov = clamp(0.5 - (best.x - stroke_half), 0.0, 1.0);
+                        if (dash_period > 0.0 && stroke_cov > 0.0) {
+                            let s = waveform_data[base + count + best_seg] + best.y;
+                            let dash_len = dash_period * dash_duty;
+                            let phase = s - floor(s / dash_period) * dash_period;
+                            let dash_sdf = select(
+                                max(dash_len - phase, phase - dash_period),
+                                min(phase, dash_len - phase),
+                                phase < dash_len);
+                            stroke_cov = stroke_cov * clamp(dash_sdf + 0.5, 0.0, 1.0);
+                        }
+                    }
+                    let fill = prim.color * fill_cov;
+                    let stroke = prim.color * stroke_cov;
+                    source = stroke + fill * (1.0 - stroke.a);
+                    source.a = clamp(source.a, 0.0, 1.0);
+                } else {
+                    source = vec4f(0.0);
+                }
+            } else if ((prim.flags_clip & 0x8000u) != 0u) {
                 let a = prim.radii.xy;
                 let b = prim.radii.zw;
                 let pa = p - a;

@@ -172,7 +172,8 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
     const void* atlas, unsigned atlas_width, unsigned atlas_height, const void* atlas_updates, unsigned update_count,
     unsigned mica_enabled, const uint32_t* mica_grid,
     const void* color_atlas, unsigned color_atlas_width, unsigned color_atlas_height,
-    const void* color_atlas_updates, unsigned color_update_count, unsigned render_flags, unsigned backdrop_split), {
+    const void* color_atlas_updates, unsigned color_update_count, unsigned render_flags, unsigned backdrop_split,
+    const void* waveform, unsigned waveform_bytes), {
     var state = Module['ktuiGpuStates'] && Module['ktuiGpuStates'].get(id);
     if (!state || !state.ready) return 0;
     var canvas = state.canvas;
@@ -305,6 +306,8 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
             var buf1 = upload(1, HEAPU8.subarray(indicesPtr, indicesPtr + index_bytes), 4, GPUBufferUsage.STORAGE);
             var buf2 = upload(2, HEAPU8.subarray(tilesPtr, tilesPtr + tile_count * 16), 16, GPUBufferUsage.STORAGE);
             var buf3 = upload(3, HEAPU8.subarray(clipsPtr, clipsPtr + clip_bytes), 32, GPUBufferUsage.STORAGE);
+            var wfPtr = waveform >>> 0;
+            var bufWf = upload(6, HEAPU8.subarray(wfPtr, wfPtr + Math.max(waveform_bytes, 4)), 4, GPUBufferUsage.STORAGE);
             var groupsY = Math.ceil(tile_count / groupsX);
 
             if ((backdrop_split >>> 0) === 0xFFFFFFFF) {
@@ -313,7 +316,7 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
                     buf0, buf1, buf2, buf3,
                     state.atlasView, state.sampler, state.outputView,
                     upload(4, uniformData, 96, GPUBufferUsage.UNIFORM),
-                    state.colorAtlasView, state.dummyView, state.dummyView
+                    state.colorAtlasView, state.dummyView, state.dummyView, bufWf
                 ];
                 var group = device.createBindGroup({
                     layout: state.compute.getBindGroupLayout(0),
@@ -354,7 +357,7 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
                     buf0, buf1, buf2, buf3,
                     state.atlasView, state.sampler, state.sceneView,
                     upload(4, u1, 96, GPUBufferUsage.UNIFORM),
-                    state.colorAtlasView, state.dummyView, state.dummyView
+                    state.colorAtlasView, state.dummyView, state.dummyView, bufWf
                 ];
                 var g1 = device.createBindGroup({
                     layout: state.compute.getBindGroupLayout(0),
@@ -396,7 +399,7 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
                     buf0, buf1, buf2, buf3,
                     state.atlasView, state.sampler, state.outputView,
                     upload(5, u2, 96, GPUBufferUsage.UNIFORM),
-                    state.colorAtlasView, state.sceneView, state.blurBView
+                    state.colorAtlasView, state.sceneView, state.blurBView, bufWf
                 ];
                 var g2 = device.createBindGroup({
                     layout: state.compute.getBindGroupLayout(0),
@@ -468,7 +471,8 @@ public:
             frame.mica_enabled ? 1u : 0u, frame.mica_grid.data(),
             frame.color_atlas.data(), frame.color_atlas_width, frame.color_atlas_height,
             frame.color_atlas_updates.data(), frame.color_atlas_updates.size(),
-            frame.render_flags, backdrop_split) != 0;
+            frame.render_flags, backdrop_split,
+            frame.waveform_data.data(), frame.waveform_data.size_bytes()) != 0;
     }
 
 private:
