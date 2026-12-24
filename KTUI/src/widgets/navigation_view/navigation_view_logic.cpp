@@ -41,6 +41,16 @@ void RenderNavigationView::paint(PaintContext& ctx) {
         m_had_prev_reveal_y = false;
     }
 
+    const float rscale = (ctx.render_scale() > 0.01f) ? ctx.render_scale() : 1.0f;
+    if (std::abs(m_last_render_scale - rscale) > 0.001f) {
+        m_last_render_scale = rscale;
+        m_prev_content_left_px = -1;
+    }
+
+    const bool content_was_clean = m_content_box &&
+        !m_content_box->needs_paint() && !m_content_box->child_needs_paint() &&
+        !m_content_box->needs_layout() && !m_content_box->child_needs_layout();
+
     update_animations();
 
     if (!m_style) {
@@ -105,6 +115,34 @@ void RenderNavigationView::paint(PaintContext& ctx) {
 
     if (!pane_only) {
         m_style->paint_content_area(ctx, state, tokens, theme);
+        if (eff == NavigationPaneDisplayMode::Left && m_content_box && !m_submenu_popup.is_open()) {
+            const Rect body = state.content_body_rect;
+            const Rect body_px = ctx.chart_blit_rect_px(body);
+            const int32_t cur_left_px = static_cast<int32_t>(std::lround(body_px.min_x));
+            if (m_pane_slide_can_blit && content_was_clean && m_prev_content_left_px >= 0 &&
+                ctx.chart_scroll_blit_hint().region_count == 0 && !ctx.chart_scroll_blit_hint().blocked &&
+                !ctx.scroll_blit_hint().valid) {
+                const int32_t dx_px = cur_left_px - m_prev_content_left_px;
+                if (dx_px != 0) {
+                    const float corner_pad = tokens.content_radius + 2.0f;
+                    const float min_left_logical = std::min(
+                        static_cast<float>(m_prev_content_left_px) / rscale - ctx.current_offset().x,
+                        body.min_x) + corner_pad;
+                    const float blit_x0 = std::max(0.0f, min_left_logical);
+                    const float blit_y0 = body.min_y + 2.0f;
+                    const float blit_x1 = body.max_x - 1.0f;
+                    const float blit_y1 = body.max_y - 1.0f;
+                    if (blit_x1 - blit_x0 > 64.0f && blit_y1 - blit_y0 > 32.0f) {
+                        (void)ctx.report_chart_scroll_blit(
+                            Rect::from_xywh(blit_x0, blit_y0, blit_x1 - blit_x0, blit_y1 - blit_y0),
+                            dx_px);
+                    }
+                }
+            }
+            m_prev_content_left_px = m_pane_slide_active ? cur_left_px : -1;
+        } else {
+            m_prev_content_left_px = -1;
+        }
     }
 
     const size_t pre_pane_prims = ctx.recorded_primitive_count();
@@ -799,10 +837,13 @@ void RenderNavigationView::update_animations() {
     bool animating = false;
 
     // 1. 面板展开/收起动画 (200ms)
+    m_pane_slide_can_blit = false;
     float target_open = m_data.is_pane_open ? 1.0f : 0.0f;
     if (!MotionSettings::animations_enabled()) {
         if (m_pane_open_anim != target_open) {
             m_pane_open_anim = target_open;
+            m_pane_slide_active = false;
+            m_prev_content_left_px = -1;
             NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
             if (eff == NavigationPaneDisplayMode::Left && m_content_box) {
                 Rect body = compute_content_body_rect(size().x, size().y, eff);
@@ -812,18 +853,50 @@ void RenderNavigationView::update_animations() {
         }
     } else if (std::abs(m_pane_open_anim - target_open) > 0.004f) {
         m_pane_open_anim += (target_open - m_pane_open_anim) * std::min(1.0f, dt * 18.0f);
-        if (std::abs(m_pane_open_anim - target_open) <= 0.004f) {
+        const bool finished = (std::abs(m_pane_open_anim - target_open) <= 0.004f);
+        if (finished) {
             m_pane_open_anim = target_open;
         }
         NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
         if (eff == NavigationPaneDisplayMode::Left && m_content_box) {
             Rect body = compute_content_body_rect(size().x, size().y, eff);
-            m_content_box->layout(BoxConstraints::tight(Vec2{std::max(0.0f, body.width()), std::max(0.0f, body.height())}));
-            m_content_box->set_offset(Vec2{body.min_x, body.min_y});
+            if (finished) {
+                const bool width_matches = m_pane_slide_active &&
+                    std::abs(m_pane_slide_locked_w - body.width()) <= 0.5f;
+                m_pane_slide_active = false;
+                if (width_matches) {
+                    m_content_box->set_offset(Vec2{body.min_x, body.min_y});
+                    m_pane_slide_can_blit = true;
+                } else {
+                    m_prev_content_left_px = -1;
+                    m_content_box->layout(BoxConstraints::tight(Vec2{std::max(0.0f, body.width()), std::max(0.0f, body.height())}));
+                    m_content_box->set_offset(Vec2{body.min_x, body.min_y});
+                }
+            } else {
+                const float wide_w = std::max(0.0f, size().x - m_data.compact_pane_length);
+                if (!m_pane_slide_active) {
+                    m_pane_slide_active = true;
+                    if (target_open < 0.5f && std::abs(m_content_box->size().x - wide_w) > 0.5f) {
+                        // 折叠动画首帧：先按最终展开内容宽度排版一次，后续所有帧刚体左滑零重排 + GPU 水平 Blit
+                        m_pane_slide_locked_w = wide_w;
+                        m_prev_content_left_px = -1;
+                        m_content_box->layout(BoxConstraints::tight(Vec2{wide_w, std::max(0.0f, body.height())}));
+                    } else {
+                        // 展开动画首帧：保持当前宽布局刚体右滑零重排 + GPU 水平 Blit，结束时一次性收窄排版
+                        m_pane_slide_locked_w = m_content_box->size().x;
+                        m_pane_slide_can_blit = true;
+                    }
+                } else {
+                    m_pane_slide_can_blit = true;
+                }
+                m_content_box->set_offset(Vec2{body.min_x, body.min_y});
+            }
         }
         animating = true;
     } else {
         m_pane_open_anim = target_open;
+        m_pane_slide_active = false;
+        m_prev_content_left_px = -1;
     }
 
     // 1.5 先推进菜单列表滚动并将滚动位移直接同步至小蓝条，确保滚动时零拖尾、零延迟
@@ -1057,6 +1130,9 @@ void RenderNavigationView::set_chrome_options(bool back_visible, bool back_enabl
 
 void RenderNavigationView::set_content_box(std::shared_ptr<RenderBox> box) {
     if (m_content_box == box) return;
+    m_pane_slide_active = false;
+    m_pane_slide_can_blit = false;
+    m_prev_content_left_px = -1;
     if (m_content_box) {
         remove_child(m_content_box.get());
     }
@@ -1068,6 +1144,9 @@ void RenderNavigationView::set_content_box(std::shared_ptr<RenderBox> box) {
 }
 
 void RenderNavigationView::perform_layout() {
+    m_pane_slide_active = false;
+    m_pane_slide_can_blit = false;
+    m_prev_content_left_px = -1;
     float w = std::isfinite(m_constraints.max_width) ? m_constraints.max_width : 800.0f;
     float h = std::isfinite(m_constraints.max_height) ? m_constraints.max_height : 600.0f;
     set_size(Vec2{w, h});

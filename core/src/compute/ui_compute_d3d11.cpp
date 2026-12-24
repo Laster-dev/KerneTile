@@ -8,6 +8,7 @@
 #if defined(KT_PRECOMPILED_DXBC)
 #include "ui_compute_cs50_dxbc.hpp"
 #include "ui_compute_fast_cs50_dxbc.hpp"
+#include "ui_compute_solid_cs50_dxbc.hpp"
 #include "ui_overlay_vs_dxbc.hpp"
 #include "ui_overlay_ps_dxbc.hpp"
 #else
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -78,6 +80,7 @@ struct SharedD3D11Device {
     ComPtr<IDXGIFactory2> factory2;
     ComPtr<ID3D11ComputeShader> shared_cs;
     ComPtr<ID3D11ComputeShader> shared_cs_fast;
+    ComPtr<ID3D11ComputeShader> shared_cs_solid;
     bool prefer_warp{false};
 };
 
@@ -89,13 +92,17 @@ bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
     size_t cs_len = 0;
     const void* fast_ptr = nullptr;
     size_t fast_len = 0;
+    const void* solid_ptr = nullptr;
+    size_t solid_len = 0;
 #if defined(KT_PRECOMPILED_DXBC)
     cs_ptr = ui_compute_cs50_dxbc;
     cs_len = sizeof(ui_compute_cs50_dxbc);
     fast_ptr = ui_compute_fast_cs50_dxbc;
     fast_len = sizeof(ui_compute_fast_cs50_dxbc);
+    solid_ptr = ui_compute_solid_cs50_dxbc;
+    solid_len = sizeof(ui_compute_solid_cs50_dxbc);
 #else
-    ComPtr<ID3DBlob> cs_blob, fast_blob, err_blob;
+    ComPtr<ID3DBlob> cs_blob, fast_blob, solid_blob, err_blob;
     if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
                              nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                              &cs_blob, &err_blob), "Compile D3D11 CS failed")) {
@@ -109,6 +116,12 @@ bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
         fast_ptr = fast_blob->GetBufferPointer();
         fast_len = fast_blob->GetBufferSize();
     }
+    if (SUCCEEDED(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                             nullptr, nullptr, "compose_solid", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                             &solid_blob, &err_blob)) && solid_blob) {
+        solid_ptr = solid_blob->GetBufferPointer();
+        solid_len = solid_blob->GetBufferSize();
+    }
 #endif
     if (!check_hr(shared.device->CreateComputeShader(cs_ptr, cs_len, nullptr, &shared.shared_cs),
                   "CreateComputeShader failed")) {
@@ -116,6 +129,9 @@ bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
     }
     if (fast_ptr && fast_len > 0) {
         (void)shared.device->CreateComputeShader(fast_ptr, fast_len, nullptr, &shared.shared_cs_fast);
+    }
+    if (solid_ptr && solid_len > 0) {
+        (void)shared.device->CreateComputeShader(solid_ptr, solid_len, nullptr, &shared.shared_cs_solid);
     }
     return true;
 }
@@ -348,8 +364,16 @@ public:
         }
         (void)did_scroll_blit;
 
+        const bool gpu_prof = gpu_profile_enabled();
+        GpuProfSlot* prof_slot = nullptr;
+        if (gpu_prof) {
+            poll_gpu_profile_queries();
+            prof_slot = begin_gpu_profile_slot(frame);
+        }
+
         if (!frame.tiles.empty()) {
             if (!compose(frame)) {
+                if (prof_slot) end_gpu_profile_slot_abort(*prof_slot);
                 return false;
             }
             m_output_needs_clear = false;
@@ -359,9 +383,14 @@ public:
             m_output_needs_clear = false;
         }
 
+        if (prof_slot && prof_slot->q_after_compose) {
+            m_ctx->End(prof_slot->q_after_compose.Get());
+        }
+
         ComPtr<ID3D11Texture2D> back_buffer;
         if (!check_hr(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)), "SwapChain GetBuffer failed") ||
             !back_buffer) {
+            if (prof_slot) end_gpu_profile_slot_abort(*prof_slot);
             return false;
         }
 
@@ -372,6 +401,10 @@ public:
             m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
         }
         back_buffer.Reset();
+
+        if (prof_slot) {
+            end_gpu_profile_slot(*prof_slot);
+        }
 
         // 使用 FLIP_DISCARD + Present(0, 0)，避免 FLIP_SEQUENTIAL + Present1 在 Win11 DWM / Intel UHD 下触发合成队列阻塞卡顿
         const HRESULT hr = m_swapchain->Present(0, 0);
@@ -398,6 +431,13 @@ public:
 
     void invalidate_device_objects() override {
         m_rtv_cache.clear();
+        for (auto& s : m_prof_slots) {
+            s.q_disjoint.Reset();
+            s.q_start.Reset();
+            s.q_after_compose.Reset();
+            s.q_end.Reset();
+            s.in_flight = false;
+        }
         m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
         m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
         m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
@@ -576,6 +616,13 @@ private:
             }
             if (m_rtv_cache.size() >= 8) {
                 m_rtv_cache.clear();
+        for (auto& s : m_prof_slots) {
+            s.q_disjoint.Reset();
+            s.q_start.Reset();
+            s.q_after_compose.Reset();
+            s.q_end.Reset();
+            s.in_flight = false;
+        }
             }
             ComPtr<ID3D11RenderTargetView> created;
             if (!check_hr(m_device->CreateRenderTargetView(tex, nullptr, &created), "CreateRenderTargetView (D3D11 overlay) failed")) {
@@ -757,7 +804,7 @@ private:
         if (m_sc_w != width || m_sc_h != height) {
             m_ctx->ClearState();
             m_ctx->Flush();
-            if (!check_hr(m_swapchain->ResizeBuffers(2, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0),
+            if (!check_hr(m_swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0),
                           "SwapChain ResizeBuffers failed")) {
                 return false;
             }
@@ -775,16 +822,20 @@ private:
         if (m_shared && m_shared->shared_cs) {
             m_cs = m_shared->shared_cs;
             m_cs_fast = m_shared->shared_cs_fast;
+            m_cs_solid = m_shared->shared_cs_solid;
         } else {
             const void* cs_ptr = nullptr;
             size_t cs_len = 0;
             const void* fast_ptr = nullptr;
             size_t fast_len = 0;
+            const void* solid_ptr = nullptr;
+            size_t solid_len = 0;
 #if defined(KT_PRECOMPILED_DXBC)
             cs_ptr = ui_compute_cs50_dxbc; cs_len = sizeof(ui_compute_cs50_dxbc);
             fast_ptr = ui_compute_fast_cs50_dxbc; fast_len = sizeof(ui_compute_fast_cs50_dxbc);
+            solid_ptr = ui_compute_solid_cs50_dxbc; solid_len = sizeof(ui_compute_solid_cs50_dxbc);
 #else
-            ComPtr<ID3DBlob> cs_blob, fast_blob, err_blob;
+            ComPtr<ID3DBlob> cs_blob, fast_blob, solid_blob, err_blob;
             if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
                                      nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                                      &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
@@ -794,14 +845,23 @@ private:
                                      &fast_blob, &err_blob)) && fast_blob) {
                 fast_ptr = fast_blob->GetBufferPointer(); fast_len = fast_blob->GetBufferSize();
             }
+            if (SUCCEEDED(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                                     nullptr, nullptr, "compose_solid", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                                     &solid_blob, &err_blob)) && solid_blob) {
+                solid_ptr = solid_blob->GetBufferPointer(); solid_len = solid_blob->GetBufferSize();
+            }
 #endif
             if (!check_hr(m_device->CreateComputeShader(cs_ptr, cs_len, nullptr, &m_cs), "CreateComputeShader failed")) return false;
             if (fast_ptr && fast_len > 0) {
                 (void)m_device->CreateComputeShader(fast_ptr, fast_len, nullptr, &m_cs_fast);
             }
+            if (solid_ptr && solid_len > 0) {
+                (void)m_device->CreateComputeShader(solid_ptr, solid_len, nullptr, &m_cs_solid);
+            }
             if (m_shared) {
                 m_shared->shared_cs = m_cs;
                 m_shared->shared_cs_fast = m_cs_fast;
+                m_shared->shared_cs_solid = m_cs_solid;
             }
         }
 
@@ -1038,9 +1098,77 @@ private:
                              (!frame.clips.empty() &&
                               std::memcmp(m_last_clips_cache.data(), frame.clips.data(),
                                           frame.clips.size() * sizeof(core::ClipRect)) != 0);
+
+        uint32_t backdrop_split = 0xFFFFFFFFu;
+        uint32_t heavy_reason = 0u;
+        const uint32_t prim_count = static_cast<uint32_t>(frame.primitives.size());
+        m_prim_tiers.resize(prim_count);
+        for (uint32_t i = 0; i < prim_count; ++i) {
+            const auto& p = frame.primitives[i];
+            const uint16_t fl = p.flags;
+            uint8_t tier = 0u;
+            if ((fl & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                if (backdrop_split == 0xFFFFFFFFu) backdrop_split = i;
+                tier = 2u;
+                heavy_reason |= 0x40u;
+            } else if ((fl & (0x0002u | 0x0400u | 0x1000u | 0x2000u)) != 0u) {
+                tier = 2u;
+                heavy_reason |= (fl & (0x0002u | 0x0400u | 0x1000u | 0x2000u));
+            } else if ((fl & 0xC000u) == 0xC000u) {
+                tier = 2u;
+                heavy_reason |= 0xC000u;
+            } else if ((fl & 0xF672u) == 0u && p.shadow_blur > 0.0f) {
+                tier = 2u;
+                heavy_reason |= 0x10000u;
+            } else if ((fl & (0x0010u | 0x0020u | 0x0200u | 0x4000u | 0x8000u)) != 0u) {
+                tier = 1u;
+            }
+            m_prim_tiers[i] = tier;
+        }
+
+        const bool use_tiered = (backdrop_split == 0xFFFFFFFFu) && m_cs_solid && m_cs_fast;
+        uint32_t tier_counts[3]{0u, 0u, 0u};
+        std::span<const Tile> upload_tiles = frame.tiles;
+        if (use_tiered) {
+            const uint32_t tc = static_cast<uint32_t>(frame.tiles.size());
+            const uint32_t idx_size = static_cast<uint32_t>(frame.indices.size());
+            m_tile_tiers.resize(tc);
+            for (uint32_t ti = 0; ti < tc; ++ti) {
+                const auto& t = frame.tiles[ti];
+                uint8_t max_t = 0u;
+                const uint32_t end = std::min(idx_size, t.offset + t.count);
+                for (uint32_t k = t.offset; k < end; ++k) {
+                    const uint32_t pid = frame.indices[k];
+                    if (pid < prim_count) {
+                        const uint8_t pt = m_prim_tiers[pid];
+                        if (pt > max_t) {
+                            max_t = pt;
+                            if (max_t == 2u) break;
+                        }
+                    }
+                }
+                m_tile_tiers[ti] = max_t;
+                tier_counts[max_t]++;
+            }
+            m_sorted_tiles.resize(tc);
+            uint32_t write_pos[3] = { 0u, tier_counts[0], tier_counts[0] + tier_counts[1] };
+            for (uint32_t ti = 0; ti < tc; ++ti) {
+                const uint8_t t = m_tile_tiers[ti];
+                m_sorted_tiles[write_pos[t]++] = frame.tiles[ti];
+            }
+            upload_tiles = m_sorted_tiles;
+        } else {
+            tier_counts[2] = static_cast<uint32_t>(frame.tiles.size());
+        }
+        m_last_tier_counts[0] = tier_counts[0];
+        m_last_tier_counts[1] = tier_counts[1];
+        m_last_tier_counts[2] = tier_counts[2];
+        m_last_used_fast = (tier_counts[2] == 0u);
+        m_last_heavy_reason = heavy_reason;
+
         if (!upload_structured(m_prim_buf, sizeof(core::UiPrimitive), std::as_bytes(frame.primitives)) ||
             !upload_structured(m_idx_buf, sizeof(uint32_t), std::as_bytes(frame.indices)) ||
-            !upload_structured(m_tile_buf, sizeof(Tile), std::as_bytes(frame.tiles)) ||
+            !upload_structured(m_tile_buf, sizeof(Tile), std::as_bytes(upload_tiles)) ||
             (clips_changed && !upload_structured(m_clip_buf, sizeof(core::ClipRect), std::as_bytes(frame.clips)))) {
             return false;
         }
@@ -1062,24 +1190,6 @@ private:
         parameters[6] = frame.render_flags;
         for (size_t i = 0; i < 16; ++i) parameters[8 + i] = frame.mica_grid[i];
 
-        uint32_t backdrop_split = 0xFFFFFFFFu;
-        bool need_full_shader = false;
-        for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
-            const auto& p = frame.primitives[i];
-            const uint16_t fl = p.flags;
-            if ((fl & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                if (backdrop_split == 0xFFFFFFFFu) backdrop_split = i;
-                need_full_shader = true;
-            } else if ((fl & (0x0002u | 0x0400u | 0x1000u | 0x2000u)) != 0u ||
-                       (fl & 0xC000u) == 0xC000u ||
-                       ((fl & 0xF672u) == 0u && p.shadow_blur > 0.0f)) {
-                need_full_shader = true;
-            }
-        }
-
-        ID3D11ComputeShader* active_cs =
-            (!need_full_shader && m_cs_fast) ? m_cs_fast.Get() : m_cs.Get();
-        m_ctx->CSSetShader(active_cs, nullptr, 0);
         ID3D11SamplerState* smp = m_sampler.Get();
         m_ctx->CSSetSamplers(0, 1, &smp);
         ID3D11Buffer* cb = m_frame_cb.Get();
@@ -1111,11 +1221,30 @@ private:
                     m_pending_trim = true;
                 }
             }
-            parameters[7] = 0u;
-            update_frame_cb(parameters);
             bind_cs_resources(m_output_uav.Get(), nullptr, nullptr);
-            m_ctx->Dispatch(groups_x, groups_y, 1);
+            if (use_tiered) {
+                auto dispatch_tier = [&](ID3D11ComputeShader* cs, uint32_t base, uint32_t cnt) {
+                    if (cnt == 0u || !cs) return;
+                    const uint32_t gx = std::min(cnt, 1024u);
+                    const uint32_t gy = (cnt + gx - 1u) / gx;
+                    parameters[2] = cnt;
+                    parameters[3] = gx;
+                    parameters[7] = base;
+                    update_frame_cb(parameters);
+                    m_ctx->CSSetShader(cs, nullptr, 0);
+                    m_ctx->Dispatch(gx, gy, 1);
+                };
+                dispatch_tier(m_cs_solid.Get(), 0u, tier_counts[0]);
+                dispatch_tier(m_cs_fast.Get(), tier_counts[0], tier_counts[1]);
+                dispatch_tier(m_cs.Get(), tier_counts[0] + tier_counts[1], tier_counts[2]);
+            } else {
+                parameters[7] = 0u;
+                update_frame_cb(parameters);
+                m_ctx->CSSetShader(m_cs.Get(), nullptr, 0);
+                m_ctx->Dispatch(groups_x, groups_y, 1);
+            }
         } else {
+            m_ctx->CSSetShader(m_cs.Get(), nullptr, 0);
             m_blur_idle_frames = 0u;
             if (!m_scene && !create_rw_tex(m_output_w, m_output_h, m_scene, m_scene_uav, m_scene_srv)) return false;
             const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
@@ -1223,6 +1352,7 @@ private:
     ComPtr<ID3D11DeviceContext> m_ctx;
     ComPtr<ID3D11ComputeShader> m_cs;
     ComPtr<ID3D11ComputeShader> m_cs_fast;
+    ComPtr<ID3D11ComputeShader> m_cs_solid;
     ComPtr<ID3D11VertexShader> m_vs;
     ComPtr<ID3D11PixelShader> m_ps;
     ComPtr<ID3D11Buffer> m_frame_cb, m_overlay_cb;
@@ -1244,6 +1374,107 @@ private:
     uint32_t m_blur_w{0}, m_blur_h{0};
     uint32_t m_blur_idle_frames{0};
     std::vector<CachedRtv> m_rtv_cache;
+    struct GpuProfSlot {
+        ComPtr<ID3D11Query> q_disjoint;
+        ComPtr<ID3D11Query> q_start;
+        ComPtr<ID3D11Query> q_after_compose;
+        ComPtr<ID3D11Query> q_end;
+        uint32_t width{0}, height{0}, tiles{0}, prims{0}, indices{0}, clips{0};
+        uint32_t tier_counts[3]{0, 0, 0};
+        uint32_t heavy_reason{0};
+        bool used_fast{false};
+        bool in_flight{false};
+    };
+
+    static bool gpu_profile_enabled() noexcept {
+        static const bool s_enabled = []() {
+            char buf[8]{};
+            DWORD n = GetEnvironmentVariableA("KT_GPU_PROFILE", buf, sizeof(buf));
+            return n > 0 && buf[0] != '0';
+        }();
+        return s_enabled;
+    }
+
+    GpuProfSlot* begin_gpu_profile_slot(const Frame& frame) {
+        for (auto& s : m_prof_slots) {
+            if (!s.in_flight) {
+                if (!s.q_disjoint) {
+                    D3D11_QUERY_DESC dq{};
+                    dq.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+                    m_device->CreateQuery(&dq, &s.q_disjoint);
+                    D3D11_QUERY_DESC tq{};
+                    tq.Query = D3D11_QUERY_TIMESTAMP;
+                    m_device->CreateQuery(&tq, &s.q_start);
+                    m_device->CreateQuery(&tq, &s.q_after_compose);
+                    m_device->CreateQuery(&tq, &s.q_end);
+                }
+                if (!s.q_disjoint || !s.q_start || !s.q_after_compose || !s.q_end) return nullptr;
+                s.width = frame.width;
+                s.height = frame.height;
+                s.tiles = static_cast<uint32_t>(frame.tiles.size());
+                s.prims = static_cast<uint32_t>(frame.primitives.size());
+                s.indices = static_cast<uint32_t>(frame.indices.size());
+                s.clips = static_cast<uint32_t>(frame.clips.size());
+                s.used_fast = false;
+                s.heavy_reason = 0u;
+                m_ctx->Begin(s.q_disjoint.Get());
+                m_ctx->End(s.q_start.Get());
+                return &s;
+            }
+        }
+        return nullptr;
+    }
+
+    void end_gpu_profile_slot_abort(GpuProfSlot& s) {
+        if (s.q_disjoint) m_ctx->End(s.q_disjoint.Get());
+        s.in_flight = false;
+    }
+
+    void end_gpu_profile_slot(GpuProfSlot& s) {
+        s.used_fast = m_last_used_fast;
+        s.heavy_reason = m_last_heavy_reason;
+        s.tier_counts[0] = m_last_tier_counts[0];
+        s.tier_counts[1] = m_last_tier_counts[1];
+        s.tier_counts[2] = m_last_tier_counts[2];
+        m_ctx->End(s.q_end.Get());
+        m_ctx->End(s.q_disjoint.Get());
+        s.in_flight = true;
+    }
+
+    void poll_gpu_profile_queries() {
+        for (auto& s : m_prof_slots) {
+            if (!s.in_flight || !s.q_disjoint) continue;
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+            if (m_ctx->GetData(s.q_disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) {
+                continue;
+            }
+            UINT64 t0 = 0, t1 = 0, t2 = 0;
+            if (!dj.Disjoint && dj.Frequency > 0 &&
+                m_ctx->GetData(s.q_start.Get(), &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                m_ctx->GetData(s.q_after_compose.Get(), &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                m_ctx->GetData(s.q_end.Get(), &t2, sizeof(t2), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+                const double inv_ms = 1000.0 / static_cast<double>(dj.Frequency);
+                const double comp_ms = static_cast<double>(t1 - t0) * inv_ms;
+                const double copy_ms = static_cast<double>(t2 - t1) * inv_ms;
+                const double tot_ms = static_cast<double>(t2 - t0) * inv_ms;
+                const double avg_p = (s.tiles > 0) ? (static_cast<double>(s.indices) / static_cast<double>(s.tiles)) : 0.0;
+                std::fprintf(stderr,
+                    "[KT_GPU] %ux%u tiles=%u(t0=%u/t1=%u/t2=%u) prims=%u idx=%u (avg=%.1f/tile) clips=%u heavy=0x%X compose=%.3fms copy=%.3fms total=%.3fms\n",
+                    s.width, s.height, s.tiles, s.tier_counts[0], s.tier_counts[1], s.tier_counts[2],
+                    s.prims, s.indices, avg_p, s.clips,
+                    s.heavy_reason, comp_ms, copy_ms, tot_ms);
+            }
+            s.in_flight = false;
+        }
+    }
+
+    std::vector<uint8_t> m_prim_tiers;
+    std::vector<uint8_t> m_tile_tiers;
+    std::vector<Tile> m_sorted_tiles;
+    std::array<GpuProfSlot, 6> m_prof_slots;
+    uint32_t m_last_tier_counts[3]{0, 0, 0};
+    bool m_last_used_fast{false};
+    uint32_t m_last_heavy_reason{0};
     bool m_output_needs_clear{true};
     bool m_ready{false};
 };

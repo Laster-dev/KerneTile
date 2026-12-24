@@ -1024,8 +1024,62 @@ public:
     void end_frame() override {
         auto t0 = std::chrono::high_resolution_clock::now();
 
-        // 1. 瓦片网格图元分箱、裁剪链求交与实心遮挡剔除
+        // 0. 剥离完全包含图元的冗余裁剪链：避免 GPU 端对每个图元/像素沿 3~6 层父裁剪链访存与圆角 SDF 运算
         const auto& clips = m_clip_stack.get_clips();
+        if (!clips.empty()) {
+            const uint32_t clip_count = static_cast<uint32_t>(clips.size());
+            auto clip_fully_covers = [](const core::ClipRect& c, float px0, float py0, float px1, float py1) noexcept -> bool {
+                float top_f = 0.0f, bot_f = 0.0f, left_f = 0.0f, right_f = 0.0f;
+                if ((c.flags & 30u) != 0u) {
+                    if ((c.flags & 24u) == 0u) {
+                        if ((c.flags & 2u) != 0u) top_f = static_cast<float>(c.reserved & 65535u) * (1.0f / 16.0f) + 1.0f;
+                        if ((c.flags & 4u) != 0u) bot_f = static_cast<float>(c.reserved >> 16u) * (1.0f / 16.0f) + 1.0f;
+                    } else {
+                        if ((c.flags & 2u) != 0u) top_f = static_cast<float>(c.reserved & 255u) * 0.5f + 1.0f;
+                        if ((c.flags & 4u) != 0u) bot_f = static_cast<float>((c.reserved >> 8u) & 255u) * 0.5f + 1.0f;
+                        if ((c.flags & 8u) != 0u) left_f = static_cast<float>((c.reserved >> 16u) & 255u) * 0.5f + 1.0f;
+                        if ((c.flags & 16u) != 0u) right_f = static_cast<float>((c.reserved >> 24u) & 255u) * 0.5f + 1.0f;
+                    }
+                }
+                if (px0 < c.min_x + left_f + 0.5f || px1 > c.max_x - right_f - 0.5f ||
+                    py0 < c.min_y + top_f + 0.5f  || py1 > c.max_y - bot_f - 0.5f) {
+                    return false;
+                }
+                if (c.corner_radius > 0.001f) {
+                    const float r = c.corner_radius + 0.5f;
+                    const bool clear_x = (px0 >= c.min_x + r && px1 <= c.max_x - r);
+                    const bool clear_y = (py0 >= c.min_y + r && py1 <= c.max_y - r);
+                    if (!clear_x && !clear_y) return false;
+                }
+                return true;
+            };
+            for (auto& p : m_primitives) {
+                uint32_t cur = p.clip_index;
+                if (cur == core::INVALID_INDEX_U16 || cur >= clip_count) continue;
+                if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal)) != 0u) continue;
+                float px0 = p.min_x - 1.0f;
+                float py0 = p.min_y - 1.0f;
+                float px1 = p.max_x + 1.0f;
+                float py1 = p.max_y + 1.0f;
+                if ((p.flags & 0xF672u) == 0u && (p.shadow_blur > 0.0f || p.shadow_spread > 0.0f)) {
+                    const float pad = p.shadow_blur * 3.0f + p.shadow_spread + 1.0f;
+                    px0 = std::min(px0, p.min_x + p.shadow_offset_x - pad);
+                    py0 = std::min(py0, p.min_y + p.shadow_offset_y - pad);
+                    px1 = std::max(px1, p.max_x + p.shadow_offset_x + pad);
+                    py1 = std::max(py1, p.max_y + p.shadow_offset_y + pad);
+                }
+                for (uint32_t depth = 0; depth < 64u && cur != core::INVALID_INDEX_U32 && cur < clip_count; ++depth) {
+                    const auto& c = clips[cur];
+                    if (!clip_fully_covers(c, px0, py0, px1, py1)) break;
+                    cur = c.parent_index;
+                }
+                p.clip_index = (cur == core::INVALID_INDEX_U32 || cur >= clip_count)
+                    ? core::INVALID_INDEX_U16
+                    : static_cast<uint16_t>(cur);
+            }
+        }
+
+        // 1. 瓦片网格图元分箱、裁剪链求交与实心遮挡剔除
         m_last_binning = m_binner.bin_primitives(
             m_grid,
             m_primitives,

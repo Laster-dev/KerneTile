@@ -334,6 +334,7 @@ def find_precompiled_dxbc_dir(core_root: Path) -> Path | None:
         "ui_compute_dxbc.hpp",
         "ui_compute_cs50_dxbc.hpp",
         "ui_compute_fast_cs50_dxbc.hpp",
+        "ui_compute_solid_cs50_dxbc.hpp",
         "ui_overlay_vs_dxbc.hpp",
         "ui_overlay_ps_dxbc.hpp",
     )
@@ -357,6 +358,8 @@ def find_precompiled_dxbc_dir(core_root: Path) -> Path | None:
         cs_mtime = min(
             (cand / "ui_compute_dxbc.hpp").stat().st_mtime,
             (cand / "ui_compute_cs50_dxbc.hpp").stat().st_mtime,
+            (cand / "ui_compute_fast_cs50_dxbc.hpp").stat().st_mtime,
+            (cand / "ui_compute_solid_cs50_dxbc.hpp").stat().st_mtime,
         )
         if cs_mtime < hlsl_mtime:
             continue
