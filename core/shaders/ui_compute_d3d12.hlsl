@@ -695,3 +695,146 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
     #endif
     if (all(pixel < extent)) output[pixel] = color;
 }
+
+#if !defined(KT_VULKAN)
+// 轻量高速快路径 Compute Shader：仅包含常规 UI 图元（矩形/圆角/描边/字形/ClearType 次像素/图片/PointerReveal/线段），
+// 剔除高斯模糊、阴影 erf、RimLight、OKLab 渐变、Waveform 等重分支，大幅降低 Intel UHD 等核显的寄存器溢出与指令槽占用。
+[numthreads(16, 16, 1)]
+void compose_fast(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thread : SV_GroupIndex) {
+    uint tile_index = group.y * groups_x + group.x;
+    if (tile_index >= tile_count) return;
+    Tile tile = tiles[tile_index];
+    uint2 pixel = uint2(tile.x, tile.y) * 16 + local.xy;
+    float2 p = float2(pixel) + 0.5;
+    float4 color = float4(0, 0, 0, 0);
+    if (mica_enabled != 0u) {
+        color = sample_mica(p);
+        if ((render_flags & 4u) != 0u) {
+            float g_off = eval_acrylic_grain(p, 1.0) * 0.018 * color.a;
+            color.rgb = clamp(color.rgb + g_off, 0.0, color.a);
+        }
+    }
+    [loop]
+    for (uint start = 0; start < tile.count; start += 64) {
+        uint count = min(64u, tile.count - start);
+        if (thread < count) tile_indices[thread] = indices[tile.offset + start + thread];
+        GroupMemoryBarrierWithGroupSync();
+        for (uint i = 0; i < count; ++i) {
+            Primitive prim = primitives[tile_indices[i]];
+            // 先做廉价 AABB 剔除再遍历裁剪链，跳过 ~70% 非覆盖像素的 clips[] 全局访存
+            if (any(p < prim.bounds.xy - 1.0) || any(p > prim.bounds.zw + 1.0)) continue;
+            float clip_a = clip_coverage(p, prim.flags_clip >> 16u);
+            if (clip_a <= 0.0001) continue;
+            float4 source = float4(0, 0, 0, 0);
+            [branch]
+            if ((prim.flags_clip & 0xC220u) == 0u) {
+                float cov = coverage(p, prim);
+                [branch]
+                if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0110u) == 0x0110u) {
+                    if (cov > 0.0001) {
+                        float font_px = (prim.effects.x > 0.5) ? prim.effects.x : 13.0;
+                        cov = eval_font_gamma_cov(cov, font_px, prim.color, color);
+                        color = blend_glyph_linear_premul(prim.color, color, cov * clip_a);
+                    }
+                    continue;
+                }
+                source = prim.color * cov;
+            } else [branch] if ((prim.flags_clip & 0x4000u) != 0u) {
+                float2 size = prim.bounds.zw - prim.bounds.xy;
+                if (all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw) && all(size > 0)) {
+                    float2 uv0 = float2(prim.uv_min & 65535u, prim.uv_min >> 16u);
+                    float2 uv1 = float2(prim.uv_max & 65535u, prim.uv_max >> 16u);
+                    uint cw, ch;
+                    color_atlas.GetDimensions(cw, ch);
+                    float2 cdim = float2(cw, ch);
+                    float2 a0 = (uv0 / 65535.0) * cdim;
+                    float2 a1 = (uv1 / 65535.0) * cdim;
+                    float3 cov3;
+                    if (all(abs((a1 - a0) - size) < 0.08) && all(abs(prim.bounds.xy - round(prim.bounds.xy)) < 0.02)) {
+                        int2 tc = clamp(int2(round(a0)) + int2(floor(p - prim.bounds.xy)), int2(0, 0), int2(int(cw) - 1, int(ch) - 1));
+                        cov3 = color_atlas.Load(int3(tc, 0)).rgb;
+                    } else {
+                        cov3 = color_atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0).rgb;
+                    }
+                    if (max(cov3.r, max(cov3.g, cov3.b)) > 0.0001) {
+                        float3 fg_srgb = (prim.color.a > 1e-4) ? saturate(prim.color.rgb / prim.color.a) : float3(0.0, 0.0, 0.0);
+                        float3 bg_srgb = (color.a > 1e-4) ? saturate(color.rgb / color.a) : float3(0.0, 0.0, 0.0);
+                        float fg_luma = dot(fg_srgb, float3(0.2126, 0.7152, 0.0722));
+                        if ((render_flags & 2u) != 0u && (prim.flags_clip & 0x0100u) != 0u) {
+                            float bg_luma = (color.a > 1e-4) ? dot(bg_srgb, float3(0.2126, 0.7152, 0.0722)) : 0.5;
+                            if (fg_luma < bg_luma) {
+                                cov3 = (cov3 * 1.5) / (cov3 * 0.5 + 1.0);
+                            }
+                        }
+                        cov3 *= clip_a;
+                        float3 sa3 = saturate(prim.color.a * cov3);
+                        float3 fg_g = pow(max(fg_srgb, 1e-6), 1.8);
+                        float3 bg_g = pow(max(bg_srgb, 1e-6), 1.8);
+                        float3 out_pm_g = fg_g * sa3 + bg_g * (color.a * (1.0 - sa3));
+                        float sa_max = max(sa3.r, max(sa3.g, sa3.b));
+                        float sa_avg = (sa3.r + sa3.g + sa3.b) * (1.0 / 3.0);
+                        float eff_sa = lerp(sa_avg, sa_max, fg_luma);
+                        float out_a = saturate(max(eff_sa + color.a * (1.0 - eff_sa), max(out_pm_g.r, max(out_pm_g.g, out_pm_g.b))));
+                        if (out_a > 1e-5) {
+                            float3 out_srgb = pow(saturate(out_pm_g / out_a), 1.0 / 1.8);
+                            color = float4(out_srgb * out_a, out_a);
+                        }
+                    }
+                }
+                continue;
+            } else [branch] if ((prim.flags_clip & 0x8000u) != 0u) {
+                float2 a = prim.radii.xy;
+                float2 b = prim.radii.zw;
+                float2 pa = p - a;
+                float2 ba = b - a;
+                float h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6));
+                float d = length(pa - ba * h) - prim.effects.x;
+                source = prim.color * saturate(0.5 - d);
+            } else [branch] if (prim.flags_clip & 32u) {
+                float2 size = prim.bounds.zw - prim.bounds.xy;
+                float cov = saturate(0.5 - box_distance(p, prim.bounds, prim.radii));
+                if (cov > 0.0 && all(size > 0)) {
+                    float2 uv0 = float2(prim.uv_min & 65535u, prim.uv_min >> 16u);
+                    float2 uv1 = float2(prim.uv_max & 65535u, prim.uv_max >> 16u);
+                    float4 tex = color_atlas.SampleLevel(atlas_sampler, lerp(uv0, uv1, (p - prim.bounds.xy) / size) / 65535.0, 0);
+                    float4 tex_pm = float4(tex.rgb * tex.a, tex.a);
+                    source = tex_pm * prim.color * cov;
+                }
+            } else if (prim.flags_clip & 512u) {
+                float reveal_radius = prim.effects.y;
+                if (reveal_radius > 0.001 && all(p >= prim.bounds.xy) && all(p <= prim.bounds.zw)) {
+                    float dist = length(p - float2(prim.effects.w, prim.shadow_y));
+                    if (dist < reveal_radius) {
+                        float u = saturate(1.0 - dist / reveal_radius);
+                        float radial = u * u;
+                        float4 eval_bounds = prim.bounds;
+                        float4 eval_radii = prim.radii;
+                        uint clip_idx = prim.flags_clip >> 16u;
+                        if (clip_idx != 65535u && clip_idx < clip_count) {
+                            Clip c = clips[clip_idx];
+                            if ((c.flags & 1u) != 0u) eval_bounds = c.bounds;
+                        }
+                        float d = box_distance(p, eval_bounds, eval_radii);
+                        if (prim.effects.x > 0.0 || (prim.flags_clip & 4u) != 0u) {
+                            float bw = (prim.effects.x > 0.0) ? prim.effects.x : 1.0;
+                            float half_border = bw * 0.5;
+                            d = abs(d + half_border) - half_border;
+                        }
+                        float geom_cov = saturate(0.5 - d);
+                        float intensity = (prim.effects.z > 0.0) ? prim.effects.z : 1.0;
+                        source = prim.color * saturate(geom_cov * radial * intensity);
+                    }
+                }
+            }
+            source *= clip_a;
+            color = source + color * (1.0 - source.a);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if ((render_flags & 1u) != 0u && color.a > 0.0) {
+        float ign = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
+        color.rgb = saturate(color.rgb + (ign - 0.5) / 255.0);
+    }
+    if (all(pixel < extent)) output[pixel] = color;
+}
+#endif

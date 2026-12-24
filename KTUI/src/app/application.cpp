@@ -163,7 +163,7 @@ void Application::step_frame() {
         for (auto& win : wins) {
             if (win && !win->is_closed() && win->root_render_box()) {
                 bool needs_paint = win->needs_redraw() ||
-                    win->root_render_box()->needs_paint() ||
+                    win->root_render_box()->needs_paint() || win->root_render_box()->child_needs_paint() ||
                     win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout();
                 if (needs_paint) {
                     win->render_frame();
@@ -199,28 +199,14 @@ int Application::run() {
 #else
     auto active_refresh_hz = [this]() -> uint32_t {
         uint32_t max_hz = 0;
-        bool all_cpu_sw = !m_windows.empty();
         for (const auto& win : m_windows) {
-            if (win && !win->is_closed()) {
-                if (!win->is_cpu_software_rendering()) {
-                    all_cpu_sw = false;
-                }
-                if (win->platform_window()) {
-                    uint32_t hz = win->platform_window()->refresh_rate();
-                    if (hz > max_hz) max_hz = hz;
-                }
+            if (win && !win->is_closed() && win->platform_window()) {
+                uint32_t hz = win->platform_window()->refresh_rate();
+                if (hz > max_hz) max_hz = hz;
             }
         }
         if (max_hz == 0) max_hz = 60;
-        uint32_t clamped = std::clamp(max_hz, 30u, 240u);
-        if (!all_cpu_sw && clamped > 75u) {
-            // 硬件加速模式在 120-240Hz 高刷屏下按整分频（<=75Hz，如 144->72Hz、120->60Hz、165->55Hz、240->60Hz）步进，
-            // 在不引入撕裂/抽帧的前提下把滚动与连续动画期间的 GPU 帧率与提交带宽压低 2~4 倍；CPU 模式仍保持原生高刷直通。
-            uint32_t div = 2;
-            while (clamped / div > 75u) ++div;
-            clamped = std::max(30u, clamped / div);
-        }
-        return clamped;
+        return std::clamp(max_hz, 30u, 240u);
     };
 
     constexpr auto kFrameJitterTolerance = std::chrono::microseconds(500);
@@ -244,7 +230,7 @@ int Application::run() {
                 if (win && !win->is_closed() && !win->is_minimized() && win->root_render_box()) {
                     any_visible = true;
                     if (win->needs_redraw() ||
-                        win->root_render_box()->needs_paint() ||
+                        win->root_render_box()->needs_paint() || win->root_render_box()->child_needs_paint() ||
                         win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout() ||
                         win->has_dirty_os_popups()) {
                         return true;
@@ -264,7 +250,7 @@ int Application::run() {
                 } else {
                     last_render_time += frame_interval;
                 }
-                FrameClock::global().begin_frame();
+                FrameClock::global().begin_frame(1.0f / static_cast<float>(hz));
                 FrameClock::global().set_app_tick_active(true);
                 AnimationManager::instance().tick_all(FrameClock::global().dt());
                 auto wins = m_windows;
@@ -360,7 +346,7 @@ uint32_t Application::compute_wait_timeout() const {
                 has_dirty = true;
                 break;
             }
-            if (win->root_render_box() && (win->root_render_box()->needs_paint() || win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout())) {
+            if (win->root_render_box() && (win->root_render_box()->needs_paint() || win->root_render_box()->child_needs_paint() || win->root_render_box()->needs_layout() || win->root_render_box()->child_needs_layout())) {
                 has_dirty = true;
                 break;
             }

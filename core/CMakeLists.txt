@@ -199,6 +199,8 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
         set(KT_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_dxbc.hpp")
         set(KT_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50.dxbc")
         set(KT_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_cs50_dxbc.hpp")
+        set(KT_FAST_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_fast_cs50.dxbc")
+        set(KT_FAST_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_fast_cs50_dxbc.hpp")
         set(KT_OVERLAY_VS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs.dxbc")
         set(KT_OVERLAY_PS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps.dxbc")
         set(KT_OVERLAY_VS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs_dxbc.hpp")
@@ -218,6 +220,13 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
             DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
             VERBATIM)
+        add_custom_command(OUTPUT "${KT_FAST_CS50_DXBC_HEADER}"
+            COMMAND "${KT_FXC}" /nologo /T cs_5_0 /E compose_fast /O3 /Fo "${KT_FAST_CS50_DXBC}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
+            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_FAST_CS50_DXBC}" "-DOUTPUT=${KT_FAST_CS50_DXBC_HEADER}" "-DSYMBOL=ui_compute_fast_cs50_dxbc"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
+            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
+            VERBATIM)
         add_custom_command(OUTPUT "${KT_OVERLAY_VS_HEADER}"
             COMMAND "${KT_FXC}" /nologo /T vs_5_0 /E vs_overlay /O3 /Fo "${KT_OVERLAY_VS_DXBC}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
@@ -232,7 +241,7 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
             DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
             VERBATIM)
-        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
+        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_FAST_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
         list(APPEND ENGINE_SOURCES "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
         set(KT_PRECOMPILED_DXBC ON)
     else()

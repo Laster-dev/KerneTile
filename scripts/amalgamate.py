@@ -333,6 +333,7 @@ def find_precompiled_dxbc_dir(core_root: Path) -> Path | None:
     required = (
         "ui_compute_dxbc.hpp",
         "ui_compute_cs50_dxbc.hpp",
+        "ui_compute_fast_cs50_dxbc.hpp",
         "ui_overlay_vs_dxbc.hpp",
         "ui_overlay_ps_dxbc.hpp",
     )

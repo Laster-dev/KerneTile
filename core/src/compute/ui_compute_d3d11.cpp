@@ -7,6 +7,7 @@
 
 #if defined(KT_PRECOMPILED_DXBC)
 #include "ui_compute_cs50_dxbc.hpp"
+#include "ui_compute_fast_cs50_dxbc.hpp"
 #include "ui_overlay_vs_dxbc.hpp"
 #include "ui_overlay_ps_dxbc.hpp"
 #else
@@ -76,6 +77,7 @@ struct SharedD3D11Device {
     ComPtr<IDXGIFactory1> factory1;
     ComPtr<IDXGIFactory2> factory2;
     ComPtr<ID3D11ComputeShader> shared_cs;
+    ComPtr<ID3D11ComputeShader> shared_cs_fast;
     bool prefer_warp{false};
 };
 
@@ -85,11 +87,15 @@ bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
     if (!shared.device) return false;
     const void* cs_ptr = nullptr;
     size_t cs_len = 0;
+    const void* fast_ptr = nullptr;
+    size_t fast_len = 0;
 #if defined(KT_PRECOMPILED_DXBC)
     cs_ptr = ui_compute_cs50_dxbc;
     cs_len = sizeof(ui_compute_cs50_dxbc);
+    fast_ptr = ui_compute_fast_cs50_dxbc;
+    fast_len = sizeof(ui_compute_fast_cs50_dxbc);
 #else
-    ComPtr<ID3DBlob> cs_blob, err_blob;
+    ComPtr<ID3DBlob> cs_blob, fast_blob, err_blob;
     if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
                              nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                              &cs_blob, &err_blob), "Compile D3D11 CS failed")) {
@@ -97,9 +103,21 @@ bool ensure_shared_compute_shader(SharedD3D11Device& shared) {
     }
     cs_ptr = cs_blob->GetBufferPointer();
     cs_len = cs_blob->GetBufferSize();
+    if (SUCCEEDED(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                             nullptr, nullptr, "compose_fast", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                             &fast_blob, &err_blob)) && fast_blob) {
+        fast_ptr = fast_blob->GetBufferPointer();
+        fast_len = fast_blob->GetBufferSize();
+    }
 #endif
-    return check_hr(shared.device->CreateComputeShader(cs_ptr, cs_len, nullptr, &shared.shared_cs),
-                    "CreateComputeShader failed");
+    if (!check_hr(shared.device->CreateComputeShader(cs_ptr, cs_len, nullptr, &shared.shared_cs),
+                  "CreateComputeShader failed")) {
+        return false;
+    }
+    if (fast_ptr && fast_len > 0) {
+        (void)shared.device->CreateComputeShader(fast_ptr, fast_len, nullptr, &shared.shared_cs_fast);
+    }
+    return true;
 }
 
 std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp, void* target_window = nullptr) {
@@ -217,7 +235,7 @@ std::shared_ptr<SharedD3D11Device> acquire_shared_d3d11_device(bool prefer_warp,
 
     ComPtr<IDXGIDevice1> dxgi_dev1;
     if (SUCCEEDED(shared->device.As(&dxgi_dev1)) && dxgi_dev1) {
-        dxgi_dev1->SetMaximumFrameLatency(1);
+        dxgi_dev1->SetMaximumFrameLatency(3);
     }
 
     ComPtr<IDXGIDevice> dxgi_dev;
@@ -315,21 +333,20 @@ public:
         if (!ensure_swapchain(frame.width, frame.height)) return false;
         if (!ensure_output_textures(frame)) return false;
 
-        if (frame.tiles.empty() && !frame.scroll_blit.valid && !m_output_needs_clear &&
-            m_presented_once && m_full_copy_frames == 0u) {
+        if (frame.tiles.empty() && !frame.scroll_blit.valid && frame.chart_scroll_blits.empty() &&
+            !m_output_needs_clear && m_presented_once) {
             return true;
         }
-
 
         const bool did_scroll_blit =
             frame.scroll_blit.valid && !frame.full_frame && !m_output_needs_clear && m_presented_once
             && perform_gpu_scroll_blit(frame.scroll_blit);
-        bool did_chart_blit = false;
         if (!frame.full_frame && !m_output_needs_clear && m_presented_once && !frame.chart_scroll_blits.empty()) {
             for (const auto& op : frame.chart_scroll_blits) {
-                if (perform_gpu_scroll_blit(op)) did_chart_blit = true;
+                (void)perform_gpu_scroll_blit(op);
             }
         }
+        (void)did_scroll_blit;
 
         if (!frame.tiles.empty()) {
             if (!compose(frame)) {
@@ -342,135 +359,28 @@ public:
             m_output_needs_clear = false;
         }
 
-        // 计算本帧实际脏矩形（供局部 BackBuffer 拷贝与 DXGI Present1 DWM 局部合成）
-        RECT curr_dirty{};
-        bool curr_has_dirty = false;
-        if (frame.full_frame || m_output_needs_clear) {
-            curr_dirty = RECT{0, 0, static_cast<LONG>(frame.width), static_cast<LONG>(frame.height)};
-            curr_has_dirty = true;
-        } else {
-            LONG dx0 = static_cast<LONG>(frame.width);
-            LONG dy0 = static_cast<LONG>(frame.height);
-            LONG dx1 = 0;
-            LONG dy1 = 0;
-            for (const auto& t : frame.tiles) {
-                const LONG tx0 = static_cast<LONG>(t.x * 16u);
-                const LONG ty0 = static_cast<LONG>(t.y * 16u);
-                const LONG tx1 = std::min<LONG>(tx0 + 16, static_cast<LONG>(frame.width));
-                const LONG ty1 = std::min<LONG>(ty0 + 16, static_cast<LONG>(frame.height));
-                if (tx1 > tx0 && ty1 > ty0) {
-                    dx0 = std::min(dx0, tx0);
-                    dy0 = std::min(dy0, ty0);
-                    dx1 = std::max(dx1, tx1);
-                    dy1 = std::max(dy1, ty1);
-                }
-            }
-            if (did_scroll_blit) {
-                dx0 = std::min(dx0, static_cast<LONG>(frame.scroll_blit.vx0));
-                dy0 = std::min(dy0, static_cast<LONG>(frame.scroll_blit.vy0));
-                dx1 = std::max(dx1, std::min<LONG>(static_cast<LONG>(frame.scroll_blit.vx1), static_cast<LONG>(frame.width)));
-                dy1 = std::max(dy1, std::min<LONG>(static_cast<LONG>(frame.scroll_blit.vy1), static_cast<LONG>(frame.height)));
-            }
-            if (did_chart_blit) {
-                for (const auto& op : frame.chart_scroll_blits) {
-                    dx0 = std::min(dx0, static_cast<LONG>(op.vx0));
-                    dy0 = std::min(dy0, static_cast<LONG>(op.vy0));
-                    dx1 = std::max(dx1, std::min<LONG>(static_cast<LONG>(op.vx1), static_cast<LONG>(frame.width)));
-                    dy1 = std::max(dy1, std::min<LONG>(static_cast<LONG>(op.vy1), static_cast<LONG>(frame.height)));
-                }
-            }
-            if (dx1 > dx0 && dy1 > dy0) {
-                curr_dirty = RECT{
-                    std::max<LONG>(0, dx0),
-                    std::max<LONG>(0, dy0),
-                    std::min<LONG>(static_cast<LONG>(frame.width), dx1),
-                    std::min<LONG>(static_cast<LONG>(frame.height), dy1)
-                };
-                curr_has_dirty = (curr_dirty.right > curr_dirty.left && curr_dirty.bottom > curr_dirty.top);
-            }
-        }
-
-        if (!curr_has_dirty && m_presented_once && m_full_copy_frames == 0u) {
-            return true;
-        }
-
         ComPtr<ID3D11Texture2D> back_buffer;
         if (!check_hr(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)), "SwapChain GetBuffer failed") ||
             !back_buffer) {
             return false;
         }
 
-        HRESULT hr = S_OK;
-        const bool can_partial_present =
-            (m_full_copy_frames == 0u) && m_supports_dirty_present && m_swapchain1 &&
-            m_has_prev_dirty_rect && curr_has_dirty &&
-            !(curr_dirty.left == 0 && curr_dirty.top == 0 &&
-              curr_dirty.right == static_cast<LONG>(frame.width) &&
-              curr_dirty.bottom == static_cast<LONG>(frame.height));
-
-        if (can_partial_present) {
-            RECT copy_rect{
-                std::max<LONG>(0, std::min(m_prev_dirty_rect.left, curr_dirty.left)),
-                std::max<LONG>(0, std::min(m_prev_dirty_rect.top, curr_dirty.top)),
-                std::min<LONG>(static_cast<LONG>(frame.width), std::max(m_prev_dirty_rect.right, curr_dirty.right)),
-                std::min<LONG>(static_cast<LONG>(frame.height), std::max(m_prev_dirty_rect.bottom, curr_dirty.bottom))
-            };
-            if (copy_rect.right > copy_rect.left && copy_rect.bottom > copy_rect.top) {
-                D3D11_BOX box{
-                    static_cast<UINT>(copy_rect.left), static_cast<UINT>(copy_rect.top), 0u,
-                    static_cast<UINT>(copy_rect.right), static_cast<UINT>(copy_rect.bottom), 1u
-                };
-                m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, box.left, box.top, 0, m_output.Get(), 0, &box);
-            }
-            back_buffer.Reset();
-
-            DXGI_PRESENT_PARAMETERS pp{};
-            pp.DirtyRectsCount = 1;
-            pp.pDirtyRects = &curr_dirty;
-                hr = m_swapchain1->Present1(0, 0, &pp);
-                if (FAILED(hr) && hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET) {
-                // 部分驱动或特殊虚拟显示不支持 DirtyRects Present1，安全回退全帧同步
-                m_supports_dirty_present = false;
-                m_full_copy_frames = 2u;
-                if (SUCCEEDED(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))) && back_buffer) {
-                    if (m_output_w == frame.width && m_output_h == frame.height) {
-                        m_ctx->CopyResource(back_buffer.Get(), m_output.Get());
-                    } else {
-                        D3D11_BOX box{0u, 0u, 0u, frame.width, frame.height, 1u};
-                        m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
-                    }
-                    back_buffer.Reset();
-                }
-                hr = m_swapchain->Present(0, 0);
-            }
+        if (m_output_w == frame.width && m_output_h == frame.height) {
+            m_ctx->CopyResource(back_buffer.Get(), m_output.Get());
         } else {
-            if (m_output_w == frame.width && m_output_h == frame.height) {
-                m_ctx->CopyResource(back_buffer.Get(), m_output.Get());
-            } else {
-                D3D11_BOX box{0u, 0u, 0u, frame.width, frame.height, 1u};
-                m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
-            }
-            back_buffer.Reset();
-            if (m_full_copy_frames > 0u) {
-                --m_full_copy_frames;
-            }
-                hr = m_swapchain->Present(0, 0);
-            }
+            D3D11_BOX box{0u, 0u, 0u, frame.width, frame.height, 1u};
+            m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
+        }
+        back_buffer.Reset();
 
-
+        // 使用 FLIP_DISCARD + Present(0, 0)，避免 FLIP_SEQUENTIAL + Present1 在 Win11 DWM / Intel UHD 下触发合成队列阻塞卡顿
+        const HRESULT hr = m_swapchain->Present(0, 0);
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
             m_ready = false;
             return false;
         }
         if (SUCCEEDED(hr)) {
             m_presented_once = true;
-            if (curr_has_dirty) {
-                m_prev_dirty_rect = curr_dirty;
-                m_has_prev_dirty_rect = true;
-            } else {
-                m_prev_dirty_rect = RECT{0, 0, static_cast<LONG>(frame.width), static_cast<LONG>(frame.height)};
-                m_has_prev_dirty_rect = true;
-            }
         }
 
         // 延迟至第 12 帧稳定后再调用 IDXGIDevice3::Trim()，避免第 1 帧 Present 后立即刷新驱逐驱动池拖慢冷启动
@@ -768,13 +678,12 @@ private:
                 sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
                 sd.SampleDesc.Count = 1;
                 sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-                sd.BufferCount = 2;
+                sd.BufferCount = 3;
                 sd.Scaling = DXGI_SCALING_NONE;
-                sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+                sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                 sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
                 ComPtr<IDXGISwapChain1> sc1;
                 HRESULT hr = E_FAIL;
-                bool used_flip_sequential = true;
                 if (m_transparent_swapchain) {
                     using DCompCreateDeviceFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
                     static HMODULE s_dcomp_mod = LoadLibraryW(L"dcomp.dll");
@@ -786,12 +695,6 @@ private:
                         sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
                         hr = m_shared->factory2->CreateSwapChainForComposition(
                             m_device.Get(), &sd, nullptr, &sc1);
-                        if (FAILED(hr)) {
-                            sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-                            used_flip_sequential = false;
-                            hr = m_shared->factory2->CreateSwapChainForComposition(
-                                m_device.Get(), &sd, nullptr, &sc1);
-                        }
                         if (SUCCEEDED(hr) && sc1 &&
                             SUCCEEDED(m_dcomp_device->CreateTargetForHwnd(m_hwnd, TRUE, &m_dcomp_target)) &&
                             SUCCEEDED(m_dcomp_device->CreateVisual(&m_dcomp_visual)) &&
@@ -811,20 +714,12 @@ private:
                 if (FAILED(hr)) {
                     sd.Scaling = DXGI_SCALING_NONE;
                     sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-                    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-                    used_flip_sequential = true;
+                    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                     hr = m_shared->factory2->CreateSwapChainForHwnd(
                         m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
                     if (FAILED(hr)) {
-                        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-                        used_flip_sequential = false;
-                        hr = m_shared->factory2->CreateSwapChainForHwnd(
-                            m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
-                    }
-                    if (FAILED(hr)) {
                         sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
                         sd.Scaling = DXGI_SCALING_STRETCH;
-                        used_flip_sequential = false;
                         hr = m_shared->factory2->CreateSwapChainForHwnd(
                             m_device.Get(), m_hwnd, &sd, nullptr, nullptr, &sc1);
                     }
@@ -832,7 +727,7 @@ private:
                 if (SUCCEEDED(hr) && sc1) {
                     m_swapchain1 = sc1;
                     m_swapchain = sc1;
-                    m_supports_dirty_present = used_flip_sequential;
+                    m_supports_dirty_present = false;
                 }
             }
             if (!m_swapchain && m_shared->factory1) {
@@ -879,20 +774,35 @@ private:
     bool init_pipelines(bool need_overlay) {
         if (m_shared && m_shared->shared_cs) {
             m_cs = m_shared->shared_cs;
+            m_cs_fast = m_shared->shared_cs_fast;
         } else {
             const void* cs_ptr = nullptr;
             size_t cs_len = 0;
+            const void* fast_ptr = nullptr;
+            size_t fast_len = 0;
 #if defined(KT_PRECOMPILED_DXBC)
             cs_ptr = ui_compute_cs50_dxbc; cs_len = sizeof(ui_compute_cs50_dxbc);
+            fast_ptr = ui_compute_fast_cs50_dxbc; fast_len = sizeof(ui_compute_fast_cs50_dxbc);
 #else
-            ComPtr<ID3DBlob> cs_blob, err_blob;
+            ComPtr<ID3DBlob> cs_blob, fast_blob, err_blob;
             if (!check_hr(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
                                      nullptr, nullptr, "compose", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                                      &cs_blob, &err_blob), "Compile D3D11 CS failed")) return false;
             cs_ptr = cs_blob->GetBufferPointer(); cs_len = cs_blob->GetBufferSize();
+            if (SUCCEEDED(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                                     nullptr, nullptr, "compose_fast", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                                     &fast_blob, &err_blob)) && fast_blob) {
+                fast_ptr = fast_blob->GetBufferPointer(); fast_len = fast_blob->GetBufferSize();
+            }
 #endif
             if (!check_hr(m_device->CreateComputeShader(cs_ptr, cs_len, nullptr, &m_cs), "CreateComputeShader failed")) return false;
-            if (m_shared) m_shared->shared_cs = m_cs;
+            if (fast_ptr && fast_len > 0) {
+                (void)m_device->CreateComputeShader(fast_ptr, fast_len, nullptr, &m_cs_fast);
+            }
+            if (m_shared) {
+                m_shared->shared_cs = m_cs;
+                m_shared->shared_cs_fast = m_cs_fast;
+            }
         }
 
         auto make_cb = [&](UINT bytes, ComPtr<ID3D11Buffer>& out) {
@@ -1153,14 +1063,23 @@ private:
         for (size_t i = 0; i < 16; ++i) parameters[8 + i] = frame.mica_grid[i];
 
         uint32_t backdrop_split = 0xFFFFFFFFu;
+        bool need_full_shader = false;
         for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
-            if ((frame.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                backdrop_split = i;
-                break;
+            const auto& p = frame.primitives[i];
+            const uint16_t fl = p.flags;
+            if ((fl & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                if (backdrop_split == 0xFFFFFFFFu) backdrop_split = i;
+                need_full_shader = true;
+            } else if ((fl & (0x0002u | 0x0400u | 0x1000u | 0x2000u)) != 0u ||
+                       (fl & 0xC000u) == 0xC000u ||
+                       ((fl & 0xF672u) == 0u && p.shadow_blur > 0.0f)) {
+                need_full_shader = true;
             }
         }
 
-        m_ctx->CSSetShader(m_cs.Get(), nullptr, 0);
+        ID3D11ComputeShader* active_cs =
+            (!need_full_shader && m_cs_fast) ? m_cs_fast.Get() : m_cs.Get();
+        m_ctx->CSSetShader(active_cs, nullptr, 0);
         ID3D11SamplerState* smp = m_sampler.Get();
         m_ctx->CSSetSamplers(0, 1, &smp);
         ID3D11Buffer* cb = m_frame_cb.Get();
@@ -1303,6 +1222,7 @@ private:
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_ctx;
     ComPtr<ID3D11ComputeShader> m_cs;
+    ComPtr<ID3D11ComputeShader> m_cs_fast;
     ComPtr<ID3D11VertexShader> m_vs;
     ComPtr<ID3D11PixelShader> m_ps;
     ComPtr<ID3D11Buffer> m_frame_cb, m_overlay_cb;
