@@ -118,6 +118,7 @@ void FluentExpanderStyle::paint_frame_and_header(PaintContext& ctx,
         ctx.draw_rect(Rect::from_xywh(1.0f, header_h, std::max(0.0f, w - 2.0f), 1.0f), divider, 0.0f, 0.0f);
         ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, h), border, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 1.0f);
     } else {
+        ctx.draw_rect(Rect::from_xywh(0.0f, header_h, w, std::max(0.0f, h - header_h)), body_bg, 0.0f, 0.0f);
         ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, header_h), hdr_bg, r_tl, r_tr, r_br, r_bl);
         ctx.draw_rounded_rect(Rect::from_xywh(0.0f, 0.0f, w, header_h), border, r_tl, r_tr, r_br, r_bl, 0.0f, Vec2{0.0f, 0.0f}, 1.0f);
     }

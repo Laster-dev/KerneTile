@@ -302,7 +302,10 @@ void FluentSettingsExpanderStyle::update_animation(StyleHost& host) {
         return;
     }
     if (std::abs(m_expand_anim - target) < 0.004f) {
-        m_expand_anim = target;
+        if (m_expand_anim != target) {
+            m_expand_anim = target;
+            host.request_layout();
+        }
         return;
     }
     auto now = std::chrono::steady_clock::now();
@@ -431,9 +434,8 @@ void FluentSettingsExpanderStyle::paint(PaintContext& ctx,
     // 1. 头部底板 + 展开体底板
     ctx.push_clip(bounds, 4.0f);
     ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, w, metrics.header_h), hdr_bg, 0.0f, 0.0f);
-    if (show_body) {
-        ctx.draw_rect(Rect::from_xywh(0.0f, metrics.header_h, w, std::max(0.0f, h - metrics.header_h)), body_bg, 0.0f, 0.0f);
-    }
+    // 无论 show_body 与否都用不透明底板填满 [header_h, h)，覆盖动画末帧尚未重排收敛的残余高度，杜绝旧像素残留
+    ctx.draw_rect(Rect::from_xywh(0.0f, metrics.header_h, w, std::max(0.0f, h - metrics.header_h)), body_bg, 0.0f, 0.0f);
 
     if (t.resolve_pointer_reveal(config.enable_pointer_reveal) && state.pointer_in_header && !data.disabled) {
         const Color surface = t.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.08f}

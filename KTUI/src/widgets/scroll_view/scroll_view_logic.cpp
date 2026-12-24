@@ -204,7 +204,7 @@ void RenderScrollView::paint(PaintContext& ctx) {
         const float snapped_x = static_cast<float>(phys_x) / rs;
         const float snapped_y = static_cast<float>(phys_y) / rs;
 
-        if (m_has_last_paint_pos && std::abs(m_last_paint_scale - rs) < 0.001f) {
+        if (layout_stable_for_scroll_blit(rs)) {
             const int32_t dpx = phys_x - m_last_paint_phys_x;
             const int32_t dpy = phys_y - m_last_paint_phys_y;
             if (dpx == 0 && dpy != 0 && m_hscroll.max_scroll() <= 0.5f) {
@@ -223,12 +223,17 @@ void RenderScrollView::paint(PaintContext& ctx) {
         }
         m_last_paint_phys_x = phys_x;
         m_last_paint_phys_y = phys_y;
-        m_last_paint_scale = rs;
-        m_has_last_paint_pos = true;
+        record_paint_layout_state(rs);
 
         m_child_box->set_offset(Vec2{-snapped_x, -snapped_y});
         PaintContext::OffsetScope scroll_scope(ctx, m_child_box->offset());
         m_child_box->paint(ctx);
+        // 子树在绘制期间又触发了重排（折叠动画末帧进度变化等），本帧非纯滚动平移，
+        // 禁止位图搬移与跳过脏瓦片重绘，避免旧宽度/旧位置像素残留造成花屏。
+        if (m_child_box->needs_layout() || m_child_box->child_needs_layout()) {
+            ctx.disable_scroll_blit();
+            eligible_direct_scroll = false;
+        }
     }
     st.pop_content_clip(ctx);
 
@@ -259,7 +264,8 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
     if (m_hscroll.max_scroll() > 0.5f || !m_has_last_paint_pos) return false;
 
     const float rs = std::max(0.5f, render_scale);
-    if (std::abs(m_last_paint_scale - rs) >= 0.001f) return false;
+    if (!layout_stable_for_scroll_blit(rs)) return false;
+    if (m_child_box->needs_layout() || m_child_box->child_needs_layout()) return false;
 
     const float prev_offset = m_scroll.offset();
     const bool v_anim = m_scroll.update_frame();
@@ -459,6 +465,7 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
     }
 
     m_last_paint_phys_y = phys_y;
+    record_paint_layout_state(rs);
     if (v_anim) mark_needs_paint();
     out_dirty_x = static_cast<uint32_t>(vp_x0);
     out_dirty_y = static_cast<uint32_t>(vp_y0);
