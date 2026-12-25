@@ -35,6 +35,17 @@ void RenderMenuFlyout::perform_layout() {
     auto res = m_style->layout(m_items, m_has_leading_col, m_custom_boxes, m_trailing_boxes);
     m_row_rects = std::move(res.row_rects);
     set_size(res.size);
+    if (m_on_size_changed &&
+        (std::abs(res.size.x - m_last_reported_size.x) > 0.5f ||
+         std::abs(res.size.y - m_last_reported_size.y) > 0.5f)) {
+        const bool had_prev = (m_last_reported_size.x > 0.0f && m_last_reported_size.y > 0.0f);
+        m_last_reported_size = res.size;
+        if (had_prev) {
+            m_on_size_changed(res.size);
+        }
+    } else if (m_last_reported_size.x <= 0.0f && m_last_reported_size.y <= 0.0f) {
+        m_last_reported_size = res.size;
+    }
 }
 
 bool RenderMenuFlyout::hit_test(HitTestResult& result, PointF local_position) {
@@ -241,6 +252,41 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
         m_open_sub_index = -1;
     } else {
         m_open_sub_index = idx;
+        const float anchor_gx = std::round(gx);
+        const float anchor_gy = std::round(gy);
+        auto cur_pos_state = std::make_shared<Vec2>(Vec2{anchor_gx, anchor_gy});
+        sub->set_on_size_changed([this, alive, win, sub_id, anchor_gx, anchor_gy, cur_pos_state, use_os, my_pos](Vec2 new_sz) {
+            if (*sub_id == 0 || !win || !Window::is_live_window(win) || win->is_closed()) return;
+            float nx = anchor_gx;
+            float ny = anchor_gy;
+            if (use_os) {
+                const Rect bounds = win->monitor_work_area_in_window_coords_at(my_pos);
+                if (nx + new_sz.x > bounds.max_x - 4.0f) {
+                    nx = std::max(bounds.min_x + 4.0f, bounds.max_x - new_sz.x - 4.0f);
+                }
+                if (ny + new_sz.y > bounds.max_y - 4.0f) {
+                    ny = std::max(bounds.min_y + 4.0f, bounds.max_y - new_sz.y - 4.0f);
+                }
+            } else {
+                Vec2 win_sz = win->size();
+                if (nx + new_sz.x > win_sz.x - 6.0f) {
+                    nx = std::max(6.0f, win_sz.x - new_sz.x - 6.0f);
+                }
+                if (ny + new_sz.y > win_sz.y - 6.0f) {
+                    ny = std::max(win->titlebar_height() + 6.0f, win_sz.y - new_sz.y - 6.0f);
+                }
+            }
+            nx = std::round(nx);
+            ny = std::round(ny);
+            if (std::abs(nx - cur_pos_state->x) > 0.5f || std::abs(ny - cur_pos_state->y) > 0.5f) {
+                *cur_pos_state = Vec2{nx, ny};
+                win->set_overlay_position(*sub_id, Vec2{nx, ny});
+            }
+            win->set_overlay_size(*sub_id, new_sz);
+            if (*alive && m_sub_overlay_id == *sub_id) {
+                m_sub_client_rect = Rect::from_xywh(nx, ny - win->titlebar_height(), new_sz.x, new_sz.y);
+            }
+        });
     }
     mark_needs_paint();
 }

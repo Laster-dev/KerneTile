@@ -35,9 +35,12 @@ PivotStripLayout FluentPivotStyle::layout_strip(
     const BoxConstraints& constraints,
     const Theme& /*theme*/) const {
     PivotStripLayout out;
-    // WinUI 3 PivotHeaderItem 规范：行高 >= 40dp，左右各 12dp 内边距，大气通透
-    const float row_h = std::max(40.0f, std::ceil(data.font_size + 22.0f));
-    const float item_hpad = 24.0f;
+    // WinUI 3 PivotHeaderItem 规范：默认行高 >= 40dp，左右各 12dp 内边距；若显式指定 header_height 则按紧凑高度排布
+    const bool compact_header = (data.header_height > 0.0f && data.header_height < 34.0f);
+    const float row_h = (data.header_height > 0.0f)
+        ? std::max(22.0f, data.header_height)
+        : std::max(40.0f, std::ceil(data.font_size + 22.0f));
+    const float item_hpad = compact_header ? 16.0f : 24.0f;
 
     float natural_w = 0.0f;
     for (size_t i = 0; i < data.items.size(); ++i) {
@@ -99,9 +102,10 @@ PivotStripLayout FluentPivotStyle::layout_strip(
 
     if (data.overflow_mode == PivotOverflowMode::Scroll) {
         float x = 0.0f;
+        const float min_item_w = compact_header ? 32.0f : 40.0f;
         for (size_t i = 0; i < n; ++i) {
             float cw = item_content_width(data.items[i], data.font_size);
-            float iw = std::max(40.0f, std::ceil(cw) + item_hpad);
+            float iw = std::max(min_item_w, std::ceil(cw) + item_hpad);
             Rect r = Rect::from_xywh(x, 0.0f, iw, row_h);
             out.item_rects.push_back(r);
             float span_w = std::max(16.0f, std::min(iw - 8.0f, cw));

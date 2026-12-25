@@ -911,9 +911,10 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     if (m_owner_window && m_platform_window && !m_pending_close && !m_is_closed) {
         const Vec2 content_sz = m_root_render_box->size();
         const Vec2 target_win_sz{content_sz.x + pad * 2.0f, content_sz.y + pad * 2.0f};
+        const Vec2 cur_win_sz = size();
         if (content_sz.x >= 1.0f && content_sz.y >= 1.0f &&
-            (std::abs(target_win_sz.x - sz.x) > 0.5f || std::abs(target_win_sz.y - sz.y) > 0.5f)) {
-            m_platform_window->set_size(target_win_sz);
+            (std::abs(target_win_sz.x - cur_win_sz.x) > 0.5f || std::abs(target_win_sz.y - cur_win_sz.y) > 0.5f)) {
+            set_size(target_win_sz);
             request_redraw();
         }
     }
@@ -1294,6 +1295,15 @@ bool Window::hit_test_ui(Vec2 logical_pos) const {
 
 void Window::render_frame(bool force_full_present) {
     if (!m_root_render_box || !m_platform_window) return;
+    if (m_in_render_frame) {
+        request_redraw();
+        return;
+    }
+    struct RenderFrameGuard {
+        bool& flag;
+        explicit RenderFrameGuard(bool& f) noexcept : flag(f) { flag = true; }
+        ~RenderFrameGuard() noexcept { flag = false; }
+    } render_guard(m_in_render_frame);
     if (!FrameClock::global().is_app_tick_active()) {
         FrameClock::global().begin_frame();
     }
@@ -1909,6 +1919,16 @@ void Window::render_frame(bool force_full_present) {
     record_scene_primitives(sz, scale);
     if (m_is_closed || m_pending_close || !m_renderer || !m_platform_window) {
         return;
+    }
+    {
+        const Vec2 post_sz = size();
+        if (post_sz.x > 0.0f && post_sz.y > 0.0f &&
+            (std::abs(post_sz.x - sz.x) > 0.5f || std::abs(post_sz.y - sz.y) > 0.5f)) {
+            // 布局阶段动态调整了窗口尺寸（如自适应子菜单 OS 浮窗）：放弃以旧尺寸提交，立刻用新尺寸重绘一帧
+            m_in_render_frame = false;
+            render_frame(true);
+            return;
+        }
     }
 
     // 5. GPU 计算呈现或 CPU 软件回退呈现

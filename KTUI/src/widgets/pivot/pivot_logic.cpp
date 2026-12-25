@@ -105,7 +105,7 @@ void RenderPivot::perform_layout() {
     const Theme& theme = ThemeContext::current();
     PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
                 static_cast<bool>(m_content_builder) || static_cast<bool>(m_active_content_box),
-                m_overflow_mode};
+                m_overflow_mode, m_header_height};
     if (m_style) {
         m_strip_layout = m_style->layout_strip(d, m_constraints, theme);
     } else {
@@ -118,7 +118,8 @@ void RenderPivot::perform_layout() {
     const float w = m_strip_layout.width;
 
     if (m_active_content_box) {
-        float content_top = m_strip_layout.strip_total_h + 6.0f;
+        const float strip_gap = (m_header_height > 0.0f && m_header_height < 34.0f) ? 2.0f : 6.0f;
+        float content_top = m_strip_layout.strip_total_h + strip_gap;
         float min_total_h = content_top + 80.0f;
         float eff_m_h = (m_height > 0.0f) ? std::max(m_height, min_total_h) : 0.0f;
         float avail_h = std::isfinite(m_constraints.max_height)
@@ -185,7 +186,7 @@ void RenderPivot::paint(PaintContext& ctx) {
 
     if (m_style) {
         PivotData d{m_items, m_width, m_height, m_font_size, m_item_spacing, m_equal_width, m_show_divider,
-                    static_cast<bool>(m_active_content_box), m_overflow_mode};
+                    static_cast<bool>(m_active_content_box), m_overflow_mode, m_header_height};
         PivotInteractiveState st{m_selected, m_hovered, m_pressed, m_scroll_x};
         m_style->paint_strip(ctx, size(), d, st, m_strip_layout, theme, *this);
     }

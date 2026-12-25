@@ -57,7 +57,8 @@ Vec2 FluentMenuFlyoutStyle::measure_ideal_size(
             continue;
         }
         if (i < custom_boxes.size() && custom_boxes[i]) {
-            custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, 240.0f}), true);
+            const float max_custom_h = std::max(420.0f, it.custom_height());
+            custom_boxes[i]->layout(BoxConstraints::loose(Vec2{320.0f, max_custom_h}), true);
             float cw = custom_boxes[i]->size().x + px(14.0f);
             float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + px(6.0f));
             max_w = std::max(max_w, cw);
@@ -101,8 +102,9 @@ MenuFlyoutLayoutResult FluentMenuFlyoutStyle::layout(
         }
         if (i < custom_boxes.size() && custom_boxes[i]) {
             float avail_w = std::max(px(40.0f), out.size.x - px(14.0f));
-            custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, 240.0f}, true);
-            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + 6.0f);
+            const float max_custom_h = std::max(420.0f, it.custom_height());
+            custom_boxes[i]->layout(BoxConstraints{avail_w, avail_w, 0.0f, max_custom_h}, true);
+            float ch = (it.custom_height() > 0.0f) ? it.custom_height() : (custom_boxes[i]->size().y + px(6.0f));
             ch = std::max(px(26.0f), ch);
             float wy = y + std::max(0.0f, (ch - custom_boxes[i]->size().y) * 0.5f);
             custom_boxes[i]->set_offset(Vec2{px(7.0f), std::round(wy)});

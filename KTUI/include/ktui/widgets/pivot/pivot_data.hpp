@@ -61,6 +61,7 @@ struct PivotData {
     bool show_divider{false};
     bool has_content{false};
     PivotOverflowMode overflow_mode{PivotOverflowMode::Wrap};
+    float header_height{0.0f};
 };
 
 // Pivot 交互状态快照

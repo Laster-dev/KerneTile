@@ -102,6 +102,7 @@ public:
 
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
     [[nodiscard]] PopupPresentationMode popup_mode() const noexcept { return m_popup_mode; }
+    void set_on_size_changed(Fn<void(Vec2)> cb) { m_on_size_changed = std::move(cb); }
 
 private:
     static constexpr int64_t kAimDwellMs = 300;
@@ -142,6 +143,8 @@ private:
     Fn<void()> m_on_close;
     Fn<void()> m_on_close_all;
     Fn<void()> m_on_pointer_activity;
+    Fn<void(Vec2)> m_on_size_changed;
+    Vec2 m_last_reported_size{0.0f, 0.0f};
     std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
     bool m_has_leading_col{false};
     int m_hovered_index{-1};
@@ -220,6 +223,11 @@ struct MenuFlyout {
         entry.on_dismiss = std::move(on_dismiss);
 
         *overlay_id = win->show_overlay(std::move(entry));
+        menu->set_on_size_changed([win, overlay_id](Vec2 new_sz) {
+            if (*overlay_id != 0 && win && Window::is_live_window(win) && !win->is_closed()) {
+                win->set_overlay_size(*overlay_id, new_sz);
+            }
+        });
         return *overlay_id;
     }
 };

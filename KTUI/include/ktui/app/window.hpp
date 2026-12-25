@@ -411,6 +411,7 @@ private:
     bool m_is_closed{false};
     bool m_pending_close{false};
     bool m_needs_redraw{true};
+    bool m_in_render_frame{false};
     bool m_compute_was_ready{false};
     std::vector<uint8_t> m_ripple_old_fb;
     std::vector<uint8_t> m_ripple_new_fb;

@@ -160,6 +160,7 @@ private:
     float m_touch_start_y{0.0f};
     float m_width{0.0f};
     float m_height{0.0f};
+    float m_header_height{0.0f};
     float m_font_size{18.0f};
     float m_item_spacing{4.0f};
     bool m_equal_width{false};
@@ -176,6 +177,16 @@ private:
     uintptr_t m_style_tag{0};
 
 public:
+    void set_header_height(float h) {
+        float clamped = std::max(0.0f, h);
+        if (std::abs(m_header_height - clamped) > 0.01f) {
+            m_header_height = clamped;
+            mark_needs_layout();
+            mark_needs_paint();
+        }
+    }
+    [[nodiscard]] float header_height() const noexcept { return m_header_height; }
+
     void wrap_on_selected(Fn<void(int)> extra) {
         auto prev = std::move(m_on_selected);
         m_on_selected = [prev = std::move(prev), extra = std::move(extra)](int idx) {
@@ -190,6 +201,7 @@ struct PivotProps {
     int selected_index{0};
     float width{0.0f};
     float height{0.0f};
+    float header_height{0.0f};
     float font_size{18.0f};
     float item_spacing{4.0f};
     bool equal_width{false};
@@ -216,6 +228,7 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.selected_index, selected_index, int) ///< 当前选中项的索引（从 0 开始）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.height, height, float) ///< 显式高度（逻辑像素）
+    KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.header_height, header_height, float) ///< 页签标题栏自定义高度（0 表示采用默认 WinUI 3 高度）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.font_size, font_size, float) ///< 文本字号（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.item_spacing, item_spacing, float) ///< 子项之间的间距（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(Pivot, m_props.equal_width, equal_width, bool) ///< 各页签是否采用等宽分布
@@ -360,6 +373,7 @@ private:
             m_desc.content_builder,
             m_desc.on_change
         );
+        node->set_header_height(m_desc.header_height);
     }
 
     PivotProps m_desc;
