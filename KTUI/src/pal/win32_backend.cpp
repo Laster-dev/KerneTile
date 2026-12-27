@@ -1111,11 +1111,14 @@ void Win32Window::set_cursor(CursorShape cursor) {
 
 void Win32Window::close() {
     if (m_hwnd) {
-        PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        // 同步销毁原生窗口：回调已解绑，异步 WM_CLOSE 在消息循环退出后可能不再被分发
+        HWND hwnd = m_hwnd;
+        DestroyWindow(hwnd);
     }
 }
 
 LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (!m_hwnd) return 0;
     switch (msg) {
         case WM_ERASEBKGND:
             return 1; // 禁止 GDI 擦除背景防止闪烁
