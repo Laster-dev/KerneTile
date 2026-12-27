@@ -281,6 +281,8 @@ void RenderMenuFlyout::setup_behavior() {
             mark_needs_paint();
             if (tcb) tcb(cur_checked);
             if (ccb) ccb();
+            if (m_items_sync) m_items_sync(m_items);
+            mark_needs_paint();
             return;
         }
         auto cb = item.on_click();
@@ -423,6 +425,8 @@ void RenderMenuFlyout::setup_behavior() {
                 mark_needs_paint();
                 if (tcb) tcb(item.checked());
                 if (ccb) ccb();
+                if (m_items_sync) m_items_sync(m_items);
+                mark_needs_paint();
                 return;
             }
             auto cb = item.on_click();
