@@ -219,7 +219,7 @@ WidgetPtr build_settings_page(GalleryApp& app) {
             .description("2D 瓦片计算着色器渲染引擎 + C++20 声明式跨平台 UI 框架")
             .header_icon_svg(kIconInfo)
             .expanded(false)
-            .header_content(Text("v2.1.0").font_size(12.5f).bind(&RenderText::set_color, app.muted_text))
+            .header_content(Text(KTUI_GALLERY_VERSION).font_size(12.5f).bind(&RenderText::set_color, app.muted_text))
             .items({
                 SettingsCard("渲染管线")
 #if defined(__ANDROID__)
