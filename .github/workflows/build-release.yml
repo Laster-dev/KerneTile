@@ -312,6 +312,7 @@ jobs:
       - name: Build Per-ABI Release APKs
         working-directory: android
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -319,7 +320,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --build-cache --no-daemon \
             -PversionCode=${{ github.run_number }} \
-            -PversionName=${{ github.ref_name }}
+            -PversionName="${RELEASE_TAG:-$GITHUB_REF_NAME}"
 
       - name: Collect Per-ABI APKs
         run: |
