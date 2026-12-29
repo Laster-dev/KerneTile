@@ -144,6 +144,7 @@ public:
                 m_window.backgroundColor = [NSColor clearColor];
             }
 
+            if (!desc.custom_titlebar) m_buttons = {false, false, false};
             apply_chrome_style();
             set_title(m_title);
             set_min_size(m_min_size);
@@ -408,6 +409,12 @@ public:
 
     bool is_decorated() const override { return m_decorated; }
 
+    float set_custom_titlebar_buttons(TitlebarButtons buttons) override {
+        m_buttons = buttons;
+        if (!m_window || m_is_popup || m_decorated) return 0.0f;
+        return apply_window_buttons(buttons);
+    }
+
     void set_titlebar_hit_test_callback(Fn<TitlebarHitTest(PointF local_pos)> cb) override {
         m_hit_test_cb = std::move(cb);
     }
@@ -608,21 +615,29 @@ private:
         return style;
     }
 
+    float apply_window_buttons(TitlebarButtons buttons) {
+        // AppKit owns placement, targets and full-screen behavior. Measure in window points.
+        CGFloat right = 0;
+        auto update = [&](NSWindowButton kind, bool visible) {
+            NSButton* button = [m_window standardWindowButton:kind];
+            if (!button) return;
+            button.hidden = !visible;
+            if (visible) {
+                const NSRect frame = [button convertRect:button.bounds toView:nil];
+                right = std::max(right, NSMaxX(frame));
+            }
+        };
+        update(NSWindowCloseButton, buttons.close);
+        update(NSWindowMiniaturizeButton, buttons.minimize);
+        update(NSWindowZoomButton, buttons.maximize);
+        return static_cast<float>(right);
+    }
+
     void apply_chrome_style() {
         if (!m_window || m_is_popup) return;
-        if (!m_decorated) {
-            m_window.titlebarAppearsTransparent = YES;
-            m_window.titleVisibility = NSWindowTitleHidden;
-            [[m_window standardWindowButton:NSWindowCloseButton] setHidden:YES];
-            [[m_window standardWindowButton:NSWindowMiniaturizeButton] setHidden:YES];
-            [[m_window standardWindowButton:NSWindowZoomButton] setHidden:YES];
-        } else {
-            m_window.titlebarAppearsTransparent = NO;
-            m_window.titleVisibility = NSWindowTitleVisible;
-            [[m_window standardWindowButton:NSWindowCloseButton] setHidden:NO];
-            [[m_window standardWindowButton:NSWindowMiniaturizeButton] setHidden:NO];
-            [[m_window standardWindowButton:NSWindowZoomButton] setHidden:NO];
-        }
+        m_window.titlebarAppearsTransparent = !m_decorated;
+        m_window.titleVisibility = m_decorated ? NSWindowTitleVisible : NSWindowTitleHidden;
+        apply_window_buttons(m_decorated ? TitlebarButtons{} : m_buttons);
     }
 
     void sync_metrics_from_nswindow() {
@@ -678,6 +693,7 @@ private:
     bool m_always_on_top{false};
     bool m_resizable{true};
     bool m_decorated{false};
+    TitlebarButtons m_buttons{};
     bool m_is_popup{false};
     bool m_closed{false};
     bool m_ime_enabled{false};

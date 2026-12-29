@@ -97,6 +97,8 @@ public:
 
     virtual void set_decorated(bool decorated) = 0;
     virtual bool is_decorated() const = 0;
+    // Return the left inset in platform points if native buttons replace the drawn controls.
+    virtual float set_custom_titlebar_buttons(TitlebarButtons) { return 0.0f; }
     virtual void set_titlebar_hit_test_callback(Fn<TitlebarHitTest(PointF local_pos)> cb) = 0;
 
     // 原生系统级窗口背景材质 (Windows 11 22H2+ DWMWA_SYSTEMBACKDROP_TYPE)

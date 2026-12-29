@@ -2,6 +2,8 @@
 
 KTUI 在桌面端默认启用符合 WinUI 3 视觉标准的自定义无边框标题栏（`WindowDesc::custom_titlebar = true`）与 Windows 11 Mica 云母材质。
 
+macOS 默认在左上角使用 AppKit 原生红绿灯。标题图标、文字和居中控件会为它们留出空间，右侧仍可添加置顶、主题和自定义操作。下表中的关闭、最小化和最大化显隐设置分别控制原生关闭、最小化和缩放按钮。`set_show_titlebar(false)` 会一起隐藏自定义标题栏和红绿灯。`decorated = true` 时由系统管理整个标题栏。
+
 ## 标题栏设计规范（Titlebar Cleanliness）
 
 默认自定义标题栏应保持简洁克制：**图标 + 标题 + 最小化 + 最大化 + 关闭**。

@@ -116,13 +116,13 @@ public:
     }
     void set_decorated(bool decorated) {
         if (m_platform_window) m_platform_window->set_decorated(decorated);
-        request_redraw();
+        m_titlebar.sync_buttons();
     }
     [[nodiscard]] bool is_decorated() const { return m_platform_window ? m_platform_window->is_decorated() : false; }
     void set_show_titlebar(bool show) {
         if (m_show_titlebar != show) {
             m_show_titlebar = show;
-            request_redraw();
+            m_titlebar.sync_buttons();
         }
     }
     [[nodiscard]] bool show_titlebar() const noexcept { return m_show_titlebar; }
