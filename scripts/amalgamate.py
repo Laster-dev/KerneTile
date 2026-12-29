@@ -675,6 +675,7 @@ module;
 // Platform headers
 #if defined(_WIN32)
 #  include <windows.h>
+#  include <dwmapi.h>
 #  include <ole2.h>
 #  include <uiautomation.h>
 #  include <dwrite_3.h>
