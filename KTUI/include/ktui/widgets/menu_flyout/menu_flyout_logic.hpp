@@ -55,6 +55,9 @@ public:
                     m_trailing_boxes[i] = std::move(tbox);
                 }
             }
+            if (!m_items_sync && it.menu_sync()) {
+                m_items_sync = it.menu_sync();
+            }
         }
         setup_behavior();
     }
@@ -137,6 +140,7 @@ private:
     bool m_arena_tap_active{false};
 
     std::vector<MenuFlyoutItem> m_items;
+    Fn<void(std::vector<MenuFlyoutItem>&)> m_items_sync{nullptr};
     std::vector<std::shared_ptr<RenderBox>> m_custom_boxes;
     std::vector<std::shared_ptr<RenderBox>> m_trailing_boxes;
     std::vector<Rect> m_row_rects;
