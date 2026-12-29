@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-30
+
+### Added
+- `RenderNavigationView::hit_test_sidebar_row()` 新增侧栏行查询，可区分主菜单和底部菜单。保留原有的 `is_sidebar_blank_point()` 空白区查询接口（#15）。
+
+### Fixed
+- 修复自定义标题栏下多级子菜单向下偏移的问题，缩放菜单后子菜单首行也会与父菜单项对齐（#17）。
+- Windows 上调用 `Window::close()` 会立即销毁原生窗口，避免紧接着退出应用时残留无响应的窗口（#16）。
+- Windows 最小化时保留上一次有效的窗口尺寸并暂停绘制，恢复后再重绘首帧。
+- 补齐 Windows C++20 单文件 SDK 中缺失的 DWM 声明。
+- 修复手动为指定版本构建 Android APK 时未使用目标标签生成版本号的问题。
+
 ## [2.9.0] - 2026-12-29
 
 ### Added
