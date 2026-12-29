@@ -1148,11 +1148,14 @@ void Win32Window::set_cursor(CursorShape cursor) {
 
 void Win32Window::close() {
     if (m_hwnd) {
-        PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        // 同步销毁原生窗口：回调已解绑，异步 WM_CLOSE 在消息循环退出后可能不再被分发
+        HWND hwnd = m_hwnd;
+        DestroyWindow(hwnd);
     }
 }
 
 LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (!m_hwnd) return 0;
     switch (msg) {
         case WM_ERASEBKGND:
             return 1; // 禁止 GDI 擦除背景防止闪烁
@@ -1201,6 +1204,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             PAINTSTRUCT ps;
             BeginPaint(m_hwnd, &ps);
             EndPaint(m_hwnd, &ps);
+            if (m_minimized || IsIconic(m_hwnd)) return 0;
             // 纯拖动窗口移动期间 (尺寸未变) 由 DWM 硬件平移表面，禁止触发同步全屏重绘
             if (m_in_size_move && !m_size_dirty_in_modal) {
                 return 0;
@@ -1326,6 +1330,13 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         }
 
         case WM_SIZE: {
+            // Minimized dimensions are not a usable layout or swap-chain size.
+            if (wparam == SIZE_MINIMIZED) {
+                m_minimized = true;
+                return 0;
+            }
+            const bool restoring = m_minimized;
+            m_minimized = false;
             UINT width = LOWORD(lparam);
             UINT height = HIWORD(lparam);
             const float inv_dpi = (m_dpi_scale > 0.0f) ? (1.0f / m_dpi_scale) : 1.0f;
@@ -1339,7 +1350,12 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             if (m_on_resized) {
                 m_on_resized(m_size);
             }
-            if (wparam != SIZE_MINIMIZED && width > 0 && height > 0 && m_on_paint) {
+            if (m_hwnd && width > 0 && height > 0 && m_on_paint) {
+                // Let the restore transition unwind before rendering/presenting the first frame.
+                if (restoring) {
+                    InvalidateRect(m_hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 if (m_in_size_move) {
                     // 按显示器原生刷新率 (60/120/144Hz+) 用 QPC 高精度节拍实时重绘，彻底消除拖动边框时的 32fps 卡顿感
                     if (m_qpc_inv_freq <= 0.0) {

@@ -2677,6 +2677,25 @@ void test_widget_audit_regressions() {
         auto n_nav = std::static_pointer_cast<RenderNavigationView>(w_nav->create_render_node());
         check(!n_nav->is_pane_open(), "NavigationView LeftCompact starts closed instead of popping open");
     }
+    {
+        WidgetPtr nav = NavigationView({NavigationViewItem("home", "Home")})
+            .pane_display_mode(NavigationPaneDisplayMode::Left)
+            .is_search_box_visible(false)
+            .is_settings_visible(false)
+            .footer_items({NavigationViewItem("help", "Help")});
+        auto node = std::static_pointer_cast<RenderNavigationView>(nav->create_render_node());
+        node->layout(BoxConstraints::tight({800.0f, 360.0f}));
+        bool footer = true;
+        check(node->hit_test_sidebar_row({20, 60}, &footer) == 0 && !footer, "Sidebar main row");
+        check(node->hit_test_sidebar_row({20, 332}, &footer) == 0 && footer, "Sidebar footer row");
+        check(node->hit_test_sidebar_row({20, 180}, &footer) == -1 && !footer &&
+              node->is_sidebar_blank_point({20, 180}), "Sidebar blank area clears footer flag");
+        check(!node->is_sidebar_blank_point({20, 60}) && !node->is_sidebar_blank_point({780, 60}) &&
+              node->hit_test_sidebar_row({780, 60}) == -1, "Rows and content are not blank sidebar");
+        node->set_pane_display_mode(NavigationPaneDisplayMode::Top);
+        check(node->hit_test_sidebar_row({20, 60}) == -1 && !node->is_sidebar_blank_point({20, 180}),
+              "Top mode has no sidebar");
+    }
 }
 
 void test_hyperlink_button_winui3() {

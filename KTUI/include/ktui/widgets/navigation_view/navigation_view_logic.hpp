@@ -102,6 +102,19 @@ public:
         mark_needs_layout();
     }
 
+    /// Index in the flattened main or footer rows, or -1 outside a selectable sidebar row.
+    [[nodiscard]] int hit_test_sidebar_row(PointF local_pos, bool* out_is_footer = nullptr) const noexcept {
+        const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
+        int row_idx = -1;
+        bool is_footer = false;
+        if (eff != NavigationPaneDisplayMode::Top && bounds().contains(local_pos)) {
+            hit_test_left_row(local_pos, eff, row_idx, is_footer);
+        }
+        if (out_is_footer) *out_is_footer = (row_idx >= 0) && is_footer;
+        return row_idx;
+    }
+
+    // A miss can also be outside the pane, on the search field or on a chrome button.
     [[nodiscard]] bool is_sidebar_blank_point(PointF local_pos) const noexcept {
         const NavigationPaneDisplayMode eff = compute_effective_mode(size().x);
         if (eff == NavigationPaneDisplayMode::Top) return false;
@@ -114,10 +127,7 @@ public:
                 return false;
             }
         }
-        int r_idx = -1;
-        bool r_footer = false;
-        hit_test_left_row(local_pos, eff, r_idx, r_footer);
-        return r_idx < 0;
+        return hit_test_sidebar_row(local_pos) < 0;
     }
 
     void set_selected_id(const std::string& id, bool notify = true, bool record_history = true);

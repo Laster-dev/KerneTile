@@ -121,6 +121,8 @@ scope.use<ktui::INavigationViewStyle, MyCustomStyle>();
 
 ## 交互与注意事项
 
+在 `RenderNavigationView` 上调用 `hit_test_sidebar_row(local_pos, &is_footer)`，可以用控件局部坐标查询侧栏行。返回值是主菜单或底部菜单展开后的行索引，`is_footer` 表示命中底部菜单。未命中或使用顶部导航时返回 `-1`，并将 `is_footer` 置为 `false`。只想在侧栏空白处弹出菜单时，可继续使用 `is_sidebar_blank_point(local_pos)`，它还会排除搜索框、导航按钮和内容区。
+
 `v2.1.0` 起点击鼠标聚焦侧栏项不会把已滚动的导航菜单跳回顶部（仅键盘导航触发自动滚动至可视区）。
 
 <RelatedLinks :items="[

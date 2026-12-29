@@ -349,6 +349,50 @@ void test_overlay_manager_and_desktop_popups() {
     std::cout << "  -> 顶层浮层栈、点击事件拦截与模态遮罩阻断全部验证通过！" << std::endl;
 }
 
+void test_nested_menu_alignment() {
+    Application app(create_platform_backend(true));
+    auto win = app.create_window();
+    win->set_content(Box().size(800.0f, 600.0f));
+    const float saved_scale = MenuFlyoutMetrics::scale();
+    for (bool titlebar : {true, false}) {
+        win->set_show_titlebar(titlebar);
+        for (float scale : {1.0f, 1.5f}) {
+            MenuFlyout::set_scale(scale);
+            win->render_frame();
+            const Vec2 origin{30.0f, 100.0f};
+            const auto id = MenuFlyout::show_at({
+                MenuFlyoutItem("First"),
+                MenuFlyoutItem("More").sub_items({
+                    MenuFlyoutItem("Nested").sub_items({MenuFlyoutItem("Leaf")})
+                })
+            }, origin, nullptr, nullptr, nullptr, PopupPresentationMode::InWindow);
+            KTUI_CHECK(id != 0);
+            win->render_frame();
+            auto click = [&](Vec2 pos) {
+                PlatformEvent event{};
+                event.position = pos;
+                event.device_kind = PointerDeviceKind::Mouse;
+                event.button = PointerButton::Primary;
+                event.type = PlatformEventType::PointerDown;
+                win->handle_platform_event(event);
+                event.type = PlatformEventType::PointerUp;
+                win->handle_platform_event(event);
+                win->render_frame();
+            };
+            const auto& entries = win->overlay_manager().entries();
+            const float row_y = std::round(origin.y + MenuFlyoutMetrics::px(FluentMenuFlyoutStyle::kItemH));
+            click({origin.x + 20.0f, row_y + 15.0f});
+            KTUI_CHECK(entries.size() == 2);
+            KTUI_CHECK(entries.back().global_pos.y == row_y);
+            click({entries.back().global_pos.x + 20.0f, row_y + 15.0f});
+            KTUI_CHECK(entries.size() == 3);
+            KTUI_CHECK(entries.back().global_pos.y == row_y);
+            win->overlay_manager().dismiss_all();
+        }
+    }
+    MenuFlyout::set_scale(saved_scale);
+}
+
 void test_content_dialog_outside_click() {
     std::cout << "[ContentDialog] Modal backdrop dismissal and focus cleanup..." << std::endl;
     Application app(create_platform_backend(true));
@@ -3230,6 +3274,7 @@ int main() {
     test_paint_context_primitive_emission_and_clip_stack();
     test_overflow_clipping_selection_and_clipboard();
     test_overlay_manager_and_desktop_popups();
+    test_nested_menu_alignment();
     test_content_dialog_outside_click();
     test_cpu_render_thread_settings();
     test_text_input_undo_redo_and_word_selection();
