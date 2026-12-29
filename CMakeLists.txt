@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTile VERSION 2.8.0 LANGUAGES CXX)
+project(KerneTile VERSION 2.9.0 LANGUAGES CXX)
 
 # 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -297,6 +297,10 @@ endif() # KERNETILE_BUILD_KTUI
 if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
     function(add_ktui_test test_name source_file)
         add_executable(${test_name} ${source_file})
+        if (MSVC)
+            # 大型控件测试在 Debug 下可能超过 COFF 默认节数上限 (C1128)。
+            target_compile_options(${test_name} PRIVATE /bigobj)
+        endif()
         target_include_directories(${test_name} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
         )
@@ -309,6 +313,9 @@ if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_widgets_unit     tests/test_ktui_widgets_unit.cpp     ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
+    if (WIN32)
+        add_ktui_test(test_ktui_win32_wait tests/test_ktui_win32_wait.cpp ktui_pal kernetile_engine)
+    endif()
 endif()
 
 # ==================== 标准安装规则 (可选开启) ====================

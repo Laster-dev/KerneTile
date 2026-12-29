@@ -42,6 +42,8 @@ public:
     [[nodiscard]] static bool hardware_acceleration_enabled() noexcept {
         return s_hardware_acceleration_enabled;
     }
+    static void set_cpu_render_thread_count(uint32_t count) noexcept;
+    [[nodiscard]] static uint32_t cpu_render_thread_count() noexcept { return s_cpu_render_thread_count; }
 
     // 公开扩展 API：供外部多窗口控件（如 KTUI-Extras DockPanel）在子树迁移前安全清理输入/焦点/无障碍引用
     void forget_subtree(RenderNode* root) noexcept;
@@ -473,6 +475,7 @@ private:
     FocusManager m_focus_manager;
     DragDropManager m_drag_drop;
     inline static bool s_hardware_acceleration_enabled{true};
+    inline static uint32_t s_cpu_render_thread_count{0};
     OverlayManager m_overlay_manager;
     struct ManagedOsPopup {
         uint64_t id{0};

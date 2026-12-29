@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "../src/compute/scroll_rows.hpp"
 #include "kernetile/kernetile.hpp"
 #include "kernetile/text/font_engine.hpp"
 #include <algorithm>
@@ -10,6 +11,7 @@
 #define KTUI_CHECK(expr) do { if (!(expr)) { std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; std::exit(1); } } while (0)
 
 #include <string_view>
+#include <thread>
 #include <vector>
 #if defined(_WIN32) && defined(KERNETILE_D3D11)
 #ifndef NOMINMAX
@@ -31,6 +33,99 @@
 
 using namespace kernetile;
 using namespace kernetile::math;
+
+void test_scroll_rows() {
+    // Compare the D3D11 copy regions against an ordinary move, including the untouched
+    // margins and exposed rows. Use different values in every pixel and every new strip.
+    constexpr uint32_t w = 23, h = 19;
+    using Pixels = std::array<uint32_t, w * h>;
+    for (auto rows : {compute::ScrollRows{0, 0, w, h}, compute::ScrollRows{3, 2, w - 5, h - 1}}) {
+        Pixels physical{}, reference{}, scratch{};
+        for (uint32_t i = 0; i < w * h; ++i) physical[i] = reference[i] = i + 1;
+        uint32_t color = w * h;
+        for (int dy : {-4, -4, -4, -3, -5, 1, 5, 5, 4, 5, -1, 1}) {
+            const uint32_t shift = static_cast<uint32_t>(std::abs(dy));
+            const uint32_t strip = dy > 0 ? rows.top : rows.bottom - shift;
+            const Pixels before = reference;
+            for (uint32_t y = rows.top; y < rows.bottom; ++y) {
+                const int src = static_cast<int>(y) - dy;
+                if (src < static_cast<int>(rows.top) || src >= static_cast<int>(rows.bottom)) continue;
+                for (uint32_t x = rows.left; x < rows.right; ++x)
+                    reference[y * w + x] = before[static_cast<uint32_t>(src) * w + x];
+            }
+            rows.advance(shift, dy > 0,
+                [&](uint32_t y, uint32_t row, uint32_t n) {
+                    KT_CHECK(y >= strip && y + n <= strip + shift && row >= rows.top && row + n <= rows.bottom);
+                    std::copy_n(physical.begin() + row * w, n * w, scratch.begin() + y * w);
+                },
+                [&](uint32_t y, uint32_t row, uint32_t n) {
+                    KT_CHECK(y >= strip && y + n <= strip + shift && row >= rows.top && row + n <= rows.bottom);
+                    for (uint32_t j = 0; j < n; ++j)
+                        for (uint32_t x = rows.left; x < rows.right; ++x)
+                            physical[(row + j) * w + x] = scratch[(y + j) * w + x];
+                });
+            // Partially repaint the exposed band, leaving the rest on its previous pixels.
+            for (uint32_t y = strip; y < strip + shift; ++y) {
+                const uint32_t row = rows.top + (y - rows.top + rows.offset) % (rows.bottom - rows.top);
+                physical[row * w + rows.left] = reference[y * w + rows.left] = ++color;
+            }
+            Pixels result{};
+            rows.copy_linear(w, h, [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t dest) {
+                KT_CHECK(x0 < x1 && x1 <= w && y0 < y1 && y1 <= h && dest + (y1 - y0) <= h);
+                for (uint32_t y = y0; y < y1; ++y)
+                    std::copy_n(physical.begin() + y * w + x0, x1 - x0, result.begin() + (dest + y - y0) * w + x0);
+            });
+            KT_CHECK(result == reference);
+        }
+    }
+}
+
+void test_cpu_worker_lifecycle() {
+    using cpu::CpuTileRasterizer;
+    std::cout << "[CPU] Single-threaded frames, region rendering and pool restart..." << std::endl;
+    CpuTileRasterizer::release_worker_threads();
+    RendererConfig config{};
+    config.width = config.height = 256; // 256 tiles, above the parallel dispatch threshold
+    config.force_cpu_fallback = true;
+    config.cpu_thread_count = 1;
+    auto renderer = KerneTileRenderer::create(config);
+    renderer->begin_frame();
+    renderer->draw_rect(Rect{0, 0, 256, 256}, Color(0.4f, 0.6f, 0.8f, 1.0f));
+    renderer->end_frame();
+    std::vector<uint8_t> reference(256 * 256 * 4);
+    renderer->render_to_bgra8(reference.data());
+    KT_CHECK(reference[3] == 255);
+    KT_CHECK(CpuTileRasterizer::release_worker_threads() == 0);
+
+    auto check_region = [&](uint32_t threads) {
+        renderer->set_cpu_thread_count(threads);
+        std::vector<uint8_t> pixels(reference.size());
+        renderer->render_region_to_bgra8(pixels.data(), 0, 0, config.width, config.height);
+        KT_CHECK(pixels == reference);
+    };
+    check_region(1);
+    KT_CHECK(CpuTileRasterizer::release_worker_threads() == 0);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    check_region(2);
+    KT_CHECK(CpuTileRasterizer::release_worker_threads() == 1);
+    KT_CHECK(CpuTileRasterizer::release_worker_threads() == 0);
+    check_region(2);
+    check_region(4);
+    const auto workers = CpuTileRasterizer::release_worker_threads();
+    KT_CHECK(workers >= 1 && workers <= 3);
+    std::thread releaser([] {
+        for (int i = 0; i < 16; ++i) {
+            CpuTileRasterizer::release_worker_threads();
+            std::this_thread::yield();
+        }
+    });
+    for (int i = 0; i < 16; ++i) check_region(i % 2 == 0 ? 2u : 4u);
+    releaser.join();
+    CpuTileRasterizer::release_worker_threads();
+    check_region(0);
+    KT_CHECK(CpuTileRasterizer::release_worker_threads() > 0);
+#endif
+}
 
 void test_renderer_api_lifecycle() {
     std::cout << "[Test 1] Testing KerneTileRenderer Lifecycle & Draw APIs..." << std::endl;
@@ -587,6 +682,44 @@ void test_d3d11_window_backend_runtime_smoke() {
     renderer->end_frame();
     KT_CHECK(renderer->present_computed_frame());
 
+    // Exercise wrapping in both directions, dirty tiles across the seam, a scroll without
+    // dirty tiles, a regular partial update and a resize while the rows are still rotated.
+    for (int dy : {-73, -73, -73, -73, -37, 48, 69, 0, 11}) {
+        renderer->begin_frame();
+        renderer->draw_rect({0, 0, 480, 320}, Color::black());
+        renderer->draw_rect({19, 24, 76, 98}, dy > 0 ? Color::white() : Color::black());
+        renderer->end_frame();
+        if (dy) {
+            const float extra[]{15, 23, 70, 90};
+            renderer->set_gpu_scroll_blit(3, 5, 478, 317, dy, extra, dy == -37 ? 0u : 1u);
+        }
+        KT_CHECK(renderer->present_computed_frame(true));
+        KT_CHECK(renderer->is_hardware_accelerated());
+    }
+
+    // Alternate large scrolls, small chart regions and partial draws across texture resizes.
+    for (uint32_t size : {512u, 253u, 501u}) {
+        renderer->resize(size, size);
+        const float edge = static_cast<float>(size);
+        for (int i = 0; i < 6; ++i) {
+            renderer->begin_frame();
+            renderer->draw_rect({0, 0, edge, edge}, Color::black());
+            const float y = 48.0f + ((i & 1) ? 5.0f : 0.0f);
+            renderer->draw_rect({20, y, 80, y + 12}, Color::white());
+            renderer->end_frame();
+            if (i == 1 || i == 2) {
+                renderer->set_gpu_scroll_blit(3, 2, size - 4, size - 3, i == 1 ? 5 : -5);
+            } else if (i == 3 || i == 4) {
+                const KerneTileRenderer::ChartScrollRegionPx charts[] = {
+                    {0, 0, size, size, i == 3 ? 7 : -7}, {8, 8, 100, 100, -3}
+                };
+                renderer->set_gpu_chart_scroll_blits(charts, 2);
+            }
+            KT_CHECK(renderer->present_computed_frame());
+            KT_CHECK(renderer->is_hardware_accelerated());
+        }
+    }
+
     renderer.reset();
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
@@ -679,6 +812,8 @@ int main() {
     configure_test_environment();
     std::cout << "=== Phase 10 Renderer Lifecycle Tests ===" << std::endl;
 
+    test_scroll_rows();
+    test_cpu_worker_lifecycle();
     test_renderer_api_lifecycle();
     test_m1_2_opt_in_features();
     test_pointer_reveal_4k_dirty_tile_isolation();

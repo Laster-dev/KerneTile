@@ -230,7 +230,7 @@ public:
                 if (entry.on_request_dismiss) {
                     auto req = entry.on_request_dismiss;
                     entry.dismiss_on_outside_click = false;
-                    entry.allow_hit_passthrough = true;
+                    entry.allow_hit_passthrough = !was_modal; // 模态退场动画期间仍拦截底层输入
                     const bool handled = req();
                     if (i - 1 > m_entries.size()) i = m_entries.size() + 1;
                     if (handled) {

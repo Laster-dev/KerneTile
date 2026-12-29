@@ -13,6 +13,19 @@ Window* Window::s_active_window = nullptr;
 std::vector<Window*> Window::s_live_windows;
 float Window::s_default_ui_scale = 1.0f;
 
+void Window::set_cpu_render_thread_count(uint32_t count) noexcept {
+    const uint32_t previous = s_cpu_render_thread_count;
+    if (count == previous) return;
+    s_cpu_render_thread_count = count;
+    for (Window* window : s_live_windows) {
+        if (window->m_renderer) window->m_renderer->set_cpu_thread_count(count);
+    }
+    // 缩小并发上限时也回收已创建的后台线程，单线程模式无需等到进程退出。
+    if (count != 0 && (previous == 0 || count < previous)) {
+        Application::release_cpu_render_threads();
+    }
+}
+
 void Window::set_ui_scale(float scale) {
     const float clamped = std::clamp(scale, 0.5f, 2.5f);
     if (std::abs(m_ui_scale - clamped) < 0.001f) return;
@@ -690,6 +703,7 @@ void Window::ensure_renderer() {
     cfg.enable_pixel_snapping = m_pixel_snapping_enabled;
     cfg.enable_font_gamma = m_font_gamma_enabled;
     cfg.enable_acrylic_grain = m_acrylic_grain_enabled;
+    cfg.cpu_thread_count = s_cpu_render_thread_count;
     if (is_transparent_os_popup || !s_hardware_acceleration_enabled) {
         // 逐像素透明 OS 浮窗或关闭硬件加速时统一走轻量 CPU 瓦片光栅器
         cfg.force_cpu_fallback = true;
@@ -2341,19 +2355,14 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
         case PlatformEventType::PointerDown: {
             // 独立 OS 浮窗外部点击自动关闭（点击宿主窗口任意位置均视为浮窗外部）
             // 左键关闭浮窗后吞掉事件防误触；右键关闭旧浮窗后继续向下派发，使表格/列表右键切行可一步弹出新菜单
-            bool dismissed_popup = false;
-            if (dismiss_auto_os_popups()) {
-                dismissed_popup = true;
+            const bool dismissed_popup = dismiss_auto_os_popups();
+            // 模态遮罩必须吞掉所有按键，即使 invalidate() 同步完成退场并移除了浮层。
+            const bool blocked_by_modal = !dismissed_popup && m_overlay_manager.process_outside_clicks_on_down(pe.position);
+            if (blocked_by_modal) {
+                request_redraw();
+                if (m_platform_window) m_platform_window->invalidate();
             }
-            // 浮层外部点击自动关闭与模态遮罩判定
-            if (!dismissed_popup && m_overlay_manager.has_active_overlay()) {
-                if (m_overlay_manager.process_outside_clicks_on_down(pe.position)) {
-                    request_redraw();
-                    if (m_platform_window) m_platform_window->invalidate();
-                    dismissed_popup = true;
-                }
-            }
-            if (dismissed_popup && pe.button != PointerButton::Secondary) {
+            if (blocked_by_modal || (dismissed_popup && pe.button != PointerButton::Secondary)) {
                 // 关闭浮窗的同时，如果点击位置不在当前聚焦的文本编辑框内，则让编辑框立即失焦
                 if (RenderBox* cur = m_focus_manager.focused_node(); cur && cur->as_text_input_client()) {
                     HitTestResult blur_hit = m_event_dispatcher.perform_hit_test(

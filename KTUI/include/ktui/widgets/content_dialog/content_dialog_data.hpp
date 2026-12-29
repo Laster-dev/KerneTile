@@ -48,6 +48,7 @@ struct ContentDialogDesc {
     bool acrylic_grain{false};
     WidgetPtr content_widget{nullptr};
     Fn<void(ContentDialogResult)> on_result{nullptr};
+    bool dismiss_on_outside_click{false};
 };
 
 } // namespace ktui

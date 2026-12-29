@@ -17,6 +17,7 @@ ktui::ContentDialog("保存未提交的更改？")
     .primary_button("保存")
     .secondary_button("不保存")
     .close_button("取消")
+    .dismiss_on_outside_click(true)
     .width(420.0f)
     .on_result([](ktui::ContentDialogResult res) {
         if (res == ktui::ContentDialogResult::Primary) { /* 保存 */ }
@@ -37,6 +38,8 @@ ktui::ContentDialog("保存未提交的更改？")
 | :--- | :--- | :--- | :--- |
 | `.title(...)` | `std::string` | — | 主标题文案 |
 | `.content(...)` | `std::string` | — | 主体文本内容或自定义内容 |
+| `.content_widget(...)` | `WidgetPtr` | `nullptr` | 内嵌自定义子控件树 |
+| `.child(...)` | `WidgetPtr` | `nullptr` | 内嵌自定义子控件树（别名） |
 | `.primary_button_text(...)` | `std::string` | — | 主确认按钮文案 |
 | `.primary_button(...)` | `std::string` | — | 主确认按钮文案 |
 | `.secondary_button_text(...)` | `std::string` | — | 次要操作按钮文案 |
@@ -46,6 +49,7 @@ ktui::ContentDialog("保存未提交的更改？")
 | `.width(...)` | `float` | `420.0f` | 显式宽度（逻辑像素） |
 | `.directional_rim(...)` | `bool` | `false` | 是否开启光源方向性高光边框 |
 | `.acrylic_grain(...)` | `bool` | `false` | 是否启用亚克力微颗粒噪点质感 |
+| `.dismiss_on_outside_click(...)` | `bool` | `false` | 点击遮罩时关闭对话框并返回 None |
 | `.style<T>()` | `template <ConcreteStyle>` | — | 为当前单控件注入自定义 I*Style 样式实现（最高优先级） |
 | `.style(ConcreteStyle&& prototype)` | `ConcreteStyle&& prototype` | — | 为当前单控件注入自定义 I*Style 样式实现（最高优先级） |
 
@@ -72,7 +76,9 @@ scope.use<ktui::IContentDialogStyle, MyCustomStyle>();
 
 ## 交互与注意事项
 
-弹出期间自动拦截底层输入，按 `Esc` 触发关闭按钮结果。
+弹出期间自动拦截底层输入，按 `Esc` 会返回 `ContentDialogResult::None`。
+
+默认点击遮罩会保留对话框。使用 `.dismiss_on_outside_click(true)` 或设置 `ContentDialogDesc::dismiss_on_outside_click = true` 后，点击遮罩会触发一次 `ContentDialogResult::None` 并播放退场动画。点击对话框内部空白处不会关闭。
 
 <RelatedLinks :items="[
   { title: 'FileDialog 文件对话框', description: '调用系统原生打开/保存/选目录框', link: '/widgets/feedback/file-dialog' },

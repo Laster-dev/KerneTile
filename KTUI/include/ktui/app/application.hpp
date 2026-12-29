@@ -114,6 +114,18 @@ public:
         return Window::hardware_acceleration_enabled();
     }
 
+    // UI 线程调用，作用于已有与新建窗口。0 自适应，1 仅调用线程，其他值含调用线程。
+    static void set_cpu_render_thread_count(uint32_t count) noexcept {
+        Window::set_cpu_render_thread_count(count);
+    }
+    [[nodiscard]] static uint32_t cpu_render_thread_count() noexcept {
+        return Window::cpu_render_thread_count();
+    }
+    // 等待当前并行任务完成，返回回收的共享后台线程数。保留配置，后续按需重建。
+    static uint32_t release_cpu_render_threads() noexcept {
+        return kernetile::cpu::CpuTileRasterizer::release_worker_threads();
+    }
+
     // ==================== 全局动效与鼠标光晕开关 ====================
     [[nodiscard]] static bool animations_enabled() noexcept {
         return MotionSettings::animations_enabled();

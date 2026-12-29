@@ -6,6 +6,8 @@
 #include <span>
 #include <vector>
 
+namespace kernetile { class KerneTileRendererImpl; }
+
 namespace kernetile::tile {
 
 struct BinningResult {
@@ -20,7 +22,7 @@ public:
     explicit TileBinner(size_t initial_tile_capacity = 32400) {
         m_tile_counts.reserve(initial_tile_capacity);
         m_tile_occluded_from.reserve(initial_tile_capacity);
-        m_write_cursors.reserve(initial_tile_capacity);
+        m_prev_tile_occluded_from.reserve(initial_tile_capacity);
     }
 
     [[nodiscard]] const BinningResult& bin_primitives(
@@ -34,6 +36,9 @@ public:
     }
 
 private:
+    friend class DirtyTracker;
+    friend class kernetile::KerneTileRendererImpl;
+
     struct PrimBinMeta {
         uint16_t tx0{0};
         uint16_t ty0{0};
@@ -44,7 +49,6 @@ private:
         uint16_t h_tx1{0};
         uint16_t h_ty1{0};
         uint8_t  visible{0};
-        uint8_t  solid{0};
         uint8_t  hollow{0};
     };
 
@@ -57,10 +61,13 @@ private:
     };
 
     std::vector<ResolvedClip> m_resolved_clips;
+    uint32_t m_tiles_x{0};
+    bool m_reused_bins{false};
     std::vector<PrimBinMeta> m_prim_meta;
+    std::vector<PrimBinMeta> m_prev_prim_meta;
     std::vector<uint32_t> m_tile_counts;
     std::vector<uint32_t> m_tile_occluded_from;
-    std::vector<uint32_t> m_write_cursors;
+    std::vector<uint32_t> m_prev_tile_occluded_from;
     BinningResult m_result;
 };
 

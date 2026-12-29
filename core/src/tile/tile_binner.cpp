@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace kernetile::tile {
 
@@ -12,6 +13,16 @@ const BinningResult& TileBinner::bin_primitives(
     std::span<const core::ClipRect> clips)
 {
     const uint32_t total_tiles = grid.get_total_tiles();
+    // 空视口没有有效瓦片。跨过原点的图元仍可能通过下方的边界比较。
+    if (total_tiles == 0) {
+        m_reused_bins = false;
+        m_tiles_x = 0;
+        m_result.headers.clear();
+        m_result.indices.clear();
+        m_result.max_primitives_per_tile = 0;
+        m_result.total_indices_count = 0;
+        return m_result;
+    }
     const uint32_t num_tiles_x = grid.get_num_tiles_x();
     const uint32_t num_tiles_y = grid.get_num_tiles_y();
     const uint32_t prim_count = static_cast<uint32_t>(primitives.size());
@@ -19,7 +30,8 @@ const BinningResult& TileBinner::bin_primitives(
     const float vp_w = static_cast<float>(grid.get_width());
     const float vp_h = static_cast<float>(grid.get_height());
 
-    m_tile_counts.assign(total_tiles, 0u);
+    m_prev_tile_occluded_from.swap(m_tile_occluded_from);
+    m_prev_prim_meta.swap(m_prim_meta);
     m_tile_occluded_from.assign(total_tiles, 0u);
     m_prim_meta.resize(prim_count);
 
@@ -154,7 +166,6 @@ const BinningResult& TileBinner::bin_primitives(
         meta.tx1 = static_cast<uint16_t>(tx1);
         meta.ty1 = static_cast<uint16_t>(ty1);
         meta.visible = 1;
-        meta.solid = can_occlude ? 1 : 0;
 
         // 空心描边瓦片级内部剔除：全屏外框/大表格边框/大卡片边框仅分箱到四条边缘瓦片，跳过数千个纯内部空瓦片
         if (prim.border_width > 0.0f && prim.shadow_blur <= 0.0f &&
@@ -227,99 +238,87 @@ const BinningResult& TileBinner::bin_primitives(
         }
     }
 
-    // 2. 第一遍扁平计数 (零每瓦片堆分配，空心描边跳过纯内部瓦片)
-    for (uint32_t prim_id = 0; prim_id < prim_count; ++prim_id) {
-        const auto& meta = m_prim_meta[prim_id];
-        if (!meta.visible) continue;
-        if (meta.hollow) {
+    // 只要网格、各图元的瓦片范围（含空心区域）和最终遮挡关系相同，
+    // 上次的索引及偏移仍有效。颜色、采样等内容变化仍由 DirtyTracker 检测。
+    static_assert(std::has_unique_object_representations_v<PrimBinMeta>);
+    m_reused_bins = m_tiles_x == num_tiles_x && m_prim_meta.size() == m_prev_prim_meta.size() &&
+        (m_prim_meta.empty() || std::memcmp(m_prim_meta.data(), m_prev_prim_meta.data(),
+                                            m_prim_meta.size() * sizeof(PrimBinMeta)) == 0) &&
+        m_tile_occluded_from == m_prev_tile_occluded_from;
+    if (m_reused_bins) {
+        return m_result;
+    }
+    m_tiles_x = num_tiles_x;
+
+    // 两遍遍历共用瓦片范围和空心剔除规则，保证计数与实际写入一致。
+    auto for_each_span = [&](auto visit) {
+        for (uint32_t prim_id = 0; prim_id < prim_count; ++prim_id) {
+            const auto& meta = m_prim_meta[prim_id];
+            if (!meta.visible) continue;
             for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-                const uint32_t row_base = ty * num_tiles_x;
-                if (ty >= meta.h_ty0 && ty <= meta.h_ty1) {
-                    for (uint32_t tx = meta.tx0; tx < meta.h_tx0; ++tx) {
-                        const uint32_t tile_id = row_base + tx;
-                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
-                    }
-                    for (uint32_t tx = static_cast<uint32_t>(meta.h_tx1) + 1u; tx <= meta.tx1; ++tx) {
-                        const uint32_t tile_id = row_base + tx;
-                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
-                    }
+                const uint32_t row = ty * num_tiles_x;
+                const uint32_t first = row + meta.tx0;
+                const uint32_t end = row + meta.tx1 + 1u;
+                if (meta.hollow && ty >= meta.h_ty0 && ty <= meta.h_ty1) {
+                    visit(first, row + meta.h_tx0, prim_id);
+                    visit(row + meta.h_tx1 + 1u, end, prim_id);
                 } else {
-                    for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                        const uint32_t tile_id = row_base + tx;
-                        if (prim_id >= m_tile_occluded_from[tile_id]) m_tile_counts[tile_id]++;
-                    }
-                }
-            }
-        } else {
-            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-                const uint32_t row_base = ty * num_tiles_x;
-                for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                    const uint32_t tile_id = row_base + tx;
-                    if (prim_id >= m_tile_occluded_from[tile_id]) {
-                        m_tile_counts[tile_id]++;
-                    }
+                    visit(first, end, prim_id);
                 }
             }
         }
-    }
+    };
+
+    // 2. 统计遮挡剔除后的图元数
+    m_tile_counts.assign(total_tiles, 0u);
+    auto* counts = m_tile_counts.data();
+    const auto* occluded_from = m_tile_occluded_from.data();
+    for_each_span([&](uint32_t first, uint32_t end, uint32_t prim_id) {
+        for (uint32_t t = first; t < end; ++t) {
+            counts[t] += static_cast<uint32_t>(prim_id >= occluded_from[t]);
+        }
+    });
 
     // 3. 前缀和构建 TileHeader 与单次连续索引缓冲
     m_result.headers.resize(total_tiles);
-    m_write_cursors.resize(total_tiles);
+    auto* write_cursors = counts; // 计数转换为前缀和后原地复用
 
     size_t running_offset = 0;
     uint32_t max_count = 0;
     for (uint32_t t = 0; t < total_tiles; ++t) {
-        const uint32_t cnt = m_tile_counts[t];
+        const uint32_t cnt = counts[t];
         const uint16_t clamped_cnt = static_cast<uint16_t>(std::min<uint32_t>(cnt, 65535u));
         m_result.headers[t] = core::TileHeader{
             .primitive_offset = static_cast<uint32_t>(running_offset),
             .primitive_count = clamped_cnt,
             .flags = 0
         };
-        m_write_cursors[t] = static_cast<uint32_t>(running_offset);
+        write_cursors[t] = static_cast<uint32_t>(running_offset);
         if (clamped_cnt > max_count) max_count = clamped_cnt;
         running_offset += clamped_cnt;
     }
 
     m_result.indices.resize(running_offset);
 
-    // 4. 第二遍顺序分散写入 (严格保持图元绘制顺序，空心描边跳过纯内部瓦片)
-    auto emit_tile_ref = [&](uint32_t tile_id, uint32_t prim_id) noexcept {
-        if (prim_id >= m_tile_occluded_from[tile_id]) {
-            const uint32_t end_off = m_result.headers[tile_id].primitive_offset + m_result.headers[tile_id].primitive_count;
-            if (m_write_cursors[tile_id] < end_off) {
-                m_result.indices[m_write_cursors[tile_id]++] = prim_id;
+    // 4. 只有某个瓦片达到 16 位计数上限时才需要检查写入边界。
+    // 常规情况下每个图元引用恰好写入一次，无需逐个回读 TileHeader。
+    auto* indices = m_result.indices.data();
+    if (max_count < UINT16_MAX) {
+        for_each_span([&](uint32_t first, uint32_t end, uint32_t prim_id) {
+            for (uint32_t t = first; t < end; ++t) {
+                if (prim_id >= occluded_from[t]) indices[write_cursors[t]++] = prim_id;
             }
-        }
-    };
-    for (uint32_t prim_id = 0; prim_id < prim_count; ++prim_id) {
-        const auto& meta = m_prim_meta[prim_id];
-        if (!meta.visible) continue;
-        if (meta.hollow) {
-            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-                const uint32_t row_base = ty * num_tiles_x;
-                if (ty >= meta.h_ty0 && ty <= meta.h_ty1) {
-                    for (uint32_t tx = meta.tx0; tx < meta.h_tx0; ++tx) {
-                        emit_tile_ref(row_base + tx, prim_id);
-                    }
-                    for (uint32_t tx = static_cast<uint32_t>(meta.h_tx1) + 1u; tx <= meta.tx1; ++tx) {
-                        emit_tile_ref(row_base + tx, prim_id);
-                    }
-                } else {
-                    for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                        emit_tile_ref(row_base + tx, prim_id);
-                    }
+        });
+    } else {
+        for_each_span([&](uint32_t first, uint32_t end, uint32_t prim_id) {
+            for (uint32_t t = first; t < end; ++t) {
+                if (prim_id < occluded_from[t]) continue;
+                const auto& header = m_result.headers[t];
+                if (write_cursors[t] < header.primitive_offset + header.primitive_count) {
+                    indices[write_cursors[t]++] = prim_id;
                 }
             }
-        } else {
-            for (uint32_t ty = meta.ty0; ty <= meta.ty1; ++ty) {
-                const uint32_t row_base = ty * num_tiles_x;
-                for (uint32_t tx = meta.tx0; tx <= meta.tx1; ++tx) {
-                    emit_tile_ref(row_base + tx, prim_id);
-                }
-            }
-        }
+        });
     }
 
     m_result.max_primitives_per_tile = max_count;

@@ -105,7 +105,6 @@ public:
     template <typename Fn>
     void parallel_for_tiles(uint32_t tile_count, uint32_t requested_threads, Fn&& fn) {
         if (tile_count == 0) return;
-        const uint32_t max_workers = static_cast<uint32_t>(m_workers.size()) + 1u;
         // 局部悬停/光影/行刷新通常只有 20~128 个脏瓦片，单线程 <0.3ms 即可完成；
         // 避免 <=128 瓦片时 notify_all 唤醒全部后台线程引发锁争抢与内核调度高 CPU 占用
         if (requested_threads <= 1u || tile_count <= 128u) {
@@ -114,16 +113,18 @@ public:
             }
             return;
         }
-        const uint32_t scaled_threads = std::max(1u, tile_count / 64u);
-        const uint32_t active_threads = std::min({requested_threads, max_workers, scaled_threads});
-        if (active_threads <= 1u) {
-            for (uint32_t i = 0; i < tile_count; ++i) {
-                fn(i);
-            }
-            return;
-        }
+        static const uint32_t max_threads = [] {
+            const uint32_t hw = std::thread::hardware_concurrency();
+            return std::clamp(hw == 0 ? 4u : hw, 2u, 8u);
+        }();
+        const uint32_t active_threads = std::min({requested_threads, max_threads, tile_count / 64u});
 
         std::lock_guard<std::mutex> submit_lock(m_submit_mutex);
+        // 新线程从上一批的代数开始等待，避免扩容或重建时执行已失效的任务。
+        while (m_workers.size() < active_threads - 1u) {
+            const auto id = static_cast<uint32_t>(m_workers.size());
+            m_workers.emplace_back([this, id, generation = m_generation] { worker_main(id, generation); });
+        }
 
         using RawFn = std::remove_reference_t<Fn>;
         auto thunk = [](void* ctx, uint32_t idx) {
@@ -154,28 +155,27 @@ public:
         }
     }
 
-private:
-    CpuTileThreadPool() {
-        uint32_t hw = std::thread::hardware_concurrency();
-        if (hw == 0) hw = 4;
-        uint32_t bg_count = std::clamp(hw, 2u, 8u) - 1u;
-        m_workers.reserve(bg_count);
-        for (uint32_t id = 0; id < bg_count; ++id) {
-            m_workers.emplace_back([this, id]() { worker_main(id); });
-        }
-    }
-
-    ~CpuTileThreadPool() {
+    uint32_t release_workers() noexcept {
+        // 与提交共用锁，确保没有仍在访问调用方帧缓冲区的任务。
+        std::lock_guard<std::mutex> submit_lock(m_submit_mutex);
+        const auto count = static_cast<uint32_t>(m_workers.size());
+        if (count == 0) return 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_stop = true;
-            ++m_generation;
         }
         m_cv.notify_all();
         for (auto& t : m_workers) {
             if (t.joinable()) t.join();
         }
+        m_workers.clear();
+        m_stop = false;
+        return count;
     }
+
+private:
+    CpuTileThreadPool() = default;
+    ~CpuTileThreadPool() { release_workers(); }
 
     static constexpr uint32_t kChunkSize = 16u;
 
@@ -190,8 +190,7 @@ private:
         }
     }
 
-    void worker_main(uint32_t worker_id) {
-        uint64_t seen_gen = 0;
+    void worker_main(uint32_t worker_id, uint64_t seen_gen) {
         while (true) {
             void* ctx = nullptr;
             void (*fn)(void*, uint32_t) = nullptr;
@@ -385,6 +384,14 @@ inline float eval_acrylic_grain(float p_x, float p_y, float scale) noexcept {
 }
 
 } // namespace
+
+uint32_t CpuTileRasterizer::release_worker_threads() noexcept {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    return 0;
+#else
+    return CpuTileThreadPool::instance().release_workers();
+#endif
+}
 
 uint32_t CpuTileRasterizer::calculate_worker_threads(uint32_t dirty_tile_count, uint32_t cpu_cores) noexcept {
     if (cpu_cores == 0) cpu_cores = 1;
@@ -3052,8 +3059,8 @@ void apply_backdrop_blur_prim(
         composite_row(r);
     }
 #else
-    const uint32_t cpu_cores = std::thread::hardware_concurrency();
-    const uint32_t threads = (thread_count > 0) ? thread_count : std::clamp(cpu_cores, 1u, 8u);
+    const uint32_t threads = thread_count > 0 ? thread_count
+        : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
     if (threads <= 1u || box_h < 32u || static_cast<uint64_t>(box_w) * box_h < 16384u) {
         for (uint32_t r = 0; r < box_h; ++r) {
             composite_row(r);
@@ -3188,10 +3195,9 @@ void CpuTileRasterizer::render(
             run_tile(i);
         }
 #else
-        const uint32_t cpu_cores = std::thread::hardware_concurrency();
         const uint32_t threads = (params.thread_count > 0)
             ? params.thread_count
-            : calculate_worker_threads(list_count, cpu_cores);
+            : calculate_worker_threads(list_count, std::thread::hardware_concurrency());
         if (threads <= 1u || list_count <= 8u) {
             for (uint32_t i = 0; i < list_count; ++i) {
                 run_tile(i);

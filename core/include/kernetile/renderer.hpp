@@ -76,6 +76,7 @@ struct RendererConfig {
     bool enable_font_gamma{true};        // 暗色/亮色文字光渗补偿 (Irradiation Illusion Compensation，默认开启，可手动关闭)
     bool enable_acrylic_grain{false};    // 零纹理亚克力微颗粒噪点 (Zero-Texture Acrylic Micro-Grain，按需开启)
     bool transparent_swapchain{false};   // 透明合成交换链 (Windows DirectComposition 预乘 Alpha，用于系统原生 Mica/Acrylic)
+    uint32_t cpu_thread_count{0};        // CPU 光栅化并发上限，含调用线程。0 自适应，1 单线程
 };
 
 struct FrameStats {
@@ -165,6 +166,7 @@ public:
 
     virtual void set_acrylic_grain_enabled(bool enabled) { (void)enabled; }
     [[nodiscard]] virtual bool is_acrylic_grain_enabled() const noexcept { return false; }
+    virtual void set_cpu_thread_count(uint32_t count) noexcept { (void)count; }
 
     virtual void draw_linear_gradient(
         math::Rect rect,

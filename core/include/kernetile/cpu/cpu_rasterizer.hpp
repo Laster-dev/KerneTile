@@ -25,6 +25,9 @@ public:
     // 规避微小局部重绘下的线程同步与上下文切换开销反噬
     static uint32_t calculate_worker_threads(uint32_t dirty_tile_count, uint32_t cpu_cores) noexcept;
 
+    // 等待当前并行任务完成并回收共享线程池，返回回收的后台线程数。后续并行任务会按需重建。
+    static uint32_t release_worker_threads() noexcept;
+
     // 外部持久化动态缓冲直通引用 (纯 CPU 模式下免除 DynamicAtlas 二次拷贝)
     struct DirectImageRef {
         const uint8_t* rgba8_pixels{nullptr};
@@ -50,7 +53,7 @@ public:
         uint32_t                           color_atlas_height{0};
         std::span<const DirectImageRef>    direct_images{};
         std::span<const float>             waveform_data{}; // 原生波形图元的 1D 归一化高度数据
-        uint32_t                           thread_count{0}; // 0 代表自适应计算
+        uint32_t                           thread_count{0}; // 0 自适应，1 仅调用线程，其他值为含调用线程的并发上限
         bool                               mica_enabled{false};
         std::array<uint32_t, 16>           mica_grid{};
         bool                               enable_dithering{false};

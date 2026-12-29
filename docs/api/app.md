@@ -31,6 +31,20 @@
 | `pump_events(bool wait, uint32_t timeout_ms)` / `step(float dt)` | 单步事件轮询与无头测试虚拟时钟步进 |
 | `is_running()` / `exit_code()` | 运行状态与退出码 |
 
+### CPU 渲染线程
+
+在 UI 线程调用以下静态方法。设置对所有现有和新建的 KTUI 窗口生效，涵盖 CPU 全帧、局部重绘和背景合成，不改变 GPU 加速开关。
+
+```cpp
+ktui::Application::set_cpu_render_thread_count(1); // 仅由调用线程渲染，回收已有后台线程
+ktui::Application::set_cpu_render_thread_count(4); // 含调用线程在内，最多 4 个线程
+auto limit = ktui::Application::cpu_render_thread_count(); // 读回配置值
+auto released = ktui::Application::release_cpu_render_threads(); // 返回本次回收的后台线程数
+ktui::Application::set_cpu_render_thread_count(0); // 恢复默认自适应调度
+```
+
+线程数是并发上限。实际并发取决于硬件与任务量，当前最多使用 8 个线程，小范围重绘可能只用调用线程。手动释放会等待当前并行任务完成，保留线程数设置。后续并行渲染会按需重建共享线程池。需要持续保持单线程时，设置为 `1` 即可。
+
 ## `Window` 事件回调（完整）
 
 | 回调注册方法 | 签名类型 | 说明 |

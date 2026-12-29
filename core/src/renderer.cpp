@@ -1,5 +1,6 @@
 #include "kernetile/renderer.hpp"
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -35,10 +36,10 @@ public:
         m_config.width = new_width;
         m_config.height = new_height;
         m_grid = tile::TileGrid(new_width, new_height);
-        m_dirty_tracker = tile::DirtyTracker(m_grid.get_total_tiles());
+        m_full_compute_tiles_valid = false;
+        // update() 会按需扩容。保留上一帧结果及容量，避免拖动窗口时反复分配。
         m_dirty_tracker.reset(); // 强制全量重绘 (包含空/Mica 背景瓦片)，彻底杜绝宽变步长错位花屏
 #if !defined(NDEBUG)
-        m_scene_dirty_tracker = tile::DirtyTracker(m_grid.get_total_tiles());
         m_scene_dirty_tracker.reset();
 #endif
         m_gpu_full_frame = true;
@@ -444,6 +445,10 @@ public:
 
     bool is_acrylic_grain_enabled() const noexcept override {
         return m_config.enable_acrylic_grain;
+    }
+
+    void set_cpu_thread_count(uint32_t count) noexcept override {
+        m_config.cpu_thread_count = count;
     }
 
     void draw_linear_gradient(
@@ -1086,7 +1091,7 @@ public:
         }
 
         // 1. 瓦片网格图元分箱、裁剪链求交与实心遮挡剔除
-        m_last_binning = m_binner.bin_primitives(
+        const auto& binning = m_binner.bin_primitives(
             m_grid,
             m_primitives,
             m_config.enable_occlusion_culling,
@@ -1094,55 +1099,70 @@ public:
 
         auto t1 = std::chrono::high_resolution_clock::now();
 
+        // 两次提交之间可能分箱多次，任一帧重新分箱都会使旧的全屏列表失效。
+        if (!m_binner.m_reused_bins) m_full_compute_tiles_valid = false;
+
+        // 通常每次 end_frame 后立即 present，可直接读取追踪器的结果。只有多帧合并
+        // 提交时，才需要在 update 覆盖上一帧前保存尚未提交的增量。
+        const auto& previous = m_dirty_tracker.get_result();
+        if (!m_has_pending_gpu_frame || m_gpu_full_frame || m_external_mode == ExternalOverlayMode::D3D9) {
+            m_pending_dirty_bits.clear();
+        } else if (m_pending_dirty_bits.empty() && previous.dirty_count != 0) {
+            const auto total = m_grid.get_total_tiles();
+            const auto words = (static_cast<size_t>(total) + 63) / 64;
+            if (previous.dirty_count == total) {
+                // 全屏变化时批量置位，末尾不满 64 个瓦片的部分只保留有效位。
+                m_pending_dirty_bits.assign(words, UINT64_MAX);
+                m_pending_dirty_bits.back() = last_tile_mask(total);
+            } else {
+                m_pending_dirty_bits.resize(words);
+                accumulate_dirty_tiles(previous.dirty_tiles);
+            }
+        }
         // 2. FNV-1a 脏瓦片哈希追踪 (按图元内容、裁剪几何链与波形采样数据精确局部标脏)
-        m_last_dirty_result = m_dirty_tracker.update(
+        const auto& dirty = m_dirty_tracker.update_impl(
             m_grid,
-            m_last_binning.headers,
-            m_last_binning.indices,
+            binning.headers,
+            binning.indices,
             m_primitives,
             clips,
-            m_waveform_data);
+            m_waveform_data,
+            &m_binner);
 
-        // 记录性能与帧指标
-        // 累积尚未被 GPU 呈现消费的脏瓦片：同一次 present 之前若发生多次 end_frame()，
-        // DirtyTracker 的签名已被前一次推进，后一次结果只含增量；仅取最后一次会永久丢失前序脏瓦片 (花屏/残缺)。
-        {
-            const uint32_t total_t = m_grid.get_total_tiles();
-            if (m_pending_dirty_mask.size() != total_t) {
-                m_pending_dirty_mask.assign(total_t, 1u);
-            }
-            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
-                if (dt.tile_id < total_t) m_pending_dirty_mask[dt.tile_id] = 1u;
-            }
+        if (dirty.dirty_count == m_grid.get_total_tiles()) {
+            m_pending_dirty_bits.clear(); // 本帧已包含全部瓦片
+        } else if (!m_pending_dirty_bits.empty()) {
+            accumulate_dirty_tiles(dirty.dirty_tiles);
         }
 
         m_last_stats.frame_index = m_frame_index;
         m_last_stats.total_primitives = static_cast<uint32_t>(m_primitives.size());
         m_last_stats.total_tiles = m_grid.get_total_tiles();
-        m_last_stats.dirty_tiles = m_last_dirty_result.dirty_count;
-        m_last_stats.culling_ratio = m_last_dirty_result.culling_ratio * 100.0;
+        m_last_stats.dirty_tiles = dirty.dirty_count;
+        m_last_stats.culling_ratio = dirty.culling_ratio * 100.0;
         m_last_stats.cpu_binning_time_us = std::chrono::duration<double, std::micro>(t1 - t0).count();
 
 #if !defined(NDEBUG)
         // 仅 Debug 模式：对纯业务场景图元独立计算脏瓦片，彻底消除调试浮层自反馈循环
         if (m_has_scene_split && m_scene_prim_count <= m_primitives.size()) {
             std::span<const core::UiPrimitive> scene_prims{m_primitives.data(), m_scene_prim_count};
-            auto scene_bin = m_scene_binner.bin_primitives(
+            const auto& scene_bin = m_scene_binner.bin_primitives(
                 m_grid,
                 scene_prims,
                 m_config.enable_occlusion_culling,
                 clips);
-            m_last_scene_dirty_result = m_scene_dirty_tracker.update(
+            const auto& scene_dirty = m_scene_dirty_tracker.update_impl(
                 m_grid,
                 scene_bin.headers,
                 scene_bin.indices,
                 scene_prims,
                 clips,
-                m_waveform_data);
+                m_waveform_data,
+                &m_scene_binner);
             m_last_scene_stats = m_last_stats;
             m_last_scene_stats.total_primitives = static_cast<uint32_t>(m_scene_prim_count);
-            m_last_scene_stats.dirty_tiles = m_last_scene_dirty_result.dirty_count;
-            m_last_scene_stats.culling_ratio = m_last_scene_dirty_result.culling_ratio * 100.0;
+            m_last_scene_stats.dirty_tiles = scene_dirty.dirty_count;
+            m_last_scene_stats.culling_ratio = scene_dirty.culling_ratio * 100.0;
         } else {
             m_last_scene_stats = m_last_stats;
         }
@@ -1300,8 +1320,6 @@ public:
     }
 
     compute::Frame build_compute_frame(bool force_all_tiles, bool consume_dirty) {
-        m_compute_tiles.clear();
-        const uint32_t total_tiles = m_grid.get_total_tiles();
         bool has_backdrop_filter = false;
         std::vector<math::Rect> cur_reveal_boxes;
         for (const auto& p : m_primitives) {
@@ -1322,183 +1340,25 @@ public:
         const bool full_frame = force_all_tiles || m_gpu_full_frame || has_backdrop_filter;
         compute::ScrollBlitOp active_scroll_blit{};
         std::vector<compute::ScrollBlitOp> active_chart_ops;
-        if (!full_frame && consume_dirty && m_gpu_active && m_config.width > 0 && m_config.height > 0) {
-            if (m_pending_gpu_scroll_blit.valid) {
+        m_scroll_skip_bits.clear();
+        m_scroll_extra_bits.clear();
+        if (!full_frame && consume_dirty && m_gpu_active && m_grid.get_total_tiles() != 0) {
+            const auto& scroll = m_pending_gpu_scroll_blit;
+            if (scroll.valid && std::abs(int64_t{scroll.dy_px}) < scroll.vy1 - scroll.vy0) {
                 active_scroll_blit = std::move(m_pending_gpu_scroll_blit);
             }
-            for (auto& op : m_pending_chart_scroll_blits) {
-                const uint32_t k = static_cast<uint32_t>(std::abs(op.dx_px));
-                if (op.valid && op.dx_px != 0 && op.vx1 > op.vx0 && op.vy1 > op.vy0 &&
-                    k > 0 && k < (op.vx1 - op.vx0) / 2) {
-                    active_chart_ops.push_back(std::move(op));
-                }
+            active_chart_ops = std::move(m_pending_chart_scroll_blits);
+            std::erase_if(active_chart_ops, [](const compute::ScrollBlitOp& op) {
+                return std::abs(int64_t{op.dx_px}) >= (op.vx1 - op.vx0) / 2;
+            });
+            if (active_scroll_blit.valid || !active_chart_ops.empty()) {
+                prepare_scroll_masks(active_scroll_blit, active_chart_ops, cur_reveal_boxes);
             }
         }
         m_pending_gpu_scroll_blit = {};
         m_pending_chart_scroll_blits.clear();
 
-        if (m_last_binning.headers.size() == total_tiles) {
-            auto append = [this](uint32_t x, uint32_t y, uint32_t id) {
-                const auto& tile = m_last_binning.headers[id];
-                m_compute_tiles.push_back({x, y, tile.primitive_offset, tile.primitive_count});
-            };
-            if (full_frame) {
-                for (uint32_t id = 0; id < total_tiles; ++id) {
-                    const auto coord = m_grid.get_tile_coord(id);
-                    append(coord.x, coord.y, id);
-                }
-            } else if (consume_dirty) {
-                struct SkipRect { uint32_t x0, y0, x1, y1; };
-                std::vector<SkipRect> skip_rects;
-                if (active_scroll_blit.valid) {
-                    const uint32_t shift = static_cast<uint32_t>(std::abs(active_scroll_blit.dy_px));
-                    const uint32_t vh = active_scroll_blit.vy1 - active_scroll_blit.vy0;
-                    if (shift > 0 && shift < vh) {
-                        SkipRect sr{active_scroll_blit.vx0, 0u, active_scroll_blit.vx1, 0u};
-                        if (active_scroll_blit.dy_px < 0) {
-                            sr.y0 = active_scroll_blit.vy0;
-                            sr.y1 = active_scroll_blit.vy1 - shift;
-                        } else {
-                            sr.y0 = active_scroll_blit.vy0 + shift;
-                            sr.y1 = active_scroll_blit.vy1;
-                        }
-                        if (sr.x1 > sr.x0 && sr.y1 > sr.y0) skip_rects.push_back(sr);
-                    } else {
-                        active_scroll_blit = {};
-                    }
-                }
-                for (auto& op : active_chart_ops) {
-                    const uint32_t k = static_cast<uint32_t>(std::abs(op.dx_px));
-                    SkipRect sr{};
-                    sr.y0 = op.vy0;
-                    sr.y1 = op.vy1;
-                    if (op.dx_px < 0) {
-                        sr.x0 = op.vx0;
-                        sr.x1 = op.vx1 - k;
-                    } else {
-                        sr.x0 = op.vx0 + k;
-                        sr.x1 = op.vx1;
-                    }
-                    if (sr.x1 > sr.x0 && sr.y1 > sr.y0) {
-                        skip_rects.push_back(sr);
-                    } else {
-                        op.valid = false;
-                    }
-                }
-                std::vector<uint32_t> all_extra_ltrb;
-                auto collect_extra = [&](const compute::ScrollBlitOp& op) {
-                    if (!op.valid || op.extra_dirty_count == 0) return;
-                    for (uint32_t i = 0; i < op.extra_dirty_count; ++i) {
-                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 0]);
-                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 1]);
-                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 2]);
-                        all_extra_ltrb.push_back(op.extra_dirty_ltrb[i * 4 + 3]);
-                    }
-                };
-                collect_extra(active_scroll_blit);
-                for (const auto& op : active_chart_ops) collect_extra(op);
-                const uint32_t extra_count = static_cast<uint32_t>(all_extra_ltrb.size() / 4u);
-                const bool has_skip_rect = !skip_rects.empty();
-                auto hits_reveal = [&](float px0, float py0, float px1, float py1) noexcept -> bool {
-                    for (const auto& rb : cur_reveal_boxes) {
-                        if (px1 > rb.min_x && px0 < rb.max_x && py1 > rb.min_y && py0 < rb.max_y) return true;
-                    }
-                    for (const auto& rb : m_prev_reveal_boxes) {
-                        if (px1 > rb.min_x && px0 < rb.max_x && py1 > rb.min_y && py0 < rb.max_y) return true;
-                    }
-                    return false;
-                };
-                auto hits_extra_dirty = [&](uint32_t px0, uint32_t py0, uint32_t px1, uint32_t py1) noexcept -> bool {
-                    for (uint32_t i = 0; i < extra_count; ++i) {
-                        const uint32_t ex0 = all_extra_ltrb[i * 4 + 0];
-                        const uint32_t ey0 = all_extra_ltrb[i * 4 + 1];
-                        const uint32_t ex1 = all_extra_ltrb[i * 4 + 2];
-                        const uint32_t ey1 = all_extra_ltrb[i * 4 + 3];
-                        if (px1 > ex0 && px0 < ex1 && py1 > ey0 && py0 < ey1) return true;
-                    }
-                    return false;
-                };
-                const bool has_extra_dirty = has_skip_rect && extra_count > 0;
-                uint32_t dbg_kept_outside = 0, dbg_kept_straddle = 0, dbg_kept_reveal = 0, dbg_skipped = 0;
-                const std::vector<tile::DirtyTileInfo> pending_dirty = collect_pending_dirty_tiles();
-                for (const auto& tile : pending_dirty) {
-                    const uint32_t px0 = tile.tx * 16u;
-                    const uint32_t py0 = tile.ty * 16u;
-                    const uint32_t px1 = std::min(px0 + 16u, m_config.width);
-                    const uint32_t py1 = std::min(py0 + 16u, m_config.height);
-                    if (has_extra_dirty && hits_extra_dirty(px0, py0, px1, py1)) {
-                        // 交由下方去重补发通道统一强制发射（确保搬移带入的空列旧悬停色也一并覆写）
-                        continue;
-                    }
-                    if (has_skip_rect) {
-                        bool fully_inside = false;
-                        bool intersects = false;
-                        for (const auto& sr : skip_rects) {
-                            if (px0 >= sr.x0 && py0 >= sr.y0 && px1 <= sr.x1 && py1 <= sr.y1) {
-                                fully_inside = true;
-                                break;
-                            }
-                            if (px1 > sr.x0 && px0 < sr.x1 && py1 > sr.y0 && py0 < sr.y1) {
-                                intersects = true;
-                            }
-                        }
-                        if (fully_inside) {
-                            if (!hits_reveal(static_cast<float>(px0), static_cast<float>(py0),
-                                             static_cast<float>(px1), static_cast<float>(py1))) {
-                                ++dbg_skipped;
-                                continue;
-                            } else {
-                                ++dbg_kept_reveal;
-                            }
-                        } else if (intersects) {
-                            ++dbg_kept_straddle;
-                        } else {
-                            ++dbg_kept_outside;
-                        }
-                    }
-                    append(tile.tx, tile.ty, tile.tile_id);
-                }
-                uint64_t dbg_refs = 0, dbg_maxp = 0;
-                for (const auto& t : m_compute_tiles) {
-                    dbg_refs += t.count;
-                    if (t.count > dbg_maxp) dbg_maxp = t.count;
-                }
-                if (has_extra_dirty) {
-                    const uint32_t tiles_x = m_grid.get_num_tiles_x();
-                    const uint32_t tiles_y = m_grid.get_num_tiles_y();
-                    if (tiles_x > 0 && tiles_y > 0) {
-                        std::vector<uint32_t> extra_tile_ids;
-                        for (uint32_t i = 0; i < extra_count; ++i) {
-                            const uint32_t ex0 = all_extra_ltrb[i * 4 + 0];
-                            const uint32_t ey0 = all_extra_ltrb[i * 4 + 1];
-                            const uint32_t ex1 = std::min(m_config.width, all_extra_ltrb[i * 4 + 2]);
-                            const uint32_t ey1 = std::min(m_config.height, all_extra_ltrb[i * 4 + 3]);
-                            if (ex1 <= ex0 || ey1 <= ey0) continue;
-                            const uint32_t tx0 = std::min(ex0 / 16u, tiles_x - 1u);
-                            const uint32_t ty0 = std::min(ey0 / 16u, tiles_y - 1u);
-                            const uint32_t tx1 = std::min((ex1 + 15u) / 16u, tiles_x);
-                            const uint32_t ty1 = std::min((ey1 + 15u) / 16u, tiles_y);
-                            for (uint32_t ty = ty0; ty < ty1; ++ty) {
-                                for (uint32_t tx = tx0; tx < tx1; ++tx) {
-                                    extra_tile_ids.push_back(ty * tiles_x + tx);
-                                }
-                            }
-                        }
-                        if (!extra_tile_ids.empty()) {
-                            std::sort(extra_tile_ids.begin(), extra_tile_ids.end());
-                            extra_tile_ids.erase(std::unique(extra_tile_ids.begin(), extra_tile_ids.end()), extra_tile_ids.end());
-                            for (uint32_t id : extra_tile_ids) {
-                                if (id < total_tiles) {
-                                    const uint32_t tx = id % tiles_x;
-                                    const uint32_t ty = id / tiles_x;
-                                    append(tx, ty, id);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        const auto tiles = prepare_compute_tiles(full_frame, consume_dirty);
         m_prev_reveal_boxes = std::move(cur_reveal_boxes);
         const uint32_t atlas_width = m_atlas.get_width();
         const uint32_t atlas_height = m_atlas.get_height();
@@ -1522,18 +1382,17 @@ public:
             waveform_hash *= 0x100000001b3ULL;
         }
         return compute::Frame{m_config.width, m_config.height, m_primitives,
-            m_last_binning.indices, m_compute_tiles, m_clip_stack.get_clips(),
+            m_binner.get_result().indices, tiles, m_clip_stack.get_clips(),
             {m_atlas.get_pixels(), size_t(atlas_width) * atlas_height}, atlas_width,
             atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
             color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
-            render_flags, m_waveform_data, waveform_hash, active_scroll_blit, full_frame,
+            render_flags, m_waveform_data, waveform_hash, std::move(active_scroll_blit), full_frame,
             std::move(active_chart_ops)};
     }
 
     bool present_computed_frame(bool force_present) override {
         if (compute_ready()) {
-            const std::vector<tile::DirtyTileInfo> dirty = collect_pending_dirty_tiles();
-            if (!m_gpu_full_frame && dirty.empty() && !force_present) {
+            if (!m_gpu_full_frame && !force_present && !has_pending_dirty_tiles()) {
                 m_pending_gpu_scroll_blit = {};
                 m_pending_chart_scroll_blits.clear();
                 return m_gpu_active;
@@ -1543,7 +1402,6 @@ public:
             if (m_backend->submit(frame)) {
                 m_atlas.clear_dirty_rects();
                 if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                clear_pending_dirty_tiles();
                 m_gpu_full_frame = false;
                 m_has_pending_gpu_frame = false;
                 m_gpu_active = true;
@@ -1564,7 +1422,6 @@ public:
                     if (m_backend->submit(retry_frame)) {
                         m_atlas.clear_dirty_rects();
                         if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                        clear_pending_dirty_tiles();
                         m_gpu_full_frame = false;
                         m_has_pending_gpu_frame = false;
                         m_gpu_active = true;
@@ -1578,9 +1435,10 @@ public:
         m_prev_reveal_boxes.clear();
         if (m_gpu_active) {
             m_dirty_tracker.reset();
-            m_last_dirty_result = m_dirty_tracker.update(m_grid, m_last_binning.headers,
-                m_last_binning.indices, m_primitives, m_clip_stack.get_clips(), m_waveform_data);
-            m_last_stats.dirty_tiles = m_last_dirty_result.dirty_count;
+            const auto& binning = m_binner.get_result();
+            const auto& dirty = m_dirty_tracker.update(m_grid, binning.headers,
+                binning.indices, m_primitives, m_clip_stack.get_clips(), m_waveform_data);
+            m_last_stats.dirty_tiles = dirty.dirty_count;
         }
         m_gpu_full_frame = true;
         m_gpu_active = false;
@@ -1596,8 +1454,7 @@ public:
             if (m_has_pending_gpu_frame || m_gpu_full_frame) {
                 m_atlas.clear_dirty_rects();
                 if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                clear_pending_dirty_tiles();
-                if (!m_compute_tiles.empty()) {
+                if (!frame.tiles.empty()) {
                     m_gpu_full_frame = false;
                 }
                 m_has_pending_gpu_frame = false;
@@ -1633,7 +1490,7 @@ public:
         }
         bool updated = false;
         if (m_has_pending_gpu_frame || m_gpu_full_frame || resized_buf) {
-            if (m_last_dirty_result.dirty_count > 0) {
+            if (m_dirty_tracker.get_result().dirty_count > 0) {
                 render_to_rgba8(m_d3d9_rgba_buffer.data());
                 updated = true;
             } else if (resized_buf) {
@@ -1879,6 +1736,7 @@ public:
         params.enable_dithering = m_config.enable_dithering;
         params.enable_font_gamma = m_config.enable_font_gamma;
         params.enable_acrylic_grain = m_config.enable_acrylic_grain;
+        params.thread_count = m_config.cpu_thread_count;
         params.output_bgra8 = output_bgra8;
 
         cpu::CpuTileRasterizer::render(params, dst_buffer);
@@ -2026,7 +1884,8 @@ public:
         m_skip_x = m_skip_y = m_skip_w = m_skip_h = 0u;
 
         if (!dst_buffer) return;
-        if (m_last_dirty_result.dirty_count == 0) return; // 零脏瓦片直接跳过，零开销！
+        const auto& dirty = m_dirty_tracker.get_result();
+        if (dirty.dirty_count == 0) return; // 零脏瓦片直接跳过，零开销！
 
         auto t0 = std::chrono::high_resolution_clock::now();
 
@@ -2053,8 +1912,8 @@ public:
             return (px0 >= skip_x0 && py0 >= skip_y0 && px1 <= skip_x1 && py1 <= skip_y1);
         };
         if (!has_backdrop_filter) {
-            m_dirty_tile_ids.reserve(m_last_dirty_result.dirty_count);
-            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+            m_dirty_tile_ids.reserve(dirty.dirty_count);
+            for (const auto& dt : dirty.dirty_tiles) {
                 if (!is_tile_skipped(dt.tile_id)) {
                     m_dirty_tile_ids.push_back(dt.tile_id);
                 }
@@ -2064,7 +1923,7 @@ public:
             const uint32_t tiles_x = m_grid.get_num_tiles_x();
             const uint32_t tiles_y = m_grid.get_num_tiles_y();
             m_backdrop_tile_marks.assign(total_tiles, 0u);
-            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+            for (const auto& dt : dirty.dirty_tiles) {
                 if (dt.tile_id < total_tiles) {
                     m_backdrop_tile_marks[dt.tile_id] = 1u;
                 }
@@ -2135,8 +1994,8 @@ public:
         params.width = m_config.width;
         params.height = m_config.height;
         params.primitives = m_primitives;
-        params.tile_indices = m_last_binning.indices;
-        params.tile_headers = m_last_binning.headers;
+        params.tile_indices = m_binner.get_result().indices;
+        params.tile_headers = m_binner.get_result().headers;
         params.dirty_tiles = m_dirty_tile_ids;
         params.clip_rects = m_clip_stack.get_clips();
         params.atlas_pixels = m_atlas.get_pixels();
@@ -2152,6 +2011,7 @@ public:
         params.enable_dithering = m_config.enable_dithering;
         params.enable_font_gamma = m_config.enable_font_gamma;
         params.enable_acrylic_grain = m_config.enable_acrylic_grain;
+        params.thread_count = m_config.cpu_thread_count;
         params.output_bgra8 = output_bgra8;
 
         cpu::CpuTileRasterizer::render(params, dst_buffer);
@@ -2165,7 +2025,8 @@ public:
     }
 
     bool get_last_dirty_bounds(uint32_t& out_x, uint32_t& out_y, uint32_t& out_w, uint32_t& out_h) const override {
-        if (m_last_dirty_result.dirty_count == 0) return false;
+        const auto& dirty = m_dirty_tracker.get_result();
+        if (dirty.dirty_count == 0) return false;
         uint32_t min_tx = UINT32_MAX, min_ty = UINT32_MAX;
         uint32_t max_tx = 0, max_ty = 0;
         if (!m_dirty_tile_ids.empty()) {
@@ -2180,7 +2041,7 @@ public:
                 max_ty = std::max(max_ty, ty);
             }
         } else {
-            for (const auto& dt : m_last_dirty_result.dirty_tiles) {
+            for (const auto& dt : dirty.dirty_tiles) {
                 min_tx = std::min(min_tx, dt.tx);
                 min_ty = std::min(min_ty, dt.ty);
                 max_tx = std::max(max_tx, dt.tx);
@@ -2195,7 +2056,7 @@ public:
     }
 
     const std::vector<tile::DirtyTileInfo>& get_last_dirty_tiles() const override {
-        return m_last_dirty_result.dirty_tiles;
+        return m_dirty_tracker.get_result().dirty_tiles;
     }
 
     const FrameStats& get_last_frame_stats() const override {
@@ -2204,7 +2065,7 @@ public:
 
 #if !defined(NDEBUG)
     const std::vector<tile::DirtyTileInfo>& get_last_scene_dirty_tiles() const override {
-        return m_has_scene_split ? m_last_scene_dirty_result.dirty_tiles : m_last_dirty_result.dirty_tiles;
+        return m_has_scene_split ? m_scene_dirty_tracker.get_result().dirty_tiles : get_last_dirty_tiles();
     }
 
     const FrameStats& get_last_scene_stats() const override {
@@ -2329,6 +2190,7 @@ private:
     enum class ExternalOverlayMode { None, D3D12, D3D11, D3D9 };
 
     std::vector<compute::Tile> m_compute_tiles;
+    bool m_full_compute_tiles_valid{false};
     compute::ScrollBlitOp m_pending_gpu_scroll_blit{};
     std::vector<compute::ScrollBlitOp> m_pending_chart_scroll_blits{};
     std::vector<math::Rect> m_prev_reveal_boxes{};
@@ -2356,26 +2218,172 @@ private:
     std::vector<uint32_t> m_region_dirty_ids{};
     std::vector<RegionPrimMeta> m_region_prim_meta{};
     uint32_t m_skip_x{0}, m_skip_y{0}, m_skip_w{0}, m_skip_h{0};
-    tile::BinningResult m_last_binning{};
-    tile::DirtyTrackingResult m_last_dirty_result{};
-    std::vector<uint8_t> m_pending_dirty_mask;
+    // 仅合并多帧时使用。非空即含有待提交的瓦片，按 ID 升序枚举，避免每帧重建并集。
+    std::vector<uint64_t> m_pending_dirty_bits;
+    std::vector<uint64_t> m_scroll_skip_bits;
+    std::vector<uint64_t> m_scroll_extra_bits;
 
-    [[nodiscard]] std::vector<tile::DirtyTileInfo> collect_pending_dirty_tiles() const {
-        std::vector<tile::DirtyTileInfo> out;
-        const uint32_t total_t = m_grid.get_total_tiles();
-        for (uint32_t t = 0; t < total_t && t < m_pending_dirty_mask.size(); ++t) {
-            if (m_pending_dirty_mask[t]) {
-                const auto c = m_grid.get_tile_coord(t);
-                out.push_back(tile::DirtyTileInfo{c.x, c.y, t, 0u});
+    static constexpr uint64_t last_tile_mask(uint32_t total) noexcept {
+        const uint32_t remainder = total % 64;
+        return remainder == 0 ? UINT64_MAX : (uint64_t{1} << remainder) - 1;
+    }
+
+    void accumulate_dirty_tiles(std::span<const tile::DirtyTileInfo> tiles) noexcept {
+        for (const auto& t : tiles) {
+            m_pending_dirty_bits[t.tile_id / 64] |= uint64_t{1} << (t.tile_id % 64);
+        }
+    }
+
+    [[nodiscard]] bool has_pending_dirty_tiles() const noexcept {
+        return m_has_pending_gpu_frame && (!m_pending_dirty_bits.empty() || m_dirty_tracker.get_result().dirty_count != 0);
+    }
+
+    // 半开瓦片矩形。行首和行尾可能共用一个 64 位字，也可能与相邻行共用。
+    void mark_scroll_rect(std::vector<uint64_t>& mask, bool set,
+                          uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) const {
+        if (x0 >= x1 || y0 >= y1) return;
+        const uint32_t stride = m_grid.get_num_tiles_x();
+        for (uint32_t y = y0; y < y1; ++y) {
+            const uint32_t first = y * stride + x0;
+            const uint32_t last = y * stride + x1 - 1;
+            for (uint32_t word = first / 64; word <= last / 64; ++word) {
+                uint64_t bits = UINT64_MAX;
+                if (word == first / 64) bits <<= first % 64;
+                if (word == last / 64) bits &= UINT64_MAX >> (63 - last % 64);
+                if (set) mask[word] |= bits;
+                else mask[word] &= ~bits;
             }
         }
-        return out;
     }
-    void clear_pending_dirty_tiles() noexcept {
-        std::fill(m_pending_dirty_mask.begin(), m_pending_dirty_mask.end(), uint8_t{0});
+
+    void prepare_scroll_masks(const compute::ScrollBlitOp& scroll,
+                              std::span<const compute::ScrollBlitOp> charts,
+                              std::span<const math::Rect> reveals) {
+        constexpr uint32_t size = tile::TileGrid::TILE_SIZE;
+        auto ceil_tile = [](uint32_t px) { return px / size + (px % size != 0); };
+        const auto words = (static_cast<size_t>(m_grid.get_total_tiles()) + 63) / 64;
+        m_scroll_skip_bits.assign(words, 0);
+        auto mark_scroll = [&](const compute::ScrollBlitOp& op) {
+            // 只跳过完全落在搬移目标区内的瓦片，最右、最下的瓦片按实际可见尺寸判断。
+            const uint32_t dx = static_cast<uint32_t>(std::abs(int64_t{op.dx_px}));
+            const uint32_t dy = static_cast<uint32_t>(std::abs(int64_t{op.dy_px}));
+            const uint32_t x0 = op.dx_px > 0 ? op.vx0 + dx : op.vx0;
+            const uint32_t y0 = op.dy_px > 0 ? op.vy0 + dy : op.vy0;
+            const uint32_t x1 = op.dx_px < 0 ? op.vx1 - dx : op.vx1;
+            const uint32_t y1 = op.dy_px < 0 ? op.vy1 - dy : op.vy1;
+            mark_scroll_rect(m_scroll_skip_bits, true, ceil_tile(x0), ceil_tile(y0),
+                             x1 >= m_config.width ? m_grid.get_num_tiles_x() : x1 / size,
+                             y1 >= m_config.height ? m_grid.get_num_tiles_y() : y1 / size);
+            // 补绘与跳过的覆盖规则相反，只要相交就要补发，即使原瓦片没有变化。
+            if (op.extra_dirty_count == 0) return;
+            if (m_scroll_extra_bits.empty()) m_scroll_extra_bits.assign(words, 0);
+            for (uint32_t i = 0; i < op.extra_dirty_count; ++i) {
+                const auto* r = op.extra_dirty_ltrb.data() + i * 4;
+                if (r[0] >= m_config.width || r[1] >= m_config.height) continue;
+                mark_scroll_rect(m_scroll_extra_bits, true, r[0] / size, r[1] / size,
+                                 ceil_tile(std::min(r[2], m_config.width)),
+                                 ceil_tile(std::min(r[3], m_config.height)));
+            }
+        };
+        if (scroll.valid) mark_scroll(scroll);
+        for (const auto& op : charts) mark_scroll(op);
+
+        // 光效只取消已有脏瓦片的跳过标记，不强制补发未变瓦片。
+        auto keep_reveals = [&](std::span<const math::Rect> boxes) {
+            const float width = static_cast<float>(m_config.width);
+            const float height = static_cast<float>(m_config.height);
+            for (const auto& r : boxes) {
+                if (!(r.min_x < width && r.min_y < height && r.max_x > 0 && r.max_y > 0)) continue;
+                mark_scroll_rect(m_scroll_skip_bits, false,
+                    static_cast<uint32_t>(std::max(0.f, r.min_x)) / size,
+                    static_cast<uint32_t>(std::max(0.f, r.min_y)) / size,
+                    ceil_tile(static_cast<uint32_t>(std::ceil(std::min(width, r.max_x)))),
+                    ceil_tile(static_cast<uint32_t>(std::ceil(std::min(height, r.max_y)))));
+            }
+        };
+        keep_reveals(reveals);
+        keep_reveals(m_prev_reveal_boxes);
+        // 所有补绘瓦片在普通脏瓦片之后按 ID 升序提交一次。
+        for (size_t i = 0; i < m_scroll_extra_bits.size(); ++i) {
+            m_scroll_skip_bits[i] |= m_scroll_extra_bits[i];
+        }
+    }
+
+    bool pending_covers_grid(uint32_t total) const {
+        if (!m_has_pending_gpu_frame) return false;
+        if (m_pending_dirty_bits.empty()) return m_dirty_tracker.get_result().dirty_count == total;
+        return m_pending_dirty_bits.back() == last_tile_mask(total) &&
+            std::all_of(m_pending_dirty_bits.begin(), m_pending_dirty_bits.end() - 1,
+                        [](uint64_t word) { return word == UINT64_MAX; });
+    }
+
+    std::span<const compute::Tile> prepare_compute_tiles(bool full_frame, bool consume_dirty) {
+        const uint32_t total = m_grid.get_total_tiles();
+        const auto& headers = m_binner.get_result().headers;
+        if (!total || headers.size() != total || (!full_frame && !consume_dirty)) return {};
+
+        // 普通和补绘集合不重叠。缓冲区只扩不缩，每帧只暴露实际写入的前缀。
+        if (m_compute_tiles.size() < total) m_compute_tiles.resize(total);
+        auto* out = m_compute_tiles.data();
+        auto make_tile = [&](uint32_t x, uint32_t y, uint32_t id) {
+            const auto& tile = headers[id];
+            return compute::Tile{x, y, tile.primitive_offset, tile.primitive_count};
+        };
+        const bool all_dirty = full_frame || pending_covers_grid(total);
+        if (all_dirty && m_scroll_skip_bits.empty()) {
+            // 全屏变化与强制全量提交的瓦片列表相同，后端仍按原来的 full_frame 标志处理。
+            // 分箱复用时坐标、偏移和计数均未变化，图元内容仍取自当前帧。
+            if (!m_full_compute_tiles_valid) {
+                const uint32_t columns = m_grid.get_num_tiles_x();
+                for (uint32_t y = 0; y < m_grid.get_num_tiles_y(); ++y) {
+                    for (uint32_t x = 0; x < columns; ++x) {
+                        const uint32_t id = y * columns + x;
+                        out[id] = make_tile(x, y, id);
+                    }
+                }
+                m_full_compute_tiles_valid = true;
+            }
+            return {out, total};
+        }
+
+        m_full_compute_tiles_valid = false;
+        size_t count = 0;
+        auto append_bits = [&](std::span<const uint64_t> mask) {
+            for (size_t i = 0; i < mask.size(); ++i) {
+                for (uint64_t bits = mask[i]; bits; bits &= bits - 1) {
+                    const auto id = static_cast<uint32_t>(i * 64 + std::countr_zero(bits));
+                    const auto coord = m_grid.get_tile_coord(id);
+                    out[count++] = make_tile(coord.x, coord.y, id);
+                }
+            }
+        };
+        if (m_has_pending_gpu_frame) {
+            const auto& dirty = m_dirty_tracker.get_result().dirty_tiles;
+            if (m_scroll_skip_bits.empty()) {
+                if (m_pending_dirty_bits.empty()) {
+                    for (const auto& t : dirty) out[count++] = make_tile(t.tx, t.ty, t.tile_id);
+                } else {
+                    append_bits(m_pending_dirty_bits);
+                }
+            } else if (all_dirty || !m_pending_dirty_bits.empty()) {
+                // 原地过滤，只枚举未被搬移的部分。保留待提交位图以便失败重试。
+                for (size_t i = 0; i < m_scroll_skip_bits.size(); ++i) {
+                    const uint64_t pending = all_dirty ? UINT64_MAX : m_pending_dirty_bits[i];
+                    m_scroll_skip_bits[i] = pending & ~m_scroll_skip_bits[i];
+                }
+                m_scroll_skip_bits.back() &= last_tile_mask(total);
+                append_bits(m_scroll_skip_bits);
+            } else {
+                for (const auto& t : dirty) {
+                    if ((m_scroll_skip_bits[t.tile_id / 64] >> (t.tile_id % 64)) & 1u) continue;
+                    out[count++] = make_tile(t.tx, t.ty, t.tile_id);
+                }
+            }
+        }
+        append_bits(m_scroll_extra_bits);
+        return {out, count};
     }
 #if !defined(NDEBUG)
-    tile::DirtyTrackingResult m_last_scene_dirty_result{};
     size_t m_scene_prim_count{SIZE_MAX};
     bool m_has_scene_split{false};
 #endif

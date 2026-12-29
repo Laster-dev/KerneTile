@@ -2,13 +2,16 @@
 #define NOMINMAX
 #endif
 #include "ui_compute.hpp"
+#include "scroll_rows.hpp"
 #include "kernetile/renderer.hpp"
 #include "kernetile/core/log.hpp"
+#include "kernetile/tile/tile_grid.hpp"
 
 #if defined(KT_PRECOMPILED_DXBC)
 #include "ui_compute_cs50_dxbc.hpp"
 #include "ui_compute_fast_cs50_dxbc.hpp"
 #include "ui_compute_solid_cs50_dxbc.hpp"
+#include "ui_scroll_update_cs50_dxbc.hpp"
 #include "ui_overlay_vs_dxbc.hpp"
 #include "ui_overlay_ps_dxbc.hpp"
 #else
@@ -81,6 +84,8 @@ struct SharedD3D11Device {
     ComPtr<ID3D11ComputeShader> shared_cs;
     ComPtr<ID3D11ComputeShader> shared_cs_fast;
     ComPtr<ID3D11ComputeShader> shared_cs_solid;
+    ComPtr<ID3D11ComputeShader> scroll_cs;
+    bool scroll_cs_unavailable{false};
     bool prefer_warp{false};
 };
 
@@ -349,20 +354,32 @@ public:
         if (!ensure_swapchain(frame.width, frame.height)) return false;
         if (!ensure_output_textures(frame)) return false;
 
-        if (frame.tiles.empty() && !frame.scroll_blit.valid && frame.chart_scroll_blits.empty() &&
-            !m_output_needs_clear && m_presented_once) {
+        const bool has_scroll = frame.scroll_blit.valid || !frame.chart_scroll_blits.empty();
+        if (frame.tiles.empty() && !has_scroll && !m_output_needs_clear && m_presented_once) {
             return true;
         }
 
-        const bool did_scroll_blit =
-            frame.scroll_blit.valid && !frame.full_frame && !m_output_needs_clear && m_presented_once
-            && perform_gpu_scroll_blit(frame.scroll_blit);
-        if (!frame.full_frame && !m_output_needs_clear && m_presented_once && !frame.chart_scroll_blits.empty()) {
-            for (const auto& op : frame.chart_scroll_blits) {
-                (void)perform_gpu_scroll_blit(op);
+        if (m_rows.offset) {
+            // 缩小时可能复用原分配。视口外的行也可能被后续搬移引用。
+            if (m_rows.right > frame.width || m_rows.bottom > frame.height) {
+                flatten_scroll_rows();
+            } else if (!has_scroll && frame.tiles.size() == tile::TileGrid(frame.width, frame.height).get_total_tiles()) {
+                m_rows = {};
             }
         }
-        (void)did_scroll_blit;
+        if (has_scroll && !frame.full_frame && !m_output_needs_clear && m_presented_once) {
+            // 搬移区已从提交列表中剔除。不能分配备用纹理时让渲染器全量重试。
+            if (!m_scroll_scratch && !create_rw_tex(m_output_w, m_output_h, m_scroll_scratch,
+                                                     m_scroll_uav, m_scroll_srv)) {
+                reset_scroll_scratch();
+                return false;
+            }
+            if (!rotate_rows(frame)) {
+                flatten_scroll_rows();
+                if (frame.scroll_blit.valid) perform_gpu_scroll_blit(frame.scroll_blit);
+                for (const auto& op : frame.chart_scroll_blits) perform_gpu_scroll_blit(op);
+            }
+        }
 
         const bool gpu_prof = gpu_profile_enabled();
         GpuProfSlot* prof_slot = nullptr;
@@ -394,12 +411,7 @@ public:
             return false;
         }
 
-        if (m_output_w == frame.width && m_output_h == frame.height) {
-            m_ctx->CopyResource(back_buffer.Get(), m_output.Get());
-        } else {
-            D3D11_BOX box{0u, 0u, 0u, frame.width, frame.height, 1u};
-            m_ctx->CopySubresourceRegion(back_buffer.Get(), 0, 0, 0, 0, m_output.Get(), 0, &box);
-        }
+        copy_output(back_buffer.Get(), frame.width, frame.height);
         back_buffer.Reset();
 
         if (prof_slot) {
@@ -442,7 +454,7 @@ public:
         m_blur_a.Reset(); m_blur_a_uav.Reset(); m_blur_a_srv.Reset();
         m_blur_b.Reset(); m_blur_b_uav.Reset(); m_blur_b_srv.Reset();
         m_output.Reset(); m_output_uav.Reset(); m_output_srv.Reset();
-        m_scroll_scratch.Reset(); m_scroll_w = m_scroll_h = 0;
+        reset_scroll_scratch();
         m_atlas.Reset(); m_atlas_srv.Reset(); m_atlas_w = m_atlas_h = 0;
         m_color_atlas.Reset(); m_color_atlas_srv.Reset(); m_color_atlas_w = m_color_atlas_h = 0;
         m_full_copy_frames = 2u;
@@ -646,68 +658,136 @@ private:
         }
     }
 
-    bool perform_gpu_scroll_blit(const ScrollBlitOp& op) {
-        if (!op.valid || !m_output || m_output_w == 0 || m_output_h == 0) return false;
+    void copy_output(ID3D11Texture2D* dst, uint32_t width, uint32_t height) {
+        const auto copy = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t dst_y) {
+            const D3D11_BOX box{x0, y0, 0, x1, y1, 1};
+            m_ctx->CopySubresourceRegion(dst, 0, x0, dst_y, 0, m_output.Get(), 0, &box);
+        };
+        if (m_rows.offset) {
+            m_rows.copy_linear(width, height, copy);
+        } else if (m_output_w == width && m_output_h == height) {
+            m_ctx->CopyResource(dst, m_output.Get());
+        } else {
+            copy(0, 0, width, height, 0);
+        }
+    }
+
+    void swap_output_textures() {
+        m_output.Swap(m_scroll_scratch);
+        m_output_uav.Swap(m_scroll_uav);
+        m_output_srv.Swap(m_scroll_srv);
+    }
+
+    void flatten_scroll_rows() {
+        if (!m_rows.offset) return;
+        copy_output(m_scroll_scratch.Get(), m_output_w, m_output_h);
+        swap_output_textures();
+        m_rows = {};
+    }
+
+    // submit 已持有共享上下文锁。首次大区域滚动时才创建，可选着色器失败则沿用纹理搬移。
+    bool ensure_scroll_shader() {
+        if (m_shared->scroll_cs) return true;
+        if (m_shared->scroll_cs_unavailable) return false;
+#if defined(KT_PRECOMPILED_DXBC)
+        const void* code = ui_scroll_update_cs50_dxbc;
+        const size_t size = sizeof(ui_scroll_update_cs50_dxbc);
+#else
+        ComPtr<ID3DBlob> blob, errors;
+        if (FAILED(dynamic_d3d_compile(shader_source, sizeof(shader_source) - 1, "ui_compute_d3d12.hlsl",
+                                       nullptr, nullptr, "update_scroll_tiles", "cs_5_0",
+                                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors)) || !blob) {
+            m_shared->scroll_cs_unavailable = true;
+            return false;
+        }
+        const void* code = blob->GetBufferPointer();
+        const size_t size = blob->GetBufferSize();
+#endif
+        m_shared->scroll_cs_unavailable = FAILED(m_device->CreateComputeShader(code, size, nullptr, &m_shared->scroll_cs));
+        return !m_shared->scroll_cs_unavailable;
+    }
+
+    bool rotate_rows(const Frame& frame) {
+        const auto& op = frame.scroll_blit;
+        if (!op.valid || !frame.chart_scroll_blits.empty() || op.dx_px || !op.dy_px ||
+            op.vx0 >= op.vx1 || op.vy0 >= op.vy1 || op.vx1 > frame.width || op.vy1 > frame.height) {
+            return false;
+        }
+        const uint32_t shift = static_cast<uint32_t>(std::abs(int64_t{op.dy_px}));
+        const uint32_t height = op.vy1 - op.vy0;
+        // 仅在搬移达到可见区的 2/3 时摊销补绘写回及分段复制的开销。
+        if (shift >= height) return false;
+        const uint64_t moved = uint64_t{op.vx1 - op.vx0} * (height - shift);
+        if (moved * 3 < uint64_t{frame.width} * frame.height * 2) return false;
+        if (!ensure_scroll_shader()) return false;
+
+        auto& r = m_rows;
+        if (r.left != op.vx0 || r.top != op.vy0 || r.right != op.vx1 || r.bottom != op.vy1) {
+            flatten_scroll_rows();
+            r = {op.vx0, op.vy0, op.vx1, op.vy1, 0};
+        }
+        r.advance(shift, op.dy_px > 0,
+            [&](uint32_t y, uint32_t row, uint32_t count) {
+                const D3D11_BOX box{r.left, row, 0, r.right, row + count, 1};
+                m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, r.left, y, 0, m_output.Get(), 0, &box);
+            },
+            [&](uint32_t y, uint32_t row, uint32_t count) {
+                const D3D11_BOX box{r.left, y, 0, r.right, y + count, 1};
+                m_ctx->CopySubresourceRegion(m_output.Get(), 0, r.left, row, 0, m_scroll_scratch.Get(), 0, &box);
+            });
+        return true;
+    }
+
+    void reset_scroll_scratch() {
+        m_rows = {};
+        m_scroll_scratch.Reset();
+        m_scroll_uav.Reset();
+        m_scroll_srv.Reset();
+    }
+
+    void perform_gpu_scroll_blit(const ScrollBlitOp& op) {
+        if (!op.valid) return;
         const uint32_t vx0 = std::min(op.vx0, m_output_w);
         const uint32_t vx1 = std::min(op.vx1, m_output_w);
         const uint32_t vy0 = std::min(op.vy0, m_output_h);
         const uint32_t vy1 = std::min(op.vy1, m_output_h);
-        const uint32_t shift_x = static_cast<uint32_t>(std::abs(op.dx_px));
-        const uint32_t shift_y = static_cast<uint32_t>(std::abs(op.dy_px));
-        if (vx1 <= vx0 || vy1 <= vy0) return false;
+        const uint32_t shift_x = static_cast<uint32_t>(std::abs(int64_t{op.dx_px}));
+        const uint32_t shift_y = static_cast<uint32_t>(std::abs(int64_t{op.dy_px}));
+        if (vx1 <= vx0 || vy1 <= vy0) return;
         const bool do_x = shift_x > 0u && shift_x < (vx1 - vx0);
         const bool do_y = shift_y > 0u && shift_y < (vy1 - vy0);
-        if (!do_x && !do_y) return false;
+        if (!do_x && !do_y) return;
 
-        if (!m_scroll_scratch || m_scroll_w != m_output_w || m_scroll_h != m_output_h) {
-            m_scroll_scratch.Reset();
-            D3D11_TEXTURE2D_DESC td{};
-            td.Width = m_output_w;
-            td.Height = m_output_h;
-            td.MipLevels = 1;
-            td.ArraySize = 1;
-            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            td.SampleDesc.Count = 1;
-            td.Usage = D3D11_USAGE_DEFAULT;
-            if (!check_hr(m_device->CreateTexture2D(&td, nullptr, &m_scroll_scratch),
-                          "CreateTexture2D scroll scratch failed")) {
-                return false;
-            }
-            m_scroll_w = m_output_w;
-            m_scroll_h = m_output_h;
+        const uint32_t dx = do_x ? shift_x : 0u;
+        const uint32_t dy = do_x ? 0u : shift_y;
+        const uint32_t width = vx1 - vx0 - dx;
+        const uint32_t height = vy1 - vy0 - dy;
+        const uint32_t sx = vx0 + (op.dx_px < 0 ? dx : 0u);
+        const uint32_t sy = vy0 + (op.dy_px < 0 ? dy : 0u);
+        const uint32_t x = vx0 + (op.dx_px > 0 ? dx : 0u);
+        const uint32_t y = vy0 + (op.dy_px > 0 ? dy : 0u);
+        const D3D11_BOX src{sx, sy, 0u, sx + width, sy + height, 1u};
+        m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, x, y, 0, m_output.Get(), 0, &src);
+
+        // 将搬移面积与整张纹理（含对齐区域）比较。达到 2/3 才交换，为额外复制指令留出余量。
+        const bool swap_outputs = uint64_t{width} * height * 3 >= uint64_t{m_output_w} * m_output_h * 2;
+        if (!swap_outputs) {
+            const D3D11_BOX dst{x, y, 0u, x + width, y + height, 1u};
+            m_ctx->CopySubresourceRegion(m_output.Get(), 0, x, y, 0, m_scroll_scratch.Get(), 0, &dst);
+            return;
         }
 
-        if (do_x) {
-            if (op.dx_px < 0) {
-                // 内容向左搬移 shift_x 列: new[x] = old[x + shift_x]
-                D3D11_BOX src_box{vx0 + shift_x, vy0, 0u, vx1, vy1, 1u};
-                m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, vx0, vy0, 0, m_output.Get(), 0, &src_box);
-                D3D11_BOX dst_box{vx0, vy0, 0u, vx1 - shift_x, vy1, 1u};
-                m_ctx->CopySubresourceRegion(m_output.Get(), 0, vx0, vy0, 0, m_scroll_scratch.Get(), 0, &dst_box);
-            } else {
-                // 内容向右搬移 shift_x 列: new[x] = old[x - shift_x]
-                D3D11_BOX src_box{vx0, vy0, 0u, vx1 - shift_x, vy1, 1u};
-                m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, vx0 + shift_x, vy0, 0, m_output.Get(), 0, &src_box);
-                D3D11_BOX dst_box{vx0 + shift_x, vy0, 0u, vx1, vy1, 1u};
-                m_ctx->CopySubresourceRegion(m_output.Get(), 0, vx0 + shift_x, vy0, 0, m_scroll_scratch.Get(), 0, &dst_box);
-            }
-            return true;
-        }
-
-        if (op.dy_px < 0) {
-            // 内容向上搬移 shift 行
-            D3D11_BOX src_box{vx0, vy0 + shift_y, 0u, vx1, vy1, 1u};
-            m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, vx0, vy0, 0, m_output.Get(), 0, &src_box);
-            D3D11_BOX dst_box{vx0, vy0, 0u, vx1, vy1 - shift_y, 1u};
-            m_ctx->CopySubresourceRegion(m_output.Get(), 0, vx0, vy0, 0, m_scroll_scratch.Get(), 0, &dst_box);
-        } else {
-            // 内容向下搬移 shift 行
-            D3D11_BOX src_box{vx0, vy0, 0u, vx1, vy1 - shift_y, 1u};
-            m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, vx0, vy0 + shift_y, 0, m_output.Get(), 0, &src_box);
-            D3D11_BOX dst_box{vx0, vy0 + shift_y, 0u, vx1, vy1, 1u};
-            m_ctx->CopySubresourceRegion(m_output.Get(), 0, vx0, vy0 + shift_y, 0, m_scroll_scratch.Get(), 0, &dst_box);
-        }
-        return true;
+        // 目标区外未必全是脏瓦片，保留原像素（含露出边），使后续图表搬移也能读到完整结果。
+        const auto preserve = [&](uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) {
+            if (left >= right || top >= bottom) return;
+            const D3D11_BOX box{left, top, 0u, right, bottom, 1u};
+            m_ctx->CopySubresourceRegion(m_scroll_scratch.Get(), 0, left, top, 0, m_output.Get(), 0, &box);
+        };
+        preserve(0, 0, m_output_w, y);
+        preserve(0, y + height, m_output_w, m_output_h);
+        preserve(0, y, x, y + height);
+        preserve(x + width, y, m_output_w, y + height);
+        swap_output_textures();
     }
 
     bool ensure_swapchain(uint32_t width, uint32_t height) {
@@ -961,8 +1041,7 @@ private:
             m_full_copy_frames = 2u;
             m_has_prev_dirty_rect = false;
             m_presented_once = false;
-            m_scroll_scratch.Reset();
-            m_scroll_w = m_scroll_h = 0;
+            reset_scroll_scratch();
             m_scene.Reset(); m_scene_uav.Reset(); m_scene_srv.Reset();
         }
         const uint32_t bw = std::max(1u, (frame.width + 3u) / 4u);
@@ -1007,12 +1086,12 @@ private:
         return true;
     }
 
-    void update_frame_cb(const std::array<uint32_t, 24>& params) {
+    bool update_frame_cb(const std::array<uint32_t, 24>& params) {
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_ctx->Map(m_frame_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            std::memcpy(mapped.pData, params.data(), sizeof(params));
-            m_ctx->Unmap(m_frame_cb.Get(), 0);
-        }
+        if (FAILED(m_ctx->Map(m_frame_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+        std::memcpy(mapped.pData, params.data(), sizeof(params));
+        m_ctx->Unmap(m_frame_cb.Get(), 0);
+        return true;
     }
 
     bool compose(const Frame& frame) {
@@ -1221,7 +1300,7 @@ private:
                     m_pending_trim = true;
                 }
             }
-            bind_cs_resources(m_output_uav.Get(), nullptr, nullptr);
+            bind_cs_resources(m_rows.offset ? m_scroll_uav.Get() : m_output_uav.Get(), nullptr, nullptr);
             if (use_tiered) {
                 auto dispatch_tier = [&](ID3D11ComputeShader* cs, uint32_t base, uint32_t cnt) {
                     if (cnt == 0u || !cs) return;
@@ -1241,6 +1320,18 @@ private:
                 parameters[7] = 0u;
                 update_frame_cb(parameters);
                 m_ctx->CSSetShader(m_cs.Get(), nullptr, 0);
+                m_ctx->Dispatch(groups_x, groups_y, 1);
+            }
+            if (m_rows.offset) {
+                // 复用本帧所有分级排序后的瓦片。常规合成不需要为滚动增加每像素分支。
+                const std::array<uint32_t, 24> scroll_params{
+                    frame.width, frame.height, count, groups_x,
+                    m_rows.left, m_rows.top, m_rows.right, m_rows.bottom, m_rows.offset
+                };
+                if (!update_frame_cb(scroll_params)) return false;
+                m_ctx->CSSetConstantBuffers(1, 1, &cb);
+                bind_cs_resources(m_output_uav.Get(), m_scroll_srv.Get(), nullptr);
+                m_ctx->CSSetShader(m_shared->scroll_cs.Get(), nullptr, 0);
                 m_ctx->Dispatch(groups_x, groups_y, 1);
             }
         } else {
@@ -1364,13 +1455,16 @@ private:
     StructuredBuf m_prim_buf, m_idx_buf, m_tile_buf, m_clip_buf, m_waveform_buf;
     uint64_t m_waveform_hash{0};
     std::vector<core::ClipRect> m_last_clips_cache;
-    ComPtr<ID3D11Texture2D> m_atlas, m_color_atlas, m_output, m_scroll_scratch, m_scene, m_blur_a, m_blur_b;
+    ComPtr<ID3D11Texture2D> m_atlas, m_color_atlas, m_output, m_scene, m_blur_a, m_blur_b;
     ComPtr<ID3D11ShaderResourceView> m_atlas_srv, m_color_atlas_srv, m_output_srv, m_scene_srv, m_blur_a_srv, m_blur_b_srv;
     ComPtr<ID3D11UnorderedAccessView> m_output_uav, m_scene_uav, m_blur_a_uav, m_blur_b_uav;
     uint32_t m_atlas_w{0}, m_atlas_h{0};
     uint32_t m_color_atlas_w{0}, m_color_atlas_h{0};
     uint32_t m_output_w{0}, m_output_h{0};
-    uint32_t m_scroll_w{0}, m_scroll_h{0};
+    ComPtr<ID3D11Texture2D> m_scroll_scratch;
+    ScrollRows m_rows;
+    ComPtr<ID3D11UnorderedAccessView> m_scroll_uav;
+    ComPtr<ID3D11ShaderResourceView> m_scroll_srv;
     uint32_t m_blur_w{0}, m_blur_h{0};
     uint32_t m_blur_idle_frames{0};
     std::vector<CachedRtv> m_rtv_cache;
@@ -1442,17 +1536,25 @@ private:
     }
 
     void poll_gpu_profile_queries() {
+        const auto read_query = [this](ID3D11Query* query, auto& value) {
+            return m_ctx->GetData(query, &value, sizeof(value), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        };
         for (auto& s : m_prof_slots) {
             if (!s.in_flight || !s.q_disjoint) continue;
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
-            if (m_ctx->GetData(s.q_disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) {
+            HRESULT hr = read_query(s.q_disjoint.Get(), dj);
+            if (hr == S_FALSE) continue;
+            if (hr != S_OK || dj.Disjoint || dj.Frequency == 0) {
+                s.in_flight = false;
                 continue;
             }
+            // 频率可能先于时间戳就绪。先查末尾，未完成的槽留到下一帧，避免丢样或阻塞。
             UINT64 t0 = 0, t1 = 0, t2 = 0;
-            if (!dj.Disjoint && dj.Frequency > 0 &&
-                m_ctx->GetData(s.q_start.Get(), &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                m_ctx->GetData(s.q_after_compose.Get(), &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                m_ctx->GetData(s.q_end.Get(), &t2, sizeof(t2), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+            hr = read_query(s.q_end.Get(), t2);
+            if (hr == S_OK) hr = read_query(s.q_after_compose.Get(), t1);
+            if (hr == S_OK) hr = read_query(s.q_start.Get(), t0);
+            if (hr == S_FALSE) continue;
+            if (hr == S_OK && t0 <= t1 && t1 <= t2) {
                 const double inv_ms = 1000.0 / static_cast<double>(dj.Frequency);
                 const double comp_ms = static_cast<double>(t1 - t0) * inv_ms;
                 const double copy_ms = static_cast<double>(t2 - t1) * inv_ms;

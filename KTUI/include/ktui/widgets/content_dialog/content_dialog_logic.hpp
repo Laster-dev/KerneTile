@@ -83,6 +83,10 @@ public:
         m_smoke_window_size = window_size;
     }
 
+    void request_dismiss() {
+        if (!m_state.is_closing && m_on_close) m_on_close(ContentDialogResult::None);
+    }
+
     void begin_close(Fn<void()> on_done) {
         if (m_state.is_closing) return;
         m_state.is_closing = true;
@@ -136,6 +140,7 @@ struct ContentDialog {
     KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.width, width, float) ///< 显式宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.directional_rim, directional_rim, bool) ///< 是否开启光源方向性高光边框
     KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.acrylic_grain, acrylic_grain, bool) ///< 是否启用亚克力微颗粒噪点质感
+    KTUI_FLUENT_PROP_NOEXCEPT(ContentDialog, desc.dismiss_on_outside_click, dismiss_on_outside_click, bool) ///< 点击遮罩时关闭对话框并返回 None
     KTUI_FLUENT_PROP(ContentDialog, desc.on_result, on_result, Fn<void(ContentDialogResult)>) ///< 模态对话框点击主/次/取消按钮返回结果的回调
 
     template <typename ConcreteStyle>
@@ -200,9 +205,7 @@ struct ContentDialog {
                 *result_fired = true;
                 if (on_result) on_result(res);
                 if (auto dlg = dialog_weak->lock()) {
-                    dlg->begin_close([hide_overlay_safe]() {
-                        hide_overlay_safe();
-                    });
+                    dlg->begin_close(hide_overlay_safe);
                 } else {
                     hide_overlay_safe();
                 }
@@ -219,7 +222,13 @@ struct ContentDialog {
         entry.content = dialog;
         entry.global_pos = Vec2{gx, gy};
         entry.size = dlg_sz;
-        entry.dismiss_on_outside_click = false;
+        entry.dismiss_on_outside_click = desc.dismiss_on_outside_click;
+        if (desc.dismiss_on_outside_click) {
+            entry.on_request_dismiss = [dialog]() {
+                dialog->request_dismiss();
+                return true;
+            };
+        }
         entry.is_modal = true;
         entry.center_in_viewport = true;
         entry.barrier_color = Color::transparent();

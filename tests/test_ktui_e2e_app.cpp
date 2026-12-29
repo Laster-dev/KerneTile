@@ -349,6 +349,97 @@ void test_overlay_manager_and_desktop_popups() {
     std::cout << "  -> 顶层浮层栈、点击事件拦截与模态遮罩阻断全部验证通过！" << std::endl;
 }
 
+void test_content_dialog_outside_click() {
+    std::cout << "[ContentDialog] Modal backdrop dismissal and focus cleanup..." << std::endl;
+    Application app(create_platform_backend(true));
+    const auto animations = MotionSettings::animations_override();
+    Application::set_animations_enabled(false);
+    int background_presses = 0;
+    std::vector<ContentDialogResult> results;
+    auto win = app.create_window();
+    win->set_content(Box().size(800.0f, 600.0f));
+    win->root_render_box()->on_pointer_down = [&](const PointerEvent&) { ++background_presses; };
+    win->render_frame();
+    auto click = [&](Vec2 pos, PointerButton button = PointerButton::Primary) {
+        PlatformEvent event{};
+        event.type = PlatformEventType::PointerDown;
+        event.position = pos;
+        event.device_kind = PointerDeviceKind::Mouse;
+        event.button = button;
+        win->handle_platform_event(event);
+        event.type = PlatformEventType::PointerUp;
+        win->handle_platform_event(event);
+    };
+
+    ContentDialogDesc desc;
+    desc.on_result = [&](ContentDialogResult result) { results.push_back(result); };
+    const auto id = ContentDialog::show(desc);
+    KTUI_CHECK(id != 0);
+    win->render_frame();
+    click({40.0f, 80.0f});
+    KTUI_CHECK(win->overlay_manager().has_modal_overlay() && results.empty());
+    KTUI_CHECK(background_presses == 0);
+    win->hide_overlay(id);
+    results.clear();
+
+    // 无头后端默认在 invalidate() 内同步绘制，另验右键关闭时当前按下不会穿透。
+    desc.dismiss_on_outside_click = true;
+    KTUI_CHECK(ContentDialog::show(desc) != 0);
+    click({40.0f, 80.0f}, PointerButton::Secondary);
+    KTUI_CHECK(results.size() == 1 && results.front() == ContentDialogResult::None);
+    KTUI_CHECK(!win->overlay_manager().has_active_overlay() && background_presses == 0);
+    results.clear();
+
+    // 改为显式驱动下一帧，以覆盖退场期间重复点击。
+    win->platform_window()->on_paint_requested(nullptr);
+    KTUI_CHECK(ContentDialog("Dismiss").dismiss_on_outside_click(true).on_result(desc.on_result).show() != 0);
+    win->render_frame();
+    click({400.0f, 300.0f});
+    KTUI_CHECK(results.empty());
+    click({40.0f, 80.0f});
+    KTUI_CHECK(win->overlay_manager().has_modal_overlay()); // 退场绘制完成前保持模态
+    click({40.0f, 80.0f});
+    win->render_frame();
+    KTUI_CHECK(results.size() == 1 && results.front() == ContentDialogResult::None);
+    KTUI_CHECK(!win->overlay_manager().has_active_overlay());
+    KTUI_CHECK(win->focus_manager().active_scope_root(nullptr) == nullptr);
+    KTUI_CHECK(background_presses == 0);
+    click({40.0f, 80.0f});
+    KTUI_CHECK(background_presses == 1);
+    if (animations) Application::set_animations_enabled(*animations);
+    else Application::reset_animations_to_system();
+}
+
+void test_cpu_render_thread_settings() {
+    std::cout << "[Application] CPU thread limit and manual release..." << std::endl;
+    Application app(create_platform_backend(true));
+    const bool acceleration = Application::hardware_acceleration_enabled();
+    Application::set_hardware_acceleration_enabled(false);
+    KTUI_CHECK(Application::cpu_render_thread_count() == 0);
+    Application::set_cpu_render_thread_count(1);
+    auto win = app.create_window();
+    auto render = [&](float red) {
+        win->set_content(Box().size(800.0f, 600.0f).background_color(Color{red, 0.0f, 0.0f, 1.0f}));
+        win->render_frame(true);
+    };
+    render(0.1f);
+    KTUI_CHECK(Application::release_cpu_render_threads() == 0);
+    Application::set_cpu_render_thread_count(2);
+    render(0.2f);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    KTUI_CHECK(Application::release_cpu_render_threads() == 1);
+#endif
+    KTUI_CHECK(Application::cpu_render_thread_count() == 2);
+    KTUI_CHECK(Application::release_cpu_render_threads() == 0);
+    render(0.3f);
+    Application::set_cpu_render_thread_count(1);
+    KTUI_CHECK(Application::release_cpu_render_threads() == 0);
+    render(0.4f);
+    KTUI_CHECK(Application::release_cpu_render_threads() == 0);
+    Application::set_cpu_render_thread_count(0);
+    Application::set_hardware_acceleration_enabled(acceleration);
+}
+
 void test_text_input_undo_redo_and_word_selection() {
     std::cout << "[Test 8] TextInput 撤销/重做栈 (Ctrl+Z/Y) 与双击/三击选词验证..." << std::endl;
 
@@ -3139,6 +3230,8 @@ int main() {
     test_paint_context_primitive_emission_and_clip_stack();
     test_overflow_clipping_selection_and_clipboard();
     test_overlay_manager_and_desktop_popups();
+    test_content_dialog_outside_click();
+    test_cpu_render_thread_settings();
     test_text_input_undo_redo_and_word_selection();
     test_cursor_blink_and_on_demand_rendering();
     test_mobile_touch_scroll_inertia_and_overscroll_bounce();

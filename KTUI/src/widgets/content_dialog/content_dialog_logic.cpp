@@ -16,7 +16,7 @@ InputMessageResult RenderContentDialog::handle_input_message(const InputMessage&
                 if (custom != InputMessageResult::Ignored) return custom;
             }
             if (msg.back_phase == SystemBackPhase::Commit && !m_state.is_closing) {
-                if (m_on_close) m_on_close(ContentDialogResult::None);
+                request_dismiss();
                 return InputMessageResult::Handled;
             }
             return InputMessageResult::Ignored;
@@ -159,7 +159,7 @@ void RenderContentDialog::setup_behavior() {
     on_key_event = [this](const KeyEvent& e) -> KeyEventResult {
         if (!e.is_down() || m_state.is_closing) return KeyEventResult::Ignored;
         if (e.logical_key == LogicalKey::escape) {
-            if (m_on_close) m_on_close(ContentDialogResult::None);
+            request_dismiss();
             return KeyEventResult::Handled;
         }
         if (e.logical_key == LogicalKey::enter || e.logical_key == LogicalKey::numpad_enter) {
@@ -168,7 +168,7 @@ void RenderContentDialog::setup_behavior() {
                 return KeyEventResult::Handled;
             }
             if (!m_data.close_button_text.empty()) {
-                if (m_on_close) m_on_close(ContentDialogResult::None);
+                request_dismiss();
                 return KeyEventResult::Handled;
             }
         }

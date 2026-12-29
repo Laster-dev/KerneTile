@@ -125,6 +125,7 @@ public:
     LRESULT handle_message(UINT msg, WPARAM wparam, LPARAM lparam);
 
 private:
+    [[nodiscard]] bool uses_native_resize_frame() const noexcept;
     void update_window_style();
     void update_dwm_chrome();
 
@@ -235,6 +236,7 @@ private:
     std::atomic<HWND> m_primary_hwnd{nullptr};
     HANDLE m_wait_timer = nullptr;
     DWORD m_ui_thread_id = 0;
+    bool m_mouse_move_seen = false;
     bool m_class_registered = false;
     bool m_quit_requested = false;
 };

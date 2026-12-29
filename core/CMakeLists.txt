@@ -183,6 +183,8 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
         set(KT_FAST_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_fast_cs50_dxbc.hpp")
         set(KT_SOLID_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_solid_cs50.dxbc")
         set(KT_SOLID_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_compute_solid_cs50_dxbc.hpp")
+        set(KT_SCROLL_CS50_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_scroll_update_cs50.dxbc")
+        set(KT_SCROLL_CS50_DXBC_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_scroll_update_cs50_dxbc.hpp")
         set(KT_OVERLAY_VS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs.dxbc")
         set(KT_OVERLAY_PS_DXBC "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_ps.dxbc")
         set(KT_OVERLAY_VS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_overlay_vs_dxbc.hpp")
@@ -216,6 +218,13 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
             DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
             VERBATIM)
+        add_custom_command(OUTPUT "${KT_SCROLL_CS50_DXBC_HEADER}"
+            COMMAND "${KT_FXC}" /nologo /T cs_5_0 /E update_scroll_tiles /O3 /Fo "${KT_SCROLL_CS50_DXBC}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_compute_d3d12.hlsl"
+            COMMAND ${CMAKE_COMMAND} "-DINPUT=${KT_SCROLL_CS50_DXBC}" "-DOUTPUT=${KT_SCROLL_CS50_DXBC_HEADER}" "-DSYMBOL=ui_scroll_update_cs50_dxbc"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
+            DEPENDS shaders/ui_compute_d3d12.hlsl cmake/EmbedDxbc.cmake
+            VERBATIM)
         add_custom_command(OUTPUT "${KT_OVERLAY_VS_HEADER}"
             COMMAND "${KT_FXC}" /nologo /T vs_5_0 /E vs_overlay /O3 /Fo "${KT_OVERLAY_VS_DXBC}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui_overlay_blit_d3d12.hlsl"
@@ -230,7 +239,7 @@ if (KERNETILE_GPU_COMPUTE AND WIN32)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDxbc.cmake"
             DEPENDS shaders/ui_overlay_blit_d3d12.hlsl cmake/EmbedDxbc.cmake
             VERBATIM)
-        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_FAST_CS50_DXBC_HEADER}" "${KT_SOLID_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
+        add_custom_target(kernetile_dxbc_gen DEPENDS "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_FAST_CS50_DXBC_HEADER}" "${KT_SOLID_CS50_DXBC_HEADER}" "${KT_SCROLL_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
         list(APPEND ENGINE_SOURCES "${KT_DXBC_HEADER}" "${KT_CS50_DXBC_HEADER}" "${KT_OVERLAY_VS_HEADER}" "${KT_OVERLAY_PS_HEADER}")
         set(KT_PRECOMPILED_DXBC ON)
     else()
@@ -353,7 +362,10 @@ if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
 
     add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
     add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
-    if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11 AND KERNETILE_GPU_COMPUTE)
+    if (WIN32 AND KERNETILE_WINDOWS_D3D11 AND KERNETILE_GPU_COMPUTE)
+        target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D11=1)
+        target_link_libraries(test_backend_conformance PRIVATE d3d11)
+    elseif (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND KERNETILE_GPU_COMPUTE)
         target_include_directories(test_backend_conformance PRIVATE
             "${CMAKE_CURRENT_BINARY_DIR}/generated"
             "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -366,6 +378,7 @@ if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
         endif()
     endif()
     add_kernetile_test(test_renderer_lifecycle tests/test_renderer_lifecycle.cpp)
+    add_kernetile_test(test_frame_preparation tests/test_frame_preparation.cpp)
     add_kernetile_test(test_text_pipeline tests/test_text_pipeline.cpp)
     add_kernetile_test(test_visual_regression tests/test_visual_regression.cpp)
 endif()

@@ -14,6 +14,15 @@
 #include <string>
 #include <vector>
 
+#if defined(KT_CONFORMANCE_ENABLE_D3D11)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "kernetile/renderer.hpp"
+#include <d3d11.h>
+#include <wrl/client.h>
+#endif
+
 #if defined(_WIN32) && defined(KT_CONFORMANCE_ENABLE_D3D12) && !defined(KERNETILE_PURE_GDI)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1044,12 +1053,104 @@ void test_warp_parity_waveform(WarpComputeRunner& warp) {
 
 #endif // _WIN32 && KT_CONFORMANCE_ENABLE_D3D12 && !KERNETILE_PURE_GDI
 
+#if defined(KT_CONFORMANCE_ENABLE_D3D11)
+void test_d3d11_solid_layers() {
+    using Microsoft::WRL::ComPtr;
+    using namespace kernetile;
+    std::cout << "[D3D11] Solid layers, feathered clips and empty tiles" << std::endl;
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    // Older Windows versions can expose feature level 11 only through hardware.
+    for (auto driver : {D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE}) {
+        if (SUCCEEDED(D3D11CreateDevice(nullptr, driver, nullptr, 0, &level, 1, D3D11_SDK_VERSION,
+                                        &device, nullptr, &context))) break;
+    }
+    KT_CHECK(device && context);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 35;
+    desc.Height = 19;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> target, readback;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    KT_CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &target)));
+    KT_CHECK(SUCCEEDED(device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    KT_CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &readback)));
+
+    RendererConfig cfg{};
+    cfg.width = desc.Width;
+    cfg.height = desc.Height;
+    cfg.enable_dithering = false;
+    cfg.enable_occlusion_culling = false; // Keep every layer in the shader input.
+    auto renderer = KerneTileRenderer::create(cfg);
+    KT_CHECK(renderer != nullptr);
+    renderer->set_external_d3d11_target({device.Get(), context.Get()});
+    KT_CHECK(renderer->external_d3d11_ready());
+    std::array<uint32_t, 16> mica{};
+    mica.fill(0xff204080u);
+    for (bool use_mica : {false, true}) {
+        renderer->set_mica_backdrop(use_mica, mica);
+        renderer->begin_frame();
+        renderer->draw_rect({0, 0, 32, 16}, {1, 0, 0});
+        renderer->draw_rect({0, 0, 32, 16}, {0, 1, 0, 0.5f});
+        renderer->draw_rect({0, 0, 16, 16}, {0, 0, 1, 0.5f});
+        renderer->push_feathered_clip({0, 0, 16, 16}, 0, 7);
+        renderer->push_clip({4, 0, 12, 16}, 2);
+        renderer->draw_rect({0, 0, 16, 16}, {1, 1, 1});
+        renderer->pop_clip();
+        renderer->pop_clip();
+        renderer->draw_rect({16, 0, 32, 16}, {0, 0, 1}, 4, 2);
+        renderer->draw_rect({32, 0, 35, 9}, {1, 0, 0, 0.5f});
+        renderer->end_frame();
+
+        const float clear[4]{};
+        context->ClearRenderTargetView(rtv.Get(), clear);
+        KT_CHECK(renderer->present_external_d3d11_frame({rtv.Get()}));
+        context->CopyResource(readback.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        KT_CHECK(SUCCEEDED(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto check = [&](UINT x, UINT y, std::array<int, 4> rgba) {
+            const auto* pixel = static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch + x * 4;
+            for (size_t c = 0; c < rgba.size(); ++c) {
+                if (std::abs(int(pixel[c]) - rgba[c]) > 1) {
+                    std::fprintf(stderr, "Mica=%d pixel (%u, %u) channel %zu expected %d, got %d\n",
+                                 use_mica, x, y, c, rgba[c], int(pixel[c]));
+                    std::exit(1);
+                }
+            }
+        };
+        check(8, 8, {255, 255, 255, 255}); // Opaque top layer.
+        check(8, 3, {159, 159, 191, 255}); // Half coverage over three ordered layers.
+        check(1, 8, {64, 64, 128, 255});   // Top layer clipped away.
+        check(16, 8, {0, 0, 255, 255});    // Opaque stroke.
+        check(16, 0, {128, 128, 0, 255});  // Outside the rounded corner.
+        check(24, 8, {128, 128, 0, 255});  // Hollow center.
+        const auto background = use_mica ? std::array{128, 64, 32, 255} : std::array{0, 0, 0, 0};
+        check(34, 4, use_mica ? std::array{192, 32, 16, 255} : std::array{128, 0, 0, 128});
+        check(34, 12, background); // Nonempty tile with no pixel coverage.
+        check(34, 18, background); // Empty tile.
+        context->Unmap(readback.Get(), 0);
+    }
+}
+#endif
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 9 Backend Conformance & Parity Tests ===" << std::endl;
 
     test_cpu_conformance();
     test_static_cross_backend_shader_parity();
+
+#if defined(KT_CONFORMANCE_ENABLE_D3D11)
+    test_d3d11_solid_layers();
+#endif
 
 #if defined(_WIN32) && defined(KT_CONFORMANCE_ENABLE_D3D12) && !defined(KERNETILE_PURE_GDI)
     WarpComputeRunner warp;

@@ -701,16 +701,60 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
 }
 
 #if !defined(KT_VULKAN)
+// D3D11 大区域纵向滚动时，合成仍按屏幕坐标写入临时纹理。
+// 只把本次派发的瓦片写回环形行布局，未补绘的像素保留上一帧内容。
+cbuffer ScrollUpdate : register(b1) {
+    uint2 scroll_extent;
+    uint scroll_count, scroll_groups_x;
+    uint4 scroll_rect;
+    uint scroll_offset;
+};
+
+[numthreads(16, 16, 1)]
+void update_scroll_tiles(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint index = group.y * scroll_groups_x + group.x;
+    if (index >= scroll_count) return;
+    Tile tile = tiles[index];
+    uint2 p = uint2(tile.x, tile.y) * 16u + local.xy;
+    if (any(p >= scroll_extent)) return;
+    float4 color = scene_tex.Load(int3(p, 0));
+    if (all(p >= scroll_rect.xy) && all(p < scroll_rect.zw)) {
+        p.y += scroll_offset;
+        if (p.y >= scroll_rect.w) p.y -= scroll_rect.w - scroll_rect.y;
+    }
+    output[p] = color;
+}
+
 // 超轻纯矩形/圆角/描边 Compute Shader（Tier 0）：不含字形/ClearType/图片/线段/光晕/阴影/渐变/波形，
 // 零 groupshared 与 GroupMemoryBarrier，寄存器占用极低以打满 Intel UHD 等核显 EU 线程槽。
-[numthreads(16, 16, 1)]
-void compose_solid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
-    uint local_tile_idx = group.y * groups_x + group.x;
-    if (local_tile_idx >= tile_count) return;
-    Tile tile = tiles[pad1 + local_tile_idx];
-    uint2 pixel = uint2(tile.x, tile.y) * 16u + local.xy;
-    if (any(pixel >= extent)) return;
-    float2 p = float2(pixel) + 0.5;
+float4 solid_source(float2 p, uint index) {
+    Primitive prim = primitives[indices[index]];
+    float max_r = max(max(prim.radii.x, prim.radii.y), max(prim.radii.z, prim.radii.w));
+    float distance;
+    [branch]
+    if (max_r <= 0.001) {
+        float2 d_box = abs(p - (prim.bounds.xy + prim.bounds.zw) * 0.5) - (prim.bounds.zw - prim.bounds.xy) * 0.5;
+        distance = max(d_box.x, d_box.y);
+    } else {
+        distance = box_distance(p, prim.bounds, prim.radii);
+    }
+    [branch]
+    if (prim.effects.x > 0.0) {
+        float half_border = prim.effects.x * 0.5;
+        distance = abs(distance + half_border) - half_border;
+    }
+    float cov = saturate(0.5 - distance);
+    if (any(p < prim.bounds.xy - 1.0) || any(p > prim.bounds.zw + 1.0)) cov = 0.0;
+    // 先算几何覆盖率，描边空心处和矩形外的像素无需遍历裁剪链。
+    uint clip_idx = prim.flags_clip >> 16u;
+    [branch]
+    if (clip_idx != 65535u && cov > 0.0001) {
+        cov *= clip_coverage(p, clip_idx);
+    }
+    return cov > 0.0001 ? prim.color * cov : 0.0;
+}
+
+float4 solid_background(float2 p) {
     float4 color = float4(0, 0, 0, 0);
     if (mica_enabled != 0u) {
         color = sample_mica(p);
@@ -720,35 +764,41 @@ void compose_solid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
             color.rgb = clamp(color.rgb + g_off, 0.0, color.a);
         }
     }
-    [loop]
-    for (uint i = 0u; i < tile.count; ++i) {
-        Primitive prim = primitives[indices[tile.offset + i]];
-        if (any(p < prim.bounds.xy - 1.0) || any(p > prim.bounds.zw + 1.0)) continue;
-        uint clip_idx = prim.flags_clip >> 16u;
-        float clip_a = 1.0;
+    return color;
+}
+
+[numthreads(16, 16, 1)]
+void compose_solid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint local_tile_idx = group.y * groups_x + group.x;
+    if (local_tile_idx >= tile_count) return;
+    Tile tile = tiles[pad1 + local_tile_idx];
+    uint2 pixel = uint2(tile.x, tile.y) * 16u + local.xy;
+    if (any(pixel >= extent)) return;
+    float2 p = float2(pixel) + 0.5;
+    float4 color;
+    [branch]
+    if (tile.count == 0u) {
+        color = solid_background(p);
+    } else {
+        // 从最上层找第一个实际覆盖像素的图元。预乘颜色的透明像素不影响合成。
+        uint last = tile.count;
+        float4 top;
+        [loop]
+        do {
+            --last;
+            top = solid_source(p, tile.offset + last);
+        } while (last != 0u && top.a == 0.0);
+        // 只有完全不透明才能跳过背景和下层。半透明边缘仍按原顺序混合，最后统一抖动。
+        color = top;
         [branch]
-        if (clip_idx != 65535u) {
-            clip_a = clip_coverage(p, clip_idx);
-            if (clip_a <= 0.0001) continue;
-        }
-        float max_r = max(max(prim.radii.x, prim.radii.y), max(prim.radii.z, prim.radii.w));
-        float distance;
-        [branch]
-        if (max_r <= 0.001) {
-            float2 d_box = abs(p - (prim.bounds.xy + prim.bounds.zw) * 0.5) - (prim.bounds.zw - prim.bounds.xy) * 0.5;
-            distance = max(d_box.x, d_box.y);
-        } else {
-            distance = box_distance(p, prim.bounds, prim.radii);
-        }
-        [branch]
-        if (prim.effects.x > 0.0) {
-            float half_border = prim.effects.x * 0.5;
-            distance = abs(distance + half_border) - half_border;
-        }
-        float cov = saturate(0.5 - distance) * clip_a;
-        if (cov > 0.0001) {
-            float4 source = prim.color * cov;
-            color = source + color * (1.0 - source.a);
+        if (top.a != 1.0) {
+            color = solid_background(p);
+            [loop]
+            for (uint i = 0u; i < last; ++i) {
+                float4 source = solid_source(p, tile.offset + i);
+                color = source + color * (1.0 - source.a);
+            }
+            color = top + color * (1.0 - top.a);
         }
     }
     [branch]

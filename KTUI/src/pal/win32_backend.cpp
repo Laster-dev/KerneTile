@@ -5,6 +5,8 @@
 #include <ktui/event/keyboard_keys.hpp>
 #include <ktui/presentation/image_buffer.hpp>
 #include <ktui/presentation/mica_backdrop.hpp>
+#include <ktui/theme/theme.hpp>
+#include <dwmapi.h>
 #include <imm.h>
 #include <algorithm>
 #include <cmath>
@@ -185,6 +187,43 @@ void query_frameless_resize_insets(float dpi_scale, int& out_x, int& out_y) noex
     }
 }
 
+const OSVERSIONINFOEXW& windows_version() noexcept {
+    static const auto version = []() noexcept {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll) return OSVERSIONINFOEXW{};
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        auto get_version = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+        OSVERSIONINFOEXW info{};
+        info.dwOSVersionInfoSize = sizeof(info);
+        if (!get_version || get_version(reinterpret_cast<OSVERSIONINFOW*>(&info)) != 0) return OSVERSIONINFOEXW{};
+        return info;
+    }();
+    return version;
+}
+
+bool is_windows_7() noexcept {
+    const auto& os = windows_version();
+    return os.dwMajorVersion == 6 && os.dwMinorVersion == 1 && os.wProductType == VER_NT_WORKSTATION;
+}
+
+bool is_win11_22h2_or_newer() noexcept {
+    const auto& os = windows_version();
+    return os.dwMajorVersion > 10 || (os.dwMajorVersion == 10 && os.dwBuildNumber >= 22621);
+}
+
+void apply_win7_dwm_chrome(HWND hwnd, bool decorated) {
+    HMODULE dwm = get_dwm_module();
+    if (!dwm) return;
+    if (auto set_attr = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+        const DWMNCRENDERINGPOLICY policy = decorated ? DWMNCRP_USEWINDOWSTYLE : DWMNCRP_DISABLED;
+        set_attr(hwnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    }
+    if (auto extend_fn = reinterpret_cast<DwmExtendFrameFn>(GetProcAddress(dwm, "DwmExtendFrameIntoClientArea"))) {
+        const DwmMargins margins{};
+        extend_fn(hwnd, &margins);
+    }
+}
+
 void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enabled, bool full_client_backdrop = false) {
     if (!hwnd) return;
     HMODULE dwm = get_dwm_module();
@@ -219,20 +258,6 @@ void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enable
     SetWindowRgn(hwnd, nullptr, FALSE);
 }
 
-bool is_win11_22h2_or_newer() noexcept {
-    static const bool s_supported = []() noexcept -> bool {
-        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-        if (!ntdll) return false;
-        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-        auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
-        if (!rtl_get_version) return false;
-        OSVERSIONINFOW osvi{};
-        osvi.dwOSVersionInfoSize = sizeof(osvi);
-        if (rtl_get_version(&osvi) != 0) return false;
-        return (osvi.dwMajorVersion > 10) || (osvi.dwMajorVersion == 10 && osvi.dwBuildNumber >= 22621);
-    }();
-    return s_supported;
-}
 } // namespace
 
 Win32Backend* Win32Backend::s_instance = nullptr;
@@ -348,7 +373,7 @@ Win32Window::Win32Window(const WindowDesc& desc, HINSTANCE hinstance)
             AdjustWindowRectEx(&adj, style, FALSE, ex_style);
             phys_w = adj.right - adj.left;
             phys_h = adj.bottom - adj.top;
-        } else if (m_resizable && !m_is_popup && !m_transparent) {
+        } else if (uses_native_resize_frame()) {
             int fx = 0, fy = 0;
             query_frameless_resize_insets(m_dpi_scale, fx, fy);
             phys_w += fx * 2;
@@ -446,7 +471,7 @@ void Win32Window::set_size(Vec2 new_size) {
         AdjustWindowRectEx(&adj, style, FALSE, ex_style);
         phys_w = adj.right - adj.left;
         phys_h = adj.bottom - adj.top;
-    } else if (m_resizable && !m_is_popup && !m_transparent) {
+    } else if (uses_native_resize_frame()) {
         int fx = 0, fy = 0;
         query_frameless_resize_insets(m_dpi_scale, fx, fy);
         phys_w += fx * 2;
@@ -775,13 +800,25 @@ void Win32Window::set_opacity(float opacity) {
 void Win32Window::set_decorated(bool decorated) {
     if (!m_hwnd || m_decorated == decorated) return;
     m_decorated = decorated;
+    if (decorated && !m_transparent && is_windows_7()) {
+        apply_win7_dwm_chrome(m_hwnd, true);
+    }
     update_window_style();
+}
+
+bool Win32Window::uses_native_resize_frame() const noexcept {
+    // Win7 的左、右、下缩放边框可见，客户区尺寸、非客户区绘制和命中测试必须一起切换。
+    return !m_decorated && m_resizable && !m_is_popup && !m_transparent && !is_windows_7();
 }
 
 void Win32Window::update_dwm_chrome() {
     if (!m_hwnd || m_decorated || m_transparent) return;
     const bool maximized = IsZoomed(m_hwnd) != FALSE;
     m_last_maximized = maximized;
+    if (is_windows_7()) {
+        apply_win7_dwm_chrome(m_hwnd, false);
+        return;
+    }
     if (m_native_backdrop_active) {
         // 原生材质已全客户区延伸 {-1,-1,-1,-1}，最大化/还原切换时仅更新圆角偏好，避免重复调用 DwmExtendFrameIntoClientArea 触发 DWM 重建材质表面导致卡顿
         if (HMODULE dwm = get_dwm_module()) {
@@ -1128,7 +1165,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
 
         case WM_NCACTIVATE:
             if (!m_decorated) {
-                if (m_resizable && !m_is_popup && !m_transparent) {
+                if (uses_native_resize_frame()) {
                     // 保留 DWM 外延透明缩放边框时，通过 lparam = -1 通知系统更新激活态但不重绘经典标题栏
                     return DefWindowProcW(m_hwnd, msg, wparam, static_cast<LPARAM>(-1));
                 }
@@ -1138,7 +1175,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
 
         case WM_NCPAINT:
             if (!m_decorated) {
-                if (m_resizable && !m_is_popup && !m_transparent) {
+                if (uses_native_resize_frame()) {
                     // 交由 DWM 绘制左/右/下 8px 透明外延缩放边框；若吞掉 WM_NCPAINT 会导致外延区未初始化而显示大白边
                     break;
                 }
@@ -1147,7 +1184,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             break;
 
         case WM_SYNCPAINT:
-            if (!m_decorated && !(m_resizable && !m_is_popup && !m_transparent)) {
+            if (!m_decorated && !uses_native_resize_frame()) {
                 return 0;
             }
             break;
@@ -1400,6 +1437,9 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             break;
         }
+        case WM_DWMCOMPOSITIONCHANGED:
+            if (is_windows_7()) update_dwm_chrome();
+            break;
         case WM_THEMECHANGED: {
             MicaBackdropEngine::invalidate_wallpaper();
             if (!IsIconic(m_hwnd) && m_on_paint) {
@@ -1500,6 +1540,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         }
         case WM_NCCALCSIZE: {
             if (!m_decorated) {
+                if (is_windows_7()) return 0;
                 if (IsIconic(m_hwnd)) {
                     return DefWindowProcW(m_hwnd, msg, wparam, lparam);
                 }
@@ -1513,7 +1554,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
                         }
                         return 0;
                     }
-                    if (m_resizable && !m_is_popup && !m_transparent) {
+                    if (uses_native_resize_frame()) {
                         // 保留 Windows 10/11 原生 DWM 透明外延缩放边框（左/右/下向外扩展约 8~12px），
                         // 拓宽边框拖拽范围的同时不向内覆盖窗口滚动条；顶部维持 orig_top 避免出现原生标题栏条带。
                         const LONG orig_top = params->rgrc[0].top;
@@ -1531,7 +1572,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
             const float s = (m_dpi_scale > 0.0f) ? m_dpi_scale : 1.0f;
             int extra_w = 0, extra_h = 0;
-            if (!m_decorated && m_resizable && !m_is_popup && !m_transparent) {
+            if (uses_native_resize_frame()) {
                 int fx = 0, fy = 0;
                 query_frameless_resize_insets(s, fx, fy);
                 extra_w = fx * 2;
@@ -1557,7 +1598,7 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
             if (!m_decorated && m_titlebar_hit_test) {
                 POINT pt{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
                 ScreenToClient(m_hwnd, &pt);
-                if (m_resizable && !m_is_popup && !m_transparent && !IsZoomed(m_hwnd)) {
+                if (uses_native_resize_frame() && !IsZoomed(m_hwnd)) {
                     RECT cr{};
                     if (GetClientRect(m_hwnd, &cr)) {
                         const int cw = cr.right - cr.left;
@@ -1813,6 +1854,7 @@ void Win32Backend::unregister_window(HWND hwnd) {
 void Win32Backend::poll_events() {
     m_dispatcher.process_tasks();
 
+    m_mouse_move_seen = false;
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
@@ -1821,6 +1863,7 @@ void Win32Backend::poll_events() {
         }
         // 合并队列中连续同窗口同按键状态的 WM_MOUSEMOVE，避免 500~1000Hz 高回报率鼠标每帧触发数十次冗余全树 HitTest
         if (msg.message == WM_MOUSEMOVE) {
+            m_mouse_move_seen = true;
             MSG next_msg;
             while (PeekMessageW(&next_msg, msg.hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE)) {
                 if (next_msg.wParam != msg.wParam) break;
@@ -1857,10 +1900,12 @@ void Win32Backend::wait_events_us(uint64_t timeout_us) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         poll_events();
+        if (msg.message == WM_MOUSEMOVE) m_mouse_move_seen = true;
     } else {
-        // 仅在短帧间隔休眠（<=20ms）期间忽略纯 WM_MOUSEMOVE 唤醒（避免高回报率鼠标每帧反复打断）；
-        // 长超时休眠（如光标闪烁 530ms）保留 QS_MOUSEMOVE，确保鼠标移动立即响应。
-        const DWORD wake_mask = (timeout_us <= 20000ULL) ? (QS_ALLINPUT & ~QS_MOUSEMOVE) : QS_ALLINPUT;
+        // 空队列下持续排除 QS_MOUSEMOVE 会让 Windows 把正常绘制的窗口误判为无响应。
+        // 仅在上一轮收到移动时合并后续高频输入，鼠标停下后下一轮即恢复完整等待。
+        const bool coalesce_moves = m_mouse_move_seen && timeout_us <= 20000ULL;
+        const DWORD wake_mask = coalesce_moves ? (QS_ALLINPUT & ~QS_MOUSEMOVE) : QS_ALLINPUT;
         bool waited = false;
         if (m_wait_timer) {
             LARGE_INTEGER due_time{};

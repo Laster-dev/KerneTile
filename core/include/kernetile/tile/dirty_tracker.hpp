@@ -6,7 +6,11 @@
 #include <span>
 #include <vector>
 
+namespace kernetile { class KerneTileRendererImpl; }
+
 namespace kernetile::tile {
+
+class TileBinner;
 
 struct DirtyTileInfo {
     uint32_t tx{0};
@@ -56,6 +60,7 @@ public:
     // 仅使局部瓦片区域的缓存签名失效（供纯 CPU 局部直通重绘后保持后续全帧 DirtyTracker 一致）
     // 必须使用幂等哨兵赋值而非 ^= 异或，防止偶数次局部重绘后签名自我抵消还原导致残影
     void invalidate_region(uint32_t tiles_x, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1) noexcept {
+        m_region_invalidated = true;
         for (uint32_t ty = ty0; ty <= ty1; ++ty) {
             const size_t row = static_cast<size_t>(ty) * tiles_x;
             for (uint32_t tx = tx0; tx <= tx1; ++tx) {
@@ -68,11 +73,24 @@ public:
     }
 
 private:
+    // 渲染器固定配对分箱器与追踪器，每次分箱后立即更新。独立调用 update 时没有此保证。
+    friend class kernetile::KerneTileRendererImpl;
+    [[nodiscard]] const DirtyTrackingResult& update_impl(
+        const TileGrid& grid,
+        std::span<const core::TileHeader> headers,
+        std::span<const uint32_t> indices,
+        std::span<const core::UiPrimitive> primitives,
+        std::span<const core::ClipRect> clips,
+        std::span<const float> waveform_data,
+        const TileBinner* binner);
+
     std::vector<uint64_t> m_prev_signatures;
     std::vector<uint64_t> m_prim_signatures;
     std::vector<uint64_t> m_clip_signatures;
     DirtyTrackingResult m_result;
+    uint32_t m_tiles_x{0};
     bool m_force_all_dirty{false};
+    bool m_region_invalidated{false};
 };
 
 } // namespace kernetile::tile

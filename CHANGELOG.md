@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-29
+
+### Added
+- `Application` 新增 CPU 渲染线程数设置、查询和主动回收接口，适用于已有和新建的窗口。默认仍按任务量自动调度。
+- `ContentDialog` 新增 `dismiss_on_outside_click(true)`，可选择点击遮罩关闭对话框，默认关闭此功能。
+
+### Changed
+- 优化瓦片分箱、脏区域追踪和多帧合并提交，减少重复扫描与临时分配。D3D11 优化了纯色图层合成和大面积纵向滚动时的纹理复制。
+- 渲染器和控件的部分数据结构已变更。使用 SDK 时请用同版本的头文件和库重新编译。
+
+### Fixed
+- 修复 Windows 下持续绘制但鼠标静止时，系统可能将窗口误判为无响应的问题。该问题会导致 Gallery 实时图表页闪烁、任务栏图标闪动或窗口突然回到前台。
+- 修复模态对话框关闭时鼠标事件穿透、Windows 7 自绘窗口边框与客户区尺寸异常的问题。
+- 修复零尺寸视口下的瓦片越界及 D3D11 异步 GPU 计时样本丢失问题。
+
 ## [2.8.0] - 2026-12-29
 
 ### Added
