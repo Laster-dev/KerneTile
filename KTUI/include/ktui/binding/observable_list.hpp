@@ -76,9 +76,12 @@ public:
 
     void clear() {
         m_items.clear();
+        ++m_clear_generation;
         notify({ListChangeType::Reset, 0, 0});
     }
 
+    // A detached view can distinguish an explicit clear from replacing a page.
+    [[nodiscard]] uint64_t clear_generation() const noexcept { return m_clear_generation; }
     [[nodiscard]] size_t size() const noexcept { return m_items.size(); }
     [[nodiscard]] bool empty() const noexcept { return m_items.empty(); }
 
@@ -128,6 +131,7 @@ private:
     };
 
     std::vector<T> m_items;
+    uint64_t m_clear_generation{0};
     std::vector<Entry> m_listeners;
     std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
     inline static std::atomic<uint64_t> s_next_id{0};
@@ -169,4 +173,91 @@ private:
     std::shared_ptr<ObservableList<T>> m_list;
 };
 
+namespace detail {
+
+// A description owns the source (ListState) or borrows it (ObservableList).
+// Each render node owns its subscription, even when descriptions are shared.
+template <typename Node>
+class ListSubscription {
+public:
+    struct Binding {
+        std::weak_ptr<bool> alive;
+        std::shared_ptr<void> owner;
+        Fn<Fn<void()>(std::weak_ptr<Node>, bool)> connect;
+    };
+    using Descriptor = std::shared_ptr<Binding>;
+
+    template <typename T, typename Apply>
+    static Descriptor make(ObservableList<T>& list, Apply apply) {
+        auto binding = std::make_shared<Binding>();
+        binding->alive = list.alive_token();
+        binding->connect = [raw = &list, alive = binding->alive, apply = std::move(apply)]
+            (std::weak_ptr<Node> weak, bool preserve) -> Fn<void()> {
+            auto node = weak.lock();
+            if (!node) return nullptr;
+            auto token = alive.lock();
+            if (!token || !*token) {
+                apply(*node, nullptr, ListChangeEvent{}, false);
+                return nullptr;
+            }
+            apply(*node, raw, ListChangeEvent{}, preserve);
+            const auto id = raw->subscribe([weak, raw, alive, apply](const ListChangeEvent& ev) {
+                auto guard = alive.lock();
+                if (auto n = weak.lock(); n && guard && *guard) apply(*n, raw, ev, false);
+            });
+            return [raw, alive, id]() {
+                if (auto guard = alive.lock(); guard && *guard) raw->unsubscribe(id);
+            };
+        };
+        return binding;
+    }
+
+    ~ListSubscription() { disconnect(); }
+
+    bool same_source(const Descriptor& next) const {
+        if (!m_binding || !next) return false;
+        auto token = m_binding->alive.lock();
+        return token && *token && token == next->alive.lock();
+    }
+
+    [[nodiscard]] bool suspended() const noexcept { return m_suspended; }
+
+    void bind(const std::shared_ptr<Node>& node, const Descriptor& next) {
+        const bool preserve = same_source(next) && m_unsub;
+        if (preserve && next == m_binding) return;
+        disconnect();
+        m_binding = next;
+        m_node = node;
+        if (m_binding && !m_suspended) m_unsub = m_binding->connect(node, preserve);
+    }
+
+    void suspend() {
+        m_suspended = true;
+        disconnect();
+    }
+
+    void resume() {
+        if (!m_suspended) return;
+        m_suspended = false;
+        if (m_binding) m_unsub = m_binding->connect(m_node, false);
+    }
+
+    void set_unsub(Fn<void()> unsub) {
+        disconnect();
+        m_binding.reset();
+        m_unsub = std::move(unsub);
+    }
+
+private:
+    void disconnect() {
+        if (auto unsub = std::move(m_unsub)) unsub();
+    }
+
+    Descriptor m_binding;
+    std::weak_ptr<Node> m_node;
+    Fn<void()> m_unsub;
+    bool m_suspended{false};
+};
+
+} // namespace detail
 } // namespace ktui

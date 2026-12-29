@@ -20,6 +20,7 @@
 #include <memory>
 #include <numeric>
 #include <type_traits>
+#include <unordered_map>
 
 namespace ktui {
 
@@ -46,13 +47,22 @@ public:
     }
 
     ~RenderDataGrid() override {
-        detach_list_binding();
+        m_selection_binding.reset();
+        m_subscription.suspend();
         invalidate_alive_token();
         m_popup.close();
     }
 
+    void on_mounted() override {
+        RenderBox::on_mounted();
+        // Resume the model first so the fresh row snapshot reconciles it exactly once.
+        if (m_subscription.suspended()) connect_selection();
+        m_subscription.resume();
+    }
+
     void on_unmounted() override {
-        detach_list_binding();
+        m_selection_binding.reset();
+        m_subscription.suspend();
         m_popup.close();
         RenderBox::on_unmounted();
     }
@@ -183,8 +193,7 @@ public:
     }
 
     void set_list_unsub(Fn<void()> unsub) {
-        detach_list_binding();
-        m_list_unsub = std::move(unsub);
+        m_subscription.set_unsub(std::move(unsub));
     }
 
     void request_paint() override { mark_needs_paint(); }
@@ -225,6 +234,8 @@ public:
         }
         return cnt;
     }
+    // Number of full sorts on flat rows, excluding order resets.
+    [[nodiscard]] size_t row_sort_count() const noexcept { return m_row_sort_count; }
     [[nodiscard]] int sorted_column() const noexcept { return m_sort_col; }
     [[nodiscard]] DataGridSortDirection sort_direction() const noexcept { return m_sort_dir; }
     void set_sort_state(int col, DataGridSortDirection dir) {
@@ -240,6 +251,8 @@ public:
     }
     [[nodiscard]] int selected_row() const noexcept { return m_selected_orig_row; }
     [[nodiscard]] size_t selected_count() const noexcept { return m_selected_count; }
+    // Unique IDs on the current page, with the primary selection last.
+    [[nodiscard]] std::vector<std::string> selected_ids() const;
     [[nodiscard]] std::vector<size_t> selected_rows() const {
         std::vector<size_t> out;
         out.reserve(m_selected_count);
@@ -300,6 +313,10 @@ public:
     void set_multi_select(bool enabled) noexcept {
         if (m_multi_select != enabled) {
             m_multi_select = enabled;
+            if (!enabled && m_selection_binding) {
+                restore_selection(capture_selection());
+                return;
+            }
             if (!m_multi_select && m_selected_count > 1) {
                 std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
                 m_selected_count = 0;
@@ -391,21 +408,43 @@ private:
                                std::max(0.0f, size().y - hh - inset * 2.0f));
     }
 
-    void detach_list_binding() {
-        if (m_list_unsub) {
-            auto fn = std::move(m_list_unsub);
-            m_list_unsub = nullptr;
-            fn();
-        }
-    }
-
+    friend class DataGridWidget;
+    friend class DataGrid;
+    using IdList = std::vector<std::string>;
+    struct RowKeys {
+        static constexpr int missing = -1;
+        static constexpr int duplicate = -2;
+        IdList ids;
+        std::unordered_map<std::string, int> index;
+        uint64_t clear_generation{0};
+        void add(size_t i);
+        void rebuild();
+        [[nodiscard]] int find(const std::string& id) const;
+    };
+    struct Selection {
+        IdList ids;
+        std::string anchor;
+    };
+    [[nodiscard]] Selection capture_selection() const;
+    void restore_selection(Selection selection);
+    void clear_selection();
+    void publish_selection();
+    void connect_selection();
+    void replace_bound_rows(std::vector<std::vector<std::string>> rows, std::optional<IdList> ids,
+                            bool remap, uint64_t clear_generation);
+    void insert_bound_row(size_t index, std::vector<std::string> row, std::string id);
+    void update_bound_row(size_t index, std::vector<std::string> row, std::string id);
+    void sort_flat_rows();
+    void update_bound_properties(std::vector<DataGridColumn> columns, float row_height,
+                                 float width, float height, Fn<void(size_t)> on_row_selected,
+                                 DataGridCellOverflow cell_overflow);
     void flatten_tree_rows(bool preserve_selection = false);
     bool hit_row_expand_chevron(size_t vis_row, Vec2 local_pos) const noexcept;
     void rebuild_row_order_preserve_sort();
     void setup_behavior();
 
     std::unique_ptr<IDataGridStyle> m_style;
-    Fn<void()> m_list_unsub{nullptr};
+    detail::ListSubscription<RenderDataGrid> m_subscription;
     Fn<void(const std::string&, bool)> m_on_row_expanded{nullptr};
     std::vector<DataGridRow> m_tree_rows;
     std::vector<DataGridRowVisual> m_row_visuals;
@@ -417,6 +456,11 @@ private:
     DataGridStyleConfig m_style_config{};
     std::vector<DataGridColumn> m_columns;
     std::vector<std::vector<std::string>> m_rows;
+    std::unique_ptr<RowKeys> m_row_keys;
+    std::shared_ptr<Property<IdList>> m_selection_model;
+    std::optional<TwoWayBinding<IdList>> m_selection_binding;
+    bool m_preserve_selection{true};
+    bool m_keep_missing_ids{false};
     std::vector<size_t> m_order;
     std::vector<size_t> m_col_order;
     std::vector<bool> m_col_visible;
@@ -428,6 +472,7 @@ private:
     float m_drag_start_x{0.0f};
     float m_drag_cur_x{0.0f};
     std::vector<bool> m_selected_mask;
+    size_t m_row_sort_count{0};
     int m_sort_col{-1};
     DataGridSortDirection m_sort_dir{DataGridSortDirection::None};
     int m_hovered_col{-1};
@@ -447,7 +492,7 @@ private:
     size_t m_last_paint_selected_count{0};
     bool m_has_last_paint_scroll{false};
     int m_selected_orig_row{-1};
-    int m_anchor_vis_row{-1};
+    int m_anchor_orig_row{-1};
     bool m_multi_select{true};
     float m_reserved_right{0.0f};
     float m_reserved_bottom{0.0f};
@@ -518,7 +563,11 @@ struct DataGridProps {
     std::string header_font_family{};
     StyleFactory<IDataGridStyle> style_factory{};
     uintptr_t style_tag{0};
-    Fn<void(const std::shared_ptr<RenderDataGrid>&)> list_binder{nullptr};
+    detail::ListSubscription<RenderDataGrid>::Descriptor list_binding;
+    bool keyed{false};
+    bool preserve_selection{true};
+    bool keep_missing_selected_ids{false};
+    std::optional<State<std::vector<std::string>>> selected_ids;
 };
 
 // SwiftUI / Flutter 风格流式链式 WinUI 3 DataGrid
@@ -544,6 +593,9 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.edge_feather, edge_feather, bool) ///< 是否在滚动视口边缘启用柔和渐隐羽化
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.feather_size, feather_size, float) ///< 滚动边缘羽化区域高度/宽度（逻辑像素）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.multi_select, multi_select, bool) ///< 是否允许多行选择（Ctrl/Shift/拖拽框选），默认 true
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.preserve_selection, preserve_selection, bool) ///< 按唯一行键恢复整批刷新后的选择
+    KTUI_FLUENT_PROP(DataGrid, m_props.selected_ids, bind_selected_ids, State<std::vector<std::string>>) ///< 双向绑定选中 ID，末项为主选
+    KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.keep_missing_selected_ids, keep_missing_selected_ids, bool) ///< 分页时在绑定状态中保留当前页缺席的 ID
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.show_border, show_border, bool) ///< 是否绘制外围 1px 边框（嵌入 NavigationView 全铺页面时可设为 false）
     KTUI_FLUENT_PROP_NOEXCEPT(DataGrid, m_props.scrollbar_mode, scrollbar_layout_mode, ScrollBarLayoutMode) ///< 滚动条布局模式（Overlay 悬浮 / ReserveSpace 占用独立空间）
     DataGrid& overlay_scrollbar(bool overlay) & noexcept {
@@ -688,86 +740,57 @@ public:
 
     // 绑定 ObservableList<T> 实现表格行增删改局部 Diff 联动
     template <typename T>
-    DataGrid& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) & { ///< 绑定 ObservableList<T> 实现表格行增删改增量联动
-        ObservableList<T>* raw = &list;
-        auto list_alive = list.alive_token();
+    DataGrid& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper,
+                        std::type_identity_t<Fn<std::string(const T&)>> row_key = nullptr) & {
         m_props.rows.clear();
-        m_props.rows.reserve(list.size());
-        for (size_t i = 0; i < list.size(); ++i) {
-            m_props.rows.push_back(mapper(list[i]));
-        }
-        m_props.list_binder = [raw, list_alive, mapper](const std::shared_ptr<RenderDataGrid>& node) {
-            auto g = list_alive.lock();
-            if (!g || !*g) return;
-            std::weak_ptr<RenderDataGrid> weak_node = node;
-            const uint64_t sid = raw->subscribe([weak_node, raw, list_alive, mapper](const ListChangeEvent& ev) {
-                auto lg = list_alive.lock();
-                auto n = weak_node.lock();
-                if (!lg || !*lg || !n) return;
-                if (ev.type == ListChangeType::Added && ev.index < raw->size()) {
-                    n->insert_row(ev.index, mapper((*raw)[ev.index]));
-                } else if (ev.type == ListChangeType::Removed) {
-                    n->erase_row(ev.index);
-                } else if (ev.type == ListChangeType::Updated && ev.index < raw->size()) {
-                    n->update_row(ev.index, mapper((*raw)[ev.index]));
+        m_props.keyed = static_cast<bool>(row_key);
+        m_props.list_binding = detail::ListSubscription<RenderDataGrid>::make(list,
+            [mapper = std::move(mapper), key = std::move(row_key)](RenderDataGrid& node,
+                const ObservableList<T>* source, const ListChangeEvent& ev, bool remap) {
+                if (source && (ev.type == ListChangeType::Added || ev.type == ListChangeType::Updated)
+                    && ev.index < source->size()) {
+                    const auto& item = (*source)[ev.index];
+                    auto id = key ? key(item) : std::string{};
+                    if (ev.type == ListChangeType::Added) node.insert_bound_row(ev.index, mapper(item), std::move(id));
+                    else node.update_bound_row(ev.index, mapper(item), std::move(id));
+                } else if (source && ev.type == ListChangeType::Removed) {
+                    node.erase_row(ev.index);
                 } else {
-                    std::vector<std::vector<std::string>> all;
-                    all.reserve(raw->size());
-                    for (size_t i = 0; i < raw->size(); ++i) all.push_back(mapper((*raw)[i]));
-                    n->reset_rows(std::move(all));
+                    std::vector<std::vector<std::string>> rows;
+                    std::optional<std::vector<std::string>> ids;
+                    if (source) {
+                        rows.reserve(source->size());
+                        if (key) ids.emplace().reserve(source->size());
+                        for (const auto& item : *source) {
+                            if (ids) ids->push_back(key(item));
+                            rows.push_back(mapper(item));
+                        }
+                    }
+                    node.replace_bound_rows(std::move(rows), std::move(ids), remap,
+                                            source ? source->clear_generation() : 0);
                 }
             });
-            node->set_list_unsub([raw, list_alive, sid]() {
-                if (auto lg = list_alive.lock(); lg && *lg) {
-                    raw->unsubscribe(sid);
-                }
-            });
-        };
         return *this;
     }
     template <typename T>
-    DataGrid&& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) && {
-        bind_rows(list, std::move(mapper));
+    DataGrid&& bind_rows(ObservableList<T>& list, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper,
+                         std::type_identity_t<Fn<std::string(const T&)>> row_key = nullptr) && {
+        bind_rows(list, std::move(mapper), std::move(row_key));
         return std::move(*this);
     }
 
     // 绑定引用计数托管的 ListState<T>（推荐用于页面局部表格数据）
     template <typename T>
-    DataGrid& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) & { ///< 绑定 ListState<T> 实现生命周期安全的表格行增量联动
-        auto shared_list = state.shared();
-        m_props.rows.clear();
-        m_props.rows.reserve(shared_list->size());
-        for (size_t i = 0; i < shared_list->size(); ++i) {
-            m_props.rows.push_back(mapper((*shared_list)[i]));
-        }
-        m_props.list_binder = [shared_list, mapper](const std::shared_ptr<RenderDataGrid>& node) {
-            if (!shared_list) return;
-            std::weak_ptr<RenderDataGrid> weak_node = node;
-            const uint64_t sid = shared_list->subscribe([weak_node, shared_list, mapper](const ListChangeEvent& ev) {
-                auto n = weak_node.lock();
-                if (!n || !shared_list) return;
-                if (ev.type == ListChangeType::Added && ev.index < shared_list->size()) {
-                    n->insert_row(ev.index, mapper((*shared_list)[ev.index]));
-                } else if (ev.type == ListChangeType::Removed) {
-                    n->erase_row(ev.index);
-                } else if (ev.type == ListChangeType::Updated && ev.index < shared_list->size()) {
-                    n->update_row(ev.index, mapper((*shared_list)[ev.index]));
-                } else {
-                    std::vector<std::vector<std::string>> all;
-                    all.reserve(shared_list->size());
-                    for (size_t i = 0; i < shared_list->size(); ++i) all.push_back(mapper((*shared_list)[i]));
-                    n->reset_rows(std::move(all));
-                }
-            });
-            node->set_list_unsub([shared_list, sid]() {
-                if (shared_list) shared_list->unsubscribe(sid);
-            });
-        };
+    DataGrid& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper,
+                        std::type_identity_t<Fn<std::string(const T&)>> row_key = nullptr) & {
+        bind_rows(state.list(), std::move(mapper), std::move(row_key));
+        m_props.list_binding->owner = state.shared();
         return *this;
     }
     template <typename T>
-    DataGrid&& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper) && {
-        bind_rows(std::move(state), std::move(mapper));
+    DataGrid&& bind_rows(ListState<T> state, std::type_identity_t<Fn<std::vector<std::string>(const T&)>> mapper,
+                         std::type_identity_t<Fn<std::string(const T&)>> row_key = nullptr) && {
+        bind_rows(std::move(state), std::move(mapper), std::move(row_key));
         return std::move(*this);
     }
 
@@ -819,14 +842,36 @@ public:
 
 private:
     void apply(const std::shared_ptr<RenderDataGrid>& node) {
-        node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width, m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+        const auto binding = m_desc.tree_rows.empty() ? m_desc.list_binding : nullptr;
+        const bool same_source = node->m_subscription.same_source(binding);
+        auto model = binding && m_desc.keyed && m_desc.selected_ids ? m_desc.selected_ids->shared() : nullptr;
+        const bool reset_model = !same_source && model && model == node->m_selection_model;
+        if (!same_source || model != node->m_selection_model) {
+            node->m_selection_binding.reset();
+            node->m_selection_model.reset();
+        }
+        const bool prune = node->m_keep_missing_ids && !m_desc.keep_missing_selected_ids;
+        node->m_keep_missing_ids = m_desc.keep_missing_selected_ids;
+        node->m_preserve_selection = m_desc.preserve_selection;
+        node->set_multi_select(m_desc.multi_select);
+        if (same_source) {
+            node->update_bound_properties(m_desc.columns, m_desc.row_height, m_desc.width,
+                                          m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+        } else {
+            node->set_properties(m_desc.columns, m_desc.rows, m_desc.row_height, m_desc.width,
+                                 m_desc.height, m_desc.on_row_selected, m_desc.cell_overflow);
+        }
+        node->m_subscription.bind(node, binding);
+        if (reset_model) model->set({});
+        node->m_selection_model = std::move(model);
+        if (prune && node->m_selection_binding) node->restore_selection(node->capture_selection());
+        if (!node->m_subscription.suspended()) node->connect_selection();
         node->set_on_row_expanded(m_desc.on_row_expanded);
         if (!m_desc.tree_rows.empty()) {
             node->set_tree_rows(m_desc.tree_rows);
         }
         node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
         node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        node->set_multi_select(m_desc.multi_select);
         node->set_scrollbar_layout_mode(m_desc.scrollbar_mode);
         node->set_tabular_nums(m_desc.tabular_nums);
         node->set_show_border(m_desc.show_border);
@@ -840,9 +885,6 @@ private:
         node->set_context_menu_items(m_desc.context_menu_items);
         node->set_header_context_menu_builder(m_desc.header_context_menu_builder);
         node->set_header_context_menu_items(m_desc.header_context_menu_items);
-        if (m_desc.list_binder) {
-            m_desc.list_binder(node);
-        }
     }
 
     DataGridProps m_desc;

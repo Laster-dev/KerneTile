@@ -250,6 +250,9 @@ public:
             name.find("Software") != std::string::npos;
         KT_CHECK(is_warp);
         std::cout << "  -> WARP Compute Adapter: " << name << std::endl;
+        KT_CHECK(!m_device->create_compute_pipeline({}));
+        const std::array<uint8_t, 32> invalid_shader{};
+        KT_CHECK(!m_device->create_compute_pipeline(invalid_shader));
 
 #if defined(KT_PRECOMPILED_DXBC)
         m_pipeline = m_device->create_compute_pipeline(
@@ -291,7 +294,8 @@ public:
         std::span<const ClipRect> clips,
         bool mica_enabled,
         const std::array<uint32_t, 16>& mica_grid,
-        bool enable_dithering)
+        bool enable_dithering,
+        std::span<const float> waveform = {})
     {
         using namespace kernetile::hal;
         using namespace kernetile::hal::d3d12;
@@ -325,6 +329,7 @@ public:
         auto buf_idx   = make_upload(std::as_bytes(indices));
         auto buf_tiles = make_upload(std::as_bytes(std::span<const kernetile::compute::Tile>(tiles)));
         auto buf_clips = make_upload(std::as_bytes(clips));
+        auto buf_waveform = make_upload(std::as_bytes(waveform));
 
         auto offscreen = m_device->create_texture(
             TextureDesc{width, height, TextureFormat::RGBA8_UNORM, true});
@@ -356,10 +361,11 @@ public:
         }
 
         rec->set_compute_pipeline(*m_pipeline);
-        rec->set_storage_buffer(0, *buf_prims);
-        rec->set_storage_buffer(1, *buf_idx);
-        rec->set_storage_buffer(2, *buf_tiles);
-        rec->set_storage_buffer(3, *buf_clips);
+        const std::array inputs{buf_prims.get(), buf_idx.get(), buf_tiles.get(), buf_clips.get(), buf_waveform.get()};
+        static_assert(inputs.size() == kComputeInputs.size());
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            rec->set_storage_buffer(kComputeInputs[i].root_slot, *inputs[i]);
+        }
         rec->set_storage_texture(0, *offscreen);
         d3d_rec->set_compute_atlases(*d3d_atlas, *d3d_atlas);
 
@@ -413,7 +419,8 @@ static std::vector<uint8_t> render_cpu(
     std::span<const ClipRect> clips,
     bool mica_enabled,
     const std::array<uint32_t, 16>& mica_grid,
-    bool enable_dithering)
+    bool enable_dithering,
+    std::span<const float> waveform = {})
 {
     const TileGrid grid(width, height);
     std::vector<uint32_t> all_tiles(grid.get_total_tiles());
@@ -430,6 +437,7 @@ static std::vector<uint8_t> render_cpu(
     params.tile_headers = bin_res.headers;
     params.dirty_tiles = all_tiles;
     params.clip_rects = clips;
+    params.waveform_data = waveform;
     params.atlas_pixels = nullptr; // Zero-LUT proof
     params.atlas_width = 0;
     params.atlas_height = 0;
@@ -1008,6 +1016,32 @@ void test_warp_parity_feathered_clip(WarpComputeRunner& warp) {
     KT_CHECK(comp.ssim >= 0.999);
 }
 
+void test_warp_parity_waveform(WarpComputeRunner& warp) {
+    std::cout << "[Test 9] CPU vs D3D12 WARP: waveform samples (t8)" << std::endl;
+    constexpr uint32_t w = 64, h = 64;
+    const std::array samples{0.2f, 0.6f, 0.9f, 0.5f, 0.2f};
+    UiPrimitive wave{};
+    wave.min_x = 6.f; wave.min_y = 4.f; wave.max_x = 58.f; wave.max_y = 57.f;
+    wave.radius_top_left = 8.f; wave.radius_top_right = 12.f; // x origin and spacing
+    wave.radius_bottom_right = 56.f; wave.radius_bottom_left = -48.f; // baseline and scale
+    wave.color_r = wave.color_a = 1.f;
+    wave.border_width = 0.75f;
+    wave.shadow_blur = 0.5f;
+    wave.atlas_u1 = static_cast<uint16_t>(samples.size());
+    wave.flags = kWaveformFlagBits;
+    const std::vector<UiPrimitive> prims{wave};
+    TileBinner binner;
+    auto bins = binner.bin_primitives(TileGrid(w, h), prims);
+    auto cpu = render_cpu(w, h, prims, bins, {}, false, {}, false, samples);
+    auto gpu = warp.render(w, h, prims, bins.indices, bins.headers, {}, false, {}, false, samples);
+    const auto comp = ImageCompare::compare_rgba8(cpu.data(), gpu.data(), w, h);
+    std::cout << "  -> Waveform max_lsb_diff=" << comp.max_lsb_diff << ", ssim=" << comp.ssim << std::endl;
+    KT_CHECK(gpu[(40 * w + 32) * 4 + 3] > 110);
+    KT_CHECK(gpu[(6 * w + 32) * 4 + 3] == 0);
+    KT_CHECK(comp.max_lsb_diff <= 1);
+    KT_CHECK(comp.ssim >= 0.999);
+}
+
 #endif // _WIN32 && KT_CONFORMANCE_ENABLE_D3D12 && !KERNETILE_PURE_GDI
 
 int main() {
@@ -1025,6 +1059,7 @@ int main() {
     test_warp_parity_directional_rim_and_oklab_gradient(warp);
     test_warp_parity_acrylic_and_inset(warp);
     test_warp_parity_feathered_clip(warp);
+    test_warp_parity_waveform(warp);
 #else
     std::cout << "[INFO] D3D12 WARP parity tests skipped (non-Windows or Pure-GDI/no-compute build)." << std::endl;
 #endif

@@ -1,4 +1,5 @@
 #include <ktui/widgets/settings_card/settings_card_logic.hpp>
+#include <ktui/tree/reconciliation.hpp>
 
 namespace ktui {
 
@@ -41,15 +42,7 @@ void RenderSettingsCard::set_properties(std::string header,
 }
 
 void RenderSettingsCard::set_content_box(std::shared_ptr<RenderBox> content) {
-    if (m_content_box == content) return;
-    if (m_content_box && m_content_box->parent() == this) {
-        remove_child(m_content_box.get());
-    }
-    m_content_box = std::move(content);
-    if (m_content_box) {
-        append_child(m_content_box.get());
-    }
-    mark_needs_layout();
+    replace_owned_child(m_content_box, std::move(content));
 }
 
 void RenderSettingsCard::perform_layout() {
@@ -258,17 +251,10 @@ void RenderSettingsExpander::set_properties(std::string header,
 }
 
 void RenderSettingsExpander::set_item_boxes(std::vector<std::shared_ptr<RenderBox>> boxes) {
-    for (auto& it : m_item_boxes) {
-        if (it && it->parent() == this) remove_child(it.get());
+    for (auto& item : boxes) {
+        if (item) item->set_nested_in_expander(true);
     }
-    m_item_boxes = std::move(boxes);
-    for (auto& it : m_item_boxes) {
-        if (it) {
-            it->set_nested_in_expander(true);
-            append_child(it.get());
-        }
-    }
-    mark_needs_layout();
+    Reconciler::replace_children(*this, m_item_boxes, std::move(boxes), m_header_content_box.get());
 }
 
 void RenderSettingsExpander::perform_layout() {

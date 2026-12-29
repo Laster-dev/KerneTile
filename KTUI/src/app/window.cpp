@@ -566,6 +566,7 @@ void Window::start_theme_crossfade(const Theme& old_theme, const Theme& new_them
 }
 
 void Window::set_content(WidgetPtr content) {
+    DeferredUnmountQueue::global().defer(m_root_render_box);
     m_content_widget = std::move(content);
     m_root_render_box = m_content_widget ? m_content_widget->create_render_node() : nullptr;
     m_event_dispatcher.clear();
@@ -607,7 +608,7 @@ void Window::close() {
         m_overlay_manager.dismiss_all();
         m_event_dispatcher.clear();
         m_focus_manager.clear_focus();
-        m_root_render_box.reset();
+        DeferredUnmountQueue::global().defer(std::move(m_root_render_box));
         m_content_widget.reset();
         m_custom_hit_test = nullptr;
         if (m_platform_window) {
@@ -2210,6 +2211,9 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
 }
 
 void Window::handle_platform_event(const PlatformEvent& pe_in) {
+    // Cover focus changes, system back, and post-dispatch navigation as well
+    // as nested pointer and keyboard callbacks. Only removed subtrees are kept.
+    DeferredUnmountQueue::DispatchScope unmount_guard;
     if (m_owner_window) {
         s_active_window = m_owner_window;
     } else {
@@ -2226,15 +2230,6 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
         pe.pan.y *= inv_s;
         pe.pan_delta.x *= inv_s;
         pe.pan_delta.y *= inv_s;
-    }
-
-    // 保活当前活跃浮层的 shared_ptr，避免在回调内 close/dismiss 导致渲染节点在派发途中析构
-    std::vector<std::shared_ptr<RenderBox>> overlay_guards;
-    if (m_overlay_manager.has_active_overlay()) {
-        overlay_guards.reserve(m_overlay_manager.overlay_count());
-        for (const auto& entry : m_overlay_manager.entries()) {
-            if (entry.content) overlay_guards.push_back(entry.content);
-        }
     }
 
     if (pe.type == PlatformEventType::PointerDown ||
@@ -2759,7 +2754,7 @@ void Window::init_internal_hooks() {
             m_overlay_manager.dismiss_all();
             m_event_dispatcher.clear();
             m_focus_manager.clear_focus();
-            m_root_render_box.reset();
+            DeferredUnmountQueue::global().defer(std::move(m_root_render_box));
             m_content_widget.reset();
             m_custom_hit_test = nullptr;
         }

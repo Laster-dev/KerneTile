@@ -521,6 +521,7 @@ public:
     }
 
     KeyEventResult dispatch_key_event_direct(FocusManager& focus_mgr, RenderBox* key_root, const KeyEvent& ev) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         KeyEventResult res = m_hardware_keyboard.dispatch_global_handlers(ev);
         if (res != KeyEventResult::Ignored) {
             return res;

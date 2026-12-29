@@ -43,11 +43,7 @@ public:
     [[nodiscard]] std::optional<float> fixed_height() const noexcept { return m_height; }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -273,17 +269,7 @@ public:
     std::shared_ptr<RenderBox> create_render_node() override {
         auto node = make_render_node<RenderZStack>(m_desc.alignment, m_desc.fit, m_desc.padding);
         node->set_size(m_desc.width, m_desc.height);
-        m_child_render_boxes.clear();
-        m_child_render_boxes.reserve(m_desc.children.size());
-
-        for (auto& w : m_desc.children) {
-            if (w) {
-                auto child_box = w->create_render_node();
-                w->set_render_node(child_box);
-                m_child_render_boxes.push_back(child_box);
-            }
-        }
-        node->set_child_boxes(m_child_render_boxes);
+        node->set_child_boxes(detail::build_children(m_desc.children));
         apply_bindings(node);
         return node;
     }
@@ -294,21 +280,7 @@ public:
             z_box->set_fit(m_desc.fit);
             z_box->set_padding(m_desc.padding);
             z_box->set_size(m_desc.width, m_desc.height);
-            m_child_render_boxes.clear();
-            m_child_render_boxes.reserve(m_desc.children.size());
-            for (auto& w : m_desc.children) {
-                if (w) {
-                    auto existing = w->render_node();
-                    if (!existing) {
-                        existing = w->create_render_node();
-                        w->set_render_node(existing);
-                    } else {
-                        w->update_render_node(existing);
-                    }
-                    m_child_render_boxes.push_back(existing);
-                }
-            }
-            z_box->set_child_boxes(m_child_render_boxes);
+            z_box->set_child_boxes(detail::build_children(m_desc.children, z_box.get()));
         }
         apply_bindings(node);
     }
@@ -317,7 +289,6 @@ public:
 
 private:
     ZStackProps m_desc;
-    std::vector<std::shared_ptr<RenderBox>> m_child_render_boxes;
 };
 
 inline ZStack::operator WidgetPtr() const& {

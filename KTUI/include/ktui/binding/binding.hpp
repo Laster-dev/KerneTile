@@ -8,6 +8,7 @@
 #include "observable_list.hpp"
 #include <ktui/widgets/widget.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -20,6 +21,21 @@
 namespace ktui {
 
 namespace detail {
+// Keep the last declaration separate from the live value on a reused node.
+// Bindings run afterwards, so only the fields they actually write take priority.
+template <typename T>
+class DeclaredValue {
+public:
+    [[nodiscard]] bool update(const T& value) {
+        if (m_previous && *m_previous == value) return false;
+        m_previous = value;
+        return true;
+    }
+
+private:
+    std::optional<T> m_previous;
+};
+
 inline void warn_expired_binding() noexcept {
 #if !defined(NDEBUG)
     std::fprintf(stderr,
@@ -29,7 +45,7 @@ inline void warn_expired_binding() noexcept {
 }
 } // namespace detail
 
-// 自动管理所有属性绑定的生命周期组 (Widget 析构或更新时自动退订)
+// 自动管理所有属性绑定的生命周期组（渲染节点销毁或换绑时退订）
 struct BindingGroup {
     std::vector<Fn<void()>> unbinders;
 
@@ -82,23 +98,31 @@ struct BindingGroup {
 using BindingHookFn = Fn<void(const std::shared_ptr<RenderBox>&, BindingGroup&)>;
 using BindingHookList = std::vector<BindingHookFn>;
 
+// Each live node owns its subscriptions. Keep managed sources alive until
+// after the group unsubscribes, even if its widget description was temporary.
+struct WidgetBindingSession {
+    std::shared_ptr<const BindingHookList> hooks;
+    BindingGroup group;
+};
+
 class WidgetBindingStorage final : public BindingStorageBase {
 public:
     explicit WidgetBindingStorage(std::shared_ptr<BindingHookList> hooks)
         : m_hooks(std::move(hooks)) {}
 
     void apply(const std::shared_ptr<RenderBox>& node) override {
-        m_group.clear();
-        if (m_hooks && node) {
-            for (const auto& hook : *m_hooks) {
-                if (hook) hook(node, m_group);
-            }
+        if (!m_hooks || !node) return;
+        auto session = std::make_shared<WidgetBindingSession>();
+        session->hooks = m_hooks;
+        node->m_binding_session = session;
+        for (const auto& hook : *session->hooks) {
+            if (hook) hook(node, session->group);
+            if (node->m_binding_session != session) break;
         }
     }
 
 private:
     std::shared_ptr<BindingHookList> m_hooks;
-    BindingGroup m_group;
 };
 
 template <typename Derived, typename RenderT>
@@ -457,10 +481,10 @@ private:
     }
 
     template <typename Setter, typename ChangeAttacher, typename T>
-    static BindingHookFn make_explicit_two_way_hook(Setter&& setter, ChangeAttacher&& attach_change, Property<T>& prop) {
-        Property<T>* p = &prop;
-        auto alive = p->alive_token();
-        return [p, alive = std::move(alive), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
+    static BindingHookFn make_explicit_two_way_hook(Setter&& setter, ChangeAttacher&& attach_change,
+                                                    Property<T>& prop, std::shared_ptr<Property<T>> owner = {}) {
+        return [p = &prop, alive = prop.alive_token(), owner = std::move(owner),
+                s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
                    const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
             if (auto guard = alive.lock(); !guard || !*guard) {
                 detail::warn_expired_binding();
@@ -468,48 +492,54 @@ private:
             }
             auto node = std::static_pointer_cast<RenderT>(raw);
             s(*node, p->get());
-            std::weak_ptr<RenderT> weak = node;
-            auto active = std::make_shared<bool>(true);
-            auto echo_guard = std::make_shared<bool>(false);
-            bg.defer([active]() { *active = false; });
-            bg.subscribe(*p, [weak, s, echo_guard](const T& v) {
-                if (!*echo_guard) {
-                    if (auto n = weak.lock()) s(*n, v);
+
+            // Keep an in-flight write alive even if an observer rebinds the node.
+            // Neither a retained UI callback nor the model owns the connection.
+            struct Connection {
+                std::weak_ptr<RenderT> view;
+                std::decay_t<Setter> setter;
+                std::shared_ptr<Property<T>> owner;
+                bool active = true;
+                bool syncing = false;
+
+                void update(const T& value) {
+                    if (auto n = view.lock()) {
+                        syncing = true;
+                        setter(*n, value);
+                        syncing = false;
+                    }
+                }
+            };
+            auto link = std::make_shared<Connection>(Connection{node, s, owner});
+            bg.defer([link] { link->active = false; });
+            std::weak_ptr<Connection> weak = link;
+            bg.subscribe(*p, [weak](const T& value) {
+                if (auto current = weak.lock(); current && current->active && !current->syncing) {
+                    current->update(value);
                 }
             });
-            a(*node, [p, alive, active, echo_guard](const T& v) {
-                if (!*active) return;
-                if (auto guard = alive.lock(); guard && *guard) {
-                    *echo_guard = true;
-                    p->set(v);
-                    *echo_guard = false;
+            a(*node, [weak, p, alive](const T& value) {
+                auto current = weak.lock();
+                if (!current || !current->active || current->syncing) return;
+                auto guard = alive.lock();
+                if (!guard || !*guard) return;
+                current->syncing = true;
+                p->set(value);
+                current->syncing = false;
+                // Nested observers may normalize more than once. Only echo the final correction.
+                if (current->active && *guard && !(p->get() == value)) {
+                    current->update(p->get());
                 }
             });
         };
     }
 
     template <typename Setter, typename ChangeAttacher, typename T>
-    static BindingHookFn make_explicit_two_way_shared_hook(Setter&& setter, ChangeAttacher&& attach_change, std::shared_ptr<Property<T>> prop) {
-        return [p = std::move(prop), s = std::forward<Setter>(setter), a = std::forward<ChangeAttacher>(attach_change)](
-                   const std::shared_ptr<RenderBox>& raw, BindingGroup& bg) {
-            auto node = std::static_pointer_cast<RenderT>(raw);
-            s(*node, p->get());
-            std::weak_ptr<RenderT> weak = node;
-            auto active = std::make_shared<bool>(true);
-            auto echo_guard = std::make_shared<bool>(false);
-            bg.defer([active]() { *active = false; });
-            bg.subscribe(*p, [weak, s, echo_guard](const T& v) {
-                if (!*echo_guard) {
-                    if (auto n = weak.lock()) s(*n, v);
-                }
-            });
-            a(*node, [p, active, echo_guard](const T& v) {
-                if (!*active) return;
-                *echo_guard = true;
-                p->set(v);
-                *echo_guard = false;
-            });
-        };
+    static BindingHookFn make_explicit_two_way_shared_hook(Setter&& setter, ChangeAttacher&& attach_change,
+                                                           std::shared_ptr<Property<T>> prop) {
+        auto& source = *prop;
+        return make_explicit_two_way_hook(std::forward<Setter>(setter),
+                                          std::forward<ChangeAttacher>(attach_change), source, std::move(prop));
     }
 
     std::shared_ptr<BindingHookList> m_bind_hooks;

@@ -29,6 +29,38 @@ ktui::DataGrid(
 .on_row_selected([](int row) { /* 选中行 */ })
 ```
 
+## 刷新后保留选中行
+
+给 `bind_rows` 传入第三个参数，从原始数据提取稳定的字符串 ID。ID 可以不显示在列中。以下示例用两个同名任务演示重排。
+
+```cpp
+struct Task { std::string id, name; };
+ktui::ListState<Task> tasks{{"a", "构建"}, {"b", "构建"}};
+ktui::State<std::vector<std::string>> selected{std::vector<std::string>{"b"}};
+ktui::WidgetPtr table = ktui::DataGrid()
+    .columns({ktui::DataGridColumn("名称")})
+    .bind_rows(tasks,
+        [](const Task& t) { return std::vector<std::string>{t.name}; },
+        [](const Task& t) { return t.id; })
+    .bind_selected_ids(selected);
+
+// 表格挂载后刷新，b 移到源索引 0，仍为主选行。
+tasks.replace_all({{"b", "测试"}, {"a", "构建"}});
+```
+
+`ObservableList<T>&` 和 `ListState<T>` 都支持这个用法。省略 `bind_selected_ids` 时，表格自行维护选区。只有在刷新前后都非空且唯一的 ID 才能恢复。主选行消失时由剩余选中项接替，Shift 范围选择跟随原起点。仅刷新数据或从模型恢复选择不会触发 `on_row_selected`。
+
+| 操作 | 选择行为 |
+| --- | --- |
+| 同一列表 `replace_all` | 默认按 ID 恢复。无行键或设置 `.preserve_selection(false)` 时清空。 |
+| 同一个列表只更换显示映射 | 保留选择。排序后 `selected_row()` 和 `selected_rows()` 仍返回源索引。 |
+| 切换列表或调用 `clear()` | 清空旧选择，即使新列表复用旧 ID。新列表可绑定独立的已选状态。 |
+| 同一位置 `set` 或 `notify_item_changed` | ID 不变时保持选择，换 ID 时移除旧记录的选择。 |
+
+**受控选择**　`bind_selected_ids` 双向同步 `State<std::vector<std::string>>`，末项为主选 ID。写入空向量可清空选区。无效和重复项会被过滤，单选模式只保留最后一个有效 ID。可用 `select_row_by_id(id, false)` 选中唯一记录并保持滚动位置。
+
+**服务端分页**　在同一列表上用 `replace_all` 换页，并同时指定 `.bind_selected_ids(selected).keep_missing_selected_ids(true)`。此时 `selected.get()` 包含其他页的选中 ID，`selected_ids()`、`selected_rows()` 和 `selected_count()` 只反映当前页。换到空页用 `replace_all({})`。明确删除当前页记录用 `erase`，清空整个数据集用 `clear()`。如果服务端删除了当前页以外的记录，业务代码应同步从 `selected` 中移除该 ID。
+
 ## 进阶示例：Windows 11 任务管理器模式（`TreeDataGrid`）
 
 通过 `DataGridColumn::summary(...)` 开启双行汇总表头，配合 `DataGridRow`（`.is_group_header(true)`、`.children({...})`、`.cell_meta({...})` 热力底色与图标）即可实现任务管理器级多列可展开树表：
@@ -77,6 +109,10 @@ ktui::TreeDataGrid()
 | :--- | :--- | :--- | :--- |
 | `.columns(...)` | `std::vector<DataGridColumn>` | — | 固定列数或表格列定义集合 |
 | `.rows(...)` | `std::vector<std::vector<std::string>>` | — | 数据表格二维行数据集合 |
+| `.bind_rows(source, mapper, row_key)` | `ObservableList<T>&` 或 `ListState<T>`，行映射函数，可选 ID 提取函数 | — | 从原始行提取 ID 和各列文本 |
+| `.preserve_selection(...)` | `bool` | `true` | 有行键时在整批刷新后保留选择 |
+| `.bind_selected_ids(...)` | `State<std::vector<std::string>>` | — | 双向绑定有行键的普通表格选区 |
+| `.keep_missing_selected_ids(...)` | `bool` | `false` | 在绑定状态中保留其他页的选中 ID |
 | `.tree_rows(...)` | `std::vector<DataGridRow>` | — | 可展开树形多列行集合（支持分组头、子进程展开与热力图单元格） |
 | `.row_height(...)` | `float` | `34.0f` | 数据表格单行高度（逻辑像素） |
 | `.width(...)` | `float` | `0.0f` | 显式宽度（逻辑像素） |

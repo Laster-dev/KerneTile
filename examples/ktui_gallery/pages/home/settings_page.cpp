@@ -13,6 +13,38 @@ static constexpr const char* kIconPalette =
 static constexpr const char* kIconLayers =
     "M12 2.5 2.5 7.5 12 12.5 21.5 7.5 12 2.5Zm-9.5 9.5L12 17l9.5-5M2.5 16.5 12 21.5l9.5-5";
 
+#if defined(_WIN32)
+WidgetPtr hardware_acceleration_card() {
+    SettingsCard card("硬件加速");
+    card.header_icon_svg("M3 4h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-8v2h4v1H7v-1h4v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm.5 1.5v11h17v-11Z");
+#if defined(KERNETILE_PURE_GDI)
+    card.description("此版本仅支持 CPU 渲染").child(ToggleSwitch().disabled(true));
+#else
+    const bool active = Application::hardware_acceleration_enabled();
+    State<bool> preference{load_hardware_acceleration()};
+    card.description("优先使用 GPU 渲染界面。更改后需重启 KTUI Gallery。")
+        .child(ToggleSwitch()
+            .on_content(active ? "开" : "重启后开启")
+            .off_content(active ? "重启后关闭" : "关")
+            .bind_two_way(preference)
+            .on_change([preference, active](bool enabled) {
+                if (!save_hardware_acceleration(enabled)) {
+                    preference.set(!enabled);
+                    Toast("未能保存硬件加速设置，请重试。").severity(ToastSeverity::Error).show();
+                    return;
+                }
+                if (enabled == active) {
+                    Toast("已恢复当前设置，无需重启。").show();
+                    return;
+                }
+                Toast(enabled ? "重启 KTUI Gallery 后将开启硬件加速。" : "重启 KTUI Gallery 后将关闭硬件加速。")
+                    .title("需要重启").duration_sec(5.0f).show();
+            }));
+#endif
+    return std::move(card);
+}
+#endif
+
 static constexpr const char* kIconNav =
     "M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13ZM9 5.5v13h9.5v-13H9Z";
 
@@ -98,6 +130,9 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                     else if (idx == 2) app.window->set_backdrop(WindowBackdrop::MicaAlt);
                     else app.window->set_backdrop(WindowBackdrop::Acrylic);
                 })),
+#if defined(_WIN32)
+        hardware_acceleration_card(),
+#endif
         SettingsCard("8-bit IGN 抖动去色带")
             .description("为云母背景与柔和渐变叠加 ±0.5 LSB 无纹理噪声抖动，消除暗色阶梯色带")
             .header_icon_svg(kIconSparkle)
@@ -191,8 +226,11 @@ WidgetPtr build_settings_page(GalleryApp& app) {
                     .description("Vulkan Compute 16x16 瓦片分箱 + Android Canvas 文本图集 + NanoSVG 矢量光栅化")
 #elif defined(__EMSCRIPTEN__)
                     .description("WebGPU Compute 16x16 瓦片分箱 + 浏览器 Canvas 文本图集 + NanoSVG 矢量光栅化")
+#elif defined(_WIN32)
+                    .description(app.window && app.window->is_hardware_accelerated()
+                        ? "当前使用 GPU 硬件加速渲染" : "当前使用 CPU 软件渲染")
 #else
-                    .description("Direct3D 12 Compute 16x16 瓦片分箱 + DirectWrite 文本图集 + NanoSVG 矢量光栅化")
+                    .description("KerneTile 2D 瓦片渲染引擎")
 #endif
                     .is_nested(true),
                 SettingsCard("复制仓库地址")

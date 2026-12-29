@@ -1,5 +1,7 @@
 #include <ktui/widgets/vstack/vstack_logic.hpp>
 
+#include <ktui/tree/reconciliation.hpp>
+
 namespace ktui {
 
 InputMessageResult RenderFlexBox::handle_input_message(const InputMessage& msg) {
@@ -40,17 +42,7 @@ void RenderFlexBox::perform_layout() {
 }
 
 void RenderFlexBox::set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes) {
-    // 解除旧子节点
-    while (first_child()) {
-        remove_child(first_child());
-    }
-    m_child_boxes = std::move(boxes);
-    for (auto& child : m_child_boxes) {
-        if (child) {
-            append_child(child.get());
-        }
-    }
-    mark_needs_layout();
+    Reconciler::replace_children(*this, m_child_boxes, std::move(boxes));
 }
 
 } // namespace ktui

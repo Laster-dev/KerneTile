@@ -194,6 +194,8 @@ private:
     void dispatch_style_event(const ToggleSwitchStyleEvent& ev);
     void setup_behavior();
 
+    friend class ToggleSwitchWidget;
+    detail::DeclaredValue<bool> m_declared_checked;
     ToggleSwitchData m_data;
     ToggleSwitchInteractiveState m_state;
     ToggleSwitchStyleConfig m_style_config;
@@ -299,22 +301,17 @@ private:
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderToggleSwitch>& node, Property<bool>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_checked(prop.get(), false);
     std::weak_ptr<RenderToggleSwitch> weak = node;
-    bg.subscribe(prop, [weak, guard](bool v) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_checked(v, true);
-        }
+    bg.subscribe(prop, [weak](bool v) {
+        if (auto n = weak.lock()) n->set_checked(v, true);
     });
     auto prev = node->on_change_handler();
     Property<bool>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_on_change([prev = std::move(prev), p, guard, alive](bool val) {
-        *guard = true;
+    node->set_on_change([prev = std::move(prev), p, alive](bool val) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
-        *guard = false;
     });
 }
 
@@ -346,7 +343,7 @@ public:
 
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderToggleSwitch>& node, bool animate) {
-        if (!has_bindings()) {
+        if (node->m_declared_checked.update(m_desc.checked)) {
             node->set_checked(m_desc.checked, animate);
         }
         node->set_label(m_desc.label);

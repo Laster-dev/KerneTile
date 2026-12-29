@@ -205,37 +205,13 @@ void D3D12Device::init_root_signatures(bool init_blit) {
     const auto& api = d3d12_api();
     if (!m_device || !api.serialize_root_signature) return;
     // 1. 计算根签名 (Compute Root Signature)
-    // 参数 0: Root SRV (t0: UiPrimitives)
-    // 参数 1: Root SRV (t1: TileIndices)
-    // 参数 2: Root SRV (t2: TileHeaders)
-    // 参数 3: Root SRV (t3: DirtyTiles)
-    // 参数 4: Descriptor Table (1 UAV: u0 OutputStorage)
-    // 参数 5: Descriptor Table (1 SRV: t4 Atlas Texture)
-    D3D12_ROOT_PARAMETER root_params[8]{};
-
-    // t0
-    root_params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    root_params[0].Descriptor.ShaderRegister = 0;
-    root_params[0].Descriptor.RegisterSpace = 0;
-    root_params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-
-    // t1
-    root_params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    root_params[1].Descriptor.ShaderRegister = 1;
-    root_params[1].Descriptor.RegisterSpace = 0;
-    root_params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-
-    // t2
-    root_params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    root_params[2].Descriptor.ShaderRegister = 2;
-    root_params[2].Descriptor.RegisterSpace = 0;
-    root_params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-
-    // t3 (DirtyTiles)
-    root_params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    root_params[3].Descriptor.ShaderRegister = 3;
-    root_params[3].Descriptor.RegisterSpace = 0;
-    root_params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_PARAMETER root_params[kComputeInputs.back().root_slot + 1]{};
+    for (const auto& input : kComputeInputs) {
+        auto& param = root_params[input.root_slot];
+        param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        param.Descriptor.ShaderRegister = input.shader_register;
+        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
 
     // u0 Table
     D3D12_DESCRIPTOR_RANGE uav_range{};
@@ -267,12 +243,6 @@ void D3D12Device::init_root_signatures(bool init_blit) {
     root_params[6].Constants.Num32BitValues = 24;
     root_params[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-    // t8 (Waveform 1D Heights StructuredBuffer)
-    root_params[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    root_params[7].Descriptor.ShaderRegister = 8;
-    root_params[7].Descriptor.RegisterSpace = 0;
-    root_params[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-
     // 静态采样器 (Clamp s0)
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
@@ -284,7 +254,7 @@ void D3D12Device::init_root_signatures(bool init_blit) {
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
     D3D12_ROOT_SIGNATURE_DESC compute_sig_desc{};
-    compute_sig_desc.NumParameters = 7;
+    compute_sig_desc.NumParameters = static_cast<UINT>(std::size(root_params));
     compute_sig_desc.pParameters = root_params;
     compute_sig_desc.NumStaticSamplers = 1;
     compute_sig_desc.pStaticSamplers = &sampler;
@@ -389,8 +359,14 @@ std::unique_ptr<GpuTexture> D3D12Device::create_texture(const TextureDesc& desc)
 }
 
 std::unique_ptr<ComputePipeline> D3D12Device::create_compute_pipeline(std::span<const uint8_t> bytecode) {
-    return std::make_unique<D3D12ComputePipeline>(
+    if (!m_device || !m_compute_root_signature || bytecode.empty()) {
+        KT_LOG_ERR("D3D12: missing device, compute root signature or shader bytecode");
+        return nullptr;
+    }
+    auto pipeline = std::make_unique<D3D12ComputePipeline>(
         m_device.Get(), m_compute_root_signature.Get(), bytecode, m_adapter_cache_key);
+    if (!pipeline->get_native_pso()) return nullptr;
+    return pipeline;
 }
 
 std::shared_ptr<D3D12Device> D3D12Device::acquire_shared(

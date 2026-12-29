@@ -51,19 +51,23 @@ if (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
 endif()
 
 # 核心接口库
+include(GNUInstallDirs)
 add_library(kernetile_core INTERFACE)
 add_library(KerneTile::core ALIAS kernetile_core)
 target_include_directories(kernetile_core INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )
+target_compile_features(kernetile_core INTERFACE cxx_std_20)
+if (MSVC)
+    # Public headers contain UTF-8 literals, including when used via FetchContent.
+    target_compile_options(kernetile_core INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
 
 # 瓦片划分与脏块管理库 (Tile)
 add_library(kernetile_tile STATIC
     src/tile/tile_binner.cpp
     src/tile/dirty_tracker.cpp
-)
-target_include_directories(kernetile_tile PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(kernetile_tile PUBLIC kernetile_core)
 
@@ -74,12 +78,8 @@ if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11)
 endif()
 
 add_library(kernetile_hal STATIC ${HAL_SOURCES})
-target_include_directories(kernetile_hal PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/null
-)
 if (WIN32 AND NOT KERNETILE_WINDOWS_PURE_GDI AND NOT KERNETILE_WINDOWS_D3D11)
-    target_include_directories(kernetile_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/hal/d3d12)
+    target_include_directories(kernetile_hal PRIVATE src/hal/d3d12)
 elseif (WIN32 AND KERNETILE_WINDOWS_PURE_GDI)
     target_compile_definitions(kernetile_hal PUBLIC KERNETILE_PURE_GDI=1)
 elseif (WIN32 AND KERNETILE_WINDOWS_D3D11)
@@ -109,10 +109,6 @@ else()
     list(APPEND TEXT_SOURCES src/text/pango_text_engine.cpp)
 endif()
 add_library(kernetile_text STATIC ${TEXT_SOURCES})
-target_include_directories(kernetile_text PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/text
-)
 target_link_libraries(kernetile_text PUBLIC kernetile_core)
 if (WIN32)
     target_link_libraries(kernetile_text PRIVATE gdi32.lib user32.lib)
@@ -131,10 +127,6 @@ add_library(kernetile_fx STATIC
     src/fx/dual_kawase_blur.cpp
     src/fx/clip_stack.cpp
 )
-target_include_directories(kernetile_fx PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
-)
 target_link_libraries(kernetile_fx PUBLIC kernetile_core)
 
 # 统一输入系统库 (Input)
@@ -142,29 +134,17 @@ add_library(kernetile_input STATIC
     src/input/pointer_pipeline.cpp
     src/input/ime_state_machine.cpp
 )
-target_include_directories(kernetile_input PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/input
-)
 target_link_libraries(kernetile_input PUBLIC kernetile_core)
 
 # 平台呈现与同步库 (Platform)
 add_library(kernetile_platform STATIC
     src/platform/presentation_sync.cpp
 )
-target_include_directories(kernetile_platform PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
-)
 target_link_libraries(kernetile_platform PUBLIC kernetile_core)
 
 # 纯 CPU 软件光栅回退库 (CPU)
 add_library(kernetile_cpu STATIC
     src/cpu/cpu_rasterizer.cpp
-)
-target_include_directories(kernetile_cpu PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/cpu
 )
 target_link_libraries(kernetile_cpu PUBLIC kernetile_core kernetile_tile kernetile_fx)
 if (MSVC)
@@ -326,6 +306,9 @@ add_library(kernetile_engine STATIC ${ENGINE_SOURCES})
 add_library(KerneTile::engine ALIAS kernetile_engine)
 target_include_directories(kernetile_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if (KERNETILE_GPU_COMPUTE AND WIN32)
+    if (NOT KERNETILE_WINDOWS_D3D11)
+        target_include_directories(kernetile_engine PRIVATE src/hal/d3d12)
+    endif()
     if (KT_PRECOMPILED_DXBC)
         target_compile_definitions(kernetile_engine PRIVATE KT_PRECOMPILED_DXBC=1)
         add_dependencies(kernetile_engine kernetile_dxbc_gen)
@@ -342,9 +325,6 @@ elseif (KERNETILE_GPU_COMPUTE AND APPLE)
 elseif (TARGET Vulkan::Vulkan)
     target_link_libraries(kernetile_engine PRIVATE Vulkan::Vulkan)
 endif()
-target_include_directories(kernetile_engine PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
 target_link_libraries(kernetile_engine PUBLIC
     kernetile_core
     kernetile_hal
@@ -377,6 +357,7 @@ if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
         target_include_directories(test_backend_conformance PRIVATE
             "${CMAKE_CURRENT_BINARY_DIR}/generated"
             "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/hal/d3d12"
         )
         target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D12=1)
         if (KT_PRECOMPILED_DXBC)

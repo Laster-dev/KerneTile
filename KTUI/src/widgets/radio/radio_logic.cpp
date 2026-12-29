@@ -2,6 +2,23 @@
 #include <ktui/app/window.hpp>
 
 namespace ktui {
+namespace {
+
+void describe_radio(const RadioButtonData& data, SemanticInfo& out) {
+    out.role = A11yRole::RadioButton;
+    out.name = data.label;
+    if (data.disabled) out.state |= A11yState_Disabled;
+    if (data.checked) out.state |= A11yState_Checked | A11yState_Selected;
+}
+
+bool activate_radio(auto& radio, const A11yAction& action) {
+    if (radio.disabled()) return false;
+    if (action.kind != A11yActionKind::Select && action.kind != A11yActionKind::Invoke) return false;
+    radio.select();
+    return true;
+}
+
+} // namespace
 
 // ==============================================================================
 // 1. RenderRadioButton (Pure Logic)
@@ -17,6 +34,14 @@ InputMessageResult RenderRadioButton::handle_input_message(const InputMessage& m
         case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
     }
     return InputMessageResult::Ignored;
+}
+
+void RenderRadioButton::describe_semantics(SemanticInfo& out) const {
+    describe_radio(m_data, out);
+}
+
+bool RenderRadioButton::perform_a11y_action(const A11yAction& action) {
+    return activate_radio(*this, action);
 }
 
 void RenderRadioButton::set_checked(bool checked, bool animate) {
@@ -151,6 +176,14 @@ InputMessageResult RenderRadioCard::handle_input_message(const InputMessage& msg
         case InputMessageKind::DragDrop:   return route_drag_drop_input(msg);
     }
     return InputMessageResult::Ignored;
+}
+
+void RenderRadioCard::describe_semantics(SemanticInfo& out) const {
+    describe_radio(m_data, out);
+}
+
+bool RenderRadioCard::perform_a11y_action(const A11yAction& action) {
+    return activate_radio(*this, action);
 }
 
 void RenderRadioCard::set_checked(bool checked, bool animate) {

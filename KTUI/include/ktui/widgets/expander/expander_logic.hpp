@@ -88,11 +88,7 @@ public:
     }
 
     void set_content_box(std::shared_ptr<RenderBox> content) {
-        if (m_content_box == content) return;
-        if (m_content_box) remove_child(m_content_box.get());
-        m_content_box = std::move(content);
-        if (m_content_box) append_child(m_content_box.get());
-        mark_needs_layout();
+        replace_owned_child(m_content_box, std::move(content));
     }
 
     [[nodiscard]] const std::shared_ptr<RenderBox>& content_box() const noexcept { return m_content_box; }

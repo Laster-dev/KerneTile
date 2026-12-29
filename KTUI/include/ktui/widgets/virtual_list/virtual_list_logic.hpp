@@ -32,12 +32,17 @@ public:
     }
 
     ~RenderVirtualList() override {
-        detach_list_binding();
+        m_subscription.suspend();
         clear_pool();
     }
 
+    void on_mounted() override {
+        RenderBox::on_mounted();
+        m_subscription.resume();
+    }
+
     void on_unmounted() override {
-        detach_list_binding();
+        m_subscription.suspend();
         RenderBox::on_unmounted();
     }
 
@@ -46,8 +51,7 @@ public:
 
     // 挂载列表退订器（析构或卸载时自动清理）
     void set_list_unsub(Fn<void()> unsub) {
-        detach_list_binding();
-        m_list_unsub = std::move(unsub);
+        m_subscription.set_unsub(std::move(unsub));
     }
 
     void set_style(std::unique_ptr<IVirtualListStyle> style, uintptr_t tag = 0) {
@@ -126,32 +130,20 @@ private:
         size_t index{0};
         std::shared_ptr<RenderBox> node;
         WidgetPtr widget;
+        bool needs_update{false};
     };
 
-    RenderBox* find_in_pool(size_t idx) const noexcept {
-        for (const auto& entry : m_pool) {
-            if (entry.index == idx) return entry.node.get();
-        }
-        return nullptr;
-    }
-
-    void detach_list_binding() {
-        if (m_list_unsub) {
-            auto fn = std::move(m_list_unsub);
-            m_list_unsub = nullptr;
-            fn();
-        }
-    }
-
+    friend class VirtualListWidget;
+    void detach_row(const PoolEntry& entry);
     void clear_pool();
-    void sync_visible_window();
+    void sync_visible_window(const ListChangeEvent* change = nullptr);
     void setup_behavior();
 
     VirtualListData m_data;
     VirtualListStyleConfig m_style_config;
     std::unique_ptr<IVirtualListStyle> m_style;
     uintptr_t m_style_tag{0};
-    Fn<void()> m_list_unsub{nullptr};
+    detail::ListSubscription<RenderVirtualList> m_subscription;
 
     ScrollableController m_scroll;
     std::vector<PoolEntry> m_pool;
@@ -174,7 +166,7 @@ struct VirtualListProps {
 
     StyleFactory<IVirtualListStyle> style_factory{nullptr};
     uintptr_t style_tag{0};
-    Fn<void(const std::shared_ptr<RenderVirtualList>&)> list_binder{nullptr};
+    detail::ListSubscription<RenderVirtualList>::Descriptor list_binding;
 };
 
 class VirtualList : public FluentMixin<VirtualList, RenderVirtualList> {
@@ -241,31 +233,17 @@ public:
     // 绑定 ObservableList<T> 实现增删改局部 Diff 自动刷新虚拟列表行
     template <typename T>
     VirtualList& bind_items(ObservableList<T>& list, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) & { ///< 绑定 ObservableList<T> 实现增删改局部 Diff 刷新
-        ObservableList<T>* raw = &list;
-        auto list_alive = list.alive_token();
-        m_props.item_count = list.size();
-        m_props.item_builder = [raw, list_alive, builder](size_t idx) -> WidgetPtr {
-            auto g = list_alive.lock();
-            if (!g || !*g || idx >= raw->size()) return nullptr;
+        m_props.item_builder = [raw = &list, alive = list.alive_token(), builder = std::move(builder)]
+            (size_t idx) -> WidgetPtr {
+            auto guard = alive.lock();
+            if (!guard || !*guard || idx >= raw->size()) return nullptr;
             return builder(idx, (*raw)[idx]);
         };
-        m_props.list_binder = [raw, list_alive](const std::shared_ptr<RenderVirtualList>& node) {
-            auto g = list_alive.lock();
-            if (!g || !*g) return;
-            std::weak_ptr<RenderVirtualList> weak_node = node;
-            const uint64_t sid = raw->subscribe([weak_node, raw, list_alive](const ListChangeEvent& ev) {
-                auto lg = list_alive.lock();
-                auto n = weak_node.lock();
-                if (lg && *lg && n) {
-                    n->apply_list_change(ev, raw->size());
-                }
+        m_props.list_binding = detail::ListSubscription<RenderVirtualList>::make(list,
+            [](RenderVirtualList& node, const ObservableList<T>* source, const ListChangeEvent& ev, bool preserve) {
+                // A new builder for the same source is refreshed by set_properties at layout.
+                if (!preserve) node.apply_list_change(ev, source ? source->size() : 0);
             });
-            node->set_list_unsub([raw, list_alive, sid]() {
-                if (auto lg = list_alive.lock(); lg && *lg) {
-                    raw->unsubscribe(sid);
-                }
-            });
-        };
         return *this;
     }
     template <typename T>
@@ -277,24 +255,8 @@ public:
     // 绑定引用计数托管的 ListState<T>（推荐用于页面局部列表状态）
     template <typename T>
     VirtualList& bind_items(ListState<T> state, std::type_identity_t<Fn<WidgetPtr(size_t, const T&)>> builder) & { ///< 绑定 ListState<T> 实现生命周期安全的局部 Diff 刷新
-        auto shared_list = state.shared();
-        m_props.item_count = shared_list->size();
-        m_props.item_builder = [shared_list, builder](size_t idx) -> WidgetPtr {
-            if (!shared_list || idx >= shared_list->size()) return nullptr;
-            return builder(idx, (*shared_list)[idx]);
-        };
-        m_props.list_binder = [shared_list](const std::shared_ptr<RenderVirtualList>& node) {
-            if (!shared_list) return;
-            std::weak_ptr<RenderVirtualList> weak_node = node;
-            const uint64_t sid = shared_list->subscribe([weak_node, shared_list](const ListChangeEvent& ev) {
-                if (auto n = weak_node.lock()) {
-                    n->apply_list_change(ev, shared_list->size());
-                }
-            });
-            node->set_list_unsub([shared_list, sid]() {
-                if (shared_list) shared_list->unsubscribe(sid);
-            });
-        };
+        bind_items(state.list(), std::move(builder));
+        m_props.list_binding->owner = state.shared();
         return *this;
     }
     template <typename T>
@@ -321,32 +283,31 @@ public:
         if (m_desc.style_factory) {
             node->set_style(m_desc.style_factory(), m_desc.style_tag);
         }
-        node->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
-        node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
-        node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-        if (m_desc.list_binder) {
-            m_desc.list_binder(node);
-        }
+        apply(node);
         apply_bindings(node);
         return node;
     }
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto n = std::static_pointer_cast<RenderVirtualList>(node)) {
-            if (m_desc.style_factory && n->style_tag() != m_desc.style_tag) {
-                n->set_style(m_desc.style_factory(), m_desc.style_tag);
+            if (n->style_tag() != m_desc.style_tag) {
+                n->set_style(m_desc.style_factory ? m_desc.style_factory() : nullptr, m_desc.style_tag);
             }
-            n->set_properties(m_desc.item_count, m_desc.item_height, m_desc.width, m_desc.height, m_desc.overscan, m_desc.item_builder);
-            n->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
-            n->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
-            if (m_desc.list_binder) {
-                m_desc.list_binder(n);
-            }
+            apply(n);
         }
         apply_bindings(node);
     }
 
 private:
+    void apply(const std::shared_ptr<RenderVirtualList>& node) {
+        const size_t count = m_desc.list_binding ? node->item_count() : m_desc.item_count;
+        node->set_properties(count, m_desc.item_height, m_desc.width, m_desc.height,
+                             m_desc.overscan, m_desc.item_builder);
+        node->set_rubber_band_enabled(m_desc.rubber_band_overscroll);
+        node->set_edge_feather(m_desc.edge_feather, m_desc.feather_size);
+        node->m_subscription.bind(node, m_desc.list_binding);
+    }
+
     VirtualListProps m_desc;
 };
 

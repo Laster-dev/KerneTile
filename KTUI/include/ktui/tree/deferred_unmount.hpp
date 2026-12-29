@@ -1,11 +1,10 @@
 #pragma once
 
+#include "render_node.hpp"
 #include <memory>
 #include <vector>
 
 namespace ktui {
-
-class RenderNode;
 
 // 帧末 / 事件派发末延迟析构队列 (Deferred Unmount Queue)
 // 在指针/键盘事件冒泡期间若回调触发子树卸载或页面切换，节点所有权先转交本队列保活，

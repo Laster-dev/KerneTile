@@ -2,6 +2,8 @@
 
 #include <ktui/tree/render_box.hpp>
 #include <memory>
+#include <span>
+#include <unordered_set>
 #include <vector>
 
 #if !defined(KTUI_NOINLINE)
@@ -64,7 +66,14 @@ public:
     }
 
     void set_render_node(std::shared_ptr<RenderBox> node) noexcept {
+        if (node) node->m_widget_type = m_type;
         m_render_node = node;
+    }
+
+    // update_render_node implementations downcast without RTTI. An untagged
+    // custom widget can only update a node it already owns.
+    [[nodiscard]] bool can_update(const RenderBox& node) const noexcept {
+        return (m_type && m_type == node.m_widget_type) || m_render_node.lock().get() == &node;
     }
 
     void set_binding_storage(std::unique_ptr<BindingStorageBase> storage) noexcept {
@@ -77,19 +86,29 @@ public:
 
 protected:
     void apply_bindings(const std::shared_ptr<RenderBox>& node) {
-        if (m_binding_storage && node) {
-            m_binding_storage->apply(node);
-        }
+        if (!node) return;
+        // A static description also takes ownership of a reused node.
+        node->m_binding_session.reset();
+        if (m_binding_storage) m_binding_storage->apply(node);
     }
 
     std::weak_ptr<RenderBox> m_render_node;
     std::unique_ptr<BindingStorageBase> m_binding_storage;
+
+private:
+    template <typename W, typename... Args>
+    friend WidgetPtr make_widget(Args&&...);
+    template <typename W>
+    inline static char s_type;
+    const void* m_type{nullptr};
 };
 
 // 共享单一 std::_Ref_count<Widget> 控制块，消除 50+ 种 XxxWidget 重复控制块虚表膨胀
 template <typename W, typename... Args>
 [[nodiscard]] inline WidgetPtr make_widget(Args&&... args) {
-    return WidgetPtr(static_cast<Widget*>(new W(std::forward<Args>(args)...)));
+    WidgetPtr widget(static_cast<Widget*>(new W(std::forward<Args>(args)...)));
+    widget->m_type = &Widget::s_type<W>;
+    return widget;
 }
 
 // 共享单一 std::_Ref_count<RenderNode> 控制块，消除 50+ 种 RenderXxx 重复控制块虚表膨胀
@@ -98,6 +117,78 @@ template <typename R, typename... Args>
     std::shared_ptr<RenderNode> base(static_cast<RenderNode*>(new R(std::forward<Args>(args)...)));
     return std::static_pointer_cast<R>(std::move(base));
 }
+
+namespace detail {
+// Descriptions can outlive or be shared by several containers. Only the
+// render parent owns its children. A null parent requests fresh nodes.
+inline std::shared_ptr<RenderBox> build_child(const WidgetPtr& widget, const RenderNode* parent = nullptr,
+                                             const RenderBox* excluded = nullptr) {
+    if (!widget) return nullptr;
+    if (parent) {
+        auto existing = widget->render_node();
+        if (existing && existing.get() != excluded && (!existing->parent() || existing->parent() == parent)) {
+            widget->update_render_node(existing);
+            return existing;
+        }
+    }
+    auto child = widget->create_render_node();
+    widget->set_render_node(child);
+    return child;
+}
+
+inline std::vector<std::shared_ptr<RenderBox>> build_children(
+    const std::vector<WidgetPtr>& children, const RenderNode* parent = nullptr,
+    std::span<const std::shared_ptr<RenderBox>> positional = {}, const RenderBox* header = nullptr) {
+    std::vector<std::shared_ptr<RenderBox>> boxes;
+    boxes.reserve(children.size());
+    if (!parent) {
+        for (const auto& widget : children) {
+            if (widget) boxes.push_back(build_child(widget));
+        }
+        return boxes;
+    }
+    // A description tracks just its last node. Resolve each candidate at most
+    // once, reserving explicit matches before considering positional fallback.
+    std::unordered_set<const RenderBox*> reserved;
+    auto* cursor = header ? header->next_sibling() : parent->first_child();
+    bool in_order = true;
+    for (const auto& widget : children) {
+        if (!widget) continue;
+        auto candidate = widget->render_node();
+        if (candidate && (candidate.get() == header ||
+            (candidate->parent() && candidate->parent() != parent))) {
+            candidate.reset();
+        }
+        if (in_order && (!candidate || candidate.get() != cursor)) {
+            in_order = false;
+            reserved.reserve(children.size());
+            for (const auto& box : boxes) reserved.insert(box.get());
+        }
+        if (in_order) cursor = cursor->next_sibling();
+        else if (candidate && !reserved.insert(candidate.get()).second) candidate.reset();
+        boxes.push_back(std::move(candidate));
+    }
+    size_t index = 0;
+    for (const auto& widget : children) {
+        if (!widget) continue;
+        auto& child = boxes[index];
+        if (!child && index < positional.size()) {
+            const auto& fallback = positional[index];
+            if (fallback && !reserved.contains(fallback.get()) && widget->can_update(*fallback)) {
+                child = fallback;
+            }
+        }
+        if (child) {
+            widget->set_render_node(child);
+            widget->update_render_node(child);
+        } else {
+            child = build_child(widget);
+        }
+        ++index;
+    }
+    return boxes;
+}
+} // namespace detail
 
 // 单子节点容器统一更新辅助：优先沿 Widget 自身 render_node 复用，其次检查宿主 RenderBox 当前子节点，
 // 并确保子 Widget 被移除时显式清理宿主子节点，避免无谓销毁重建或残留旧节点。
@@ -109,12 +200,12 @@ inline std::shared_ptr<RenderBox> reconcile_single_child(
     Setter&& set_child) {
     const auto& existing = get_child(parent_node);
     if (child_widget) {
-        if (auto w_node = child_widget->render_node()) {
+        if (auto w_node = child_widget->render_node(); w_node && (!w_node->parent() || w_node == existing)) {
             if (w_node != existing) set_child(parent_node, w_node);
             child_widget->update_render_node(w_node);
             return w_node;
         }
-        if (existing) {
+        if (existing && child_widget->can_update(*existing)) {
             child_widget->set_render_node(existing);
             child_widget->update_render_node(existing);
             return existing;

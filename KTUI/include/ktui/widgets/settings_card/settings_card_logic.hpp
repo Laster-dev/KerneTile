@@ -342,12 +342,7 @@ public:
                         Fn<void(bool)> on_expanded_changed);
 
     void set_header_content_box(std::shared_ptr<RenderBox> box) {
-        if (m_header_content_box && m_header_content_box->parent() == this) {
-            remove_child(m_header_content_box.get());
-        }
-        m_header_content_box = std::move(box);
-        if (m_header_content_box) append_child(m_header_content_box.get());
-        mark_needs_layout();
+        replace_owned_child(m_header_content_box, std::move(box));
     }
 
     void set_item_boxes(std::vector<std::shared_ptr<RenderBox>> boxes);
@@ -557,16 +552,7 @@ public:
             m_desc.header_content->set_render_node(hcb);
             node->set_header_content_box(std::move(hcb));
         }
-        std::vector<std::shared_ptr<RenderBox>> boxes;
-        boxes.reserve(m_desc.items.size());
-        for (const auto& w : m_desc.items) {
-            if (w) {
-                auto cb = w->create_render_node();
-                w->set_render_node(cb);
-                boxes.push_back(std::move(cb));
-            }
-        }
-        node->set_item_boxes(std::move(boxes));
+        node->set_item_boxes(detail::build_children(m_desc.items));
         apply_bindings(node);
         return node;
     }
@@ -584,25 +570,8 @@ public:
                 m_desc.header_content, *ex,
                 [](const RenderSettingsExpander& n) -> const std::shared_ptr<RenderBox>& { return n.header_content_box(); },
                 [](RenderSettingsExpander& n, std::shared_ptr<RenderBox> cb) { n.set_header_content_box(std::move(cb)); });
-            std::vector<std::shared_ptr<RenderBox>> boxes;
-            boxes.reserve(m_desc.items.size());
-            const auto& old_boxes = ex->item_boxes();
-            for (size_t i = 0; i < m_desc.items.size(); ++i) {
-                const auto& w = m_desc.items[i];
-                if (!w) continue;
-                auto existing = w->render_node();
-                if (!existing && i < old_boxes.size()) existing = old_boxes[i];
-                if (existing) {
-                    w->set_render_node(existing);
-                    w->update_render_node(existing);
-                    boxes.push_back(std::move(existing));
-                } else {
-                    auto cb = w->create_render_node();
-                    if (cb) w->set_render_node(cb);
-                    boxes.push_back(std::move(cb));
-                }
-            }
-            ex->set_item_boxes(std::move(boxes));
+            ex->set_item_boxes(detail::build_children(m_desc.items, ex.get(), ex->item_boxes(),
+                                                     ex->header_content_box().get()));
         }
         apply_bindings(node);
     }

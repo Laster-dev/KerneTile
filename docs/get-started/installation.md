@@ -1,37 +1,50 @@
 # 安装与集成方式
 
-KerneTile 提供三种零外部依赖的接入方案，可按项目规模与编译习惯自由选择。
+## 方式一　CMake 源码或安装包
 
-## 方式一：CMake `FetchContent`（推荐）
+当前源码树同时包含 `KTUI/` 和 `core/`。顶层 CMake 直接构建两者，更新仓库时一起更新。两种接入方式都链接 `KTUI::core`，目标会传递 C++20 和 MSVC 的 UTF-8 编译选项。可运行的最小工程见仓库中的 `tests/cmake_consumer/`。
 
-适合正式桌面、跨平台与多文件 C++20 工程。KerneTile 会自动通过 `FetchContent` 拉取配套版本的 `KerneTile-Core` 内核。
+### 从本地源码接入
+
+将 KerneTile 放在应用目录的同级，或把 `SOURCE_DIR` 指到当前检出的源码目录。
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(my_ktui_app LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 include(FetchContent)
 set(KERNETILE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    kernetile
-    GIT_REPOSITORY https://github.com/Laster-dev/KerneTile.git
-    GIT_TAG        v2.3.0
-    GIT_SHALLOW    TRUE
-)
+FetchContent_Declare(kernetile SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../KerneTile")
 FetchContent_MakeAvailable(kernetile)
 
 add_executable(my_ktui_app main.cpp)
-target_link_libraries(my_ktui_app PRIVATE ktui)
+target_link_libraries(my_ktui_app PRIVATE KTUI::core)
 ```
 
-::: tip 本地内核联调与离线构建
-若你将 `KerneTile-Core` 克隆在同级目录 `../KerneTile-Core`，CMake 会自动识别并跳过网络下载；也可以通过 `-DKERNETILE_CORE_LOCAL_DIR=/path/to/KerneTile-Core` 显式指定路径。
-:::
+### 安装后接入
+
+在仓库根目录使用 VS x64 开发者 PowerShell 和 Ninja 构建 Release 静态库，并用独立工程验证安装目录。
+
+```powershell
+cmake -S . -B build/sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DKERNETILE_INSTALL=ON -DKERNETILE_BUILD_EXAMPLES=OFF
+cmake --build build/sdk --parallel 6
+cmake --install build/sdk --prefix "$PWD/build/prefix"
+cmake -S tests/cmake_consumer -B build/consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/prefix"
+cmake --build build/consumer --parallel 6
+ctest --test-dir build/consumer --output-on-failure --no-tests=error
+```
+
+在应用的 `CMakeLists.txt` 中使用下面的配置。MSVC 消费方应匹配独立构建的静态运行库，Release 为 `/MT`，Debug 为 `/MTd`。移动整个安装目录后，将 `CMAKE_PREFIX_PATH` 指到新位置，并使用新的应用构建目录。
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(my_ktui_app LANGUAGES CXX)
+find_package(KerneTile CONFIG REQUIRED)
+add_executable(my_ktui_app main.cpp)
+target_link_libraries(my_ktui_app PRIVATE KTUI::core)
+if (MSVC)
+    set_property(TARGET my_ktui_app PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+```
 
 ## 方式二：单文件 C++20 Module（`kernetile.ixx`）
 

@@ -32,10 +32,23 @@ env:
 
 jobs:
   # ============================================================================
-  # Windows 单元测试套件 (Pure-GDI Release)
+  # Windows 单元测试套件与安装包验证
   # ============================================================================
   test-windows:
-    name: Tests (Windows x64)
+    name: Tests (Windows x64 / ${{ matrix.backend }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: GDI
+            pure_gdi: 'ON'
+            d3d11: 'OFF'
+          - backend: D3D11
+            pure_gdi: 'OFF'
+            d3d11: 'ON'
+          - backend: D3D12
+            pure_gdi: 'OFF'
+            d3d11: 'OFF'
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-latest
     steps:
@@ -45,7 +58,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ci-test-win-x64
+          key: ci-test-win-x64-${{ matrix.backend }}
           max-size: 300M
 
       - name: Setup MSVC Developer Environment
@@ -63,7 +76,7 @@ jobs:
           "$ninjaBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "LLVM_BIN=$($llvmBin -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Configure & Build Tests (Windows Pure-GDI Release)
+      - name: Configure & Build Tests (Windows Release)
         shell: pwsh
         env:
           CCACHE_BASEDIR: ${{ github.workspace }}
@@ -73,7 +86,9 @@ jobs:
             -DBUILD_TESTING=ON `
             -DKERNETILE_BUILD_EXAMPLES=OFF `
             -DKERNETILE_ENABLE_LTO=OFF `
-            -DKERNETILE_WINDOWS_PURE_GDI=ON `
+            -DKERNETILE_INSTALL=ON `
+            -DKERNETILE_WINDOWS_PURE_GDI=${{ matrix.pure_gdi }} `
+            -DKERNETILE_WINDOWS_D3D11=${{ matrix.d3d11 }} `
             -DCMAKE_CXX_COMPILER="${env:LLVM_BIN}/clang-cl.exe" `
             -DCMAKE_LINKER="${env:LLVM_BIN}/lld-link.exe" `
             -DCMAKE_AR="${env:LLVM_BIN}/llvm-lib.exe"
@@ -82,7 +97,40 @@ jobs:
       - name: Run CTest Suite (Windows)
         shell: pwsh
         run: |
-          ctest --test-dir build-ci-win --output-on-failure
+          ctest --test-dir build-ci-win --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ('${{ matrix.backend }}' -eq 'D3D12') {
+            $log = Get-Content build-ci-win/Testing/Temporary/LastTest.log -Raw
+            if ($log -notmatch 'WARP Compute Adapter:' -or $log -notmatch 'Waveform max_lsb_diff=') {
+              throw 'D3D12 WARP conformance did not run through the waveform test'
+            }
+          }
+
+      - name: Test relocated CMake package
+        shell: pwsh
+        run: |
+          cmake --install build-ci-win --prefix build-ci-win/staging
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath build-ci-win/staging -Destination build-ci-win/relocated
+          cmake -S tests/cmake_consumer -B build-ci-package -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$env:LLVM_BIN/clang-cl.exe" `
+            "-DCMAKE_PREFIX_PATH=$PWD/build-ci-win/relocated"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-ci-package --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-ci-package --output-on-failure --no-tests=error
+
+      - name: Test FetchContent consumer
+        if: matrix.backend == 'D3D11'
+        shell: pwsh
+        run: |
+          cmake -S tests/cmake_consumer -B build-ci-source -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$env:LLVM_BIN/clang-cl.exe" `
+            "-DKT_SOURCE_DIR:PATH=$PWD"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-ci-source --target consumer --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-ci-source --output-on-failure --no-tests=error
 
   # ============================================================================
   # Linux 单元测试套件 & SDK 冒烟编译 (Ubuntu 22.04 Clang)

@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.20)
+project(KerneTileConsumer LANGUAGES CXX)
+
+if (DEFINED KT_SOURCE_DIR)
+    include(FetchContent)
+    set(KERNETILE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(kernetile SOURCE_DIR "${KT_SOURCE_DIR}")
+    FetchContent_MakeAvailable(kernetile)
+else()
+    find_package(KerneTile CONFIG REQUIRED)
+endif()
+
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE KTUI::core)
+if (MSVC AND NOT DEFINED KT_SOURCE_DIR)
+    # Match KerneTile's standalone /MT or /MTd build.
+    set_property(TARGET consumer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+enable_testing()
+add_test(NAME consumer COMMAND consumer)

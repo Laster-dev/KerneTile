@@ -12,11 +12,21 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <array>
 #include <string>
 
 namespace kernetile::hal::d3d12 {
 
 using Microsoft::WRL::ComPtr;
+
+// In upload order: primitives, indices, tiles, clips, waveform samples.
+struct ComputeInputBinding {
+    UINT root_slot;
+    UINT shader_register;
+};
+inline constexpr std::array<ComputeInputBinding, 5> kComputeInputs{{
+    {0, 0}, {1, 1}, {2, 2}, {3, 3}, {7, 8}
+}};
 
 // 运行时动态加载 d3d12.dll / dxgi.dll 入口，避免 Win7/无 D3D12 环境启动期直接缺失 DLL/入口点报错
 struct D3D12DynamicApi {

@@ -710,7 +710,8 @@ private:
         const std::array input{std::as_bytes(frame.primitives), std::as_bytes(frame.indices),
                                std::as_bytes(frame.tiles), std::as_bytes(frame.clips),
                                std::as_bytes(frame.waveform_data)};
-        std::array<size_t, 5> offsets{};
+        static_assert(input.size() == kComputeInputs.size());
+        std::array<size_t, kComputeInputs.size()> offsets{};
         size_t total_upload = 0;
         for (size_t i = 0; i < input.size(); ++i) {
             offsets[i] = total_upload;
@@ -727,7 +728,7 @@ private:
             }
             // t0..t3 占根参数 0..3，波形 t8 占根参数 7
             commands.get_native_list()->SetComputeRootShaderResourceView(
-                (i == 4u) ? 7u : i, gpu_base + offsets[i]);
+                kComputeInputs[i].root_slot, gpu_base + offsets[i]);
         }
         const auto count = static_cast<uint32_t>(frame.tiles.size());
         const auto groups_x = std::min(count, 1024u);

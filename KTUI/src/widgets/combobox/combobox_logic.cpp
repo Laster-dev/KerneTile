@@ -375,9 +375,7 @@ void RenderComboBox::detach_editable_input() {
         m_input->on_pointer_cancel = nullptr;
         m_input->on_focus = nullptr;
         m_input->on_key_event = nullptr;
-        if (m_input->parent() == this) {
-            remove_child(m_input.get());
-        }
+        detach_owned_child(m_input);
         m_input.reset();
     }
 }

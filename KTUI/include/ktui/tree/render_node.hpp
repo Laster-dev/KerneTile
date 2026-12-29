@@ -81,7 +81,24 @@ public:
         assert(child->m_parent == nullptr && "Child already has a parent, remove it first!");
 
         child->m_parent = this;
+        link_before(child, before);
+        m_child_count++;
+        child->on_mounted();
+        mark_needs_layout();
+    }
 
+    // Moving within a parent changes neither ownership nor the mount lifecycle.
+    void move_child_before(RenderNode* child, RenderNode* before) {
+        assert(child && child->m_parent == this);
+        assert(!before || before->m_parent == this);
+        if (child == before || child->m_next_sibling == before) return;
+        unlink_child(child);
+        link_before(child, before);
+        mark_needs_layout();
+    }
+
+private:
+    void link_before(RenderNode* child, RenderNode* before) {
         if (!m_first_child) {
             // 原本为空树
             m_first_child = child;
@@ -110,17 +127,9 @@ public:
             }
             before->m_prev_sibling = child;
         }
-
-        m_child_count++;
-        child->on_mounted();
-        mark_needs_layout();
     }
 
-    // 移除子节点
-    void remove_child(RenderNode* child) {
-        assert(child != nullptr && "Cannot remove null child!");
-        assert(child->m_parent == this && "Child does not belong to this parent!");
-
+    void unlink_child(RenderNode* child) {
         if (child->m_prev_sibling) {
             child->m_prev_sibling->m_next_sibling = child->m_next_sibling;
         } else {
@@ -132,7 +141,14 @@ public:
         } else {
             m_last_child = child->m_prev_sibling;
         }
+    }
 
+public:
+    // 移除子节点
+    void remove_child(RenderNode* child) {
+        assert(child != nullptr && "Cannot remove null child!");
+        assert(child->m_parent == this && "Child does not belong to this parent!");
+        unlink_child(child);
         child->m_parent = nullptr;
         child->m_prev_sibling = nullptr;
         child->m_next_sibling = nullptr;

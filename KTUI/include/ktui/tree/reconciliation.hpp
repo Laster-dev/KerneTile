@@ -4,6 +4,7 @@
 #include "render_box.hpp"
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -20,6 +21,49 @@ struct WidgetKey {
 // 增量调和器 (Reconciler - O(N) Keyed Diff 与原地零重挂快路径，兼容原始指针与 shared_ptr 所有权)
 class Reconciler {
 public:
+    using ChildSpan = std::span<const std::shared_ptr<RenderBox>>;
+
+    static void sync_child_order(RenderNode& parent, const std::vector<std::shared_ptr<RenderBox>>& boxes) {
+        sync_child_order(parent, boxes, {});
+    }
+
+    // Keep the old owners alive until nodes outside the new order are detached.
+    static void sync_child_order(RenderNode& parent, ChildSpan boxes, ChildSpan previous,
+                                 RenderNode* header = nullptr) {
+        RenderNode* cursor = parent.first_child();
+        if (header) {
+            if (header != cursor) parent.move_child_before(header, cursor);
+            cursor = header->next_sibling();
+        }
+        for (const auto& box : boxes) {
+            if (!box) continue;
+            if (box.get() == cursor) {
+                cursor = cursor->next_sibling();
+            } else if (box->parent() == &parent) {
+                parent.move_child_before(box.get(), cursor);
+            } else {
+                parent.insert_before(box.get(), cursor);
+            }
+        }
+        while (cursor) {
+            RenderNode* removed = cursor;
+            cursor = cursor->next_sibling();
+            parent.remove_child(removed);
+        }
+        auto& queue = DeferredUnmountQueue::global();
+        if (queue.is_dispatching()) {
+            for (const auto& old : previous) {
+                if (old && old->parent() != &parent) queue.defer(old);
+            }
+        }
+    }
+
+    static void replace_children(RenderNode& parent, std::vector<std::shared_ptr<RenderBox>>& storage,
+                                 std::vector<std::shared_ptr<RenderBox>> next, RenderNode* header = nullptr) {
+        sync_child_order(parent, next, storage, header);
+        storage = std::move(next);
+    }
+
     struct DefaultRawDeleter {
         void operator()(RenderNode* node) const noexcept {
             DeferredUnmountQueue::global().defer_raw(node);
@@ -100,17 +144,13 @@ public:
         old_index.reserve(old_count);
         for (size_t i = 0; i < old_count; ++i) {
             if (owned_storage[i]) {
-                old_index.emplace(std::move(owned_keys[i]), std::move(owned_storage[i]));
+                old_index.emplace(std::move(owned_keys[i]), owned_storage[i]);
             }
-        }
-
-        // 摘除旧子节点以便按新序挂接（shared_ptr 仍由 old_index 持有，不触发析构）
-        while (RenderNode* c = parent->first_child()) {
-            parent->remove_child(c);
         }
 
         std::vector<std::shared_ptr<RenderBox>> next_storage;
         next_storage.reserve(new_count);
+        size_t kept = 0;
 
         for (size_t i = 0; i < new_count; ++i) {
             std::shared_ptr<RenderBox> node;
@@ -122,19 +162,14 @@ public:
                 node = create_fn(new_specs[i]);
             }
             if (node) {
-                parent->append_child(node.get());
+                if (kept != i) next_keys[kept] = std::move(next_keys[i]);
+                ++kept;
                 next_storage.push_back(std::move(node));
             }
         }
 
-        if (DeferredUnmountQueue::global().is_dispatching()) {
-            for (auto& [k, unused_node] : old_index) {
-                if (unused_node) {
-                    DeferredUnmountQueue::global().defer(std::move(unused_node));
-                }
-            }
-        }
-        owned_storage = std::move(next_storage);
+        next_keys.resize(kept);
+        replace_children(*parent, owned_storage, std::move(next_storage));
         owned_keys = std::move(next_keys);
     }
 };

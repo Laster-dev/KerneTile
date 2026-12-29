@@ -218,6 +218,7 @@ if (BUILD_TESTING)
 endif()
 
 # ==================== 内置底层绘制内核 (core/) ====================
+include(GNUInstallDirs)
 add_subdirectory(core)
 
 # ==================== KTUI 跨平台现代 C++20 声明式 UI 框架 ====================
@@ -256,6 +257,8 @@ if (MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     target_compile_options(ktui_gallery PRIVATE $<$<CONFIG:Release>:/Ob0>)
 endif()
 if (WIN32)
+    target_sources(ktui_gallery PRIVATE examples/ktui_gallery/gallery_preferences_win32.cpp)
+    target_link_libraries(ktui_gallery PRIVATE advapi32)
     set_target_properties(ktui_gallery PROPERTIES WIN32_EXECUTABLE TRUE)
     if (MSVC)
         target_link_options(ktui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
@@ -310,7 +313,6 @@ endif()
 # ==================== 标准安装规则 (可选开启) ====================
 option(KERNETILE_INSTALL "Generate CMake install rules for KerneTile / KTUI" OFF)
 if (KERNETILE_INSTALL AND KERNETILE_BUILD_KTUI)
-    include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
 
     set(_KT_INSTALL_TARGETS
@@ -342,6 +344,11 @@ if (KERNETILE_INSTALL AND KERNETILE_BUILD_KTUI)
         NAMESPACE KerneTile::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/KerneTile"
     )
+    # Resolve only the imported targets referenced by this build's static libraries.
+    get_directory_property(KT_PACKAGE_PANGO DIRECTORY core DEFINITION KT_PANGO_FOUND)
+    get_directory_property(KT_PACKAGE_VULKAN DIRECTORY core DEFINITION Vulkan_FOUND)
+    get_directory_property(KT_PACKAGE_X11 DIRECTORY KTUI DEFINITION X11_FOUND)
+    get_directory_property(KT_PACKAGE_XI DIRECTORY KTUI DEFINITION X11_Xi_FOUND)
     configure_package_config_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/KerneTileConfig.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/KerneTileConfig.cmake"

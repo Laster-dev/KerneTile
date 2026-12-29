@@ -2,6 +2,7 @@
 
 #include "grid_data.hpp"
 #include "grid_style.hpp"
+#include <ktui/tree/reconciliation.hpp>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -31,11 +32,7 @@ public:
     }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -174,12 +171,7 @@ public:
     }
 
     void set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes) {
-        while (first_child()) remove_child(first_child());
-        m_child_boxes = std::move(boxes);
-        for (auto& c : m_child_boxes) {
-            if (c) append_child(c.get());
-        }
-        mark_needs_layout();
+        Reconciler::replace_children(*this, m_child_boxes, std::move(boxes));
     }
 
     [[nodiscard]] uint32_t resolved_columns() const noexcept { return m_resolved_columns; }
@@ -292,16 +284,7 @@ public:
         node->set_max_item_width(m_desc.max_item_width);
         node->set_min_columns(m_desc.min_columns);
         node->set_max_columns(m_desc.max_columns);
-        m_child_boxes.clear();
-        m_child_boxes.reserve(m_desc.children.size());
-        for (auto& w : m_desc.children) {
-            if (w) {
-                auto cb = w->create_render_node();
-                w->set_render_node(cb);
-                m_child_boxes.push_back(cb);
-            }
-        }
-        node->set_child_boxes(m_child_boxes);
+        node->set_child_boxes(detail::build_children(m_desc.children));
         apply_bindings(node);
         return node;
     }
@@ -318,28 +301,13 @@ public:
             grid->set_row_spacing(m_desc.row_spacing);
             grid->set_cell_height(m_desc.cell_height);
             grid->set_padding(m_desc.padding);
-            m_child_boxes.clear();
-            m_child_boxes.reserve(m_desc.children.size());
-            for (auto& w : m_desc.children) {
-                if (w) {
-                    auto existing = w->render_node();
-                    if (!existing) {
-                        existing = w->create_render_node();
-                        w->set_render_node(existing);
-                    } else {
-                        w->update_render_node(existing);
-                    }
-                    m_child_boxes.push_back(existing);
-                }
-            }
-            grid->set_child_boxes(m_child_boxes);
+            grid->set_child_boxes(detail::build_children(m_desc.children, grid.get()));
         }
         apply_bindings(node);
     }
 
 private:
     GridProps m_desc;
-    std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
 inline Grid::operator WidgetPtr() const& {

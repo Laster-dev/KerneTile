@@ -1,5 +1,8 @@
 #include <ktui/widgets/data_grid/data_grid_logic.hpp>
 
+#include <limits>
+#include <unordered_set>
+
 namespace ktui {
 
 InputMessageResult RenderDataGrid::handle_input_message(const InputMessage& msg) {
@@ -31,12 +34,9 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
     m_style_config.cell_overflow = cell_overflow;
     m_sort_col = -1;
     m_sort_dir = DataGridSortDirection::None;
-    m_selected_orig_row = -1;
-    m_anchor_vis_row = -1;
-    m_selected_mask.assign(m_rows.size(), false);
-    m_selected_count = 0;
+    m_row_keys.reset();
+    clear_selection();
     m_user_resized = false;
-    if (m_style) m_style->reset_selection_anim();
     m_marquee_tracking = false;
     m_marquee_active = false;
     m_resizing_col = -1;
@@ -59,6 +59,27 @@ void RenderDataGrid::set_properties(std::vector<DataGridColumn> columns,
     m_expand_anim.clear();
     m_expand_anim_active = false;
     m_has_last_paint_scroll = false;
+    mark_needs_layout();
+}
+
+void RenderDataGrid::update_bound_properties(std::vector<DataGridColumn> columns, float row_height,
+                                             float width, float height, Fn<void(size_t)> on_row_selected,
+                                             DataGridCellOverflow cell_overflow) {
+    m_style_config.row_height = std::max(26.0f, row_height);
+    m_style_config.width = width;
+    m_style_config.height = height;
+    m_style_config.cell_overflow = cell_overflow;
+    m_on_row_selected = std::move(on_row_selected);
+    const bool was_sorted = m_sort_col >= 0;
+    const bool invalid = was_sorted && (static_cast<size_t>(m_sort_col) >= columns.size()
+                                        || !columns[m_sort_col].sortable());
+    const bool resort = was_sorted && (invalid || columns[m_sort_col].numeric() != m_columns[m_sort_col].numeric());
+    set_columns(std::move(columns));
+    if (invalid) {
+        m_sort_col = -1;
+        m_sort_dir = DataGridSortDirection::None;
+    }
+    if (resort) rebuild_row_order_preserve_sort();
     mark_needs_layout();
 }
 
@@ -163,17 +184,35 @@ void RenderDataGrid::sort_by_column(size_t col_idx) {
     if (m_sort_dir == DataGridSortDirection::None || m_sort_col < 0) {
         std::iota(m_order.begin(), m_order.end(), size_t{0});
     } else {
-        bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
-        bool num = m_columns[col_idx].numeric();
-        static const std::string kEmptyStr;
-        std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
-            const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmptyStr;
-            const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmptyStr;
-            return compare_cell_values(sa, sb, num, asc);
-        });
+        sort_flat_rows();
     }
     m_scroll.physics().scroll_to(0.0f);
     mark_needs_paint();
+}
+
+void RenderDataGrid::sort_flat_rows() {
+    const size_t col = static_cast<size_t>(m_sort_col);
+    const bool asc = m_sort_dir == DataGridSortDirection::Ascending;
+    const auto cell = [&](size_t index) -> const std::string& {
+        return col < m_rows[index].size() ? m_rows[index][col] : kEmpty;
+    };
+    // Parse each numeric cell once per sort. Non-numeric cells follow valid
+    // numbers in either direction, then use the existing lexical ordering.
+    std::vector<double> keys;
+    if (m_columns[col].numeric()) {
+        keys.resize(m_rows.size(), std::numeric_limits<double>::quiet_NaN());
+        for (size_t i = 0; i < m_rows.size(); ++i) parse_numeric_cell(cell(i), keys[i]);
+    }
+    ++m_row_sort_count;
+    std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
+        if (!keys.empty()) {
+            const bool va = std::isfinite(keys[a]);
+            const bool vb = std::isfinite(keys[b]);
+            if (va != vb) return va;
+            if (va) return asc ? keys[a] < keys[b] : keys[a] > keys[b];
+        }
+        return asc ? cell(a) < cell(b) : cell(a) > cell(b);
+    });
 }
 
 void RenderDataGrid::rebuild_row_order_preserve_sort() {
@@ -182,41 +221,146 @@ void RenderDataGrid::rebuild_row_order_preserve_sort() {
     if (m_sort_dir != DataGridSortDirection::None &&
         m_sort_col >= 0 &&
         static_cast<size_t>(m_sort_col) < m_columns.size()) {
-        const size_t col_idx = static_cast<size_t>(m_sort_col);
-        const bool asc = (m_sort_dir == DataGridSortDirection::Ascending);
-        const bool num = m_columns[col_idx].numeric();
-        static const std::string kEmptyStr;
-        std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b) {
-            const std::string& sa = (col_idx < m_rows[a].size()) ? m_rows[a][col_idx] : kEmptyStr;
-            const std::string& sb = (col_idx < m_rows[b].size()) ? m_rows[b][col_idx] : kEmptyStr;
-            if (num) {
-                double da = 0.0;
-                double db = 0.0;
-                bool va = parse_numeric_cell(sa, da);
-                bool vb = parse_numeric_cell(sb, db);
-                if (va != vb) return va;
-                if (!va && !vb) return asc ? (sa < sb) : (sa > sb);
-                return asc ? (da < db) : (da > db);
-            }
-            return asc ? (sa < sb) : (sa > sb);
-        });
+        sort_flat_rows();
     }
     update_reserved_scroll_gutters();
     mark_needs_paint();
 }
 
+void RenderDataGrid::RowKeys::add(size_t i) {
+    if (ids[i].empty()) return;
+    auto [it, inserted] = index.emplace(ids[i], static_cast<int>(i));
+    if (!inserted) it->second = duplicate;
+}
+
+void RenderDataGrid::RowKeys::rebuild() {
+    index.clear();
+    index.reserve(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) add(i);
+}
+
+int RenderDataGrid::RowKeys::find(const std::string& id) const {
+    const auto it = index.find(id);
+    return it == index.end() ? missing : it->second;
+}
+
+void RenderDataGrid::clear_selection() {
+    m_selected_orig_row = m_anchor_orig_row = -1;
+    m_selected_mask.assign(m_rows.size(), false);
+    m_selected_count = 0;
+    if (m_style) m_style->reset_selection_anim();
+}
+
+RenderDataGrid::IdList RenderDataGrid::selected_ids() const {
+    IdList ids;
+    if (!m_row_keys || !m_selected_count) return ids;
+    ids.reserve(m_selected_count);
+    const auto append = [&](size_t i) {
+        const auto& id = m_row_keys->ids[i];
+        if (m_selected_mask[i] && m_row_keys->find(id) == static_cast<int>(i)) ids.push_back(id);
+    };
+    for (size_t i = 0; i < m_selected_mask.size(); ++i) {
+        if (static_cast<int>(i) != m_selected_orig_row && m_selected_mask[i]) append(i);
+    }
+    if (m_selected_orig_row >= 0) append(static_cast<size_t>(m_selected_orig_row));
+    return ids;
+}
+
+RenderDataGrid::Selection RenderDataGrid::capture_selection() const {
+    Selection result;
+    result.ids = m_selection_binding ? m_selection_binding->get() : selected_ids();
+    if (m_row_keys && m_anchor_orig_row >= 0 && static_cast<size_t>(m_anchor_orig_row) < m_row_keys->ids.size()) {
+        const auto& id = m_row_keys->ids[m_anchor_orig_row];
+        if (m_row_keys->find(id) == m_anchor_orig_row) result.anchor = id;
+    }
+    return result;
+}
+
+void RenderDataGrid::restore_selection(Selection selection) {
+    clear_selection();
+    IdList valid;
+    if (m_row_keys && !selection.ids.empty()) {
+        // Process the primary first. A deleted primary yields to another selected ID.
+        std::unordered_set<std::string_view> seen;
+        for (auto it = selection.ids.rbegin(); it != selection.ids.rend(); ++it) {
+            if (it->empty() || !seen.insert(*it).second) continue;
+            const int row = m_row_keys->find(*it);
+            if (row >= 0) {
+                m_selected_mask[row] = true;
+                if (m_selected_count == 0) m_selected_orig_row = row;
+                ++m_selected_count;
+            } else if (row != RowKeys::missing || !m_selection_binding || !m_keep_missing_ids) {
+                continue;
+            }
+            valid.push_back(*it);
+            if (!m_multi_select) break;
+        }
+        std::reverse(valid.begin(), valid.end());
+        const int anchor = m_row_keys->find(selection.anchor);
+        m_anchor_orig_row = anchor >= 0 && m_selected_mask[anchor] ? anchor : m_selected_orig_row;
+    }
+    m_has_last_paint_scroll = false;
+    mark_needs_paint();
+    if (m_selection_binding) m_selection_binding->set_from_ui(valid);
+}
+
+void RenderDataGrid::connect_selection() {
+    if (!m_selection_model || m_selection_binding) return;
+    m_selection_binding.emplace(*m_selection_model);
+    m_selection_binding->on_view_update([this](const IdList& ids) {
+        restore_selection({ids, {}});
+    });
+    if (!m_subscription.suspended()) restore_selection({m_selection_model->get(), {}});
+}
+
+void RenderDataGrid::publish_selection() {
+    if (!m_selection_binding || !m_row_keys) return;
+    auto ids = selected_ids();
+    const bool invalid = ids.size() != m_selected_count;
+    if (m_multi_select && m_keep_missing_ids) {
+        IdList hidden;
+        for (const auto& id : m_selection_binding->get()) {
+            if (m_row_keys->find(id) == RowKeys::missing) hidden.push_back(id);
+        }
+        ids.insert(ids.begin(), hidden.begin(), hidden.end());
+    }
+    if (invalid) restore_selection({std::move(ids), {}});
+    else m_selection_binding->set_from_ui(ids);
+}
+
 void RenderDataGrid::insert_row(size_t index, std::vector<std::string> row) {
+    insert_bound_row(index, std::move(row), {});
+}
+
+void RenderDataGrid::insert_bound_row(size_t index, std::vector<std::string> row, std::string id) {
     if (index > m_rows.size()) index = m_rows.size();
+    auto selection = capture_selection();
     m_rows.insert(m_rows.begin() + static_cast<std::ptrdiff_t>(index), std::move(row));
-    m_selected_mask.insert(m_selected_mask.begin() + static_cast<std::ptrdiff_t>(index), false);
-    if (m_selected_orig_row >= static_cast<int>(index)) {
-        ++m_selected_orig_row;
+    if (m_row_keys) {
+        m_row_keys->ids.insert(m_row_keys->ids.begin() + static_cast<std::ptrdiff_t>(index), std::move(id));
+        if (index + 1 == m_rows.size()) m_row_keys->add(index);
+        else m_row_keys->rebuild();
+    } else {
+        m_selected_mask.insert(m_selected_mask.begin() + static_cast<std::ptrdiff_t>(index), false);
+        if (m_selected_orig_row >= static_cast<int>(index)) ++m_selected_orig_row;
+        if (m_anchor_orig_row >= static_cast<int>(index)) ++m_anchor_orig_row;
     }
     rebuild_row_order_preserve_sort();
+    if (m_row_keys) restore_selection(std::move(selection));
 }
 
 void RenderDataGrid::erase_row(size_t index) {
     if (index >= m_rows.size()) return;
+    if (m_row_keys) {
+        auto selection = capture_selection();
+        std::erase(selection.ids, m_row_keys->ids[index]);
+        m_row_keys->ids.erase(m_row_keys->ids.begin() + static_cast<std::ptrdiff_t>(index));
+        m_row_keys->rebuild();
+        m_rows.erase(m_rows.begin() + static_cast<std::ptrdiff_t>(index));
+        rebuild_row_order_preserve_sort();
+        restore_selection(std::move(selection));
+        return;
+    }
     if (index < m_selected_mask.size() && m_selected_mask[index]) {
         if (m_selected_count > 0) --m_selected_count;
     }
@@ -229,13 +373,38 @@ void RenderDataGrid::erase_row(size_t index) {
     } else if (m_selected_orig_row > static_cast<int>(index)) {
         --m_selected_orig_row;
     }
+    if (m_anchor_orig_row == static_cast<int>(index)) m_anchor_orig_row = -1;
+    else if (m_anchor_orig_row > static_cast<int>(index)) --m_anchor_orig_row;
     rebuild_row_order_preserve_sort();
+}
+
+void RenderDataGrid::update_bound_row(size_t index, std::vector<std::string> row, std::string id) {
+    if (index >= m_rows.size()) return;
+    if (m_row_keys && m_row_keys->ids[index] != id) {
+        auto selection = capture_selection();
+        auto& old = m_row_keys->ids[index];
+        std::erase(selection.ids, old);
+        const bool was_duplicate = m_row_keys->find(old) == RowKeys::duplicate;
+        m_row_keys->index.erase(old);
+        old = std::move(id);
+        if (was_duplicate) m_row_keys->rebuild();
+        else m_row_keys->add(index);
+        update_row(index, std::move(row));
+        restore_selection(std::move(selection));
+        return;
+    }
+    update_row(index, std::move(row));
 }
 
 void RenderDataGrid::update_row(size_t index, std::vector<std::string> row) {
     if (index >= m_rows.size()) return;
+    const auto key = [col = static_cast<size_t>(m_sort_col)](const auto& cells) -> const std::string& {
+        return col < cells.size() ? cells[col] : kEmpty;
+    };
+    const bool resort = m_sort_dir != DataGridSortDirection::None && m_sort_col >= 0
+                     && key(m_rows[index]) != key(row);
     m_rows[index] = std::move(row);
-    if (m_sort_dir != DataGridSortDirection::None && m_sort_col >= 0) {
+    if (resort) {
         rebuild_row_order_preserve_sort();
     } else {
         mark_needs_paint();
@@ -243,16 +412,35 @@ void RenderDataGrid::update_row(size_t index, std::vector<std::string> row) {
 }
 
 void RenderDataGrid::reset_rows(std::vector<std::vector<std::string>> rows) {
+    replace_bound_rows(std::move(rows), std::nullopt, false, 0);
+}
+
+void RenderDataGrid::replace_bound_rows(std::vector<std::vector<std::string>> rows,
+                                        std::optional<IdList> ids, bool remap, uint64_t clear_generation) {
+    // Only a live rebind of the same unkeyed source is a presentation-only update.
+    const bool same_items = remap && !m_row_keys && !ids && rows.size() == m_rows.size();
+    Selection selection;
+    const bool cleared = m_row_keys && m_row_keys->clear_generation != clear_generation;
+    if (ids && !cleared && (!m_row_keys || remap || m_preserve_selection)) selection = capture_selection();
     m_rows = std::move(rows);
-    m_selected_orig_row = -1;
-    m_anchor_vis_row = -1;
-    m_selected_mask.assign(m_rows.size(), false);
-    m_selected_count = 0;
-    if (m_style) m_style->reset_selection_anim();
+    if (ids) {
+        m_row_keys = std::make_unique<RowKeys>();
+        m_row_keys->ids = std::move(*ids);
+        m_row_keys->clear_generation = clear_generation;
+        m_row_keys->rebuild();
+    } else {
+        m_row_keys.reset();
+    }
+    m_marquee_tracking = m_marquee_active = false;
+    m_has_last_paint_scroll = false;
     rebuild_row_order_preserve_sort();
+    if (!same_items) restore_selection(std::move(selection));
 }
 
 void RenderDataGrid::set_tree_rows(std::vector<DataGridRow> tree_rows) {
+    m_selection_binding.reset();
+    m_selection_model.reset();
+    m_row_keys.reset();
     m_has_last_paint_scroll = false;
     m_tree_rows = std::move(tree_rows);
     m_expand_anim.clear();
@@ -264,14 +452,16 @@ void RenderDataGrid::set_tree_rows(std::vector<DataGridRow> tree_rows) {
 
 bool RenderDataGrid::select_row_by_id(const std::string& row_id, bool scroll_into_view) {
     if (row_id.empty()) return false;
+    const int flat = m_row_keys ? m_row_keys->find(row_id) : -1;
     for (size_t v = 0; v < m_order.size(); ++v) {
         const size_t orig = m_order[v];
-        if (orig < m_row_visuals.size() && m_row_visuals[orig].row_id == row_id) {
+        if (static_cast<int>(orig) == flat || (orig < m_row_visuals.size() && m_row_visuals[orig].row_id == row_id)) {
             m_selected_mask.assign(m_rows.size(), false);
             if (orig < m_selected_mask.size()) {
                 m_selected_mask[orig] = true;
                 m_selected_count = 1;
                 m_selected_orig_row = static_cast<int>(orig);
+                m_anchor_orig_row = m_selected_orig_row;
             }
             if (scroll_into_view) {
                 const float body_h = std::max(0.0f, size().y - header_height());
@@ -281,6 +471,7 @@ bool RenderDataGrid::select_row_by_id(const std::string& row_id, bool scroll_int
             }
             if (m_style) m_style->on_selection_changed(*this);
             mark_needs_paint();
+            publish_selection();
             return true;
         }
     }
@@ -464,6 +655,7 @@ void RenderDataGrid::flatten_tree_rows(bool preserve_selection) {
     m_order.resize(m_rows.size());
     std::iota(m_order.begin(), m_order.end(), size_t{0});
 
+    m_anchor_orig_row = m_selected_orig_row;
     bool has_scaled = false;
     for (const auto& rv : m_row_visuals) {
         if (rv.height_scale < 0.999f) { has_scaled = true; break; }
@@ -1264,7 +1456,8 @@ void RenderDataGrid::update_marquee_selection() {
         }
     }
     m_selected_count = sel_count;
-    if (last_orig >= 0) m_selected_orig_row = last_orig;
+    m_selected_orig_row = last_orig;
+    publish_selection();
 }
 
 void RenderDataGrid::compute_column_widths() {
@@ -1539,16 +1732,22 @@ void RenderDataGrid::setup_behavior() {
     auto select_body_row = [this](int hr, const KeyModifiers& mods) {
         if (hr < 0 || hr >= static_cast<int>(m_order.size())) return;
         size_t orig = m_order[static_cast<size_t>(hr)];
+        const int anchor = mods.shift ? find_visible_index(m_anchor_orig_row) : -1;
         if (m_multi_select && mods.primary_shortcut()) {
             if (orig < m_selected_mask.size()) {
                 bool next = !m_selected_mask[orig];
                 m_selected_mask[orig] = next;
                 m_selected_count += next ? 1 : (m_selected_count > 0 ? -1 : 0);
             }
-            m_selected_orig_row = static_cast<int>(orig);
-        } else if (m_multi_select && mods.shift && m_anchor_vis_row >= 0) {
-            int lo = std::min(m_anchor_vis_row, hr);
-            int hi = std::max(m_anchor_vis_row, hr);
+            if (m_selected_mask[orig]) m_selected_orig_row = static_cast<int>(orig);
+            else if (m_selected_orig_row == static_cast<int>(orig)) {
+                const auto first = std::find(m_selected_mask.begin(), m_selected_mask.end(), true);
+                m_selected_orig_row = first == m_selected_mask.end() ? -1 : static_cast<int>(first - m_selected_mask.begin());
+            }
+            if (m_anchor_orig_row < 0 || !m_selected_mask[m_anchor_orig_row]) m_anchor_orig_row = m_selected_orig_row;
+        } else if (m_multi_select && anchor >= 0) {
+            int lo = std::min(anchor, hr);
+            int hi = std::max(anchor, hr);
             std::fill(m_selected_mask.begin(), m_selected_mask.end(), false);
             size_t sel_count = 0;
             for (int vi = lo; vi <= hi && vi < static_cast<int>(m_order.size()); ++vi) {
@@ -1569,11 +1768,12 @@ void RenderDataGrid::setup_behavior() {
             }
             m_selected_count = sel_count;
             m_selected_orig_row = static_cast<int>(orig);
-            m_anchor_vis_row = hr;
+            m_anchor_orig_row = static_cast<int>(orig);
         }
         if (m_style) m_style->on_selection_changed(*this);
         mark_needs_paint();
-        if (m_on_row_selected) m_on_row_selected(static_cast<size_t>(m_selected_orig_row));
+        publish_selection();
+        if (m_on_row_selected) m_on_row_selected(orig);
     };
 
     m_col_resize_drag.allow_pointer_predicate = [this](const PointerEvent& e) {
@@ -2000,8 +2200,10 @@ void RenderDataGrid::select_vis_row_single(size_t vis_row) {
     m_selected_mask[orig] = true;
     m_selected_count = 1;
     m_selected_orig_row = static_cast<int>(orig);
+    m_anchor_orig_row = m_selected_orig_row;
     if (m_style) m_style->on_selection_changed(*this);
     mark_needs_paint();
+    publish_selection();
     if (m_on_row_selected) m_on_row_selected(orig);
 }
 

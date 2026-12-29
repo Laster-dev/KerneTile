@@ -19,11 +19,7 @@ public:
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -254,11 +250,7 @@ public:
     }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -389,11 +381,7 @@ public:
     }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -502,11 +490,7 @@ public:
     }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
@@ -709,11 +693,7 @@ public:
     [[nodiscard]] bool maintain_size() const noexcept { return m_maintain_size; }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child == child) return;
-        if (m_child) remove_child(m_child.get());
-        m_child = std::move(child);
-        if (m_child) append_child(m_child.get());
-        mark_needs_layout();
+        replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 

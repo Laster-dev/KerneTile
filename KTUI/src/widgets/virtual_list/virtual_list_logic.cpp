@@ -1,4 +1,5 @@
 #include <ktui/widgets/virtual_list/virtual_list_logic.hpp>
+#include <ktui/tree/deferred_unmount.hpp>
 
 #include <limits>
 
@@ -46,78 +47,32 @@ void RenderVirtualList::apply_list_change(const ListChangeEvent& ev, size_t new_
     const float total_h = static_cast<float>(std::min<double>(total_hd, 1e9));
     m_scroll.physics().set_max_scroll(std::max(0.0f, total_h - size().y));
 
+    const size_t count = std::max<size_t>(1, ev.count);
     if (ev.type == ListChangeType::Updated) {
-        // 仅局部重建被更新的可见行；若该行在视口之外则零开销
-        const float item_h = m_style_config.item_height;
-        const float scroll_y = std::round(m_scroll.offset());
-        const float reserve = m_style ? m_style->row_horizontal_reserve() : 14.0f;
-        const float left_inset = m_style ? m_style->row_left_inset() : 2.0f;
-        const float row_w = std::max(1.0f, size().x - reserve);
-        const BoxConstraints row_c = BoxConstraints::tight(Vec2{row_w, item_h});
-        bool touched_visible = false;
+        if (ev.index >= m_last_visible || (ev.index < m_first_visible && m_first_visible - ev.index >= count)) return;
         for (auto& entry : m_pool) {
-            if (entry.index >= ev.index && entry.index < ev.index + std::max<size_t>(1, ev.count)) {
-                if (m_data.item_builder) {
-                    if (WidgetPtr w = m_data.item_builder(entry.index)) {
-                        if (entry.node && entry.node->parent() == this) {
-                            remove_child(entry.node.get());
-                        }
-                        if (auto created = w->create_render_node()) {
-                            w->set_render_node(created);
-                            append_child(created.get());
-                            created->layout(row_c, false);
-                            created->set_offset(Vec2{left_inset, static_cast<float>(entry.index) * item_h - scroll_y});
-                            entry.node = std::move(created);
-                            entry.widget = std::move(w);
-                        }
-                    }
-                }
-                touched_visible = true;
-            }
+            if (entry.index >= ev.index && entry.index - ev.index < count) entry.needs_update = true;
         }
-        if (touched_visible) {
-            mark_needs_paint();
+    } else if (ev.type == ListChangeType::Reset) {
+        clear_pool();
+    } else {
+        // Retain the node for each surviving item, but rebuild index-dependent
+        // labels and handlers whenever an insertion or removal moves the item.
+        if (ev.type == ListChangeType::Removed) {
+            std::erase_if(m_pool, [&](const PoolEntry& entry) {
+                if (entry.index < ev.index || entry.index - ev.index >= count) return false;
+                detach_row(entry);
+                return true;
+            });
         }
-        return;
-    }
-
-    if (ev.type == ListChangeType::Added) {
-        const size_t delta = std::max<size_t>(1, ev.count);
         for (auto& entry : m_pool) {
-            if (entry.index >= ev.index) {
-                entry.index += delta;
-            }
+            if (entry.index < ev.index) continue;
+            if (ev.type == ListChangeType::Added) entry.index += count;
+            else entry.index -= count;
+            entry.needs_update = true;
         }
-        sync_visible_window();
-        mark_needs_paint();
-        return;
     }
-
-    if (ev.type == ListChangeType::Removed) {
-        const size_t delta = std::max<size_t>(1, ev.count);
-        const size_t end_removed = ev.index + delta;
-        for (size_t i = 0; i < m_pool.size(); ) {
-            if (m_pool[i].index >= ev.index && m_pool[i].index < end_removed) {
-                if (m_pool[i].node && m_pool[i].node->parent() == this) {
-                    remove_child(m_pool[i].node.get());
-                }
-                m_pool[i] = std::move(m_pool.back());
-                m_pool.pop_back();
-            } else {
-                if (m_pool[i].index >= end_removed) {
-                    m_pool[i].index -= delta;
-                }
-                ++i;
-            }
-        }
-        sync_visible_window();
-        mark_needs_paint();
-        return;
-    }
-
-    // ListChangeType::Reset
-    clear_pool();
-    sync_visible_window();
+    sync_visible_window(&ev);
     mark_needs_paint();
 }
 
@@ -198,11 +153,9 @@ void RenderVirtualList::paint(PaintContext& ctx) {
     ScrollableController::push_feathered_clip(
         ctx, inner_vp, clip_r, m_scroll.physics(),
         m_style_config.edge_feather, m_style_config.feather_size);
-    for (size_t idx = m_first_visible; idx < m_last_visible; ++idx) {
-        auto* node = find_in_pool(idx);
-        if (!node) continue;
-        PaintContext::OffsetScope scope(ctx, node->offset());
-        node->paint(ctx);
+    for (const auto& entry : m_pool) {
+        PaintContext::OffsetScope scope(ctx, entry.node->offset());
+        entry.node->paint(ctx);
     }
     ctx.pop_clip();
 
@@ -212,19 +165,19 @@ void RenderVirtualList::paint(PaintContext& ctx) {
     ctx.register_local_widget_repaint(this, b, pre_prims, ctx.recorded_primitive_count());
 }
 
+void RenderVirtualList::detach_row(const PoolEntry& entry) {
+    detach_owned_child(entry.node);
+}
+
 void RenderVirtualList::clear_pool() {
-    for (auto& entry : m_pool) {
-        if (entry.node && entry.node->parent() == this) {
-            remove_child(entry.node.get());
-        }
-    }
+    for (const auto& entry : m_pool) detach_row(entry);
     m_pool.clear();
     m_pool_dirty = false;
     m_first_visible = 0;
     m_last_visible = 0;
 }
 
-void RenderVirtualList::sync_visible_window() {
+void RenderVirtualList::sync_visible_window(const ListChangeEvent* change) {
     m_last_synced_offset = m_scroll.offset();
     if (m_data.item_count == 0 || !m_data.item_builder || size().y <= 0.0f) {
         clear_pool();
@@ -243,49 +196,56 @@ void RenderVirtualList::sync_visible_window() {
         : (vis_count + m_data.overscan);
     const size_t end = first + std::min(rem, after);
 
+    const size_t previous_start = m_first_visible;
+    const size_t previous_end = m_last_visible;
     m_first_visible = start;
     m_last_visible = end;
 
-    for (size_t i = 0; i < m_pool.size(); ) {
-        if (m_pool[i].index < start || m_pool[i].index >= end) {
-            if (m_pool[i].node && m_pool[i].node->parent() == this) {
-                remove_child(m_pool[i].node.get());
-            }
-            m_pool[i] = std::move(m_pool.back());
-            m_pool.pop_back();
-        } else {
-            ++i;
-        }
-    }
+    std::erase_if(m_pool, [&](const PoolEntry& entry) {
+        if (entry.index >= start && entry.index < end) return false;
+        detach_row(entry);
+        return true;
+    });
 
     const float reserve = m_style ? m_style->row_horizontal_reserve() : 14.0f;
     const float left_inset = m_style ? m_style->row_left_inset() : 2.0f;
     const float row_w = std::max(1.0f, size().x - reserve);
     const BoxConstraints row_c = BoxConstraints::tight(Vec2{row_w, item_h});
+    // Keep both the pool and the sibling chain in display order, including
+    // sparse builders that return null for some indices.
+    auto it = m_pool.begin();
     for (size_t idx = start; idx < end; ++idx) {
-        PoolEntry* existing_entry = nullptr;
-        for (auto& entry : m_pool) {
-            if (entry.index == idx) { existing_entry = &entry; break; }
+        const bool exists = it != m_pool.end() && it->index == idx;
+        // A hole inside the previous window already returned null. Retry only
+        // when its item, its index, or the builder has changed.
+        if (!exists && !m_pool_dirty && idx >= previous_start && idx < previous_end) {
+            if (!change || idx < change->index) continue;
+            if (change->type == ListChangeType::Updated &&
+                idx - change->index >= std::max<size_t>(1, change->count)) continue;
         }
-        RenderBox* node = existing_entry ? existing_entry->node.get() : nullptr;
-        if (!node) {
-            WidgetPtr w = m_data.item_builder(idx);
-            if (!w) continue;
-            auto created = w->create_render_node();
-            if (!created) continue;
-            w->set_render_node(created);
-            append_child(created.get());
-            node = created.get();
-            m_pool.push_back(PoolEntry{idx, std::move(created), std::move(w)});
-        } else if (m_pool_dirty) {
-            if (WidgetPtr w = m_data.item_builder(idx)) {
-                w->update_render_node(existing_entry->node);
-                w->set_render_node(existing_entry->node);
-                existing_entry->widget = std::move(w);
+        if (!exists || m_pool_dirty || it->needs_update) {
+            WidgetPtr widget = m_data.item_builder(idx);
+            if (exists && widget && widget->can_update(*it->node)) {
+                widget->set_render_node(it->node);
+                widget->update_render_node(it->node);
+                it->widget = std::move(widget);
+                it->needs_update = false;
+            } else {
+                if (exists) {
+                    detach_row(*it);
+                    it = m_pool.erase(it);
+                }
+                if (!widget) continue;
+                auto created = widget->create_render_node();
+                if (!created) continue;
+                widget->set_render_node(created);
+                insert_before(created.get(), it == m_pool.end() ? nullptr : it->node.get());
+                it = m_pool.insert(it, PoolEntry{idx, std::move(created), std::move(widget)});
             }
         }
-        node->layout(row_c, false);
-        node->set_offset(Vec2{left_inset, static_cast<float>(idx) * item_h - scroll_y});
+        it->node->layout(row_c, false);
+        it->node->set_offset(Vec2{left_inset, static_cast<float>(idx) * item_h - scroll_y});
+        ++it;
     }
     m_pool_dirty = false;
 }

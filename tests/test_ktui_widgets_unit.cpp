@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include <ktui/ktui.hpp>
 #include <ktui/tree/reconciliation.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -21,6 +22,10 @@ void check(bool cond, const char* msg) {
         ++g_failed;
     }
 }
+
+#include "review_form_cases.hpp"
+#include "review_radio_cases.hpp"
+#include "review_dispatch_cases.hpp"
 
 void test_style_resolvers_dark_and_light() {
     std::cout << "[Unit] 样式解析器 Dark/Light 双主题一致性..." << std::endl;
@@ -182,17 +187,25 @@ void test_reconciler_keyed_in_place_fast_path() {
     std::vector<std::string> keys;
 
     struct Spec { std::string key; int val; };
+    struct TrackedBox : RenderDecoratedBox {
+        int mounts = 0, unmounts = 0;
+        void on_mounted() override { ++mounts; }
+        void on_unmounted() override { ++unmounts; }
+    };
     std::vector<Spec> specs{{"a", 1}, {"b", 2}, {"c", 3}};
     int created = 0, updated = 0;
 
     Reconciler::sync_owned_children_keyed(
         &parent, storage, keys, specs,
         [](const Spec& s) { return s.key; },
-        [&](const Spec&) { ++created; return make_render_node<RenderDecoratedBox>(); },
+        [&](const Spec&) { ++created; return make_render_node<TrackedBox>(); },
         [&](RenderBox*, const Spec&) { ++updated; }
     );
     check(created == 3 && updated == 0 && storage.size() == 3, "Initial keyed sync creates 3 nodes");
     RenderBox* orig_b = storage[1].get();
+    const auto a = std::static_pointer_cast<TrackedBox>(storage[0]);
+    const auto b = std::static_pointer_cast<TrackedBox>(storage[1]);
+    const auto c = std::static_pointer_cast<TrackedBox>(storage[2]);
 
     // 相同 Key 顺序更新：必须命中原地快路径（零重建，指针地址完全不变）
     specs[1].val = 20;
@@ -215,6 +228,12 @@ void test_reconciler_keyed_in_place_fast_path() {
     );
     check(created == 4 && storage.size() == 3 && storage[1].get() == orig_b,
           "Keyed reorder reuses existing node b and creates only d");
+    check(a->unmounts == 1 && !a->parent() && b->mounts == 1 && c->mounts == 1
+          && b->unmounts == 0 && c->unmounts == 0, "Only removed keys unmount");
+    check(parent.child_count() == 3 && parent.first_child() == c.get() && !c->prev_sibling()
+          && c->next_sibling() == b.get() && b->prev_sibling() == c.get()
+          && b->next_sibling() == parent.last_child() && parent.last_child()->prev_sibling() == b.get()
+          && !parent.last_child()->next_sibling(), "Keyed move preserves both sibling directions");
 }
 
 void test_frame_telemetry_ring_buffer() {
@@ -980,6 +999,11 @@ void test_pluggable_collection_and_dialog_styles() {
         vl_n->layout(BoxConstraints::loose(Vec2{400.0f, 400.0f}));
         check(std::abs(vl_n->size().x - 260.0f) < 0.01f && std::abs(vl_n->size().y - 180.0f) < 0.01f,
               "VirtualList pluggable IVirtualListStyle measure");
+        WidgetPtr plain = VirtualList(100).height(120.f).item_builder([](size_t) -> WidgetPtr { return Text("plain"); });
+        plain->update_render_node(vl_n);
+        vl_n->layout(BoxConstraints::loose(Vec2{400.f, 400.f}));
+        check(!vl_n->style_tag() && std::abs(vl_n->size().y - 120.f) < 0.01f,
+              "Replacing a custom list style restores the default measurement");
     }
 
     // 2. TreeView
@@ -1768,6 +1792,489 @@ void test_router_and_navigation_stack() {
     rv_node->paint(ctx);
 }
 
+template <typename Stack, typename Source>
+void check_collection_updates(Source& source) {
+    int mapped = 0;
+    auto builder = [](size_t index, const std::string& value) -> WidgetPtr {
+        return Text(std::to_string(index) + ":" + value);
+    };
+    auto mapper = [&](const std::string& value) {
+        ++mapped;
+        return std::vector<std::string>{value};
+    };
+    WidgetPtr list = VirtualList().item_height(32.f).height(240.f).bind_items(source, builder);
+    WidgetPtr grid = DataGrid().columns({DataGridColumn("Name").sortable(true)}).bind_rows(source, mapper);
+    WidgetPtr parent = Stack{list, grid};
+    source.push_back("B"); // Descriptions already exist, no render node yet.
+    auto root = parent->create_render_node();
+    auto l = std::static_pointer_cast<RenderVirtualList>(list->render_node());
+    auto g = std::static_pointer_cast<RenderDataGrid>(grid->render_node());
+    const auto snapshot = [&](const auto& rows, const char* label) {
+        l->layout(BoxConstraints::tight(Vec2{320.f, 240.f}));
+        std::vector<std::pair<float, std::string>> visible;
+        for (auto* n = l->first_child(); n; n = n->next_sibling()) {
+            auto* text = static_cast<RenderText*>(n->as_render_box());
+            visible.emplace_back(text->offset().y, text->text());
+        }
+        std::sort(visible.begin(), visible.end());
+        bool matches = visible.size() == rows.size() && l->item_count() == rows.size()
+                    && g->rows().size() == rows.size();
+        for (size_t i = 0; matches && i < rows.size(); ++i) {
+            matches = visible[i].second == std::to_string(i) + ":" + rows[i]
+                   && g->rows()[i] == std::vector<std::string>{rows[i]};
+        }
+        check(matches, label);
+    };
+    snapshot(source, "Collections read current source at creation");
+    source.insert(0, "X");
+    snapshot(source, "Prepend refreshes visible indices and content");
+    source.erase(0);
+    snapshot(source, "Erase refreshes visible indices and content");
+    source.push_back("C");
+    snapshot(source, "Append C");
+    g->sort_by_column(0);
+    const int before = mapped;
+    list->update_render_node(l);
+    grid->update_render_node(g);
+    snapshot(source, "Child update keeps live data");
+    source.push_back("D");
+    snapshot(source, "Append D keeps C");
+    parent->update_render_node(root);
+    snapshot(source, "Parent update keeps live data");
+    source.push_back("E");
+    snapshot(source, "Append E after parent update");
+    check(g->sorted_column() == 0 && mapped == before + 2, "Same description keeps sort and maps only added rows");
+
+    WidgetPtr reversed = Stack{grid, list};
+    reversed->update_render_node(root);
+    check(root->first_child() == g.get() && root->last_child() == l.get(), "Stack moves retained children");
+    source.set(1, "b");
+    snapshot(source, "Reordered children remain subscribed");
+    check(mapped == before + 3, "Move keeps one active subscription");
+
+    auto flex = std::static_pointer_cast<RenderFlexBox>(root);
+    flex->set_child_boxes({});
+    const int detached = mapped;
+    source.set(0, "a");
+    check(mapped == detached, "Unmounted grid unsubscribes");
+    flex->set_child_boxes({l, g});
+    snapshot(source, "Remount catches missed same-size edits");
+    const int remounted = mapped;
+    source.push_back("F");
+    snapshot(source, "Remount restores updates");
+    check(mapped == remounted + 1, "Remount subscribes once");
+
+    ListState<std::string> next{"Y"};
+    WidgetPtr next_list = VirtualList().item_height(32.f).height(240.f).bind_items(next, builder);
+    WidgetPtr next_grid = DataGrid().columns({DataGridColumn("Name")}).bind_rows(next, mapper);
+    next_list->update_render_node(l);
+    next_grid->update_render_node(g);
+    source.push_back("old");
+    next.push_back("Z");
+    snapshot(next, "Source change ignores old events");
+    WidgetPtr static_list = VirtualList(0);
+    WidgetPtr static_grid = DataGrid();
+    static_list->update_render_node(l);
+    static_grid->update_render_node(g);
+    next.push_back("old");
+    check(l->item_count() == 0 && g->rows().empty(), "Static descriptions unsubscribe from old source");
+}
+
+void test_collection_binding_edges() {
+    {
+        ListState<int> values{1};
+        WidgetPtr list = VirtualList().bind_items(values, [](size_t, int x) -> WidgetPtr {
+            if (x == 1) return Text("one");
+            return Button("two");
+        });
+        auto view = std::static_pointer_cast<RenderVirtualList>(list->create_render_node());
+        view->layout(BoxConstraints::tight(Vec2{260.f, 100.f}));
+        auto old = view->first_child()->as_render_box()->alive_token();
+        {
+            DeferredUnmountQueue::DispatchScope scope;
+            values.set(0, 2);
+            check(view->child_count() == 1 && !old.expired(), "Type replacement retains the old event target until dispatch ends");
+        }
+        check(old.expired(), "The old target is released after dispatch");
+        auto current = view->first_child()->as_render_box()->alive_token();
+        {
+            DeferredUnmountQueue::DispatchScope scope;
+            values.clear();
+            check(!view->child_count() && !current.expired(), "Clearing a list keeps the detached event target alive during dispatch");
+        }
+        check(current.expired(), "A cleared list releases the target at the end of dispatch");
+    }
+    {
+        ListState<int> values{-1, 1, 2, 3, 4, 5, 6};
+        std::vector<size_t> calls;
+        WidgetPtr sparse = VirtualList().item_height(32.f).overscan(0)
+            .bind_items(values, [&](size_t i, int value) -> WidgetPtr {
+                calls.push_back(i);
+                if (value < 0) return nullptr;
+                return Text(std::to_string(i));
+            });
+        auto view = std::static_pointer_cast<RenderVirtualList>(sparse->create_render_node());
+        view->layout(BoxConstraints::tight(Vec2{260.f, 64.f}));
+        calls.clear();
+        values.set(1, 11);
+        check(calls == std::vector<size_t>{1}, "Updating a row skips previously empty slots");
+        calls.clear();
+        values.push_back(7);
+        check(calls.empty(), "Offscreen append does not rebuild visible empty slots");
+        values.set(0, 0);
+        check(view->rendered_item_count() == 3 && view->child_count() == 3, "An empty slot can become a real row");
+        values.set(0, -1);
+        values.erase(0);
+        check(view->child_count() == 3 && view->rendered_item_count() == 3, "Erasing an empty slot exposes shifted rows");
+    }
+    ListState<int> items{1, 2};
+    size_t last_click = 99;
+    WidgetPtr list = VirtualList().bind_items(items, [&](size_t idx, int value) -> WidgetPtr {
+        if (value < 0) return nullptr;
+        if (value == 0) return Text("Zero");
+        return Button("Select").on_click([&, idx] { last_click = idx; });
+    });
+    auto node = std::static_pointer_cast<RenderVirtualList>(list->create_render_node());
+    node->layout(BoxConstraints::tight(Vec2{320.f, 160.f}));
+    auto* button = node->first_child();
+    items.insert(0, 0);
+    check(button && node->first_child() && node->first_child()->next_sibling() == button, "Prepend retains the original button in order");
+    if (button && node->first_child() && node->first_child()->next_sibling() == button) {
+        static_cast<RenderButton*>(button)->trigger_activate();
+        check(last_click == 1, "Shifted button invokes the current index");
+    }
+    items.erase(0);
+    if (button && node->first_child() == button) static_cast<RenderButton*>(button)->trigger_activate();
+    check(last_click == 0, "Erasing a preceding row refreshes the handler");
+    items.set(0, 0);
+    WidgetPtr text = Text("");
+    check(node->first_child() && text->can_update(*node->first_child()->as_render_box()),
+          "A changed item type replaces the former render node");
+    items.set(0, -1);
+    check(node->child_count() == 1 && node->rendered_item_count() == 1, "Null row removes the old control");
+    items.set(0, 0);
+    check(node->child_count() == 2 && text->can_update(*node->first_child()->as_render_box()),
+          "An omitted row can become visible again in place");
+
+    WidgetPtr expired_list, expired_grid;
+    {
+        ObservableList<int> local{3, 4};
+        expired_list = VirtualList().bind_items(local, [](size_t, int) -> WidgetPtr { return Text("Gone"); });
+        expired_grid = DataGrid().bind_rows(local, [](int) { return std::vector<std::string>{"Gone"}; });
+    }
+    auto l = std::static_pointer_cast<RenderVirtualList>(expired_list->create_render_node());
+    auto g = std::static_pointer_cast<RenderDataGrid>(expired_grid->create_render_node());
+    check(l->item_count() == 0 && g->row_count() == 0, "Expired borrowed lists are empty at creation");
+
+    std::weak_ptr<ObservableList<int>> lifetime;
+    {
+        ListState<int> local{1};
+        lifetime = local.shared();
+        WidgetPtr grid = DataGrid().bind_rows(local, [](int x) { return std::vector<std::string>{std::to_string(x)}; });
+        g = std::static_pointer_cast<RenderDataGrid>(grid->create_render_node());
+    }
+    if (auto owned = lifetime.lock()) owned->push_back(2);
+    check(g->row_count() == 2, "A render node retains its managed source after the description expires");
+    g.reset();
+    check(lifetime.expired(), "Destroying the last node releases the managed source");
+}
+
+void test_grid_live_sorting() {
+    using Row = std::vector<std::string>;
+    ListState<Row> rows{{"10", "A"}, {"2", "B"}, {"2", "C"}, {}, {"", "E"}, {"1,000 MB", "F"}};
+    const auto columns = std::vector<DataGridColumn>{
+        DataGridColumn("Rank").numeric(true), DataGridColumn("Label")
+    };
+    WidgetPtr widget = DataGrid().columns(columns).bind_rows(rows, [](const Row& row) { return row; });
+    auto g = std::static_pointer_cast<RenderDataGrid>(widget->create_render_node());
+    const auto bounds = BoxConstraints::tight(Vec2{320.f, 140.f});
+    g->layout(bounds);
+    g->sort_by_column(0);
+    const std::vector<size_t> ascending{1, 2, 0, 5, 3, 4};
+    check(g->row_order() == ascending, "Numeric sort is stable for ties, empty and missing keys");
+    // End jumps to a real scroll position without waiting for animated scroll_to().
+    g->on_key_event(KeyDownEvent({}, LogicalKey::end));
+    g->set_column_width(0, 153.f);
+    const float offset = g->scroll_offset();
+    const auto sorts = g->row_sort_count();
+    rows.set(1, {"2", "changed"});
+    rows.set(3, {"", "added"});
+    widget->update_render_node(g);
+    g->layout(bounds);
+    check(sorts == 1 && g->row_sort_count() == sorts && g->row_order() == ascending,
+          "Non-sort edits and missing-to-empty keys perform zero full sorts");
+    check(g->rows()[1][1] == "changed", "The non-sort cell receives its new value");
+    check(g->selected_row() == 4 && g->selected_count() == 1, "A bound update preserves selection");
+    check(offset > 0.f && g->scroll_offset() == offset, "A bound update preserves a nonzero scroll offset");
+    check(g->column_widths()[0] == 153.f, "A bound update preserves user column width");
+    g->on_key_event(KeyDownEvent({}, LogicalKey::home));
+    rows.set(1, {"20", "B"});
+    check(g->row_sort_count() == sorts + 1 && g->row_order() == std::vector<size_t>{2, 0, 1, 5, 3, 4}
+          && g->selected_row() == 1, "A changed key reorders once and keeps the selected source row");
+    g->sort_by_column(0);
+    check(g->row_order() == std::vector<size_t>{5, 1, 0, 2, 3, 4}, "Descending sort keeps invalid numbers last");
+    WidgetPtr remap = DataGrid().columns(columns).bind_rows(rows, [](Row row) {
+        row.push_back("new");
+        return row;
+    });
+    remap->update_render_node(g);
+    check(g->rows()[1].back() == "new" && g->selected_row() == 1 && g->sorted_column() == 0,
+          "A new mapper on the same source refreshes cells without clearing selection");
+    rows.insert(0, {"7", "X"});
+    check(g->rows()[0].back() == "new" && g->selected_row() == 2 && g->selected_count() == 1,
+          "New events reach only the current mapper and preserve the selected item");
+    rows.erase(0);
+    check(g->selected_row() == 1 && g->row_count() == 6, "Deleting the inserted row restores the selected index");
+}
+
+struct GridRecord {
+    std::string id;
+    int rank;
+};
+
+void click_grid_row(RenderDataGrid& grid, int visible, bool ctrl = false, bool shift = false) {
+    PointerDownEvent down;
+    down.button = PointerButton::Primary;
+    down.modifiers.ctrl = ctrl;
+    down.modifiers.shift = shift;
+    down.local_position = Vec2{30.f, grid.header_height() + 1.f + (visible + .5f) * grid.row_height()};
+    grid.on_pointer_down(down);
+    PointerUpEvent up;
+    up.button = PointerButton::Primary;
+    up.local_position = down.local_position;
+    grid.on_pointer_up(up);
+}
+
+template <typename Source>
+void check_grid_selection_refresh(Source& rows) {
+    const auto columns = std::vector<DataGridColumn>{DataGridColumn("Label"), DataGridColumn("Rank").numeric(true)};
+    const auto cells = [](const GridRecord& r) {
+        return std::vector<std::string>{"same", std::to_string(r.rank)};
+    };
+    std::vector<size_t> clicks;
+    const auto key = [](const GridRecord& r) { return r.id; };
+    rows.replace_all({{"a", 30}, {"b", 10}, {"c", 20}, {"d", 40}});
+    WidgetPtr widget = DataGrid().columns(columns).bind_rows(rows, cells, key)
+        .on_row_selected([&](size_t i) { clicks.push_back(i); });
+    auto grid = std::static_pointer_cast<RenderDataGrid>(widget->create_render_node());
+    grid->layout(BoxConstraints::tight(Vec2{320.f, 240.f}));
+    grid->sort_by_column(1);
+    click_grid_row(*grid, 2); // a anchors the range, c is primary.
+    click_grid_row(*grid, 1, true);
+    check(grid->selected_rows() == std::vector<size_t>{0, 2} && grid->selected_row() == 2,
+          "Ctrl adds the second record by source index");
+    rows.replace_all({{"c", 90}, {"d", 20}, {"b", 30}, {"a", 10}});
+    check(grid->row_order() == std::vector<size_t>{3, 1, 2, 0} && grid->selected_rows() == std::vector<size_t>{0, 3}
+          && grid->selected_count() == 2 && grid->selected_row() == 0,
+          "A sorted reset follows both IDs and the primary across equal-sized replacement");
+    check(clicks == std::vector<size_t>{0, 2}, "Refresh does not synthesize selection callbacks");
+    click_grid_row(*grid, 1, false, true);
+    check(grid->selected_rows() == std::vector<size_t>{1, 3} && grid->selected_row() == 1,
+          "Shift follows the original anchor ID in the new visual order");
+    rows.replace_all({{"b", 10}, {"a", 30}});
+    check(grid->selected_rows() == std::vector<size_t>{1} && grid->selected_row() == 1,
+          "Removing the primary promotes a surviving selection");
+    grid->on_key_event(KeyDownEvent({}, LogicalKey::home));
+    rows.replace_all({{"a", 10}, {"b", 30}});
+    check(grid->selected_row() == 1 && grid->selected_count() == 1,
+          "A single keyboard selection follows its ID, independent of display text");
+    rows.replace_all({{"x", 10}, {"y", 30}});
+    check(grid->selected_row() == -1 && !grid->selected_count(), "Equal cells and indices cannot identify a replacement");
+    click_grid_row(*grid, 0);
+    rows.replace_all({{"x", 10}, {"x", 20}});
+    check(!grid->selected_count(), "Duplicate IDs in the new rows cannot be restored");
+    click_grid_row(*grid, 0);
+    rows.replace_all({{"x", 10}, {"", 20}});
+    check(!grid->selected_count(), "Duplicate IDs in the old rows cannot be restored");
+    click_grid_row(*grid, 1);
+    rows.replace_all({{"", 10}, {"x", 20}});
+    check(!grid->selected_count(), "An empty ID cannot be restored");
+    click_grid_row(*grid, 1);
+    grid->on_unmounted();
+    rows.replace_all({{"x", 30}, {"z", 20}});
+    grid->on_mounted();
+    check(grid->selected_row() == 0 && grid->selected_count() == 1, "A remount catches up by ID");
+    WidgetPtr remap = DataGrid().columns(columns).bind_rows(rows, [](const GridRecord& r) {
+        return std::vector<std::string>{"changed", std::to_string(r.rank)};
+    }, key);
+    remap->update_render_node(grid);
+    check(grid->selected_ids() == std::vector<std::string>{"x"} && grid->rows()[0][0] == "changed",
+          "Same-source remapping preserves independent keys");
+    click_grid_row(*grid, 1);
+    Source other{{"x", 30}};
+    WidgetPtr next = DataGrid().columns(columns).bind_rows(other, cells, key);
+    next->update_render_node(grid);
+    check(!grid->selected_count() && grid->selected_row() == -1, "Switching source drops even matching IDs");
+    WidgetPtr opt_out = DataGrid().columns(columns).preserve_selection(false).bind_rows(other, cells, key);
+    opt_out->update_render_node(grid);
+    check(grid->select_row_by_id("x", false), "Select a unique flat row by ID");
+    other.replace_all({{"x", 30}});
+    check(!grid->selected_count(), "Preservation can be disabled explicitly");
+    grid->select_row_by_id("x", false);
+    other.clear();
+    other.push_back({"x", 10});
+    check(!grid->selected_count() && grid->select_row_by_id("x", false), "Clear forgets old selection and keeps key extraction");
+    grid->reset_rows({{"x", "10"}});
+    check(!grid->selected_count() && !grid->select_row_by_id("x", false), "Manual unkeyed reset drops old keys");
+    WidgetPtr no_key = DataGrid().columns(columns).bind_rows(rows, cells);
+    no_key->update_render_node(grid);
+    click_grid_row(*grid, 0);
+    rows.replace_all({{"x", 30}, {"z", 20}});
+    check(!grid->selected_count() && grid->selected_row() == -1, "Unkeyed reset clears selection even at equal size");
+}
+
+void test_grid_controlled_selection() {
+    using Ids = std::vector<std::string>;
+    ListState<GridRecord> rows{{"a", 10}, {"b", 20}, {"c", 30}};
+    State<Ids> selected{Ids{"", "b", "absent", "a", "b"}};
+    int callbacks = 0, mapped = 0, extracted = 0;
+    const auto key = [&](const GridRecord& r) { ++extracted; return r.id; };
+    const auto cells = [&](const GridRecord& r) {
+        ++mapped;
+        return std::vector<std::string>{std::to_string(r.rank), "value"};
+    };
+    const auto make = [&](ListState<GridRecord> source, State<Ids> model, bool paged = false) -> WidgetPtr {
+        return DataGrid().columns({DataGridColumn("Rank").numeric(true), DataGridColumn("Label")})
+            .bind_selected_ids(model).keep_missing_selected_ids(paged)
+            .bind_rows(source, cells, key).on_row_selected([&](size_t) { ++callbacks; });
+    };
+    WidgetPtr widget = make(rows, selected);
+    auto grid = std::static_pointer_cast<RenderDataGrid>(widget->create_render_node());
+    grid->layout(BoxConstraints::tight(Vec2{320.f, 240.f}));
+    check(selected.get() == Ids{"a", "b"} && grid->selected_rows() == std::vector<size_t>{0, 1}
+          && grid->selected_row() == 1 && !callbacks, "Binding filters invalid IDs and uses the last as primary");
+    grid->sort_by_column(0);
+    const auto version = selected.version();
+    rows.replace_all({{"b", 50}, {"c", 10}, {"a", 30}});
+    check(grid->selected_row() == 0 && grid->selected_ids() == Ids{"a", "b"} && !callbacks
+          && selected.version() == version, "Reordering identical IDs does not echo into the model");
+    selected.set({"c"});
+    check(grid->selected_row() == 1 && !callbacks, "Programmatic selection is silent");
+    click_grid_row(*grid, 2, true);
+    check(selected.get() == Ids{"c", "b"} && grid->selected_row() == 0 && callbacks == 1,
+          "Ctrl selection publishes the current IDs once");
+    click_grid_row(*grid, 2, true);
+    check(selected.get() == Ids{"c"} && grid->selected_row() == 1 && callbacks == 2,
+          "Ctrl deselection never leaves an unselected primary");
+    grid->on_key_event(KeyDownEvent({}, LogicalKey::end));
+    check(selected.get() == Ids{"b"} && callbacks == 3, "Keyboard selection updates the bound IDs");
+    const auto sorts = grid->row_sort_count();
+    const int before = mapped;
+    rows.set(0, {"b", 50});
+    check(mapped == before + 1 && extracted == mapped && grid->row_sort_count() == sorts
+          && grid->selected_row() == 0, "A same-key edit maps one item without re-sorting");
+    rows.set(0, {"replacement", 50});
+    check(selected.get().empty() && !grid->selected_count() && grid->row_sort_count() == sorts,
+          "Changing identity at the same index drops selection without sorting unchanged cells");
+    grid->select_row_by_id("a", false);
+    rows.insert(0, {"x", 0});
+    check(grid->selected_row() == 3 && selected.get() == Ids{"a"}, "Inserting before a keyed row tracks its new index");
+    rows.insert(0, {"a", 0});
+    check(!grid->select_row_by_id("a", false) && !grid->selected_count() && selected.get().empty(),
+          "A new duplicate invalidates ambiguous selection and lookup");
+    rows.erase(0);
+    rows.replace_all({{"a", 30}, {"b", 20}});
+    check(!grid->selected_count(), "A formerly ambiguous selection never reappears");
+    rows[0].id = "b";
+    rows.notify_item_changed(0);
+    check(!grid->select_row_by_id("b", false), "An in-place key change can introduce ambiguity");
+    rows.set(0, {"a", 30});
+    check(grid->select_row_by_id("b", false) && grid->selected_row() == 1,
+          "Resolving a duplicate restores the unique index without a full refresh");
+    selected.set({"b", "a"});
+    rows.replace_all({{"b", 20}});
+    check(selected.get() == Ids{"b"} && grid->selected_row() == 0 && callbacks == 3,
+          "Missing IDs are pruned on full refresh by default");
+
+    WidgetPtr paged = make(rows, selected, true);
+    paged->update_render_node(grid);
+    rows.replace_all({});
+    check(!grid->selected_count() && selected.get() == Ids{"b"}, "Explicit paging retains IDs across an empty page");
+    rows.replace_all({{"a", 1}});
+    click_grid_row(*grid, 0);
+    check(selected.get() == Ids{"b", "a"} && grid->selected_ids() == Ids{"a"},
+          "Visible selections combine with off-page IDs in the model");
+    rows.replace_all({{"b", 1}});
+    check(grid->selected_row() == 0 && selected.get() == Ids{"b", "a"}, "Returning to a page restores its selection");
+    rows.erase(0);
+    rows.push_back({"b", 1});
+    check(!grid->selected_count() && selected.get() == Ids{"a"}, "Explicit deletion also prunes in paging mode");
+    rows.push_back({"a", 2});
+    check(grid->selected_row() == 1, "Inserting a missing selected ID restores its row");
+    rows.replace_all({{"a", 1}, {"a", 2}});
+    check(selected.get().empty() && !grid->selected_count(), "Duplicates never become off-page selections");
+    selected.set({"off-page"});
+    rows.clear();
+    check(selected.get().empty(), "Explicit clear removes even hidden selections");
+
+    rows.push_back({"a", 1});
+    selected.set({"a"});
+    grid->on_unmounted();
+    rows.clear();
+    rows.push_back({"a", 2});
+    grid->on_mounted();
+    check(!grid->selected_count() && selected.get().empty(), "Remount detects an explicit clear even after reusing an ID");
+
+    rows.replace_all({{"a", 1}, {"b", 2}});
+    selected.set({"a"});
+    grid->on_unmounted();
+    selected.set({"b"});
+    rows.replace_all({{"b", 2}, {"a", 1}});
+    check(grid->selected_ids() == Ids{"a"}, "Detached grid observes neither model nor source");
+    grid->on_mounted();
+    check(grid->selected_ids() == Ids{"b"} && grid->selected_row() == 0,
+          "Remount reads the latest selection and row snapshot together");
+    grid->set_sort_state(-1, DataGridSortDirection::None);
+    click_grid_row(*grid, 0);
+    click_grid_row(*grid, 1, true);
+    grid->on_unmounted();
+    rows.replace_all({{"a", 1}, {"c", 3}, {"b", 2}});
+    grid->on_mounted();
+    click_grid_row(*grid, 1, false, true);
+    check(grid->selected_ids() == Ids{"b", "c"}, "Controlled remount retains the Shift anchor separately from the primary");
+    ListState<GridRecord> other{{"b", 9}};
+    WidgetPtr switched = make(other, selected, true);
+    switched->update_render_node(grid);
+    check(!grid->selected_count() && selected.get().empty(), "The same model does not leak selection across sources");
+    State<Ids> next{Ids{"b"}};
+    WidgetPtr rebound = make(other, next);
+    rebound->update_render_node(grid);
+    selected.set({"old"});
+    check(grid->selected_ids() == Ids{"b"} && selected.get() == Ids{"old"}, "Only the new model is subscribed");
+    other.push_back({"x", 7});
+    grid->set_multi_select(false);
+    next.set({"x", "b"});
+    check(next.get() == Ids{"b"} && grid->selected_count() == 1 && grid->selected_row() == 0,
+          "Single selection keeps only the model's primary ID");
+    auto correction = next.subscribe([&](const Ids& ids) { if (ids == Ids{"x"}) next.set({"b"}); });
+    grid->select_row_by_id("x", false);
+    check(next.get() == Ids{"b"} && grid->selected_ids() == next.get(), "Synchronous selection correction wins");
+    next.unsubscribe(correction);
+    WidgetPtr disabled = DataGrid().bind_rows(other, cells, key).bind_selected_ids(next).preserve_selection(false);
+    disabled->update_render_node(grid);
+    other.replace_all({{"b", 1}});
+    check(!grid->selected_count() && next.get().empty(), "Opting out clears both the model and the view on reset");
+    next.set({"b"});
+    grid->on_unmounted();
+    other.replace_all({{"b", 1}});
+    grid->on_mounted();
+    check(!grid->selected_count() && next.get().empty(), "A missed reset also respects the opt-out");
+}
+
+void test_grid_selection_refresh() {
+    ListState<GridRecord> managed;
+    ObservableList<GridRecord> borrowed;
+    check_grid_selection_refresh(managed);
+    check_grid_selection_refresh(borrowed);
+}
+
+void test_collection_updates() {
+    ListState<std::string> managed{"A"};
+    ObservableList<std::string> borrowed{"A"};
+    check_collection_updates<VStack>(managed);
+    check_collection_updates<HStack>(borrowed);
+}
+
 void test_observable_list_virtual_list_and_data_grid() {
     std::cout << "[Unit] VirtualList & DataGrid 与 ObservableList<T> 局部 Diff 联动..." << std::endl;
 
@@ -2335,6 +2842,14 @@ int main() {
     test_pluggable_media_and_remaining_styles();
     test_router_and_navigation_stack();
     test_observable_list_virtual_list_and_data_grid();
+    test_collection_updates();
+    test_collection_binding_edges();
+    test_grid_live_sorting();
+    test_grid_selection_refresh();
+    test_grid_controlled_selection();
+    test_review_form_cases();
+    test_container_dispatch();
+    test_review_radio_cases();
     test_tree_data_grid_summary_header_and_heatmap();
     test_tree_data_grid_group_collapse_and_header_customization();
     test_widget_audit_regressions();

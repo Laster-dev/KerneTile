@@ -91,15 +91,9 @@ public:
             return e.id == id;
         });
         if (it != m_entries.end()) {
-            auto keep_alive = std::move(it->content);
-            auto cb = std::move(it->on_dismiss);
+            auto removed = std::move(*it);
             m_entries.erase(it);
-            if (DeferredUnmountQueue::global().is_dispatching() && keep_alive) {
-                DeferredUnmountQueue::global().defer(std::move(keep_alive));
-            }
-            if (cb) {
-                cb();
-            }
+            finish_dismiss(removed);
         }
     }
 
@@ -108,9 +102,7 @@ public:
         if (!m_entries.empty()) {
             auto top = std::move(m_entries.back());
             m_entries.pop_back();
-            if (top.on_dismiss) {
-                top.on_dismiss();
-            }
+            finish_dismiss(top);
         }
     }
 
@@ -133,9 +125,7 @@ public:
                 ++it;
             }
         }
-        for (auto& e : removed) {
-            if (e.on_dismiss) e.on_dismiss();
-        }
+        for (auto& e : removed) finish_dismiss(e);
     }
 
     [[nodiscard]] bool has_active_overlay() const noexcept {
@@ -298,6 +288,11 @@ public:
     void forget_node(RenderBox* node) noexcept { (void)node; }
 
 private:
+    static void finish_dismiss(OverlayEntry& entry) {
+        DeferredUnmountQueue::global().defer(entry.content);
+        if (entry.on_dismiss) entry.on_dismiss();
+    }
+
     std::vector<OverlayEntry> m_entries;
     uint64_t m_next_id{1};
 };

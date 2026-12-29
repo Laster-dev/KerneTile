@@ -985,7 +985,7 @@ void RenderNavigationView::set_search_options(bool visible, std::string placehol
         m_search_box = make_render_node<RenderAutoSuggestBox>();
         append_child(m_search_box.get());
     } else if (!visible && m_search_box) {
-        if (m_search_box->parent() == this) remove_child(m_search_box.get());
+        detach_owned_child(m_search_box);
         m_search_box.reset();
     }
     rebuild_search_items();
@@ -1145,14 +1145,7 @@ void RenderNavigationView::set_content_box(std::shared_ptr<RenderBox> box) {
     m_pane_slide_can_blit = false;
     m_prev_content_left_px = -1;
     m_has_last_content_dirty_gen = false;
-    if (m_content_box) {
-        remove_child(m_content_box.get());
-    }
-    m_content_box = std::move(box);
-    if (m_content_box) {
-        append_child(m_content_box.get());
-    }
-    mark_needs_layout();
+    replace_owned_child(m_content_box, std::move(box));
 }
 
 void RenderNavigationView::perform_layout() {

@@ -2,6 +2,7 @@
 
 #include "wrap_data.hpp"
 #include "wrap_style.hpp"
+#include <ktui/tree/reconciliation.hpp>
 #include <algorithm>
 
 namespace ktui {
@@ -46,12 +47,7 @@ public:
     }
 
     void set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes) {
-        while (first_child()) remove_child(first_child());
-        m_child_boxes = std::move(boxes);
-        for (auto& c : m_child_boxes) {
-            if (c) append_child(c.get());
-        }
-        mark_needs_layout();
+        Reconciler::replace_children(*this, m_child_boxes, std::move(boxes));
     }
 
     void perform_layout() override;
@@ -129,16 +125,7 @@ public:
         auto node = make_render_node<RenderWrap>(
             m_desc.direction, m_desc.spacing, m_desc.run_spacing,
             m_desc.alignment, m_desc.cross_alignment, m_desc.padding);
-        m_child_boxes.clear();
-        m_child_boxes.reserve(m_desc.children.size());
-        for (auto& w : m_desc.children) {
-            if (w) {
-                auto cb = w->create_render_node();
-                w->set_render_node(cb);
-                m_child_boxes.push_back(cb);
-            }
-        }
-        node->set_child_boxes(m_child_boxes);
+        node->set_child_boxes(detail::build_children(m_desc.children));
         apply_bindings(node);
         return node;
     }
@@ -151,28 +138,13 @@ public:
             wrap->set_alignment(m_desc.alignment);
             wrap->set_cross_alignment(m_desc.cross_alignment);
             wrap->set_padding(m_desc.padding);
-            m_child_boxes.clear();
-            m_child_boxes.reserve(m_desc.children.size());
-            for (auto& w : m_desc.children) {
-                if (w) {
-                    auto existing = w->render_node();
-                    if (!existing) {
-                        existing = w->create_render_node();
-                        w->set_render_node(existing);
-                    } else {
-                        w->update_render_node(existing);
-                    }
-                    m_child_boxes.push_back(existing);
-                }
-            }
-            wrap->set_child_boxes(m_child_boxes);
+            wrap->set_child_boxes(detail::build_children(m_desc.children, wrap.get()));
         }
         apply_bindings(node);
     }
 
 private:
     WrapProps m_desc;
-    std::vector<std::shared_ptr<RenderBox>> m_child_boxes;
 };
 
 inline Wrap::operator WidgetPtr() const& {

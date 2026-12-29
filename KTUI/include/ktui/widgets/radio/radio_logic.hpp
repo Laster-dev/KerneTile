@@ -72,6 +72,9 @@ public:
     [[nodiscard]] const std::string& label() const noexcept { return m_data.label; }
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
     [[nodiscard]] const RadioButtonData& data() const noexcept { return m_data; }
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return disabled(); }
+    void describe_semantics(SemanticInfo& out) const override;
+    bool perform_a11y_action(const A11yAction& action) override;
 
     void set_checked(bool checked, bool animate = true);
     void set_value(int val) noexcept { m_data.value = val; }
@@ -138,6 +141,8 @@ private:
     bool m_arena_tap_active{false};
     bool m_checked_initialized{false};
 
+    friend class RadioButtonWidget;
+    detail::DeclaredValue<std::pair<int, int>> m_declared_selection;
     RadioButtonData m_data;
     RadioButtonInteractiveState m_state;
     RadioButtonStyleConfig m_style_config;
@@ -206,22 +211,17 @@ private:
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioButton>& node, Property<int>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_checked(prop.get() == node->value(), false);
     std::weak_ptr<RenderRadioButton> weak = node;
-    bg.subscribe(prop, [weak, guard](int cur) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
-        }
+    bg.subscribe(prop, [weak](int cur) {
+        if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
     });
     auto prev = node->on_select_handler();
     Property<int>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
-        *guard = true;
+    node->set_on_select([prev = std::move(prev), p, alive](int val) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
-        *guard = false;
     });
 }
 
@@ -254,7 +254,7 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderRadioButton>& node, bool animate) {
         node->set_value(m_desc.value);
-        if (!has_bindings()) {
+        if (node->m_declared_selection.update({m_desc.value, m_desc.selected_value})) {
             node->set_checked(m_desc.selected_value == m_desc.value, animate);
         }
         node->set_label(m_desc.label);
@@ -428,6 +428,9 @@ public:
     [[nodiscard]] const std::string& label() const noexcept { return m_data.label; }
     [[nodiscard]] bool disabled() const noexcept { return m_state.is_disabled; }
     [[nodiscard]] const RadioCardData& data() const noexcept { return m_data; }
+    [[nodiscard]] bool is_focus_disabled() const noexcept override { return disabled(); }
+    void describe_semantics(SemanticInfo& out) const override;
+    bool perform_a11y_action(const A11yAction& action) override;
 
     void set_checked(bool checked, bool animate = true);
     void set_value(int val) noexcept { m_data.value = val; }
@@ -501,6 +504,8 @@ private:
     bool m_arena_tap_active{false};
     bool m_checked_initialized{false};
 
+    friend class RadioCardWidget;
+    detail::DeclaredValue<std::pair<int, int>> m_declared_selection;
     RadioCardData m_data;
     RadioButtonInteractiveState m_state;
     RadioCardStyleConfig m_style_config;
@@ -600,22 +605,17 @@ private:
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderRadioCard>& node, Property<int>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_checked(prop.get() == node->value(), false);
     std::weak_ptr<RenderRadioCard> weak = node;
-    bg.subscribe(prop, [weak, guard](int cur) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
-        }
+    bg.subscribe(prop, [weak](int cur) {
+        if (auto n = weak.lock()) n->set_checked(cur == n->value(), true);
     });
     auto prev = node->on_select_handler();
     Property<int>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_on_select([prev = std::move(prev), p, guard, alive](int val) {
-        *guard = true;
+    node->set_on_select([prev = std::move(prev), p, alive](int val) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
-        *guard = false;
     });
 }
 
@@ -648,7 +648,7 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderRadioCard>& node, bool animate) {
         node->set_value(m_desc.value);
-        if (!has_bindings()) {
+        if (node->m_declared_selection.update({m_desc.value, m_desc.selected_value})) {
             node->set_checked(m_desc.selected_value == m_desc.value, animate);
         }
         node->set_label(m_desc.label);

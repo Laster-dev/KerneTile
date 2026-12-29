@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render_node.hpp"
+#include "deferred_unmount.hpp"
 #include <ktui/a11y/semantics.hpp>
 #include <ktui/layout/box_constraints.hpp>
 #include <ktui/layout/flex_types.hpp>
@@ -25,6 +26,7 @@ struct UiPrimitive;
 namespace ktui {
 
 class PaintContext;
+struct WidgetBindingSession;
 
 // 2D 盒模型渲染对象 (RenderBox)
 // 统一实现自顶向下传递 BoxConstraints，自底向上决定 Size，并推导 Relayout Boundary
@@ -463,6 +465,21 @@ public:
     }
 
 protected:
+    // Unlink immediately. A handler can still be running on the removed subtree.
+    void detach_owned_child(const std::shared_ptr<RenderBox>& child) {
+        if (!child || child->parent() != this) return;
+        auto& queue = DeferredUnmountQueue::global();
+        if (queue.is_dispatching()) queue.defer(child);
+        remove_child(child.get());
+    }
+
+    void replace_owned_child(std::shared_ptr<RenderBox>& slot, std::shared_ptr<RenderBox> next) {
+        if (slot == next) return;
+        detach_owned_child(slot);
+        slot = std::move(next);
+        if (slot) append_child(slot.get());
+    }
+
     [[nodiscard]] InputMessageResult route_pointer_input(const InputMessage& msg) {
         if (!msg.pointer) return InputMessageResult::Ignored;
         HitTestEntry fallback_entry{this, msg.pointer->local_position};
@@ -555,6 +572,12 @@ protected:
     std::unique_ptr<A11yOverrides> m_a11y_overrides;
     std::unique_ptr<SurfaceMaterial> m_material_override;
     std::vector<GestureRecognizer*> m_recognizers;
+
+private:
+    friend class Widget;
+    friend class WidgetBindingStorage;
+    std::shared_ptr<WidgetBindingSession> m_binding_session;
+    const void* m_widget_type{nullptr};
 };
 
 } // namespace ktui

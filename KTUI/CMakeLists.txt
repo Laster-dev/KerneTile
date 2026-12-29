@@ -64,7 +64,7 @@ add_library(ktui_pal STATIC ${KTUI_PAL_SOURCES})
 add_library(KTUI::core ALIAS ktui_pal)
 target_include_directories(ktui_pal PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )
 target_include_directories(ktui_pal PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -132,14 +132,11 @@ elseif (APPLE)
 else()
     find_package(X11)
     if (X11_FOUND)
-        if (X11_INCLUDE_DIR AND NOT X11_INCLUDE_DIR STREQUAL "/usr/include")
-            target_include_directories(ktui_pal SYSTEM PRIVATE ${X11_INCLUDE_DIR})
-        endif()
         target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_X11=1)
-        target_link_libraries(ktui_pal PUBLIC ${X11_LIBRARIES} xcb Xau Xdmcp pthread)
+        target_link_libraries(ktui_pal PUBLIC X11::X11 xcb Xau Xdmcp pthread)
         if (X11_Xi_FOUND)
             target_compile_definitions(ktui_pal PRIVATE KTUI_HAS_XI2=1)
-            target_link_libraries(ktui_pal PUBLIC ${X11_Xi_LIB})
+            target_link_libraries(ktui_pal PUBLIC X11::Xi)
         endif()
     else()
         target_link_libraries(ktui_pal PUBLIC pthread)

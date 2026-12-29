@@ -409,16 +409,13 @@ void RenderRouterView::set_router(std::shared_ptr<Router> router) {
 void RenderRouterView::rebuild_page(RouteDirection dir, bool animate) {
     if (!m_router) return;
 
-    if (m_outgoing_page && m_outgoing_page->parent() == this) {
-        remove_child(m_outgoing_page.get());
-    }
-    if (m_current_page && m_current_page->parent() == this) {
-        remove_child(m_current_page.get());
-    }
-    m_outgoing_page = animate ? m_current_page : nullptr;
-    if (m_outgoing_page) {
-        append_child(m_outgoing_page.get());
-    }
+    const RouteTransition tr = m_has_transition_override ? m_transition_override : m_router->current_transition();
+    const bool transition = animate && MotionSettings::animations_enabled() &&
+                            tr != RouteTransition::None && m_transition_duration > 0.005f;
+    detach_owned_child(m_outgoing_page);
+    if (!transition) detach_owned_child(m_current_page);
+    // An animated outgoing page remains mounted until the transition ends.
+    m_outgoing_page = transition ? m_current_page : nullptr;
     m_current_widget = m_router->build_current_page();
     if (m_current_widget) {
         m_current_page = m_current_widget->create_render_node();
@@ -430,11 +427,10 @@ void RenderRouterView::rebuild_page(RouteDirection dir, bool animate) {
         m_current_page.reset();
     }
 
-    const RouteTransition tr = m_has_transition_override ? m_transition_override : m_router->current_transition();
     m_active_transition = tr;
     m_active_direction = dir;
 
-    if (animate && MotionSettings::animations_enabled() && tr != RouteTransition::None && m_transition_duration > 0.005f) {
+    if (transition) {
         m_anim.set_duration(m_transition_duration);
         m_anim.reset();
         m_anim.forward(0.0f);
@@ -442,7 +438,6 @@ void RenderRouterView::rebuild_page(RouteDirection dir, bool animate) {
         m_last_tick = std::chrono::steady_clock::now();
     } else {
         m_transition_active = false;
-        m_outgoing_page.reset();
     }
 
     mark_needs_layout();
@@ -514,9 +509,7 @@ void RenderRouterView::paint(PaintContext& ctx) {
         t = 1.0f - inv * inv * inv;
         if (m_anim.value() >= 0.999f) {
             m_transition_active = false;
-            if (m_outgoing_page && m_outgoing_page->parent() == this) {
-                remove_child(m_outgoing_page.get());
-            }
+            detach_owned_child(m_outgoing_page);
             m_outgoing_page.reset();
             t = 1.0f;
         } else {

@@ -1,6 +1,19 @@
 @PACKAGE_INIT@
 
 # KerneTile / KTUI CMake Package Configuration
+include(CMakeFindDependencyMacro)
+if ("@KT_PACKAGE_PANGO@")
+    find_dependency(PkgConfig)
+    pkg_check_modules(KT_PANGO REQUIRED IMPORTED_TARGET pangocairo)
+endif()
+if ("@KT_PACKAGE_VULKAN@")
+    find_dependency(Vulkan)
+endif()
+if ("@KT_PACKAGE_XI@")
+    find_dependency(X11 COMPONENTS Xi)
+elseif ("@KT_PACKAGE_X11@")
+    find_dependency(X11)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/KerneTileTargets.cmake")
 
 if (NOT TARGET KTUI::core AND TARGET KerneTile::ktui_pal)

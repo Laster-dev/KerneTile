@@ -84,7 +84,7 @@ public:
 private:
     void clear_active_content() {
         if (m_active_content_box) {
-            remove_child(m_active_content_box.get());
+            detach_owned_child(m_active_content_box);
             m_active_content_box.reset();
             m_active_content_widget.reset();
         }

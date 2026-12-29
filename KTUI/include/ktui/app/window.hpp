@@ -127,6 +127,7 @@ public:
     [[nodiscard]] bool has_custom_titlebar() const { return m_show_titlebar && !is_decorated(); }
     [[nodiscard]] float titlebar_height() const { return has_custom_titlebar() ? m_titlebar.height() : 0.0f; }
     void set_titlebar_center_widget(WidgetPtr widget) {
+        DeferredUnmountQueue::global().defer(m_titlebar_center_box);
         m_titlebar_center_widget = std::move(widget);
         m_titlebar_center_box = m_titlebar_center_widget ? m_titlebar_center_widget->create_render_node() : nullptr;
         request_redraw();

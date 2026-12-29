@@ -139,6 +139,7 @@ public:
 
     // 沿焦点祖先链向上冒泡分发物理按键事件，遵循 KeyEventResult，并支持 Shortcuts/Actions
     KeyEventResult dispatch_key_event(RenderBox* scope_root, const KeyEvent& event) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         RenderBox* effective_scope = active_scope_root(scope_root);
         RenderBox* current = m_focused_node ? m_focused_node : effective_scope;
         const InputMessage msg = InputMessage::make_keyboard(&event);

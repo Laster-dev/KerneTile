@@ -281,11 +281,7 @@ public:
     void set_popup_mode(PopupPresentationMode mode) noexcept { m_popup_mode = mode; }
 
     void set_child_box(std::shared_ptr<RenderBox> child) {
-        if (m_child_box == child) return;
-        if (m_child_box) remove_child(m_child_box.get());
-        m_child_box = std::move(child);
-        if (m_child_box) append_child(m_child_box.get());
-        mark_needs_layout();
+        replace_owned_child(m_child_box, std::move(child));
     }
 
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child_box; }

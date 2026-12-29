@@ -789,6 +789,7 @@ public:
                         if (!el || !Module._ktui_web_on_a11y_action) return;
                         var id = parseInt(el.getAttribute('data-ktui-id'), 10) || 0;
                         var kind = (el.tagName === 'INPUT' && el.type === 'checkbox') ? 2 : 1;
+                        if (el.type === 'radio') kind = $3;
                         Module._ktui_web_on_a11y_action($1, id, kind, 0, 0);
                     });
                     root.addEventListener('focusin', function(ev) {
@@ -801,6 +802,7 @@ public:
                         var el = ev.target && ev.target.closest ? ev.target.closest('[data-ktui-id]') : null;
                         if (!el || !Module._ktui_web_on_a11y_action) return;
                         var id = parseInt(el.getAttribute('data-ktui-id'), 10) || 0;
+                        if (el.type === 'radio') return;
                         if (el.type === 'range') {
                             Module._ktui_web_on_a11y_action($1, id, 4, 0, parseFloat(el.value) || 0);
                         } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
@@ -822,6 +824,7 @@ public:
                     };
                     if (n.r === 3 || n.r === 4) { tag = 'button'; extra = ' type="button"'; }
                     else if (n.r === 5 || n.r === 7) { tag = 'input'; extra = ' type="checkbox"' + ((n.s & 8) ? ' checked' : ''); }
+                    else if (n.r === $2) { tag = 'input'; extra = ' type="radio"' + ((n.s & 8) ? ' checked' : ''); }
                     else if (n.r === 8 || n.r === 10) { tag = 'input'; extra = ' type="' + (n.r === 10 ? 'password' : 'text') + '" value="' + escAttr(n.v) + '"'; }
                     else if (n.r === 9) { tag = 'textarea'; }
                     else if (n.r === 11) { tag = 'input'; extra = ' type="range"'; }
@@ -835,7 +838,7 @@ public:
                 }
                 root.innerHTML = html.join('');
             } catch (e) {}
-        }, payload.c_str(), m_win_id);
+        }, payload.c_str(), m_win_id, static_cast<int>(A11yRole::RadioButton), static_cast<int>(A11yActionKind::Select));
     }
     void notify_a11y_focus_changed(uint32_t node_id) override {
         if (m_a11y_bridge) {

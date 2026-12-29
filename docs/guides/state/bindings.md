@@ -63,6 +63,28 @@ ktui::HStack {
 .spacing(10.0f)
 ```
 
+### 自定义读写回调
+
+需要自定义写入控件和监听输入的方式时，可以使用三参数重载。下面的滑块会将用户输入写回 `volume`，订阅者把大于 50 的值调整为 50。
+
+```cpp
+ktui::State<float> volume{10.f};
+auto limit = volume.subscribe([&](float v) {
+    if (v > 50.f) volume.set(50.f);
+});
+ktui::WidgetPtr widget = ktui::Slider().bind_two_way(
+    [](ktui::RenderSlider& node, float v) { node.set_value(v, false); },
+    [](ktui::RenderSlider& node, auto publish) {
+        node.set_on_change(std::move(publish));
+    },
+    volume);
+auto slider = std::static_pointer_cast<ktui::RenderSlider>(widget->create_render_node());
+slider->set_value(80.f);  // 此时 volume.get() 和 slider->value() 都是 50
+volume.unsubscribe(limit);
+```
+
+模型接受原值时，框架会跳过本次输入的回写。若订阅者在同一次通知中连续校正，发起输入的控件只接收最终值。建议使用静默 setter，避免触发额外的业务回调。节点换绑后，保存下来的旧 `publish` 回调会失效。
+
 <RelatedLinks :items="[
   { title: 'State 与 Property 生命周期', description: '避免局部 Property 悬空绑定的黄金法则', link: '/guides/state/state-and-property' },
   { title: 'Binding API 参考', description: '查阅 State、Property、FluentMixin 完整接口', link: '/api/binding' }

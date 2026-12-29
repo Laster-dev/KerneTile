@@ -111,6 +111,7 @@ class UiaNodeProvider final : public IRawElementProviderFragmentRoot,
                               public IRawElementProviderSimple,
                               public IInvokeProvider,
                               public IToggleProvider,
+                              public ISelectionItemProvider,
                               public IValueProvider,
                               public IRangeValueProvider {
 public:
@@ -145,6 +146,8 @@ public:
             *ppv = static_cast<IInvokeProvider*>(this);
         } else if (riid == __uuidof(IToggleProvider)) {
             *ppv = static_cast<IToggleProvider*>(this);
+        } else if (riid == __uuidof(ISelectionItemProvider)) {
+            *ppv = static_cast<ISelectionItemProvider*>(this);
         } else if (riid == __uuidof(IValueProvider)) {
             *ppv = static_cast<IValueProvider*>(this);
         } else if (riid == __uuidof(IRangeValueProvider)) {
@@ -178,6 +181,9 @@ public:
                    (role == A11yRole::CheckBox || role == A11yRole::Switch || role == A11yRole::ToggleButton)) {
             *ret = static_cast<IToggleProvider*>(this);
             AddRef();
+        } else if (pattern_id == UIA_SelectionItemPatternId && role == A11yRole::RadioButton) {
+            *ret = static_cast<ISelectionItemProvider*>(this);
+            AddRef();
         } else if (pattern_id == UIA_ValuePatternId &&
                    (role == A11yRole::TextField || role == A11yRole::MultilineTextField || role == A11yRole::PasswordField)) {
             *ret = static_cast<IValueProvider*>(this);
@@ -209,6 +215,16 @@ public:
             case UIA_IsEnabledPropertyId:
                 ret->vt = VT_BOOL;
                 ret->boolVal = ((node->info.state & A11yState_Disabled) == 0) ? VARIANT_TRUE : VARIANT_FALSE;
+                break;
+            case UIA_IsSelectionItemPatternAvailablePropertyId:
+                ret->vt = VT_BOOL;
+                ret->boolVal = node->info.role == A11yRole::RadioButton ? VARIANT_TRUE : VARIANT_FALSE;
+                break;
+            case UIA_SelectionItemIsSelectedPropertyId:
+                if (node->info.role == A11yRole::RadioButton) {
+                    ret->vt = VT_BOOL;
+                    ret->boolVal = (node->info.state & A11yState_Selected) ? VARIANT_TRUE : VARIANT_FALSE;
+                }
                 break;
             case UIA_IsKeyboardFocusablePropertyId:
                 ret->vt = VT_BOOL;
@@ -416,6 +432,43 @@ public:
             if (node->info.state & A11yState_Mixed) *ret = ToggleState_Indeterminate;
             else if (node->info.state & A11yState_Checked) *ret = ToggleState_On;
         }
+        return S_OK;
+    }
+
+    // ==================== ISelectionItemProvider ====================
+    HRESULT STDMETHODCALLTYPE Select() override {
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        IA11yBridge* bridge = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(host->mtx);
+            const SemanticNode* node = resolve_node_locked(host.get());
+            if (!node || node->info.role != A11yRole::RadioButton) return UIA_E_ELEMENTNOTAVAILABLE;
+            if (node->info.state & A11yState_Disabled) return UIA_E_ELEMENTNOTENABLED;
+            bridge = host->bridge;
+        }
+        // UIA callbacks run on the HWND thread. Selection may synchronously change focus.
+        A11yAction action{};
+        action.kind = A11yActionKind::Select;
+        return bridge->perform_semantic_action(m_node_id, action) ? S_OK : UIA_E_INVALIDOPERATION;
+    }
+
+    HRESULT STDMETHODCALLTYPE AddToSelection() override { return UIA_E_INVALIDOPERATION; }
+    HRESULT STDMETHODCALLTYPE RemoveFromSelection() override { return UIA_E_INVALIDOPERATION; }
+
+    HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL* ret) override {
+        if (!ret) return E_POINTER;
+        *ret = FALSE;
+        const SemanticNode* node = resolve_node();
+        if (!node || node->info.role != A11yRole::RadioButton) return UIA_E_ELEMENTNOTAVAILABLE;
+        *ret = (node->info.state & A11yState_Selected) ? TRUE : FALSE;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple** ret) override {
+        if (!ret) return E_POINTER;
+        // Radio groups are layout containers without a semantic selection provider.
+        *ret = nullptr;
         return S_OK;
     }
 

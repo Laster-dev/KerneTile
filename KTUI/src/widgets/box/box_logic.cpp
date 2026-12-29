@@ -59,15 +59,7 @@ void RenderDecoratedBox::set_layout_bounds(float min_w, float max_w, float min_h
 }
 
 void RenderDecoratedBox::set_child_box(std::shared_ptr<RenderBox> child) {
-    if (m_child_box == child) return;
-    if (m_child_box) {
-        remove_child(m_child_box.get());
-    }
-    m_child_box = child;
-    if (m_child_box) {
-        append_child(m_child_box.get());
-    }
-    mark_needs_layout();
+    replace_owned_child(m_child_box, std::move(child));
 }
 
 void RenderDecoratedBox::perform_layout() {

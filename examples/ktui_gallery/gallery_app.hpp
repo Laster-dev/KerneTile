@@ -7,6 +7,11 @@
 
 namespace gallery {
 
+#if defined(_WIN32)
+bool load_hardware_acceleration();
+bool save_hardware_acceleration(bool enabled);
+#endif
+
 struct GalleryApp {
     ~GalleryApp();
     ktui::Application* app{nullptr};

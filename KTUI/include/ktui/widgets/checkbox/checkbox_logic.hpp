@@ -190,6 +190,8 @@ private:
     TapGestureRecognizer m_tap{nullptr};
     bool m_arena_tap_active{false};
 
+    friend class CheckboxWidget;
+    detail::DeclaredValue<CheckState> m_declared_state;
     CheckboxData m_data;
     CheckboxInteractiveState m_state;
     CheckboxStyleConfig m_style_config;
@@ -309,42 +311,33 @@ private:
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Property<bool>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_checked(prop.get());
     std::weak_ptr<RenderCheckbox> weak = node;
-    bg.subscribe(prop, [weak, guard](bool val) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_checked(val);
-        }
+    bg.subscribe(prop, [weak](bool val) {
+        // An indeterminate checkbox also reports false. Keep that state on echo.
+        if (auto n = weak.lock(); n && n->checked() != val) n->set_checked(val);
     });
     auto prev = node->change_handler();
     Property<bool>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_change_handler([prev = std::move(prev), p, guard, alive](bool is_chk) {
-        *guard = true;
+    node->set_change_handler([prev = std::move(prev), p, alive](bool is_chk) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(is_chk); }
         if (prev) prev(is_chk);
-        *guard = false;
     });
 }
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderCheckbox>& node, Property<CheckState>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_state(prop.get());
     std::weak_ptr<RenderCheckbox> weak = node;
-    bg.subscribe(prop, [weak, guard](CheckState st) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_state(st);
-        }
+    bg.subscribe(prop, [weak](CheckState st) {
+        if (auto n = weak.lock()) n->set_state(st);
     });
     auto prev = node->state_change_handler();
     Property<CheckState>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_state_change_handler([prev = std::move(prev), p, guard, alive](CheckState st) {
-        *guard = true;
+    node->set_state_change_handler([prev = std::move(prev), p, alive](CheckState st) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(st); }
         if (prev) prev(st);
-        *guard = false;
     });
 }
 
@@ -381,12 +374,8 @@ private:
         node->set_three_state(m_desc.is_three_state);
         node->set_label(m_desc.label);
 
-        if (!has_bindings()) {
-            CheckState init_state = m_desc.state_explicit
-                ? m_desc.state
-                : (m_desc.checked ? CheckState::Checked : m_desc.state);
-            node->set_state(init_state);
-        }
+        const auto state = !m_desc.state_explicit && m_desc.checked ? CheckState::Checked : m_desc.state;
+        if (node->m_declared_state.update(state)) node->set_state(state);
         node->set_disabled(m_desc.disabled);
 
         std::optional<Color> bg_norm = (m_desc.background_color.r >= 0.0f) ? std::optional<Color>(m_desc.background_color) : std::nullopt;

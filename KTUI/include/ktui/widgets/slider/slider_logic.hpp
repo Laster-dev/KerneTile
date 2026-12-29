@@ -203,6 +203,8 @@ private:
     void setup_behavior();
     void update_value_from_pos(Vec2 local_pos);
 
+    friend class SliderWidget;
+    detail::DeclaredValue<float> m_declared_value;
     SliderData m_data;
     SliderInteractiveState m_state;
     SliderStyleConfig m_style_config;
@@ -331,22 +333,18 @@ private:
 };
 
 inline void ktui_bind_two_way(const std::shared_ptr<RenderSlider>& node, Property<float>& prop, BindingGroup& bg) {
-    auto guard = std::make_shared<bool>(false);
     node->set_value(prop.get(), false);
     std::weak_ptr<RenderSlider> weak = node;
-    bg.subscribe(prop, [weak, guard](float v) {
-        if (!*guard) {
-            if (auto n = weak.lock()) n->set_value(v, false);
-        }
+    // Silent writes cannot recurse and must also accept corrections made in on_change.
+    bg.subscribe(prop, [weak](float v) {
+        if (auto n = weak.lock()) n->set_value(v, false);
     });
     auto prev = node->on_change_handler();
     Property<float>* p = &prop;
     auto alive = prop.alive_token();
-    node->set_on_change([prev = std::move(prev), p, guard, alive](float val) {
-        *guard = true;
+    node->set_on_change([prev = std::move(prev), p, alive](float val) {
         if (auto ag = alive.lock(); ag && *ag) { p->set(val); }
         if (prev) prev(val);
-        *guard = false;
     });
 }
 
@@ -379,7 +377,7 @@ public:
 private:
     void apply_desc_to_node(const std::shared_ptr<RenderSlider>& node) {
         node->set_range(m_desc.min_value, m_desc.max_value, m_desc.step);
-        if (!has_bindings()) {
+        if (node->m_declared_value.update(m_desc.value)) {
             node->set_value(m_desc.value, false);
         }
         node->set_disabled(m_desc.disabled);

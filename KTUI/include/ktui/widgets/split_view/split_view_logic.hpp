@@ -6,7 +6,9 @@
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/style_registry.hpp>
 #include <ktui/theme/theme_scope.hpp>
+#include <ktui/tree/reconciliation.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -79,11 +81,11 @@ public:
     }
 
     void set_panes(std::shared_ptr<RenderBox> first, std::shared_ptr<RenderBox> second) {
-        while (first_child()) remove_child(first_child());
+        if (first == m_first && second == m_second) return;
+        Reconciler::sync_child_order(*this, std::array{first, second}, std::array{m_first, m_second});
         m_first = std::move(first);
         m_second = std::move(second);
-        if (m_first) append_child(m_first.get());
-        if (m_second) append_child(m_second.get());
+        // Moving a single pane between slots changes layout even if tree order is unchanged.
         mark_needs_layout();
     }
 
@@ -257,11 +259,7 @@ public:
             node->set_style(m_desc.style_factory());
             m_applied_style_tag = m_desc.style_tag;
         }
-        m_first_box = m_desc.first ? m_desc.first->create_render_node() : nullptr;
-        m_second_box = m_desc.second ? m_desc.second->create_render_node() : nullptr;
-        if (m_desc.first && m_first_box) m_desc.first->set_render_node(m_first_box);
-        if (m_desc.second && m_second_box) m_desc.second->set_render_node(m_second_box);
-        node->set_panes(m_first_box, m_second_box);
+        node->set_panes(detail::build_child(m_desc.first), detail::build_child(m_desc.second));
         apply_bindings(node);
         return node;
     }
@@ -276,17 +274,9 @@ public:
             sv->set_ratio(m_desc.ratio);
             sv->set_limits(m_desc.min_first, m_desc.min_second, m_desc.splitter_size);
             sv->set_on_ratio_changed(m_desc.on_ratio_changed);
-            auto sync = [](WidgetPtr& w, std::shared_ptr<RenderBox>& box) {
-                if (w) {
-                    if (!box) { box = w->create_render_node(); w->set_render_node(box); }
-                    else { w->update_render_node(box); }
-                } else {
-                    box.reset();
-                }
-            };
-            sync(m_desc.first, m_first_box);
-            sync(m_desc.second, m_second_box);
-            sv->set_panes(m_first_box, m_second_box);
+            auto first = detail::build_child(m_desc.first, sv.get());
+            auto second = detail::build_child(m_desc.second, sv.get(), first.get());
+            sv->set_panes(std::move(first), std::move(second));
         }
         apply_bindings(node);
     }
@@ -294,8 +284,6 @@ public:
 private:
     SplitViewProps m_desc;
     uintptr_t m_applied_style_tag{0};
-    std::shared_ptr<RenderBox> m_first_box;
-    std::shared_ptr<RenderBox> m_second_box;
 };
 
 inline SplitView::operator WidgetPtr() const& {

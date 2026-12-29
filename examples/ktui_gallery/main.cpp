@@ -297,10 +297,13 @@ std::thread start_automation_thread(
                     float tb = window->titlebar_height();
                     char buf[256];
                     std::snprintf(buf, sizeof(buf),
-                        "OK {\"w\":%.1f,\"h\":%.1f,\"dpi\":%.3f,\"tb\":%.1f,\"page\":\"%s\",\"dark\":%s}",
+                        "OK {\"w\":%.1f,\"h\":%.1f,\"dpi\":%.3f,\"tb\":%.1f,\"page\":\"%s\",\"dark\":%s,"
+                        "\"accelerationEnabled\":%s,\"accelerated\":%s}",
                         sz.x, sz.y, dpi, tb,
                         gallery.nav_selected.get().c_str(),
-                        app.current_theme().is_dark ? "true" : "false");
+                        app.current_theme().is_dark ? "true" : "false",
+                        Application::hardware_acceleration_enabled() ? "true" : "false",
+                        window->is_hardware_accelerated() ? "true" : "false");
                     return std::string(buf);
                 });
             } else if (cmd == "RESIZE") {
@@ -447,6 +450,10 @@ int main(int argc, char** argv) {
     g_web_app = std::make_unique<Application>(create_platform_backend(false));
     auto& app = *g_web_app;
 #else
+#if defined(_WIN32) && !defined(KERNETILE_PURE_GDI)
+    // Window creation can start GPU prewarming, so apply the saved policy first.
+    Application::set_hardware_acceleration_enabled(gallery::load_hardware_acceleration());
+#endif
     Application app(create_platform_backend(false));
 #endif
 

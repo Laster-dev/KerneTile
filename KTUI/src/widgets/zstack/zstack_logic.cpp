@@ -1,4 +1,5 @@
 #include <ktui/widgets/zstack/zstack_logic.hpp>
+#include <ktui/tree/reconciliation.hpp>
 
 namespace ktui {
 
@@ -29,16 +30,7 @@ InputMessageResult RenderZStack::handle_input_message(const InputMessage& msg) {
 }
 
 void RenderZStack::set_child_boxes(std::vector<std::shared_ptr<RenderBox>> boxes) {
-    while (first_child()) {
-        remove_child(first_child());
-    }
-    m_child_boxes = std::move(boxes);
-    for (auto& child : m_child_boxes) {
-        if (child) {
-            append_child(child.get());
-        }
-    }
-    mark_needs_layout();
+    Reconciler::replace_children(*this, m_child_boxes, std::move(boxes));
 }
 
 void RenderZStack::perform_layout() {
