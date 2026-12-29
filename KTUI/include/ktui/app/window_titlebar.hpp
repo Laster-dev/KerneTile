@@ -57,9 +57,9 @@ public:
 
     void set_pin_button_visible(bool v) noexcept { m_show_pin = v; }
     void set_theme_button_visible(bool v) noexcept { m_show_theme = v; }
-    void set_minimize_button_visible(bool v) noexcept { m_buttons.minimize = v; sync_buttons(); }
-    void set_maximize_button_visible(bool v) noexcept { m_buttons.maximize = v; sync_buttons(); }
-    void set_close_button_visible(bool v) noexcept { m_buttons.close = v; sync_buttons(); }
+    void set_minimize_button_visible(bool v) noexcept { m_show_minimize = v; }
+    void set_maximize_button_visible(bool v) noexcept { m_show_maximize = v; }
+    void set_close_button_visible(bool v) noexcept { m_show_close = v; }
 
     [[nodiscard]] bool is_pin_button_visible() const noexcept { return m_show_pin; }
     [[nodiscard]] bool is_theme_button_visible() const noexcept { return m_show_theme; }
@@ -315,12 +315,12 @@ public:
             ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, win_size.x, m_height), bar_bg, 0.0f, 0.0f);
         }
 
-        // 2. 左侧应用图标和标题文本避开系统窗口按钮
+        // 2. 左侧应用图标 (16x16 @ x=10) + 左对齐标题文本 (裁剪在按钮区左侧 - 8px)
         const float title_right = buttons_left(win_size, resizable) - 8.0f;
-        if (title_right > m_native_inset + 20.0f) {
-            ctx.push_clip(Rect::from_xywh(m_native_inset, 0.0f, title_right - m_native_inset, m_height), 0.0f);
+        if (title_right > 20.0f) {
+            ctx.push_clip(Rect::from_xywh(0.0f, 0.0f, title_right, m_height), 0.0f);
 
-            const Rect icon_rect = Rect::from_xywh(m_native_inset + 10.0f, (m_height - kIconSize) * 0.5f, kIconSize, kIconSize);
+            const Rect icon_rect = Rect::from_xywh(10.0f, (m_height - kIconSize) * 0.5f, kIconSize, kIconSize);
             if (m_icon_painter) {
                 m_icon_painter(ctx, icon_rect);
             } else if (!m_icon_text.empty()) {
@@ -479,14 +479,6 @@ public:
     }
 
 private:
-    friend class Window;
-    void sync_buttons() noexcept {
-        m_native_inset = m_configure_buttons ? m_configure_buttons(m_buttons) : 0.0f;
-        m_show_close = m_buttons.close && m_native_inset == 0.0f;
-        m_show_minimize = m_buttons.minimize && m_native_inset == 0.0f;
-        m_show_maximize = m_buttons.maximize && m_native_inset == 0.0f;
-    }
-
     static constexpr int kRegionMin = 1;
     static constexpr int kRegionMax = 2;
     static constexpr int kRegionClose = 3;
@@ -513,9 +505,6 @@ private:
     std::string m_icon_text;
     Fn<void(PaintContext&, Rect)> m_icon_painter;
     std::vector<TitlebarAction> m_actions;
-    TitlebarButtons m_buttons{};
-    Fn<float(TitlebarButtons)> m_configure_buttons;
-    float m_native_inset{0.0f};
     bool m_show_pin{false};
     bool m_show_theme{false};
     bool m_show_minimize{true};

@@ -83,12 +83,6 @@ enum class TitlebarHitTest {
     BorderBottomRight
 };
 
-struct TitlebarButtons {
-    bool close{true};
-    bool minimize{true};
-    bool maximize{true};
-};
-
 // 窗口创建描述符
 struct WindowDesc {
     std::string title = "KTUI Window";

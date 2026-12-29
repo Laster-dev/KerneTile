@@ -30,7 +30,6 @@ void Window::set_ui_scale(float scale) {
     const float clamped = std::clamp(scale, 0.5f, 2.5f);
     if (std::abs(m_ui_scale - clamped) < 0.001f) return;
     m_ui_scale = clamped;
-    m_titlebar.sync_buttons();
     dismiss_auto_os_popups();
     m_overlay_manager.dismiss_non_modal();
     if (m_root_render_box) {
@@ -831,7 +830,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         ctx.pop_clip();
         m_titlebar.paint(ctx, sz, title(), m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), mica_flag || m_native_backdrop_active);
         if (m_titlebar_center_box) {
-            const float avail_left = 152.0f + m_titlebar.m_native_inset;
+            const float avail_left = 152.0f;
             const float avail_right = m_titlebar.buttons_left(sz, is_resizable()) - 12.0f;
             const float avail_w = std::max(0.0f, avail_right - avail_left);
             const float box_w = std::min(380.0f, avail_w);
@@ -2680,12 +2679,6 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
 void Window::init_internal_hooks() {
     if (!m_platform_window) return;
 
-    m_titlebar.m_configure_buttons = [this](TitlebarButtons buttons) {
-        request_redraw();
-        if (!m_show_titlebar) buttons = {false, false, false};
-        return m_platform_window->set_custom_titlebar_buttons(buttons) / m_ui_scale;
-    };
-    m_titlebar.sync_buttons();
     m_titlebar.on_minimize = [this]() { minimize(); };
     m_titlebar.on_maximize_toggle = [this]() {
         if (is_maximized()) restore();
