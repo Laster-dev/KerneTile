@@ -210,12 +210,14 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
 
     Vec2 sub_sz = sub->compute_ideal_size();
     const bool use_os = win->should_use_os_popup(m_popup_mode);
-    Vec2 my_pos = global_offset();
-    bool in_os_popup = win->find_os_popup_host_offset(this, my_pos);
-    float row_y = (static_cast<size_t>(idx) < m_row_rects.size()) ? m_row_rects[static_cast<size_t>(idx)].min_y : 4.0f;
+    // Both the overlay offset and a native popup's host position are in window coordinates.
+    Vec2 my_pos;
+    if (!win->find_os_popup_host_offset(this, my_pos)) my_pos = global_offset();
+    const float inset = MenuFlyoutMetrics::px(4.0f);
+    const float row_y = (static_cast<size_t>(idx) < m_row_rects.size()) ? m_row_rects[static_cast<size_t>(idx)].min_y : inset;
 
     float gx = my_pos.x + size().x - 4.0f;
-    float gy = my_pos.y + (in_os_popup ? 0.0f : win->titlebar_height()) + row_y - 4.0f;
+    float gy = my_pos.y + row_y - inset;
     if (use_os) {
         const Rect bounds = win->monitor_work_area_in_window_coords_at(my_pos);
         if (gx + sub_sz.x > bounds.max_x - 4.0f) {
