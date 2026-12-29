@@ -45,7 +45,7 @@ env:
 
 jobs:
   # ============================================================================
-  # Windows Gallery: x64 / x86 / arm64 并行矩阵 (D3D12 + Pure GDI, Clang-CL -Oz + Hybrid CRT)
+  # Windows Gallery: x64 / x86 / arm64 并行矩阵 (D3D11 + Pure GDI, Clang-CL -Oz + Hybrid CRT)
   # ============================================================================
   build-windows:
     name: Gallery Windows (${{ matrix.arch }})
@@ -78,7 +78,7 @@ jobs:
           key: win-gallery-${{ matrix.arch }}
           max-size: 300M
 
-      - name: Build Windows Gallery (${{ matrix.arch }} D3D12 + Pure GDI)
+      - name: Build Windows Gallery (${{ matrix.arch }} D3D11 + Pure GDI)
         shell: pwsh
         env:
           CCACHE_BASEDIR: ${{ github.workspace }}
@@ -98,7 +98,7 @@ jobs:
           $proc   = '${{ matrix.proc }}'
 
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          Write-Host "=== Building Windows $arch (D3D12 + Pure GDI) ==="
+          Write-Host "=== Building Windows $arch (D3D11 + Pure GDI) ==="
           $cmd = @(
             "call `"$vcvarsall`" $vcvars",
             "cmake -B build-win-$arch -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_SYSTEM_PROCESSOR=$proc -DCMAKE_CXX_COMPILER=`"$llvmBin/clang-cl.exe`" -DCMAKE_CXX_COMPILER_TARGET=$target -DCMAKE_LINKER=`"$llvmBin/lld-link.exe`" -DCMAKE_AR=`"$llvmBin/llvm-lib.exe`" -DCMAKE_CXX_FLAGS=`"--target=$target`"",
@@ -218,24 +218,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: macos-gallery-arm64
-          max-size: 300M
-
-      - name: Install Build Tools
-        run: |
-          which ninja >/dev/null 2>&1 || brew install ninja
-          which ccache >/dev/null 2>&1 || brew install ccache
-
+      # Intel runners can spend the entire job building Homebrew dependencies for ccache.
       - name: Configure & Build (macOS arm64)
         run: |
-          cmake -B build-macos-arm64 -G Ninja \
+          cmake -B build-macos-arm64 -G "Unix Makefiles" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF \
             -DCMAKE_OSX_ARCHITECTURES=arm64
-          cmake --build build-macos-arm64 --target ktui_gallery --parallel
+          cmake --build build-macos-arm64 --target ktui_gallery --parallel "$(sysctl -n hw.ncpu)"
           mkdir -p dist/macos-arm64
           cp build-macos-arm64/ktui_gallery dist/macos-arm64/ktui_gallery-macos-arm64
           chmod +x dist/macos-arm64/ktui_gallery-macos-arm64
@@ -257,24 +247,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: macos-gallery-x64
-          max-size: 300M
-
-      - name: Install Build Tools
-        run: |
-          which ninja >/dev/null 2>&1 || brew install ninja
-          which ccache >/dev/null 2>&1 || brew install ccache
-
       - name: Configure & Build (macOS x64)
         run: |
-          cmake -B build-macos-x64 -G Ninja \
+          cmake -B build-macos-x64 -G "Unix Makefiles" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF \
             -DCMAKE_OSX_ARCHITECTURES=x86_64
-          cmake --build build-macos-x64 --target ktui_gallery --parallel
+          cmake --build build-macos-x64 --target ktui_gallery --parallel "$(sysctl -n hw.ncpu)"
           mkdir -p dist/macos-x64
           cp build-macos-x64/ktui_gallery dist/macos-x64/ktui_gallery-macos-x64
           chmod +x dist/macos-x64/ktui_gallery-macos-x64

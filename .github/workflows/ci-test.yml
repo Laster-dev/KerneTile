@@ -295,28 +295,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: ci-test-macos-x64
-          max-size: 300M
-
-      - name: Install Build Tools
-        run: |
-          which ninja >/dev/null 2>&1 || brew install ninja
-          which ccache >/dev/null 2>&1 || brew install ccache
-
+      # Use the system tools to avoid building Homebrew's LLVM dependency on Intel.
       - name: Configure & Build Tests (macOS x64 Release)
-        env:
-          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
-          cmake -B build-ci-macos -G Ninja \
+          cmake -B build-ci-macos -G "Unix Makefiles" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
             -DKERNETILE_BUILD_EXAMPLES=OFF \
             -DKERNETILE_ENABLE_LTO=OFF \
             -DCMAKE_OSX_ARCHITECTURES=x86_64
-          cmake --build build-ci-macos --parallel
+          cmake --build build-ci-macos --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Run CTest Suite (macOS x64)
         run: |
