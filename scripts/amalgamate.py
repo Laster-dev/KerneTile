@@ -414,6 +414,7 @@ def generate_implementation_cpp(public_visited: set[Path], core_root: Path) -> s
         "// (d3d11.dll, d3d12.dll, dxgi.dll, d3dcompiler_47.dll, dwrite.dll, dwmapi.dll, shcore.dll are dynamically loaded on demand)\n",
         "#if defined(_MSC_VER) && defined(_WIN32)\n",
         '#  pragma comment(lib, "user32.lib")\n',
+        '#  pragma comment(lib, "advapi32.lib")\n',
         '#  pragma comment(lib, "gdi32.lib")\n',
         '#  pragma comment(lib, "imm32.lib")\n',
         '#  pragma comment(lib, "ole32.lib")\n',
@@ -689,6 +690,7 @@ module;
 #    include <d3d9.h>
 #    include <d3dcompiler.h>
 #    include <dxgi1_6.h>
+#    include <dcomp.h>
 #  endif
 #  undef min
 #  undef max
