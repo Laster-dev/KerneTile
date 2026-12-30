@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ktui/tree/deferred_unmount.hpp>
 #include <ktui/pal/platform_dispatcher.hpp>
 #include <vector>
 #include <ktui/core/fn.hpp>
@@ -61,6 +62,7 @@ public:
         size_t count = tasks_to_run.size();
         for (auto& task : tasks_to_run) {
             if (task) {
+                DeferredUnmountQueue::DispatchScope unmount_guard;
                 task();
             }
         }
@@ -86,6 +88,7 @@ public:
     // 如果处于 UI 线程则立即同步调用，否则投递至队列延迟执行
     void run_on_ui_thread(Fn<void()> task) {
         if (is_ui_thread()) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (task) task();
         } else {
             post_task(std::move(task));

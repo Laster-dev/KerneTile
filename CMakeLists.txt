@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KerneTile VERSION 2.10.1 LANGUAGES CXX)
+project(KerneTile VERSION 2.10.2 LANGUAGES CXX)
 
 # 统一编译器警告、MSVC 静态运行时 (/MT)、零异常/零RTTI、体积优化与严格标准检查（仅作为顶层工程构建时生效，避免污染父工程）
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -295,7 +295,7 @@ endif() # KERNETILE_BUILD_KTUI
 
 # ==================== KTUI 自动化单元测试套件 ====================
 if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
-    function(add_ktui_test test_name source_file)
+    function(add_ktui_test_executable test_name source_file)
         add_executable(${test_name} ${source_file})
         if (MSVC)
             # 大型控件测试在 Debug 下可能超过 COFF 默认节数上限 (C1128)。
@@ -305,6 +305,10 @@ if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
             ${CMAKE_CURRENT_SOURCE_DIR}/KTUI/include
         )
         target_link_libraries(${test_name} PRIVATE ${ARGN})
+    endfunction()
+
+    function(add_ktui_test test_name source_file)
+        add_ktui_test_executable(${test_name} ${source_file} ${ARGN})
         add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endfunction()
 
@@ -312,6 +316,12 @@ if (BUILD_TESTING AND KERNETILE_BUILD_KTUI)
     add_ktui_test(test_ktui_spring_physics   tests/test_ktui_spring_physics.cpp   ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_dirty_and_render tests/test_ktui_dirty_and_render.cpp ktui_pal kernetile_engine)
     add_ktui_test(test_ktui_widgets_unit     tests/test_ktui_widgets_unit.cpp     ktui_pal kernetile_engine)
+    add_ktui_test(test_ktui_frame_safety     tests/test_ktui_frame_safety.cpp     ktui_pal kernetile_engine)
+    add_ktui_test_executable(test_ktui_observer_lifetime tests/test_ktui_observer_lifetime.cpp ktui_pal kernetile_engine)
+    foreach(scenario IN ITEMS mount capture hover drag focus semantics overlay popup windows)
+        add_test(NAME test_ktui_observer_${scenario} COMMAND test_ktui_observer_lifetime ${scenario}
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endforeach()
     add_ktui_test(test_ktui_e2e_app          tests/test_ktui_e2e_app.cpp          ktui_pal kernetile_engine)
     if (WIN32)
         add_ktui_test(test_ktui_win32_wait tests/test_ktui_win32_wait.cpp ktui_pal kernetile_engine)

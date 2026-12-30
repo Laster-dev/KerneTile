@@ -15,7 +15,7 @@ namespace ktui {
 
 struct DevToolsWindowHost {
     std::shared_ptr<Window> win;
-    Window* target{nullptr};
+    WindowRef target_ref;
 
     // 响应式属性（直接驱动声明式 KTUI 控件更新）
     Property<std::string> fps_text{"-- FPS"};
@@ -28,21 +28,12 @@ struct DevToolsWindowHost {
     Property<std::string> node_geom{"位置: -  |  尺寸: -"};
     Property<std::string> node_constraints{"约束: -"};
 
-    struct NodeRef {
-        RenderBox* box{nullptr};
-        std::weak_ptr<bool> alive;
-    };
-
-    // 树节点 ID -> 带存活令牌的 RenderBox* 映射（刷新树时重建）
-    std::unordered_map<std::string, NodeRef> id_to_node;
+    std::unordered_map<std::string, MountedBoxRef<>> id_to_node;
     std::weak_ptr<RenderTreeView> tree_view_ref;
     std::chrono::steady_clock::time_point last_sync{};
 
     static std::string node_id_str(const RenderBox* box) {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "0x%llx",
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(box)));
-        return std::string(buf);
+        return std::to_string(box->a11y_id()) + ":" + std::to_string(box->mount_generation());
     }
 
     static void format_dim(char* buf, size_t buf_size, float v) noexcept {
@@ -55,7 +46,7 @@ struct DevToolsWindowHost {
 
     TreeViewNode build_tree_node(RenderBox* box, int depth) {
         std::string nid = node_id_str(box);
-        id_to_node[nid] = NodeRef{box, box->alive_token()};
+        id_to_node[nid] = box;
 
         char sz_buf[32];
         Vec2 sz = box->size();
@@ -78,20 +69,21 @@ struct DevToolsWindowHost {
     void rebuild_tree() {
         id_to_node.clear();
         std::vector<TreeViewNode> roots;
-        if (target && target->root_render_box()) {
+        if (auto* target = target_ref.get(); target && target->root_render_box()) {
             roots.push_back(build_tree_node(target->root_render_box(), 0));
         }
         if (auto tv = tree_view_ref.lock()) {
             tv->set_nodes(std::move(roots));
-            if (target && target->inspector_state().selected_node) {
-                std::string sid = node_id_str(target->inspector_state().selected_node);
-                selected_id.set(sid);
-                tv->set_selected_id_value(sid);
-            }
+            auto* target = target_ref.get();
+            auto* selected = target ? target->inspector_state().selected_node.get() : nullptr;
+            const std::string sid = selected ? node_id_str(selected) : std::string{};
+            selected_id.set(sid);
+            tv->set_selected_id_value(sid);
         }
     }
 
-    void update_node_details(RenderBox* box) {
+    void update_node_details(MountedBoxRef<> ref) {
+        auto* box = ref.get();
         if (!box) {
             node_title.set("未选中控件（点击树节点或点击“拾取元素”）");
             node_geom.set("位置: -  |  尺寸: -");
@@ -105,7 +97,7 @@ struct DevToolsWindowHost {
                       box->is_relayout_boundary() ? "[Boundary] " : "",
                       box->is_focusable ? "[Focusable] " : "",
                       box->is_active ? "[Active]" : "");
-        node_title.set(buf);
+        const std::string title(buf);
 
         Vec2 gpos = box->global_offset();
         Vec2 loff = box->offset();
@@ -115,7 +107,7 @@ struct DevToolsWindowHost {
                       static_cast<double>(gpos.x), static_cast<double>(gpos.y),
                       static_cast<double>(loff.x), static_cast<double>(loff.y),
                       static_cast<double>(bsz.x), static_cast<double>(bsz.y));
-        node_geom.set(buf);
+        const std::string geometry(buf);
 
         const auto& c = box->constraints();
         char min_w[16], max_w[16], min_h[16], max_h[16];
@@ -125,10 +117,13 @@ struct DevToolsWindowHost {
         format_dim(max_h, sizeof(max_h), c.max_height);
         std::snprintf(buf, sizeof(buf), "BoxConstraints: W[%s .. %s], H[%s .. %s]",
                       min_w, max_w, min_h, max_h);
+        node_title.set(title);
+        node_geom.set(geometry);
         node_constraints.set(buf);
     }
 
     void sync_stats(bool force) {
+        auto* target = target_ref.get();
         if (!target || !win || win->is_closed()) return;
         const auto now = std::chrono::steady_clock::now();
         if (!force && last_sync.time_since_epoch().count() != 0) {
@@ -167,23 +162,19 @@ struct DevToolsWindowHost {
             show_dirty_tiles.set(st.show_dirty_tiles);
         }
 
-        RenderBox* active_box = (st.pick_mode && st.hovered_node) ? st.hovered_node : st.selected_node;
-        update_node_details(active_box);
-        if (st.selected_node) {
-            std::string sid = node_id_str(st.selected_node);
-            if (selected_id.get() != sid) {
-                selected_id.set(sid);
-                if (auto tv = tree_view_ref.lock()) {
-                    tv->set_selected_id_value(sid);
-                }
-            }
+        update_node_details((st.pick_mode && st.hovered_node) ? st.hovered_node : st.selected_node);
+        auto* selected = st.selected_node.get();
+        const std::string sid = selected ? node_id_str(selected) : std::string{};
+        if (selected_id.get() != sid) {
+            selected_id.set(sid);
+            if (auto tv = tree_view_ref.lock()) tv->set_selected_id_value(sid);
         }
         win->request_redraw();
     }
 };
 
 void UiInspector::toggle_devtools_window(Window* target) {
-    if (!target) return;
+    if (!target || target->is_closed()) return;
     auto& st = target->inspector_state();
 
     // 若在 DevTools 窗口内按 F12，直接关闭 DevTools 窗口本身
@@ -205,7 +196,7 @@ void UiInspector::toggle_devtools_window(Window* target) {
     }
 
     auto host = std::make_shared<DevToolsWindowHost>();
-    host->target = target;
+    host->target_ref = target->ref();
     host->show_dirty_tiles.set(st.show_dirty_tiles);
 
     WindowDesc desc;
@@ -220,29 +211,13 @@ void UiInspector::toggle_devtools_window(Window* target) {
     Vec2 tsz = target->size();
     dt_win->set_position(Vec2{tpos.x + tsz.x + 12.0f, tpos.y});
     dt_win->inspector_state().is_devtools_window = true;
+    dt_win->inspector_state().inspected_host = host;
     host->win = dt_win;
 
     st.enabled = true;
     st.devtools_host = host;
 
     std::weak_ptr<DevToolsWindowHost> weak_host = host;
-
-    // 监听 DevTools 窗口关闭事件 -> 自动清理目标窗口覆盖层
-    dt_win->on_close([weak_host]() -> bool {
-        if (auto h = weak_host.lock()) {
-            if (h->target) {
-                auto& tst = h->target->inspector_state();
-                tst.enabled = false;
-                tst.pick_mode = false;
-                tst.selected_node = nullptr;
-                tst.hovered_node = nullptr;
-                tst.tile_heats.clear();
-                tst.devtools_host.reset();
-                h->target->request_redraw();
-            }
-        }
-        return true;
-    });
 
     // 构建初始 TreeView 节点快照
     std::vector<TreeViewNode> initial_roots;
@@ -255,14 +230,7 @@ void UiInspector::toggle_devtools_window(Window* target) {
         .selection_mode(TreeViewSelectionMode::Single)
         .on_change([weak_host](const std::string& id, const std::string&) {
             if (auto h = weak_host.lock()) {
-                auto it = h->id_to_node.find(id);
-                if (h->target && it != h->id_to_node.end()) {
-                    auto guard = it->second.alive.lock();
-                    RenderBox* safe_box = (guard && *guard) ? it->second.box : nullptr;
-                    h->target->inspector_state().selected_node = safe_box;
-                    h->update_node_details(safe_box);
-                    h->target->request_redraw();
-                }
+                UiInspector::select_devtools_node(h->target_ref.get(), id);
             }
         })
         .columns({
@@ -280,12 +248,12 @@ void UiInspector::toggle_devtools_window(Window* target) {
                     .variant(ButtonVariant::Accent)
                     .on_click([weak_host]() {
                         if (auto h = weak_host.lock()) {
-                            if (h->target) {
-                                auto& tst = h->target->inspector_state();
+                            if (auto* owner = h->target_ref.get()) {
+                                auto& tst = owner->inspector_state();
                                 tst.pick_mode = !tst.pick_mode;
                                 h->pick_btn_text.set(tst.pick_mode ? "点击目标画布拾取中..." : "拾取元素 (Pick)");
-                                if (tst.pick_mode) h->target->focus();
-                                h->target->request_redraw();
+                                if (tst.pick_mode) owner->focus();
+                                owner->request_redraw();
                             }
                         }
                     })
@@ -301,11 +269,11 @@ void UiInspector::toggle_devtools_window(Window* target) {
                     .checked(host->show_dirty_tiles.get())
                     .on_change([weak_host](bool on) {
                         if (auto h = weak_host.lock()) {
-                            if (h->target) {
-                                auto& tst = h->target->inspector_state();
+                            if (auto* owner = h->target_ref.get()) {
+                                auto& tst = owner->inspector_state();
                                 tst.show_dirty_tiles = on;
                                 if (!on) tst.tile_heats.clear();
-                                h->target->request_redraw();
+                                owner->request_redraw();
                             }
                         }
                     })
@@ -393,24 +361,51 @@ void UiInspector::toggle_devtools_window(Window* target) {
     target->request_redraw();
 }
 
+void UiInspector::select_devtools_node(Window* target, const std::string& id) {
+    if (!target) return;
+    auto& state = target->inspector_state();
+    if (auto host = state.devtools_host) {
+        auto it = host->id_to_node.find(id);
+        const auto selected = it != host->id_to_node.end() ? it->second : MountedBoxRef<>{};
+        state.selected_node = selected.get();
+        target->request_redraw();
+        host->update_node_details(selected);
+        if (!selected) {
+            host->selected_id.set({});
+            if (auto tv = host->tree_view_ref.lock()) tv->set_selected_id_value({});
+        }
+    }
+}
+
 void UiInspector::sync_devtools_window(Window* target, bool force) {
     if (!target) return;
     auto& st = target->inspector_state();
-    if (st.devtools_host) {
-        st.devtools_host->sync_stats(force);
+    if (auto host = st.devtools_host) {
+        host->sync_stats(force);
     }
 }
 
 void UiInspector::close_devtools_window(Window* target) {
     if (!target) return;
     auto& st = target->inspector_state();
+    // Both native close (after veto checks) and F12/programmatic close get here.
+    if (auto host = st.inspected_host.lock()) {
+        st.inspected_host.reset();
+        auto* owner = host->target_ref.get();
+        host->target_ref = {};
+        if (owner && owner->inspector_state().devtools_host == host) {
+            auto& owner_state = owner->inspector_state();
+            owner_state.devtools_host.reset();
+            close_devtools_window(owner);
+        }
+    }
     st.enabled = false;
     st.pick_mode = false;
     st.selected_node = nullptr;
     st.hovered_node = nullptr;
     st.tile_heats.clear();
     if (auto host = std::move(st.devtools_host)) {
-        host->target = nullptr;
+        host->target_ref = {};
         if (host->win && !host->win->is_closed()) {
             host->win->close();
         }

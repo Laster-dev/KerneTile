@@ -43,6 +43,9 @@ bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept 
 
 bool RenderHyperlinkButton::is_safe_system_uri(const std::string& uri) noexcept {
     if (uri.empty()) return false;
+    for (unsigned char ch : uri) {
+        if (ch < 0x20u || ch == 0x7Fu) return false;
+    }
     return starts_with_ascii_ci(uri, "https://") ||
            starts_with_ascii_ci(uri, "http://") ||
            starts_with_ascii_ci(uri, "mailto:") ||

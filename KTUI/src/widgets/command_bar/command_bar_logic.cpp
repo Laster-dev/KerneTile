@@ -39,10 +39,10 @@ void RenderCommandBar::paint(PaintContext& ctx) {
 }
 
 void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return;
 
-    auto alive = alive_token();
+    const MountedBoxRef<RenderCommandBar> self(this);
     std::vector<MenuFlyoutItem> items;
     for (size_t i = m_layout.visible_primary_count; i < m_primary.size(); ++i) {
         const auto& p = m_primary[i];
@@ -56,9 +56,10 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
                 .disabled(p.disabled())
                 .is_checkable(p.is_toggle())
                 .checked(p.checked())
-                .on_click([this, alive, idx]() {
-                    if (alive.expired()) return;
-                    if (idx < m_primary.size()) trigger_primary_item(idx);
+                .on_click([self, idx]() {
+                    auto* bar = self.get();
+                    if (!bar) return;
+                    if (idx < bar->m_primary.size()) bar->trigger_primary_item(idx);
                 }));
         }
     }
@@ -77,9 +78,10 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
                 .disabled(s.disabled())
                 .is_checkable(s.is_toggle())
                 .checked(s.checked())
-                .on_click([this, alive, si]() {
-                    if (alive.expired() || si >= m_secondary.size()) return;
-                    auto& sec = m_secondary[si];
+                .on_click([self, si]() {
+                    auto* bar = self.get();
+                    if (!bar || si >= bar->m_secondary.size()) return;
+                    auto& sec = bar->m_secondary[si];
                     if (sec.disabled() || sec.is_separator()) return;
                     Fn<void(bool)> toggle_cb;
                     Fn<void()> click_cb = sec.on_click();
@@ -88,7 +90,7 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
                         next_checked = !sec.checked();
                         sec.checked(next_checked);
                         toggle_cb = sec.on_toggle();
-                        mark_needs_paint();
+                        bar->mark_needs_paint();
                     }
                     if (toggle_cb) toggle_cb(next_checked);
                     if (click_cb) click_cb();
@@ -98,17 +100,18 @@ void RenderCommandBar::open_overflow_menu(const Rect& more_rect) {
     if (items.empty()) return;
 
     Vec2 g = global_offset();
-    g.y += win->titlebar_height();
+    g.y += win->window_origin_y_for_node(this);
     Vec2 anchor{g.x + more_rect.max_x - 190.0f, g.y + size().y + 4.0f};
     m_popup.close();
     m_overflow_open = true;
     mark_needs_paint();
-    uint64_t overlay_id = MenuFlyout::show_at(items, anchor, [this, alive]() {
-        if (alive.expired()) return;
-        m_popup.reset_tracking();
-        m_overflow_open = false;
-        mark_needs_paint();
-    });
+    uint64_t overlay_id = MenuFlyout::show_at(items, anchor, [self]() {
+        auto* bar = self.get();
+        if (!bar) return;
+        bar->m_popup.reset_tracking();
+        bar->m_overflow_open = false;
+        bar->mark_needs_paint();
+    }, nullptr, nullptr, PopupPresentationMode::Auto, win);
     if (overlay_id != 0) {
         m_popup.attach_external(win, overlay_id);
     } else {

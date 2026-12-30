@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ktui/tree/deferred_unmount.hpp>
+
 #include "motion_settings.hpp"
 #include "easing.hpp"
 #include "cubic_bezier.hpp"
@@ -237,13 +239,17 @@ public:
 
     // 统一时钟步进，返回是否仍有动画处于激活状态
     bool tick_all(float dt) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         bool any_active = false;
         // 采用副本遍历，防止回调中动态注销导致迭代器失效
         auto current_list = m_tickables;
+        auto registered = [&](IAnimationTickable* item) {
+            return std::find(m_tickables.begin(), m_tickables.end(), item) != m_tickables.end();
+        };
         for (auto* item : current_list) {
-            if (item) {
+            if (item && registered(item)) {
                 item->update_animation(dt);
-                if (!item->is_animation_settled()) {
+                if (registered(item) && !item->is_animation_settled()) {
                     any_active = true;
                 }
             }

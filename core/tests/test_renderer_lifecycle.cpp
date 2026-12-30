@@ -1,3 +1,4 @@
+#include "kernetile/atlas/dynamic_atlas.hpp"
 #include "test_common.hpp"
 #include "../src/compute/scroll_rows.hpp"
 #include "kernetile/kernetile.hpp"
@@ -808,6 +809,23 @@ void test_waveform_dirty_tracking() {
     std::cout << "  -> Waveform Data Dirty-Tile & Arc-Length Dash PASSED." << std::endl;
 }
 
+void test_dynamic_atlas_bounds_safety() {
+    std::cout << "[Test 6] Testing DynamicAtlas Overflow & Null-Pointer Guards..." << std::endl;
+    kernetile::atlas::DynamicAtlas atlas(64, 64, kernetile::atlas::AtlasFormat::RGBA8_UNORM);
+    std::array<uint8_t, 64> px{};
+    px.fill(0xAB);
+
+    KT_CHECK(!atlas.allocate_and_upload(0xFFFFFFFEu, 1u, px.data()).has_value());
+    KT_CHECK(!atlas.allocate_and_upload(0xFFFFFFFFu, 1u, px.data()).has_value());
+    KT_CHECK(!atlas.allocate_and_upload(1u, 0xFFFFFFFEu, px.data()).has_value());
+    KT_CHECK(!atlas.allocate_and_upload(63u, 1u, px.data()).has_value());
+    KT_CHECK(!atlas.allocate_and_upload(1u, 63u, px.data()).has_value());
+    KT_CHECK(!atlas.allocate_and_upload(4u, 4u, nullptr).has_value());
+    KT_CHECK(atlas.allocate_and_upload(4u, 4u, px.data()).has_value());
+
+    std::cout << "  -> DynamicAtlas Overflow & Null-Pointer Guards PASSED." << std::endl;
+}
+
 int main() {
     configure_test_environment();
     std::cout << "=== Phase 10 Renderer Lifecycle Tests ===" << std::endl;
@@ -819,6 +837,7 @@ int main() {
     test_pointer_reveal_4k_dirty_tile_isolation();
     test_default_disabled_preservation_and_r2_r5();
     test_waveform_dirty_tracking();
+    test_dynamic_atlas_bounds_safety();
 #if defined(_WIN32) && defined(KERNETILE_D3D11)
     test_d3d11_window_backend_runtime_smoke();
 #endif

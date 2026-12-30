@@ -1503,6 +1503,8 @@ LRESULT Win32Window::handle_message(UINT msg, WPARAM wparam, LPARAM lparam) {
         }
         case WM_DESTROY: {
             if (m_on_close && !m_close_notified) {
+                // Native ownership can destroy a popup without WM_CLOSE. Mark this
+                // final before the callback so the logical window cannot veto it.
                 m_close_notified = true;
                 auto alive = m_alive;
                 (void)m_on_close();

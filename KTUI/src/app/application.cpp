@@ -10,6 +10,22 @@
 
 namespace ktui {
 
+namespace {
+LightMutex& app_dispatch_gate_mutex() noexcept {
+    static LightMutex s_mtx;
+    return s_mtx;
+}
+bool g_app_accepting_bg_tasks = false;
+} // namespace
+
+bool Application::post_task_if_alive(Fn<void()> task) {
+    if (!task) return false;
+    LightLock lock(app_dispatch_gate_mutex());
+    if (!g_app_accepting_bg_tasks || !s_instance) return false;
+    s_instance->m_dispatcher.post_task(std::move(task));
+    return true;
+}
+
 // ==================== ThemeContext 实现 ====================
 
 const Theme& ThemeContext::current() noexcept {
@@ -81,6 +97,10 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
             }
         });
     }
+    {
+        LightLock lock(app_dispatch_gate_mutex());
+        g_app_accepting_bg_tasks = true;
+    }
 
     // 主题切换时自动刷新全部窗口及其独立 OS 浮窗
     m_theme_sub_id = theme.subscribe([this](const Theme&) {
@@ -114,6 +134,10 @@ Application::Application(std::unique_ptr<IPlatformBackend> backend)
 }
 
 Application::~Application() {
+    {
+        LightLock lock(app_dispatch_gate_mutex());
+        g_app_accepting_bg_tasks = false;
+    }
     MotionSettings::set_on_change_callback(nullptr);
     {
         LightLock lock(*m_wake_mutex);
@@ -397,7 +421,8 @@ void Application::step(float dt) {
         AnimationManager::instance().tick_all(dt);
     }
     pump_events(false);
-    for (auto& win : m_windows) {
+    const auto windows = m_windows;
+    for (const auto& win : windows) {
         if (win && !win->is_closed() && win->root_render_box()) {
             bool needs_paint = win->needs_redraw() ||
                 win->root_render_box()->needs_paint() ||
@@ -454,7 +479,9 @@ std::shared_ptr<Window> Application::main_window() const {
 }
 
 void Application::cleanup_closed_windows() {
-    for (auto& win : m_windows) {
+    if (DeferredUnmountQueue::global().is_dispatching()) return;
+    const auto windows = m_windows;
+    for (const auto& win : windows) {
         if (win) win->flush_closing_os_popups();
     }
     std::erase_if(m_windows, [](const std::shared_ptr<Window>& win) {

@@ -25,6 +25,29 @@ namespace ktui {
 
 class Application;
 class PaintContext;
+class Window;
+
+// UI-thread reference to this particular open window, including stack-owned
+// windows. Neither a reused address nor a reused public id revives a callback.
+class WindowRef {
+public:
+    WindowRef() noexcept = default;
+    explicit WindowRef(Window* window) noexcept;
+    [[nodiscard]] Window* get() const noexcept {
+        auto token = m_token.lock();
+        return token ? *token : nullptr;
+    }
+    [[nodiscard]] explicit operator bool() const noexcept { return get() != nullptr; }
+    [[nodiscard]] bool operator==(const Window* window) const noexcept { return get() == window; }
+    [[nodiscard]] Window* operator->() const noexcept {
+        auto* win = get();
+        assert(win && "Access to a closed window");
+        return win;
+    }
+
+private:
+    std::weak_ptr<Window*> m_token;
+};
 
 // 逻辑应用窗口抽象 (Logical Application Window)
 // 声明与实现分离至 KTUI/src/app/window.cpp，按子模块划分输入路由、标题栏、浮层与帧渲染职责
@@ -47,6 +70,9 @@ public:
 
     // 公开扩展 API：供外部多窗口控件（如 KTUI-Extras DockPanel）在子树迁移前安全清理输入/焦点/无障碍引用
     void forget_subtree(RenderNode* root) noexcept;
+
+    [[nodiscard]] WindowRef ref() noexcept { return WindowRef(this); }
+    [[nodiscard]] static Window* for_node(const RenderNode* node) noexcept;
 
     [[nodiscard]] static bool is_live_window(const Window* w) noexcept {
         return w && std::find(s_live_windows.begin(), s_live_windows.end(), w) != s_live_windows.end();
@@ -128,12 +154,13 @@ public:
     [[nodiscard]] bool show_titlebar() const noexcept { return m_show_titlebar; }
     [[nodiscard]] bool has_custom_titlebar() const { return m_show_titlebar && !is_decorated(); }
     [[nodiscard]] float titlebar_height() const { return has_custom_titlebar() ? m_titlebar.height() : 0.0f; }
-    void set_titlebar_center_widget(WidgetPtr widget) {
-        DeferredUnmountQueue::global().defer(m_titlebar_center_box);
-        m_titlebar_center_widget = std::move(widget);
-        m_titlebar_center_box = m_titlebar_center_widget ? m_titlebar_center_widget->create_render_node() : nullptr;
-        request_redraw();
+    [[nodiscard]] float window_origin_y_for_node(const RenderNode* node) const {
+        if (!node) return titlebar_height();
+        const RenderNode* root = node;
+        while (root->parent()) root = root->parent();
+        return (root == m_root_render_box.get()) ? titlebar_height() : 0.0f;
     }
+    void set_titlebar_center_widget(WidgetPtr widget);
     [[nodiscard]] const std::shared_ptr<RenderBox>& titlebar_center_box() const noexcept { return m_titlebar_center_box; }
     // 允许自定义无边框浮窗（如 DockPanel 浮动工具窗）注册自定义非客户区命中测试（例如返回 MaximizeBtn 以对接 Win11 分屏布局 Snap Layouts）
     void set_custom_hit_test(Fn<TitlebarHitTest(PointF)> cb) { m_custom_hit_test = std::move(cb); }
@@ -150,6 +177,7 @@ public:
         return m_event_dispatcher.has_active_gestures() || (m_touch_lp_active && !m_touch_lp_fired);
     }
     bool tick_gestures() {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         const auto before = m_needs_redraw;
         const auto now = std::chrono::steady_clock::now();
         m_event_dispatcher.tick_gestures(now);
@@ -157,6 +185,7 @@ public:
         return m_needs_redraw != before;
     }
     bool trigger_active_gesture_timers_for_test() {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         const bool had = has_pending_gesture_timers();
         const auto future = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         m_event_dispatcher.tick_gestures(future);
@@ -258,7 +287,7 @@ public:
     [[nodiscard]] Window* find_os_popup_by_native_handle(void* native_handle) noexcept;
     void request_redraw_os_popups();
     [[nodiscard]] Window* owner_window() const noexcept { return m_owner_window; }
-    [[nodiscard]] bool is_os_popup() const noexcept { return m_owner_window != nullptr; }
+    [[nodiscard]] bool is_os_popup() const noexcept { return m_is_popup; }
 
     // 显式在屏幕绝对坐标弹出独立 OS 无边框顶层浮窗 (不抢占主窗口焦点，突破主窗口裁切边界)
     std::unique_ptr<Window> open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent = false);
@@ -270,6 +299,7 @@ public:
         return false;
     }
     bool tick_blinking_cursor() {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         if (auto* client = (m_focus_manager.focused_node() ? m_focus_manager.focused_node()->as_text_input_client() : nullptr)) {
             if (client->accepts_text_input()) return client->tick_cursor_blink();
         }
@@ -358,7 +388,10 @@ public:
 #endif
 
     // ==================== 重绘调度与生命周期 ====================
-    void request_redraw() noexcept { m_needs_redraw = true; }
+    void request_redraw() noexcept {
+        m_needs_redraw = true;
+        m_direct_repaint_box = nullptr;
+    }
     [[nodiscard]] bool needs_redraw() const noexcept {
         return m_needs_redraw || m_overlay_manager.needs_redraw() ||
                m_transition_ctrl.is_ripple_active() || m_transition_ctrl.is_crossfade_active() ||
@@ -389,6 +422,13 @@ private:
     SceneTransitionController m_transition_ctrl;
 
     void ensure_renderer();
+    enum class CloseRequest { None, Native, Event };
+    bool request_close(CloseRequest source);
+    void finish_close();
+    void clear_titlebar_center();
+    void unbind_ime();
+    void forget_box(RenderBox* box) noexcept;
+    static void on_subtree_detached(RenderNode* parent, RenderNode* child) noexcept;
     [[nodiscard]] Rect offset_ime_rect(Rect r) const;
     void init_internal_hooks();
     bool prepare_external_frame();
@@ -398,7 +438,10 @@ private:
 
     static void on_render_box_destroyed(RenderBox* box) noexcept;
 
+    friend class WindowRef;
+    std::shared_ptr<Window*> m_window_token{std::make_shared<Window*>(this)};
     uint32_t m_id{0};
+    uint64_t m_content_revision{};
     void tick_touch_long_press(std::chrono::steady_clock::time_point now);
 
     // 框架级触控长按 -> 统一右键菜单派发状态
@@ -412,6 +455,9 @@ private:
 
     std::unique_ptr<IPlatformWindow> m_platform_window;
     bool m_is_closed{false};
+    CloseRequest m_close_request{CloseRequest::None};
+    bool m_close_after_render{false};
+    bool m_is_popup{false};
     bool m_pending_close{false};
     bool m_needs_redraw{true};
     bool m_in_render_frame{false};
@@ -518,5 +564,9 @@ private:
     std::vector<Fn<void(const std::vector<std::string>&, PointF)>> m_file_drop_callbacks;
     Fn<TitlebarHitTest(PointF)> m_custom_hit_test;
 };
+
+inline WindowRef::WindowRef(Window* window) noexcept {
+    if (Window::is_live_window(window)) m_token = window->m_window_token;
+}
 
 } // namespace ktui

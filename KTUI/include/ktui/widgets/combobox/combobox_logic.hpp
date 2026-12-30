@@ -311,7 +311,7 @@ private:
     Fn<void(const std::string&)> m_on_submit{nullptr};
 
     uint64_t m_overlay_id{0};
-    Window* m_overlay_win{nullptr};
+    WindowRef m_overlay_win;
     bool m_closing_popup{false};
     std::weak_ptr<RenderComboBoxPopup> m_popup_weak;
     std::chrono::steady_clock::time_point m_last_dismiss_time{};

@@ -47,7 +47,7 @@ public:
     FocusManager() = default;
 
     [[nodiscard]] RenderBox* focused_node() const noexcept {
-        return m_focused_node;
+        return m_focused_node.get();
     }
 
     [[nodiscard]] bool is_focus_visible() const noexcept {
@@ -63,33 +63,44 @@ public:
     }
 
     void push_focus_scope(RenderBox* scope_root, bool trap_focus = true) {
-        if (!scope_root) return;
+        const MountedBoxRef root(scope_root);
+        if (!root) return;
         for (const auto& s : m_focus_scopes) {
             if (s.root == scope_root) return;
         }
-        m_focus_scopes.push_back(ScopeEntry{scope_root, m_focused_node, trap_focus});
+        m_focus_scopes.push_back(ScopeEntry{root, m_focused_node, trap_focus});
     }
 
     void pop_focus_scope(RenderBox* scope_root) {
         if (!scope_root) return;
-        for (size_t i = m_focus_scopes.size(); i > 0; --i) {
-            if (m_focus_scopes[i - 1].root == scope_root) {
-                RenderBox* restore_target = m_focus_scopes[i - 1].saved_focus;
-                m_focus_scopes.erase(m_focus_scopes.begin() + static_cast<ptrdiff_t>(i - 1));
-                if (restore_target && (!m_focused_node || is_descendant_of(m_focused_node, scope_root))) {
-                    request_focus(restore_target, false);
-                } else if (m_focused_node && is_descendant_of(m_focused_node, scope_root)) {
-                    clear_focus();
-                }
-                return;
-            }
+        if (std::none_of(m_focus_scopes.begin(), m_focus_scopes.end(),
+                         [scope_root](const auto& s) { return s.root.matches(scope_root); })) return;
+        const auto restore = take_scope_restore_target(scope_root);
+        if (auto* target = restore.get()) {
+            request_focus(target, false);
+        } else if (auto* focused = focused_node(); focused && is_descendant_of(focused, scope_root)) {
+            clear_focus();
         }
+    }
+
+    // Detaching an overlay must erase the scope before running any user code.
+    // Restoration can then run after all of its observers have been removed.
+    [[nodiscard]] MountedBoxRef<> take_scope_restore_target(RenderBox* root) noexcept {
+        for (size_t i = m_focus_scopes.size(); i > 0; --i) {
+            auto& entry = m_focus_scopes[i - 1];
+            if (!entry.root.matches(root)) continue;
+            const auto saved = entry.saved_focus;
+            m_focus_scopes.erase(m_focus_scopes.begin() + static_cast<ptrdiff_t>(i - 1));
+            if (!focused_node() || is_descendant_of(focused_node(), root)) return saved;
+            break;
+        }
+        return {};
     }
 
     [[nodiscard]] RenderBox* active_scope_root(RenderBox* fallback_root) const noexcept {
         for (size_t i = m_focus_scopes.size(); i > 0; --i) {
             if (m_focus_scopes[i - 1].trap_focus && m_focus_scopes[i - 1].root) {
-                return m_focus_scopes[i - 1].root;
+                return m_focus_scopes[i - 1].root.get();
             }
         }
         return fallback_root;
@@ -106,6 +117,9 @@ public:
     }
 
     void request_focus(RenderBox* node, bool keyboard_initiated = false) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        const MountedBoxRef next(node);
+        if (node && !next) return;
         if (m_focused_node == node) {
             if (keyboard_initiated) {
                 m_focus_visible = true;
@@ -113,27 +127,24 @@ public:
             return;
         }
 
-        RenderBox* prev = m_focused_node;
-        std::weak_ptr<bool> prev_alive = prev ? prev->alive_token() : std::weak_ptr<bool>{};
-        m_focused_node = node;
+        const auto previous = m_focused_node;
+        m_focused_node = next;
         m_focus_visible = keyboard_initiated && (node != nullptr);
 
-        if (prev) {
+        if (auto* prev = previous.get()) {
             FocusEvent lost_event(false, keyboard_initiated);
             InputMessage msg = InputMessage::make_focus(&lost_event);
             prev->handle_input_message(msg);
         }
 
-        if (m_focused_node == node && m_focused_node) {
+        if (next && m_focused_node == node) {
             FocusEvent gain_event(true, keyboard_initiated);
             InputMessage msg = InputMessage::make_focus(&gain_event);
             m_focused_node->handle_input_message(msg);
         }
 
         if (m_on_focus_changed) {
-            auto pg = prev ? prev_alive.lock() : std::shared_ptr<bool>{};
-            RenderBox* safe_prev = (pg && *pg) ? prev : nullptr;
-            m_on_focus_changed(safe_prev, m_focused_node);
+            m_on_focus_changed(previous.get(), focused_node());
         }
     }
 
@@ -141,9 +152,9 @@ public:
     KeyEventResult dispatch_key_event(RenderBox* scope_root, const KeyEvent& event) {
         DeferredUnmountQueue::DispatchScope unmount_guard;
         RenderBox* effective_scope = active_scope_root(scope_root);
-        RenderBox* current = m_focused_node ? m_focused_node : effective_scope;
+        RenderBox* current = m_focused_node ? focused_node() : effective_scope;
         const InputMessage msg = InputMessage::make_keyboard(&event);
-        m_tree_mutated = false;
+        const auto revision = m_tree_revision;
         while (current) {
             RenderBox* next_parent = (current == effective_scope || current == scope_root)
                 ? nullptr
@@ -155,7 +166,7 @@ public:
             if (res == InputMessageResult::ConsumedAndStop) {
                 return KeyEventResult::SkipRemainingHandlers;
             }
-            if (m_tree_mutated) {
+            if (revision != m_tree_revision) {
                 break;
             }
             current = next_parent;
@@ -229,7 +240,7 @@ public:
         collect_focusables(effective_scope, list);
         if (list.empty()) return false;
 
-        if (!m_focused_node || !is_descendant_of(m_focused_node, effective_scope)) {
+        if (!m_focused_node || !is_descendant_of(focused_node(), effective_scope)) {
             request_focus(list.front().box, true);
             return true;
         }
@@ -290,18 +301,25 @@ public:
     }
 
     void forget_node(RenderBox* node) noexcept {
-        m_tree_mutated = true;
+        ++m_tree_revision;
         for (size_t i = m_focus_scopes.size(); i > 0; --i) {
-            if (m_focus_scopes[i - 1].root == node) {
+            if (m_focus_scopes[i - 1].root.matches(node)) {
                 m_focus_scopes.erase(m_focus_scopes.begin() + static_cast<ptrdiff_t>(i - 1));
-            } else if (m_focus_scopes[i - 1].saved_focus == node) {
+            } else if (m_focus_scopes[i - 1].saved_focus.matches(node)) {
                 m_focus_scopes[i - 1].saved_focus = nullptr;
             }
         }
-        if (m_focused_node == node) {
+        if (m_focused_node.matches(node)) {
             m_focused_node = nullptr;
             m_focus_visible = false;
         }
+    }
+
+    void reset_observers() noexcept {
+        m_focus_scopes.clear();
+        m_focused_node = nullptr;
+        m_focus_visible = false;
+        ++m_tree_revision;
     }
 
     void clear_focus() {
@@ -311,8 +329,8 @@ public:
 
 private:
     struct ScopeEntry {
-        RenderBox* root{nullptr};
-        RenderBox* saved_focus{nullptr};
+        MountedBoxRef<> root;
+        MountedBoxRef<> saved_focus;
         bool trap_focus{true};
     };
 
@@ -348,9 +366,9 @@ private:
         }
     }
 
-    RenderBox* m_focused_node{nullptr};
+    MountedBoxRef<> m_focused_node;
     bool m_focus_visible{false};
-    bool m_tree_mutated{false};
+    uint64_t m_tree_revision{};
     Fn<void(RenderBox*, RenderBox*)> m_on_focus_changed;
     std::vector<ScopeEntry> m_focus_scopes;
     std::vector<ShortcutEntry> m_shortcuts;

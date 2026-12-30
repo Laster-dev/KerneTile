@@ -70,6 +70,9 @@ public:
         if (!root && !m_hit_test_override && event.kind_tag != PointerEventKind::Cancel) return;
         DeferredUnmountQueue::DispatchScope unmount_guard;
 
+        if (m_is_dragging && !is_dragging()) end_drag_session();
+        // Nested dispatch must not reset an outer handler's mutation flag.
+        const auto revision = m_tree_revision;
         // 0. 兼容单测中构造 PointerEvent(PointerMove) 且无按键时自动归一化 Hover（桌面鼠标非拖拽态）
         PointerEventKind eff_kind = event.kind_tag;
         if (eff_kind == PointerEventKind::Move && event.device_kind != PointerDeviceKind::Touch &&
@@ -124,7 +127,8 @@ public:
                     m_mouse_tracker.update_with_hit_test(event, hit);
                 }
 
-                m_hit_tests[event.pointer] = hit;
+                if (revision != m_tree_revision) break;
+                capture_path(event.pointer, hit);
                 if (RenderBox* first = hit.first_target()) {
                     m_active_targets[event.pointer] = first;
                     first->is_active = true;
@@ -148,7 +152,6 @@ public:
 
                 // 沿命中路径从叶子向根调用 handle_event (触发 GestureRecognizer::add_pointer 与原始 listener)
                 // 注意：即使子节点在原始 listener 调用 stop_propagation()，仍需继续将祖先手势识别器加入 Arena 公平竞争
-                m_tree_mutated = false;
                 bool raw_stopped = false;
                 for (const auto& entry : hit.path()) {
                     RenderBox* target = entry.target;
@@ -169,7 +172,7 @@ public:
                             }
                         }
                     }
-                    if (m_tree_mutated) {
+                    if (revision != m_tree_revision) {
                         break;
                     }
                 }
@@ -191,15 +194,18 @@ public:
                             : 25.0f;
                         if (dx * dx + dy * dy >= slop_sq) {
                             DragPayload payload;
-                            payload.source = m_drag_candidate;
+                            payload.source = m_drag_candidate.get();
                             DragEvent start_ev(DragEventType::DragStart, event.position, std::move(payload), event.modifiers);
                             start_ev.local_position = event.position - m_drag_candidate->global_offset();
+                            const auto candidate = m_drag_candidate;
                             cand_dh->on_drag_start(start_ev);
+                            if (!candidate || candidate.get() != m_drag_candidate.get() ||
+                                m_drag_pointer_id != event.pointer || m_is_dragging) break;
                             if (start_ev.accepted || !start_ev.payload.empty()) {
                                 m_is_dragging = true;
                                 m_drag_source = m_drag_candidate;
                                 m_drag_payload = std::move(start_ev.payload);
-                                m_drag_payload.source = m_drag_source;
+                                m_drag_payload.source = m_drag_source.get();
                                 m_drop_target = nullptr;
                                 PointerEvent cancel_ev = event;
                                 cancel_ev.kind_tag = PointerEventKind::Cancel;
@@ -215,15 +221,14 @@ public:
                 if (m_is_dragging && event.pointer == m_drag_pointer_id) {
                     HitTestResult drag_hit = perform_hit_test(root, event.position, event.device_kind);
                     RenderBox* new_drop = find_drop_target(drag_hit);
-                    if (new_drop != m_drop_target) {
-                        m_tree_mutated = false;
+                    if (new_drop != m_drop_target.get()) {
                         if (m_drop_target) {
                             DragEvent leave_ev(DragEventType::DragLeave, event.position, m_drag_payload, event.modifiers);
                             leave_ev.local_position = event.position - m_drop_target->global_offset();
                             InputMessage msg = InputMessage::make_drag_drop(&leave_ev);
                             m_drop_target->handle_input_message(msg);
                         }
-                        if (m_tree_mutated) break;
+                        if (revision != m_tree_revision) break;
                         m_drop_target = new_drop;
                         if (m_drop_target) {
                             DragEvent enter_ev(DragEventType::DragEnter, event.position, m_drag_payload, event.modifiers);
@@ -231,10 +236,9 @@ public:
                             InputMessage msg = InputMessage::make_drag_drop(&enter_ev);
                             m_drop_target->handle_input_message(msg);
                         }
-                        if (m_tree_mutated) break;
+                        if (revision != m_tree_revision) break;
                     }
                     if (m_drop_target) {
-                        m_tree_mutated = false;
                         DragEvent over_ev(DragEventType::DragOver, event.position, m_drag_payload, event.modifiers);
                         over_ev.local_position = event.position - m_drop_target->global_offset();
                         InputMessage msg = InputMessage::make_drag_drop(&over_ev);
@@ -244,21 +248,20 @@ public:
                 }
 
                 // 2. 通过 PointerRouter 直接通知竞争中的 GestureRecognizer（零 HitTest）
-                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
 
                 // 3. 沿 PointerDown 缓存路径派发 raw Move（若路由期间触发了节点销毁则跳过悬空路径）
-                if (!m_tree_mutated) {
+                if (revision == m_tree_revision) {
                     if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
-                        const HitTestResult cached = hit_it->second;
-                        for (const auto& entry : cached.path()) {
-                            RenderBox* target = entry.target;
+                        const CapturedPath cached = hit_it->second;
+                        for (const auto& entry : cached) {
+                            RenderBox* target = entry.target.get();
                             if (!target) continue;
                             PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
                             HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
                             InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
                             const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
-                            if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                            if (revision != m_tree_revision || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
                                 break;
                             }
                         }
@@ -270,7 +273,8 @@ public:
                 if (m_is_dragging && event.pointer == m_drag_pointer_id) {
                     HitTestResult drop_hit = perform_hit_test(root, event.position, event.device_kind);
                     RenderBox* drop_node = find_drop_target(drop_hit);
-                    if (!drop_node) drop_node = m_drop_target;
+                    if (!drop_node) drop_node = m_drop_target.get();
+                    m_drop_target = drop_node;
                     bool dropped = false;
                     if (drop_node) {
                         DragEvent drop_ev(DragEventType::Drop, event.position, m_drag_payload, event.modifiers);
@@ -279,7 +283,7 @@ public:
                         const InputMessageResult res = drop_node->handle_input_message(msg);
                         dropped = drop_ev.accepted || (res != InputMessageResult::Ignored);
                     }
-                    if (m_drag_source) {
+                    if (is_dragging()) {
                         DragEvent end_ev(DragEventType::DragEnd, event.position, m_drag_payload, event.modifiers);
                         end_ev.local_position = event.position - m_drag_source->global_offset();
                         end_ev.accepted = dropped;
@@ -301,26 +305,25 @@ public:
                 }
 
                 // 取出并移除该 pointer 的缓存 HitTest 路径
-                HitTestResult cached;
+                CapturedPath cached;
                 if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
                     cached = std::move(hit_it->second);
                     m_hit_tests.erase(hit_it);
                 }
 
                 // 先路由给 PointerRouter（使 Tap/Drag 在 sweep 前拿到 Up 事件）
-                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
 
                 // 沿缓存路径派发 raw Up（若路由回调已销毁子树则禁止访问栈上旧 cached 路径）
-                if (!m_tree_mutated) {
-                    for (const auto& entry : cached.path()) {
-                        RenderBox* target = entry.target;
+                if (revision == m_tree_revision) {
+                    for (const auto& entry : cached) {
+                        RenderBox* target = entry.target.get();
                         if (!target) continue;
                         PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - target->global_offset());
                         HitTestEntry dyn_entry{target, local_ev.local_position, entry.viewport_offset};
                         InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
                         const InputMessageResult ptr_res = target->handle_input_message(ptr_msg);
-                        if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
+                        if (revision != m_tree_revision || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) {
                             break;
                         }
                     }
@@ -343,22 +346,21 @@ public:
                 break;
             }
             case PointerEventKind::Cancel: {
-                HitTestResult cached;
+                CapturedPath cached;
                 if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
                     cached = std::move(hit_it->second);
                     m_hit_tests.erase(hit_it);
                 }
-                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
-                if (!m_tree_mutated) {
-                    for (const auto& entry : cached.path()) {
-                        RenderBox* target = entry.target;
+                if (revision == m_tree_revision) {
+                    for (const auto& entry : cached) {
+                        RenderBox* target = entry.target.get();
                         if (!target) continue;
                         PointerEvent local_ev = event.transformed(Vec2{-10000.0f, -10000.0f});
                         HitTestEntry dyn_entry{target, local_ev.local_position};
                         InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
                         target->handle_input_message(ptr_msg);
-                        if (m_tree_mutated) break;
+                        if (revision != m_tree_revision) break;
                     }
                 }
                 clear_active_for_pointer(event.pointer);
@@ -377,22 +379,21 @@ public:
             case PointerEventKind::Scroll: {
                 HitTestResult hit = perform_hit_test(root, event.position, event.device_kind);
                 m_signal_resolver.reset();
-                m_tree_mutated = false;
                 for (const auto& entry : hit.path()) {
                     RenderBox* target = entry.target;
                     if (!target) continue;
                     PointerEvent local_ev = event.transformed(entry.local_position);
                     InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &entry, &m_binding_ctx, &m_signal_resolver);
                     target->handle_input_message(ptr_msg);
-                    if (m_tree_mutated) break;
+                    if (revision != m_tree_revision) break;
                 }
                 m_signal_resolver.resolve(static_cast<const PointerSignalEvent&>(event));
                 break;
             }
             case PointerEventKind::PanZoomStart: {
                 HitTestResult hit = perform_hit_test(root, event.position, PointerDeviceKind::Trackpad);
-                m_hit_tests[event.pointer] = hit;
-                m_tree_mutated = false;
+                if (revision != m_tree_revision) break;
+                capture_path(event.pointer, hit);
                 bool raw_stopped = false;
                 for (const auto& entry : hit.path()) {
                     RenderBox* target = entry.target;
@@ -413,45 +414,43 @@ public:
                             }
                         }
                     }
-                    if (m_tree_mutated) break;
+                    if (revision != m_tree_revision) break;
                 }
                 m_binding_ctx.gesture_arena.close(event.pointer);
                 break;
             }
             case PointerEventKind::PanZoomUpdate: {
-                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
-                if (!m_tree_mutated) {
+                if (revision == m_tree_revision) {
                     if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
-                        const HitTestResult cached = hit_it->second;
-                        for (const auto& entry : cached.path()) {
+                        const CapturedPath cached = hit_it->second;
+                        for (const auto& entry : cached) {
                             if (!entry.target) continue;
                             PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
-                            HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
+                            HitTestEntry dyn_entry{entry.target.get(), local_ev.local_position, entry.viewport_offset};
                             InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
                             const InputMessageResult ptr_res = entry.target->handle_input_message(ptr_msg);
-                            if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
+                            if (revision != m_tree_revision || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
                         }
                     }
                 }
                 break;
             }
             case PointerEventKind::PanZoomEnd: {
-                HitTestResult cached;
+                CapturedPath cached;
                 if (auto hit_it = m_hit_tests.find(event.pointer); hit_it != m_hit_tests.end()) {
                     cached = std::move(hit_it->second);
                     m_hit_tests.erase(hit_it);
                 }
-                m_tree_mutated = false;
                 m_binding_ctx.pointer_router.route(event);
-                if (!m_tree_mutated) {
-                    for (const auto& entry : cached.path()) {
+                if (revision == m_tree_revision) {
+                    for (const auto& entry : cached) {
                         if (!entry.target) continue;
                         PointerEvent local_ev = event.transformed(event.position + entry.viewport_offset - entry.target->global_offset());
-                        HitTestEntry dyn_entry{entry.target, local_ev.local_position, entry.viewport_offset};
+                        HitTestEntry dyn_entry{entry.target.get(), local_ev.local_position, entry.viewport_offset};
                         InputMessage ptr_msg = InputMessage::make_pointer(&local_ev, &dyn_entry, &m_binding_ctx, &m_signal_resolver);
                         const InputMessageResult ptr_res = entry.target->handle_input_message(ptr_msg);
-                        if (m_tree_mutated || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
+                        if (revision != m_tree_revision || local_ev.is_propagation_stopped() || ptr_res == InputMessageResult::ConsumedAndStop) break;
                     }
                 }
                 m_binding_ctx.gesture_arena.sweep(event.pointer);
@@ -465,12 +464,14 @@ public:
     // 帧布局 / 滚动变动后刷新所有悬停设备与光标
     void refresh_hover_after_frame(RenderBox* root) {
         if (!root && !m_hit_test_override) return;
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         m_mouse_tracker.update_all_devices([this, root](PointF pos) {
             return perform_hit_test(root, pos, PointerDeviceKind::Mouse);
         });
     }
 
     void tick_gestures(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         m_binding_ctx.tick(now);
     }
 
@@ -482,6 +483,8 @@ public:
                             const std::vector<std::string>& files,
                             KeyModifiers mods = {}) {
         if ((!root && !m_hit_test_override) || files.empty()) return false;
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        const auto revision = m_tree_revision;
         HitTestResult result = perform_hit_test(root, position, PointerDeviceKind::Mouse);
 
         DragPayload payload;
@@ -490,28 +493,35 @@ public:
         payload.source = nullptr;
 
         DragEvent ev(DragEventType::Drop, position, std::move(payload), mods);
-        m_tree_mutated = false;
         for (const auto& entry : result.path()) {
             RenderBox* target = entry.target;
             if (!target) continue;
             ev.local_position = entry.local_position;
             InputMessage msg = InputMessage::make_drag_drop(&ev);
             const InputMessageResult res = target->handle_input_message(msg);
-            if (res != InputMessageResult::Ignored || ev.accepted || ev.is_propagation_stopped() || m_tree_mutated) {
+            if (res != InputMessageResult::Ignored || ev.accepted || ev.is_propagation_stopped() || revision != m_tree_revision) {
                 return true;
             }
         }
         return false;
     }
 
-    [[nodiscard]] bool is_dragging() const noexcept { return m_is_dragging; }
-    [[nodiscard]] const DragPayload& active_drag_payload() const noexcept { return m_drag_payload; }
+    [[nodiscard]] bool is_dragging() const noexcept {
+        return m_is_dragging && m_drag_source && (m_drop_target.matches(nullptr) || m_drop_target);
+    }
+    [[nodiscard]] const DragPayload& active_drag_payload() const noexcept {
+        static const DragPayload empty{};
+        return is_dragging() ? m_drag_payload : empty;
+    }
 
     // 通过 HardwareKeyboard 状态机 + FocusManager 冒泡派发物理按键事件
     KeyEventResult dispatch_platform_key_event(FocusManager& focus_mgr, RenderBox* key_root, const PlatformEvent& pe) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        const MountedBoxRef scope(key_root);
         const auto events = m_hardware_keyboard.process_platform_key(pe);
         KeyEventResult final_result = KeyEventResult::Ignored;
         for (const auto& ev : events) {
+            if (key_root && !scope) break;
             const KeyEventResult r = dispatch_key_event_direct(focus_mgr, key_root, ev);
             if (r != KeyEventResult::Ignored) {
                 final_result = r;
@@ -522,16 +532,21 @@ public:
 
     KeyEventResult dispatch_key_event_direct(FocusManager& focus_mgr, RenderBox* key_root, const KeyEvent& ev) {
         DeferredUnmountQueue::DispatchScope unmount_guard;
+        const MountedBoxRef scope(key_root);
         KeyEventResult res = m_hardware_keyboard.dispatch_global_handlers(ev);
         if (res != KeyEventResult::Ignored) {
             return res;
         }
+        if (key_root && !scope) return KeyEventResult::Ignored;
         return focus_mgr.dispatch_key_event(key_root, ev);
     }
 
     void on_window_focus_lost(FocusManager& focus_mgr, RenderBox* key_root, uint64_t timestamp_ms = 0) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        const MountedBoxRef scope(key_root);
         const auto releases = m_hardware_keyboard.clear_pressed_keys(timestamp_ms);
         for (const auto& ev : releases) {
+            if (key_root && !scope) break;
             dispatch_key_event_direct(focus_mgr, key_root, ev);
         }
         cancel_active_interaction();
@@ -539,9 +554,9 @@ public:
 
     [[nodiscard]] RenderBox* active_target(uint32_t pointer_id = 0) const noexcept {
         if (auto it = m_active_targets.find(pointer_id); it != m_active_targets.end()) {
-            return it->second;
+            return it->second.get();
         }
-        return m_active_targets.empty() ? nullptr : m_active_targets.begin()->second;
+        return m_active_targets.empty() ? nullptr : m_active_targets.begin()->second.get();
     }
 
     [[nodiscard]] bool has_active_pointer(uint32_t pointer_id) const noexcept {
@@ -551,24 +566,22 @@ public:
 
     void forget_node(RenderBox* node) noexcept {
         if (!node) return;
-        m_tree_mutated = true;
+        ++m_tree_revision;
         m_mouse_tracker.forget_node(node);
         for (auto it = m_active_targets.begin(); it != m_active_targets.end(); ) {
-            if (it->second == node) {
+            if (it->second.matches(node)) {
                 it = m_active_targets.erase(it);
             } else {
                 ++it;
             }
         }
-        for (auto& kv : m_hit_tests) {
-            auto& path = kv.second.path();
-            path.erase(std::remove_if(path.begin(), path.end(), [node](const HitTestEntry& e) {
-                return e.target == node;
-            }), path.end());
+        for (auto it = m_hit_tests.begin(); it != m_hit_tests.end();) {
+            std::erase_if(it->second, [node](const auto& e) { return e.target.matches(node); });
+            if (it->second.empty()) it = m_hit_tests.erase(it);
+            else ++it;
         }
-        if (m_drag_candidate == node) m_drag_candidate = nullptr;
-        if (m_drag_source == node) m_drag_source = nullptr;
-        if (m_drop_target == node) m_drop_target = nullptr;
+        if (m_drag_candidate.matches(node) || m_drag_source.matches(node) ||
+            m_drag_payload.source == node || m_drop_target.matches(node)) end_drag_session();
     }
 
     void cancel_active_interaction() {
@@ -588,6 +601,7 @@ public:
     }
 
     void clear() {
+        ++m_tree_revision;
         m_mouse_tracker.clear();
         m_hardware_keyboard.reset();
         m_binding_ctx.pointer_router.clear();
@@ -634,16 +648,30 @@ private:
     HardwareKeyboard m_hardware_keyboard;
     HitTestOverrideFn m_hit_test_override;
 
-    std::unordered_map<uint32_t, HitTestResult> m_hit_tests;
-    std::unordered_map<uint32_t, RenderBox*> m_active_targets;
-    bool m_tree_mutated{false};
+    // Only retained paths pay for mount checks. Ordinary hit testing stays raw.
+    struct Capture {
+        MountedBoxRef<> target;
+        Vec2 viewport_offset;
+    };
+    using CapturedPath = std::vector<Capture>;
+    void capture_path(uint32_t pointer, const HitTestResult& hit) {
+        auto& path = m_hit_tests[pointer];
+        path.clear();
+        path.reserve(hit.size());
+        for (const auto& entry : hit.path()) {
+            if (entry.target) path.push_back({MountedBoxRef(entry.target), entry.viewport_offset});
+        }
+    }
+    std::unordered_map<uint32_t, CapturedPath> m_hit_tests;
+    std::unordered_map<uint32_t, MountedBoxRef<>> m_active_targets;
+    uint64_t m_tree_revision{};
 
     bool m_is_dragging{false};
     PointF m_drag_start_pos{0.0f, 0.0f};
     uint32_t m_drag_pointer_id{0};
-    RenderBox* m_drag_candidate{nullptr};
-    RenderBox* m_drag_source{nullptr};
-    RenderBox* m_drop_target{nullptr};
+    MountedBoxRef<> m_drag_candidate;
+    MountedBoxRef<> m_drag_source;
+    MountedBoxRef<> m_drop_target;
     DragPayload m_drag_payload{};
 };
 

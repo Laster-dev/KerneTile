@@ -22,19 +22,32 @@ static size_t submitted_chart_scrolls = 0;
 static uint32_t submissions = 0;
 static bool benchmark = false;
 static size_t submitted_tiles = 0;
+static uint32_t split = UINT32_MAX;
+static bool fail_next = false;
+static bool async_loss = false;
+static std::vector<atlas::RectU32> gray_updates, color_updates;
 
 class CaptureBackend final : public Backend {
 public:
-    bool ready() const noexcept override { return true; }
+    bool ready() const noexcept override { return !async_loss; }
+    bool device_lost() const noexcept override { return async_loss; }
     bool supports_scroll_blit() const noexcept override { return scroll_blit_supported; }
     bool submit_external_d3d11(const Frame& frame, const ExternalD3D11DrawParams&) override {
         return submit(frame);
     }
     bool submit(const Frame& frame) override {
         ++submissions;
+        if (fail_next) {
+            fail_next = false;
+            return false;
+        }
         submitted_tiles += frame.tiles.size();
         if (!benchmark) {
             submitted_ids.clear();
+            split = frame.backdrop_split;
+            gray_updates.assign(frame.atlas_updates.begin(), frame.atlas_updates.end());
+            color_updates.assign(frame.color_atlas_updates.begin(), frame.color_atlas_updates.end());
+            if (frame.full_frame && frame.width && frame.height) CHECK(frame.covers_output());
             submitted_full_frame = frame.full_frame;
             submitted_scroll_blit = frame.scroll_blit.valid;
             submitted_chart_scrolls = frame.chart_scroll_blits.size();
@@ -55,7 +68,10 @@ public:
     }
 };
 
-std::unique_ptr<Backend> create(void*, void*, bool, bool) { return std::make_unique<CaptureBackend>(); }
+std::unique_ptr<Backend> create(void*, void*, bool, bool) {
+    async_loss = false;
+    return std::make_unique<CaptureBackend>();
+}
 void prewarm(void*, bool) {}
 std::unique_ptr<Backend> create_external_d3d12(const ExternalD3D12Target&) { return {}; }
 std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target&) {
@@ -63,6 +79,80 @@ std::unique_ptr<Backend> create_external_d3d11(const ExternalD3D11Target&) {
 }
 std::unique_ptr<Backend> create_external_d3d9(const ExternalD3D9Target&) { return {}; }
 } // namespace kernetile::compute
+
+static void check_resource_recovery() {
+    RendererConfig cfg{};
+    cfg.width = 47;
+    cfg.height = 31;
+    cfg.atlas_size = cfg.color_atlas_size = 256;
+    auto renderer = KerneTileRenderer::create(cfg);
+    renderer->set_external_d3d11_target({});
+    auto draw = [&](uint64_t key, bool offscreen = false) {
+        renderer->begin_frame();
+        renderer->draw_rect({0, 0, 47, 31}, Color::black());
+        if (key) {
+            const Rect rect = offscreen ? Rect{80, 1, 90, 11} : Rect{1, 1, 11, 11};
+            const uint8_t gray[4] = {255, 97, 33, 0};
+            const uint8_t color[16] = {255, 0, 0, 255};
+            renderer->draw_alpha_mask(key, rect, 2, 2, gray, Color::white());
+            renderer->draw_image(key, rect, 2, 2, color);
+        }
+        renderer->end_frame();
+    };
+    auto present = [&]() { CHECK(renderer->present_external_d3d11_frame({})); };
+    draw(0);
+    present();
+    draw(1, true);
+    present();
+    CHECK(compute::submitted_ids.empty());
+    draw(1);
+    present();
+    CHECK(compute::gray_updates.size() == 1 && compute::color_updates.size() == 1);
+    draw(2);
+    draw(3);
+    std::vector<uint8_t> readback(cfg.width * cfg.height * 4);
+    renderer->render_to_rgba8(readback.data());
+    present();
+    CHECK(compute::gray_updates.size() == 2 && compute::color_updates.size() == 2);
+    renderer->invalidate_external_device_objects();
+    present();
+    CHECK(compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    draw(4);
+    compute::fail_next = true;
+    CHECK(!renderer->present_external_d3d11_frame({}));
+    present();
+    CHECK(compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    CHECK(!compute::gray_updates.empty() && !compute::color_updates.empty());
+    renderer->reset_text_atlases();
+    CHECK(!renderer->present_external_d3d11_frame({}));
+    draw(1);
+    present();
+    CHECK(compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    CHECK(compute::gray_updates.size() == 1 && compute::gray_updates.front().w == 256);
+    CHECK(compute::color_updates.size() == 1 && compute::color_updates.front().w == 256);
+    renderer->resize(31, 47);
+    CHECK(!renderer->present_external_d3d11_frame({}));
+    draw(0);
+    present();
+    CHECK(compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    renderer->begin_frame();
+    renderer->draw_rect({0, 0, 31, 47}, Color::white());
+    renderer->draw_backdrop_blur({0, 0, 12, 13}, Color{0.1f, 0.1f, 0.1f, 0.5f});
+    renderer->draw_backdrop_blur({1, 2, 9, 15}, Color{0.2f, 0.2f, 0.2f, 0.5f});
+    renderer->end_frame();
+    present();
+    CHECK(compute::split == 1 && compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    renderer->set_compute_target(reinterpret_cast<void*>(1));
+    draw(5);
+    compute::fail_next = true;
+    CHECK(renderer->present_computed_frame());
+    CHECK(compute::split == UINT32_MAX && compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+    CHECK(!compute::gray_updates.empty() && !compute::color_updates.empty());
+    compute::async_loss = true;
+    CHECK(!renderer->compute_ready());
+    CHECK(renderer->present_computed_frame());
+    CHECK(renderer->compute_ready() && compute::submitted_full_frame && compute::submitted_ids.size() == 6);
+}
 
 static void check_pending_frames() {
     RendererConfig cfg{};
@@ -702,6 +792,7 @@ static void benchmark_pending_frames(bool dense, uint32_t frames) {
 }
 
 int main(int argc, char** argv) {
+    check_resource_recovery();
     check_pending_frames();
     check_pending_tile_words();
     check_compute_tile_reuse();

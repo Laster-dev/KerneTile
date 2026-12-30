@@ -347,7 +347,11 @@ FileDialogResult show_linux_dialog(const FileDialogOptions& opt) {
         else if (opt.kind == FileDialogKind::SelectFolder) cmd += " --getexistingdirectory ";
         else if (opt.kind == FileDialogKind::OpenMultipleFiles) cmd += " --getopenfilename --multiple --separate-output ";
         else cmd += " --getopenfilename ";
-        cmd += shell_escape_single(opt.default_dir.empty() ? "." : opt.default_dir);
+        std::string kdir = opt.default_dir.empty() ? "." : opt.default_dir;
+        if (!kdir.empty() && kdir[0] == '-') {
+            kdir = "./" + kdir;
+        }
+        cmd += shell_escape_single(kdir);
     } else {
         return res;
     }

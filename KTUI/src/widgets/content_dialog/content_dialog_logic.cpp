@@ -27,7 +27,7 @@ InputMessageResult RenderContentDialog::handle_input_message(const InputMessage&
 
 Vec2 RenderContentDialog::compute_size() {
     Vec2 win_sz{0.0f, 0.0f};
-    if (Window* win = Window::active_window(); win && win->size().x > 1.0f) {
+    if (Window* win = m_host.get(); win && win->size().x > 1.0f) {
         win_sz = win->size();
     }
     if (m_content_box) {
@@ -93,7 +93,7 @@ void RenderContentDialog::paint(PaintContext& ctx) {
     }
 
     Vec2 live_win_sz = m_smoke_window_size;
-    if (Window* active_win = Window::active_window()) {
+    if (Window* active_win = m_host.get()) {
         const Vec2 wsz = active_win->size();
         if (wsz.x > 0.0f && wsz.y > 0.0f) {
             live_win_sz = wsz;

@@ -20,79 +20,79 @@ public:
     PopupHandle(const PopupHandle&) = delete;
     PopupHandle& operator=(const PopupHandle&) = delete;
 
-    PopupHandle(PopupHandle&& other) noexcept
-        : m_id(other.m_id), m_window(other.m_window), m_alive(std::move(other.m_alive)) {
-        other.m_id = 0;
-        other.m_window = nullptr;
-    }
-
+    PopupHandle(PopupHandle&&) noexcept = default;
     PopupHandle& operator=(PopupHandle&& other) noexcept {
         if (this != &other) {
             close();
-            m_id = other.m_id;
-            m_window = other.m_window;
-            m_alive = std::move(other.m_alive);
-            other.m_id = 0;
-            other.m_window = nullptr;
+            m_state = std::move(other.m_state);
         }
         return *this;
     }
 
-    [[nodiscard]] bool is_open() const noexcept { return m_id != 0; }
-    [[nodiscard]] uint64_t id() const noexcept { return m_id; }
-
-    // 获取生命周期令牌，供浮层内部回调安全判断宿主是否存活
-    [[nodiscard]] std::shared_ptr<bool> lifetime_token() const noexcept { return m_alive; }
+    [[nodiscard]] Window* host_window() const noexcept {
+        return m_state ? m_state->window.get() : nullptr;
+    }
+    [[nodiscard]] bool is_open() const noexcept { return id() != 0; }
+    [[nodiscard]] uint64_t id() const noexcept { return host_window() ? m_state->id : 0; }
+    [[nodiscard]] std::shared_ptr<bool> lifetime_token() const noexcept {
+        return m_state ? m_state->alive : nullptr;
+    }
 
     bool open(Window& win, OverlayEntry entry, Fn<void()> on_closed = nullptr) {
+        const auto host = win.ref();
         close();
-        m_alive = std::make_shared<bool>(true);
-        m_window = &win;
-        auto alive = m_alive;
+        if (!host) return false;
+        auto state = std::make_shared<State>();
+        m_state = state;
+        state->window = host;
         auto prev_dismiss = std::move(entry.on_dismiss);
-        entry.on_dismiss = [this, alive, prev = std::move(prev_dismiss), on_closed = std::move(on_closed)]() mutable {
-            if (!alive || !*alive) return;
-            m_id = 0;
-            m_window = nullptr;
+        // A handle may move while open. Never capture the handle's address.
+        entry.on_dismiss = [weak = std::weak_ptr<State>(state), prev = std::move(prev_dismiss),
+                            on_closed = std::move(on_closed)]() mutable {
+            auto current = weak.lock();
+            if (!current || !*current->alive) return;
+            current->id = 0;
+            current->window = {};
             if (prev) prev();
-            if (on_closed) on_closed();
+            if (*current->alive && on_closed) on_closed();
+            *current->alive = false;
         };
-        m_id = win.show_overlay(std::move(entry));
-        if (m_id == 0) m_window = nullptr;
-        return m_id != 0;
+        state->id = win.show_overlay(std::move(entry));
+        if (!state->id) {
+            state->window = {};
+            *state->alive = false;
+        }
+        return state->id && state->window;
     }
 
-    void attach_external(Window* win, uint64_t id) noexcept {
-        if (m_alive) *m_alive = false;
-        m_window = win;
-        m_id = id;
-    }
-
-    void reset_tracking() noexcept {
-        if (m_alive) *m_alive = false;
-        m_id = 0;
-        m_window = nullptr;
-    }
-
-    void close() {
-        if (m_alive) *m_alive = false;
-        if (m_id != 0) {
-            uint64_t id = m_id;
-            Window* host_win = m_window;
-            m_id = 0;
-            m_window = nullptr;
-            if (host_win && Window::is_live_window(host_win)) {
-                host_win->hide_overlay(id);
-            } else if (Window* win = Window::active_window()) {
-                win->hide_overlay(id);
-            }
+    void attach_external(Window* win, uint64_t id) {
+        reset_tracking();
+        if (id && win) {
+            m_state = std::make_shared<State>();
+            m_state->window = WindowRef(win);
+            m_state->id = id;
         }
     }
 
+    void reset_tracking() noexcept {
+        if (m_state) *m_state->alive = false;
+        m_state.reset();
+    }
+
+    void close() {
+        const auto overlay_id = id();
+        auto* host = host_window();
+        reset_tracking();
+        if (host && overlay_id) host->hide_overlay(overlay_id);
+    }
+
 private:
-    uint64_t m_id{0};
-    Window* m_window{nullptr};
-    std::shared_ptr<bool> m_alive;
+    struct State {
+        uint64_t id{};
+        WindowRef window;
+        std::shared_ptr<bool> alive{std::make_shared<bool>(true)};
+    };
+    std::shared_ptr<State> m_state;
 };
 
 } // namespace ktui

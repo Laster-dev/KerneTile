@@ -39,6 +39,10 @@ public:
         }
     }
 
+    [[nodiscard]] bool is_bound(const GestureRecognizer* r) const noexcept {
+        return std::find(m_bound_recognizers.begin(), m_bound_recognizers.end(), r) != m_bound_recognizers.end();
+    }
+
     void unregister_recognizer(GestureRecognizer* r) noexcept {
         if (!r) return;
         m_bound_recognizers.erase(std::remove(m_bound_recognizers.begin(), m_bound_recognizers.end(), r),

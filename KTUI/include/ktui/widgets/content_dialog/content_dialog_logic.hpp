@@ -50,13 +50,13 @@ public:
     }
 
     ~RenderContentDialog() override {
+        invalidate_alive_token();
         if (m_content_box && m_content_box->parent() == this) {
             remove_child(m_content_box.get());
         }
-        if (Window* win = Window::active_window()) {
-            win->focus_manager().pop_focus_scope(this);
-        }
     }
+
+    void set_host(WindowRef host) noexcept { m_host = host; }
 
     void request_paint() override { mark_needs_paint(); }
     void request_layout() override { mark_needs_layout(); }
@@ -109,6 +109,7 @@ private:
     ContentDialogInteractiveState m_state;
     ContentDialogStyleConfig m_style_config;
     std::unique_ptr<IContentDialogStyle> m_style;
+    WindowRef m_host{Window::active_window()};
     WidgetPtr m_content_widget;
     std::shared_ptr<RenderBox> m_content_box;
 
@@ -170,26 +171,24 @@ struct ContentDialog {
                  std::copy_constructible<std::decay_t<ConcreteStyle>>
     ContentDialog&& style(ConcreteStyle&& prototype) && { style(std::forward<ConcreteStyle>(prototype)); return std::move(*this); }
 
-    uint64_t show() const { return show(desc, style_factory ? style_factory() : nullptr); }
+    uint64_t show(Window* host_win = nullptr) const {
+        return show(desc, style_factory ? style_factory() : nullptr, host_win);
+    }
 
     static uint64_t show(const ContentDialogDesc& desc,
-                         std::unique_ptr<IContentDialogStyle> custom_style = nullptr) {
-        Window* win = Window::active_window();
-        if (!win || !Window::is_live_window(win) || win->is_closed()) return 0;
+                         std::unique_ptr<IContentDialogStyle> custom_style = nullptr,
+                         Window* host_win = nullptr) {
+        Window* win = host_win ? host_win : Window::active_window();
+        const auto host = WindowRef(win);
+        if (!host) return 0;
 
         auto overlay_id = std::make_shared<uint64_t>(0);
         auto on_result = desc.on_result;
         auto result_fired = std::make_shared<bool>(false);
         auto dialog_weak = std::make_shared<std::weak_ptr<RenderContentDialog>>();
-        auto hide_overlay_safe = [win, overlay_id]() {
-            if (*overlay_id == 0) return;
-            const uint64_t id = *overlay_id;
-            *overlay_id = 0;
-            if (win && Window::is_live_window(win) && !win->is_closed()) {
-                win->hide_overlay(id);
-            } else if (Window* w = Window::active_window()) {
-                w->hide_overlay(id);
-            }
+        auto hide_overlay_safe = [host, overlay_id]() {
+            const auto id = std::exchange(*overlay_id, 0);
+            if (auto* owner = host.get(); id && owner) owner->hide_overlay(id);
         };
 
         const Vec2 win_sz = win->size();
@@ -212,6 +211,7 @@ struct ContentDialog {
             },
             std::move(custom_style));
         *dialog_weak = dialog;
+        dialog->set_host(host);
 
         const Vec2 dlg_sz = dialog->compute_size();
         const float gx = std::max(12.0f, std::round((win_sz.x - dlg_sz.x) * 0.5f));
@@ -224,21 +224,16 @@ struct ContentDialog {
         entry.size = dlg_sz;
         entry.dismiss_on_outside_click = desc.dismiss_on_outside_click;
         if (desc.dismiss_on_outside_click) {
-            entry.on_request_dismiss = [dialog]() {
-                dialog->request_dismiss();
+            entry.on_request_dismiss = [weak_dlg = WeakBoxRef<RenderContentDialog>(dialog.get())]() {
+                if (auto* dlg = weak_dlg.get()) dlg->request_dismiss();
                 return true;
             };
         }
         entry.is_modal = true;
         entry.center_in_viewport = true;
         entry.barrier_color = Color::transparent();
-        auto raw_dlg = dialog.get();
-        entry.on_dismiss = [win, on_result, result_fired, raw_dlg]() {
-            if (win && Window::is_live_window(win) && !win->is_closed()) {
-                win->focus_manager().pop_focus_scope(raw_dlg);
-            } else if (Window* w = Window::active_window()) {
-                w->focus_manager().pop_focus_scope(raw_dlg);
-            }
+        entry.on_dismiss = [on_result, result_fired, overlay_id]() {
+            *overlay_id = 0;
             if (!*result_fired && on_result) {
                 *result_fired = true;
                 on_result(ContentDialogResult::None);
@@ -247,7 +242,7 @@ struct ContentDialog {
 
         *overlay_id = win->show_overlay(std::move(entry));
         if (*overlay_id == 0) return 0;
-        win->focus_manager().push_focus_scope(raw_dlg, true);
+        win->focus_manager().push_focus_scope(dialog.get(), true);
         return *overlay_id;
     }
 };

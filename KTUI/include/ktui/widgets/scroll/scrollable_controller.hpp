@@ -34,20 +34,21 @@ public:
     ScrollableController& operator=(const ScrollableController&) = delete;
 
     void detach() noexcept {
-        if (m_host && m_touch_attached) {
-            m_host->remove_recognizer(&m_touch_drag);
-            m_host->remove_recognizer(&m_scrollbar_claim);
+        if (auto* host = m_host.get(); host && m_touch_attached) {
+            host->remove_recognizer(&m_touch_drag);
+            host->remove_recognizer(&m_scrollbar_claim);
         }
         m_touch_attached = false;
-        m_host = nullptr;
+        m_host = {};
         m_cfg = {};
     }
 
     void attach(RenderBox& host, Config cfg) {
-        if (m_host && m_host != &host) {
+        if (m_host.get() != &host || (!cfg.enable_touch_drag && m_touch_attached)) {
             detach();
         }
-        m_host = &host;
+        m_host = WeakBoxRef(&host);
+        assert(m_host && "Cannot attach a scroll controller to a destroyed host");
         m_cfg = std::move(cfg);
 
         if (m_cfg.enable_touch_drag && !m_touch_attached) {
@@ -409,12 +410,12 @@ private:
     }
 
     void mark_host_paint() {
-        if (m_host) {
-            m_host->mark_needs_paint();
+        if (auto* host = m_host.get()) {
+            host->mark_needs_paint();
         }
     }
 
-    RenderBox* m_host{nullptr};
+    WeakBoxRef<> m_host;
     Config m_cfg;
     SmoothScrollPhysics m_physics;
     WinUIScrollBar m_scrollbar;

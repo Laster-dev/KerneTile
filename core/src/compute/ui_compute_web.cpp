@@ -4,77 +4,37 @@
 #include <cstdint>
 #include <emscripten.h>
 
+EM_JS_DEPS(kt_webgpu, "$UTF8ToString");
+
 namespace kernetile::compute {
 namespace {
 
-EM_JS(void, prewarm_webgpu, (const char* code), {
-    if (!navigator.gpu || Module['ktuiGpuSharedPromise']) return;
-    var source = UTF8ToString(code);
-    Module['ktuiGpuSharedPromise'] = navigator.gpu.requestAdapter().then(function(adapter) {
-        if (!adapter) throw new Error('No WebGPU adapter');
-        return adapter.requestDevice();
-    }).then(function(device) {
-        var module = device.createShaderModule({code: source});
-        var format = navigator.gpu.getPreferredCanvasFormat();
-        return Promise.all([
-            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'compose'}}),
-            device.createRenderPipelineAsync({
-                layout: 'auto',
-                vertex: {module: module, entryPoint: 'fullscreen'},
-                fragment: {module: module, entryPoint: 'present', targets: [{format: format}]}
-            }),
-            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_h'}}),
-            device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_v'}})
-        ]).then(function(pipelines) {
-            var shared = {
-                device: device,
-                format: format,
-                compute: pipelines[0],
-                blit: pipelines[1],
-                blurH: pipelines[2],
-                blurV: pipelines[3],
-                sampler: device.createSampler({minFilter: 'linear', magFilter: 'linear'})
-            };
-            device.lost.then(function(info) {
-                Module['ktuiGpuSharedPromise'] = null;
-                if (Module['ktuiGpuStates']) {
-                    Module['ktuiGpuStates'].forEach(function(st) {
-                        st.ready = false;
-                        if (st.canvas) st.canvas.style.display = 'none';
-                    });
-                }
-                console.warn('KerneTile WebGPU device lost:', info);
-            });
-            return shared;
-        });
-    }).catch(function(err) {
-        Module['ktuiGpuSharedPromise'] = null;
-        throw err;
-    });
-});
-
-EM_JS(int, start_webgpu, (const char* code, int win_id), {
-    var target = (Module['ktuiCanvases'] && Module['ktuiCanvases'].get(win_id)) || document.getElementById('canvas');
-    if (!target || !navigator.gpu) return 0;
+// Prewarming and normal startup must subscribe to the same device generation.
+// Loss can precede pipeline completion, before a canvas has a device of its own.
+EM_JS(int, start_webgpu, (const char* code, int win_id, int prewarm), {
+    if (!navigator.gpu) return 0;
+    var target = !prewarm && ((Module['ktuiCanvases'] && Module['ktuiCanvases'].get(win_id)) ||
+                             document.getElementById('canvas'));
+    if (!prewarm && !target) return 0;
     var states = Module['ktuiGpuStates'] || (Module['ktuiGpuStates'] = new Map());
-    var id = (Module['ktuiGpuNext'] || 0) + 1;
-    Module['ktuiGpuNext'] = id;
-    var state = { ready: false, target: target, buffers: [] };
-    states.set(id, state);
-    var source = UTF8ToString(code);
-    var onError = function(error) {
-        if (!states.has(id)) return;
-        state.ready = false;
-        if (state.canvas) state.canvas.style.display = 'none';
-        console.warn('KerneTile WebGPU:', error);
-    };
-
-    // 多个 WebWindow 共享同一个 GPUDevice 与编译好的管线，避免多窗口触发浏览器设备数量上限
-    if (!Module['ktuiGpuSharedPromise']) {
-        Module['ktuiGpuSharedPromise'] = navigator.gpu.requestAdapter().then(function(adapter) {
+    var pending = Module['ktuiGpuSharedPromise'];
+    if (!pending) {
+        var source = UTF8ToString(code);
+        pending = navigator.gpu.requestAdapter().then(function(adapter) {
             if (!adapter) throw new Error('No WebGPU adapter');
             return adapter.requestDevice();
         }).then(function(device) {
+            device.lost.then(function(info) {
+                if (Module['ktuiGpuSharedPromise'] === pending) Module['ktuiGpuSharedPromise'] = null;
+                states.forEach(function(st) {
+                    if (st.pending !== pending) return;
+                    st.lost = true;
+                    st.ready = false;
+                    if (st.canvas) st.canvas.style.display = 'none';
+                });
+                if (window._ktuiRequestFrame) window._ktuiRequestFrame();
+                console.warn('KerneTile WebGPU device lost:', info);
+            });
             var module = device.createShaderModule({code: source});
             var format = navigator.gpu.getPreferredCanvasFormat();
             return Promise.all([
@@ -87,7 +47,8 @@ EM_JS(int, start_webgpu, (const char* code, int win_id), {
                 device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_h'}}),
                 device.createComputePipelineAsync({layout: 'auto', compute: {module: module, entryPoint: 'blur_v'}})
             ]).then(function(pipelines) {
-                var shared = {
+                if (Module['ktuiGpuSharedPromise'] !== pending) return null;
+                return {
                     device: device,
                     format: format,
                     compute: pipelines[0],
@@ -96,26 +57,21 @@ EM_JS(int, start_webgpu, (const char* code, int win_id), {
                     blurV: pipelines[3],
                     sampler: device.createSampler({minFilter: 'linear', magFilter: 'linear'})
                 };
-                device.lost.then(function(info) {
-                    Module['ktuiGpuSharedPromise'] = null;
-                    if (Module['ktuiGpuStates']) {
-                        Module['ktuiGpuStates'].forEach(function(st) {
-                            st.ready = false;
-                            if (st.canvas) st.canvas.style.display = 'none';
-                        });
-                    }
-                    console.warn('KerneTile WebGPU device lost:', info);
-                });
-                return shared;
             });
         }).catch(function(err) {
-            Module['ktuiGpuSharedPromise'] = null;
-            throw err;
+            if (Module['ktuiGpuSharedPromise'] === pending) Module['ktuiGpuSharedPromise'] = null;
+            console.warn('KerneTile WebGPU:', err);
+            return null;
         });
+        Module['ktuiGpuSharedPromise'] = pending;
     }
-
-    Module['ktuiGpuSharedPromise'].then(function(shared) {
-        if (!states.has(id)) return;
+    if (prewarm) return 0;
+    var id = (Module['ktuiGpuNext'] || 0) + 1;
+    Module['ktuiGpuNext'] = id;
+    var state = { ready: false, target: target, buffers: [], pending: pending };
+    states.set(id, state);
+    pending.then(function(shared) {
+        if (!shared || state.lost || !states.has(id)) return;
         var canvas = document.createElement('canvas');
         canvas.setAttribute('aria-hidden', 'true');
         canvas.style.cssText = 'position:absolute;left:0;top:0;z-index:1;pointer-events:none;display:none';
@@ -136,14 +92,19 @@ EM_JS(int, start_webgpu, (const char* code, int win_id), {
         state.ready = true;
         console.info('KerneTile: WebGPU compute pipeline active (' + shared.format + ')');
         if (window._ktuiRequestFrame) window._ktuiRequestFrame();
-    }).catch(onError);
+    }).catch(function(error) {
+        if (!states.has(id)) return;
+        state.ready = false;
+        if (state.canvas) state.canvas.style.display = 'none';
+        console.warn('KerneTile WebGPU:', error);
+    });
     return id;
 });
 
 EM_JS(int, webgpu_ready, (int id), {
     var states = Module['ktuiGpuStates'];
     var state = states && states.get(id);
-    return state && state.ready ? 1 : 0;
+    return state && state.lost ? -1 : (state && state.ready ? 1 : 0);
 });
 
 EM_JS(void, stop_webgpu, (int id), {
@@ -186,7 +147,8 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
             });
             state.dummyView = state.dummyTex.createView();
         }
-        if (!state.output || canvas.width !== width || canvas.height !== height) {
+        if (!state.output || state.output.width !== width || state.output.height !== height) {
+            if (tile_count !== Math.ceil(width / 16) * Math.ceil(height / 16)) return 0;
             canvas.width = width;
             canvas.height = height;
             if (state.output) state.output.destroy();
@@ -307,7 +269,7 @@ EM_JS(int, render_webgpu, (int id, unsigned width, unsigned height,
             var buf2 = upload(2, HEAPU8.subarray(tilesPtr, tilesPtr + tile_count * 16), 16, GPUBufferUsage.STORAGE);
             var buf3 = upload(3, HEAPU8.subarray(clipsPtr, clipsPtr + clip_bytes), 32, GPUBufferUsage.STORAGE);
             var wfPtr = waveform >>> 0;
-            var bufWf = upload(6, HEAPU8.subarray(wfPtr, wfPtr + Math.max(waveform_bytes, 4)), 4, GPUBufferUsage.STORAGE);
+            var bufWf = upload(6, HEAPU8.subarray(wfPtr, wfPtr + waveform_bytes), 4, GPUBufferUsage.STORAGE);
             var groupsY = Math.ceil(tile_count / groupsX);
 
             if ((backdrop_split >>> 0) === 0xFFFFFFFF) {
@@ -451,16 +413,10 @@ class WebBackend final : public Backend {
 public:
     explicit WebBackend(int id) : m_id(id) {}
     ~WebBackend() override { stop_webgpu(m_id); }
-    bool ready() const noexcept override { return webgpu_ready(m_id) != 0; }
+    bool ready() const noexcept override { return webgpu_ready(m_id) > 0; }
+    bool device_lost() const noexcept override { return webgpu_ready(m_id) < 0; }
 
     bool submit(const Frame& frame) override {
-        uint32_t backdrop_split = 0xFFFFFFFFu;
-        for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
-            if ((frame.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                backdrop_split = i;
-                break;
-            }
-        }
         return render_webgpu(m_id, frame.width, frame.height,
             frame.primitives.data(), frame.primitives.size_bytes(),
             frame.indices.data(), frame.indices.size_bytes(),
@@ -471,7 +427,7 @@ public:
             frame.mica_enabled ? 1u : 0u, frame.mica_grid.data(),
             frame.color_atlas.data(), frame.color_atlas_width, frame.color_atlas_height,
             frame.color_atlas_updates.data(), frame.color_atlas_updates.size(),
-            frame.render_flags, backdrop_split,
+            frame.render_flags, frame.backdrop_split,
             frame.waveform_data.data(), frame.waveform_data.size_bytes()) != 0;
     }
 
@@ -481,12 +437,12 @@ private:
 } // namespace
 
 void prewarm(void*, bool) {
-    prewarm_webgpu(shader_source);
+    start_webgpu(shader_source, 0, 1);
 }
 
 std::unique_ptr<Backend> create(void* window, void*, bool, bool) {
     if (window) {
-        if (int id = start_webgpu(shader_source, static_cast<int>(reinterpret_cast<uintptr_t>(window)))) {
+        if (int id = start_webgpu(shader_source, static_cast<int>(reinterpret_cast<uintptr_t>(window)), 0)) {
             return std::make_unique<WebBackend>(id);
         }
     }

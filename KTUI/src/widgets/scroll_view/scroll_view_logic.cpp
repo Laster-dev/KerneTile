@@ -1,3 +1,4 @@
+#include <ktui/presentation/local_raster.hpp>
 #include <ktui/widgets/scroll_view/scroll_view_logic.hpp>
 
 namespace ktui {
@@ -334,57 +335,9 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
         m_hscroll.offset(), m_hscroll.max_scroll()
     };
 
-    thread_local std::vector<uint8_t> tl_guard_top;
-    thread_local std::vector<uint8_t> tl_guard_bot;
-    thread_local std::vector<uint8_t> tl_guard_left;
-    thread_local std::vector<uint8_t> tl_guard_right;
-
+    bool strip_failed = renderer->has_atlas_overflowed();
     auto paint_strip_region = [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1, bool include_overlay) {
-        if (rx1 <= rx0 || ry1 <= ry0) return;
-        const int32_t ax0 = rx0 & ~15;
-        const int32_t ay0 = ry0 & ~15;
-        const int32_t ax1 = std::min<int32_t>(static_cast<int32_t>(fb_w), (rx1 + 15) & ~15);
-        const int32_t ay1 = std::min<int32_t>(static_cast<int32_t>(fb_h), (ry1 + 15) & ~15);
-        const int32_t aw = ax1 - ax0;
-        const int32_t top_h = ry0 - ay0;
-        const int32_t bot_h = ay1 - ry1;
-        const int32_t left_w = rx0 - ax0;
-        const int32_t right_w = ax1 - rx1;
-        const int32_t mid_h = ry1 - ry0;
-
-        if (top_h > 0) {
-            tl_guard_top.resize(static_cast<size_t>(top_h) * aw * 4u);
-            for (int32_t y = 0; y < top_h; ++y) {
-                std::memcpy(tl_guard_top.data() + static_cast<size_t>(y) * aw * 4u,
-                            dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (bot_h > 0) {
-            tl_guard_bot.resize(static_cast<size_t>(bot_h) * aw * 4u);
-            for (int32_t y = 0; y < bot_h; ++y) {
-                std::memcpy(tl_guard_bot.data() + static_cast<size_t>(y) * aw * 4u,
-                            dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (left_w > 0 && mid_h > 0) {
-            tl_guard_left.resize(static_cast<size_t>(mid_h) * left_w * 4u);
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(tl_guard_left.data() + static_cast<size_t>(y) * left_w * 4u,
-                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(left_w) * 4u);
-            }
-        }
-        if (right_w > 0 && mid_h > 0) {
-            tl_guard_right.resize(static_cast<size_t>(mid_h) * right_w * 4u);
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(tl_guard_right.data() + static_cast<size_t>(y) * right_w * 4u,
-                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
-                            static_cast<size_t>(right_w) * 4u);
-            }
-        }
-
+        if (strip_failed || rx1 <= rx0 || ry1 <= ry0) return;
         renderer->begin_frame();
         if (!backdrop_prims.empty()) {
             renderer->push_raw_primitives(backdrop_prims);
@@ -408,40 +361,13 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
             }
         }
         ctx.pop_clip();
-        renderer->render_region_to_bgra8(
-            dst_bgra,
-            static_cast<uint32_t>(rx0), static_cast<uint32_t>(ry0),
-            static_cast<uint32_t>(rx1 - rx0), static_cast<uint32_t>(ry1 - ry0));
-
-        // 精准恢复跨 16px 瓦片边界但位于 [rx0..rx1) x [ry0..ry1) 之外的像素
-        if (top_h > 0) {
-            for (int32_t y = 0; y < top_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
-                            tl_guard_top.data() + static_cast<size_t>(y) * aw * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
+        if (!renderer->supports_local_paint(
+                {float(vp_x0), float(vp_y0), float(vp_x1), float(vp_y1)},
+                backdrop_prims.size(), renderer->recorded_primitive_count())) {
+            strip_failed = true;
+            return;
         }
-        if (bot_h > 0) {
-            for (int32_t y = 0; y < bot_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
-                            tl_guard_bot.data() + static_cast<size_t>(y) * aw * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (left_w > 0 && mid_h > 0) {
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
-                            tl_guard_left.data() + static_cast<size_t>(y) * left_w * 4u,
-                            static_cast<size_t>(left_w) * 4u);
-            }
-        }
-        if (right_w > 0 && mid_h > 0) {
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
-                            tl_guard_right.data() + static_cast<size_t>(y) * right_w * 4u,
-                            static_cast<size_t>(right_w) * 4u);
-            }
-        }
+        detail::raster_bgra_strip(*renderer, dst_bgra, fb_w, fb_h, rx0, ry0, rx1, ry1);
     };
 
     paint_strip_region(safe_x0, dirty_strip_y0, safe_x1, dirty_strip_y1, false);
@@ -456,6 +382,12 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
         paint_strip_region(safe_x1, vp_y0, vp_x1, vp_y1, true);
     }
 
+    if (strip_failed) {
+        // The viewport has already moved. Never acknowledge it as a completed paint.
+        renderer->invalidate_dirty_region(0, 0, fb_w, fb_h);
+        mark_needs_paint();
+        return false;
+    }
     m_last_paint_phys_y = phys_y;
     record_paint_layout_state(rs);
     if (v_anim) mark_needs_paint();
@@ -463,6 +395,7 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
     out_dirty_y = static_cast<uint32_t>(vp_y0);
     out_dirty_w = static_cast<uint32_t>(vp_x1 - vp_x0);
     out_dirty_h = static_cast<uint32_t>(vp_y1 - vp_y0);
+    renderer->invalidate_dirty_region(out_dirty_x, out_dirty_y, out_dirty_w, out_dirty_h);
     return true;
 }
 

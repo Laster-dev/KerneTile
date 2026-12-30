@@ -65,7 +65,7 @@ void RenderTextArea::setup_behavior() {
         m_arena_tap_active = false;
         if (m_disabled) return;
 
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
             win->request_show_ime();
         }
@@ -463,7 +463,7 @@ void RenderTextArea::setup_behavior() {
         m_pending_touch_collapse = false;
         m_dragging = false;
         m_drag_threshold_passed = false;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
             win->request_show_ime();
         }
@@ -484,7 +484,7 @@ void RenderTextArea::setup_behavior() {
     m_touch_long_press.on_long_press_move_update = [this](const PointerEvent& ev) {
         if (!m_lp_dragging || m_disabled || m_text.empty()) return;
         m_lp_moved = true;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->overlay_manager().dismiss_non_modal();
         }
         const size_t saved_anchor = m_sel_anchor;
@@ -561,7 +561,7 @@ InputMessageResult RenderTextArea::handle_input_message(const InputMessage& msg)
                     return InputMessageResult::Handled;
                 }
                 if (m_focused) {
-                    if (Window* win = Window::active_window()) {
+                    if (Window* win = Window::for_node(this)) {
                         win->focus_manager().clear_focus();
                     }
                     return InputMessageResult::Handled;
@@ -702,7 +702,7 @@ void RenderTextArea::on_text_input_action(TextInputAction action) {
     if (action == TextInputAction::Newline) {
         insert_text("\n");
     } else if (action == TextInputAction::Next || action == TextInputAction::Previous) {
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().focus_next(win->root_render_box(), action == TextInputAction::Previous);
         }
     }
@@ -927,12 +927,12 @@ TouchSelectionHandlesState RenderTextArea::query_touch_handles_state() const {
         !m_ime_preedit.empty() || m_text.empty()) {
         return st;
     }
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return st;
 
     const Rect b = box_rect();
     const Vec2 g = global_offset();
-    const float tb = win->titlebar_height();
+    const float tb = win->window_origin_y_for_node(this);
     auto to_win = [&](PointF lp) -> PointF {
         return PointF{g.x + lp.x, g.y + lp.y + tb};
     };
@@ -965,46 +965,55 @@ TouchSelectionHandlesState RenderTextArea::query_touch_handles_state() const {
 void RenderTextArea::sync_touch_handles() {
     const bool should_show = m_show_touch_handles && m_focused && !m_disabled &&
                              m_ime_preedit.empty() && !m_text.empty();
-    if (!should_show) {
+    Window* win = should_show ? Window::for_node(this) : nullptr;
+    if (!win) {
         m_touch_handles.hide();
         return;
     }
+    const MountedBoxRef<RenderTextArea> self(this);
     m_touch_handles.ensure_shown(
-        [this]() { return query_touch_handles_state(); },
-        [this](TouchHandleKind kind, PointF) {
-            m_pending_touch_collapse = false;
-            m_dragging = false;
-            m_drag_threshold_passed = false;
-            m_click_count = 0;
+        [self]() {
+            auto* ta = self.get();
+            return ta ? ta->query_touch_handles_state() : TouchSelectionHandlesState{};
+        },
+        [self](TouchHandleKind kind, PointF) {
+            auto* ta = self.get();
+            if (!ta) return;
+            ta->m_pending_touch_collapse = false;
+            ta->m_dragging = false;
+            ta->m_drag_threshold_passed = false;
+            ta->m_click_count = 0;
             if (kind == TouchHandleKind::Start) {
-                m_handle_fixed_index = sel_end();
+                ta->m_handle_fixed_index = ta->sel_end();
             } else if (kind == TouchHandleKind::End) {
-                m_handle_fixed_index = sel_start();
+                ta->m_handle_fixed_index = ta->sel_start();
             } else {
-                m_handle_fixed_index = m_caret;
+                ta->m_handle_fixed_index = ta->m_caret;
             }
         },
-        [this](TouchHandleKind kind, PointF win_pos) {
-            if (m_disabled) return;
-            Window* win = Window::active_window();
-            const float tb = win ? win->titlebar_height() : 0.0f;
-            const Vec2 g = global_offset();
+        [self](TouchHandleKind kind, PointF win_pos) {
+            auto* ta = self.get();
+            if (!ta || ta->m_disabled) return;
+            Window* host_win = Window::for_node(ta);
+            const float tb = host_win ? host_win->window_origin_y_for_node(ta) : 0.0f;
+            const Vec2 g = ta->global_offset();
             const Vec2 local_pt{win_pos.x - g.x, win_pos.y - g.y - tb};
-            const size_t idx = byte_index_at_point(local_pt);
+            const size_t idx = ta->byte_index_at_point(local_pt);
             if (kind == TouchHandleKind::Caret) {
-                m_caret = idx;
-                m_sel_anchor = idx;
-            } else if (idx != m_handle_fixed_index) {
-                m_sel_anchor = m_handle_fixed_index;
-                m_caret = idx;
+                ta->m_caret = idx;
+                ta->m_sel_anchor = idx;
+            } else if (idx != ta->m_handle_fixed_index) {
+                ta->m_sel_anchor = ta->m_handle_fixed_index;
+                ta->m_caret = idx;
             }
-            ensure_caret_visible();
-            reset_blink();
-            mark_needs_paint();
+            ta->ensure_caret_visible();
+            ta->reset_blink();
+            ta->mark_needs_paint();
         },
-        [this](TouchHandleKind) {
-            mark_needs_paint();
-        });
+        [self](TouchHandleKind) {
+            if (auto* ta = self.get()) ta->mark_needs_paint();
+        },
+        win);
 }
 
 void RenderTextArea::move_vertical(int delta, bool keep_selection) {
@@ -1040,14 +1049,18 @@ void RenderTextArea::move_vertical(int delta, bool keep_selection) {
 }
 
 void RenderTextArea::open_context_menu(Vec2 client_pos, bool is_touch) {
+    Window* win = Window::for_node(this);
+    if (!win) return;
     m_click_count = 0;
     m_last_click_time = {};
     if (is_touch && has_selection()) {
         m_show_touch_handles = true;
         sync_touch_handles();
     }
+    const MountedBoxRef<RenderTextArea> self(this);
     TextContextMenuActions actions;
     actions.owner_alive = alive_token();
+    actions.owner_mount = MountedBoxRef<>(this);
     actions.can_undo = can_undo();
     actions.can_redo = can_redo();
     actions.can_cut = has_selection();
@@ -1056,28 +1069,33 @@ void RenderTextArea::open_context_menu(Vec2 client_pos, bool is_touch) {
     actions.can_delete = has_selection();
     actions.can_select_all = !m_text.empty();
 
-    actions.on_undo = [this]() { undo(); };
-    actions.on_redo = [this]() { redo(); };
-    actions.on_cut = [this]() {
-        if (has_selection()) {
-            Clipboard::set_text(selected_text());
-            delete_selection();
+    actions.on_undo = [self]() { if (auto* ta = self.get()) ta->undo(); };
+    actions.on_redo = [self]() { if (auto* ta = self.get()) ta->redo(); };
+    actions.on_cut = [self]() {
+        auto* ta = self.get();
+        if (ta && ta->has_selection()) {
+            Clipboard::set_text(ta->selected_text());
+            ta->delete_selection();
         }
     };
-    actions.on_copy = [this]() {
-        if (has_selection()) Clipboard::set_text(selected_text());
+    actions.on_copy = [self]() {
+        if (auto* ta = self.get(); ta && ta->has_selection()) Clipboard::set_text(ta->selected_text());
     };
-    actions.on_paste = [this]() {
+    actions.on_paste = [self]() {
+        auto* ta = self.get();
+        if (!ta) return;
         std::string clip = Clipboard::get_text();
-        if (!clip.empty()) insert_text(clip);
+        if (!clip.empty()) ta->insert_text(clip);
     };
-    actions.on_delete = [this]() { delete_selection(); };
-    actions.on_select_all = [this, client_pos, is_touch]() {
-        select_all();
-        if (is_touch && has_selection()) {
-            m_show_touch_handles = true;
-            sync_touch_handles();
-            open_context_menu(client_pos, true);
+    actions.on_delete = [self]() { if (auto* ta = self.get()) ta->delete_selection(); };
+    actions.on_select_all = [self, client_pos, is_touch]() {
+        auto* ta = self.get();
+        if (!ta) return;
+        ta->select_all();
+        if (is_touch && ta->has_selection()) {
+            ta->m_show_touch_handles = true;
+            ta->sync_touch_handles();
+            ta->open_context_menu(client_pos, true);
         }
     };
 
@@ -1091,13 +1109,10 @@ void RenderTextArea::open_context_menu(Vec2 client_pos, bool is_touch) {
         menu_pos.y = std::max(menu_pos.y, handles_clear_y);
     }
     m_context_popup.close();
-    auto alive = alive_token();
-    Window* win = Window::active_window();
-    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [this, alive]() {
-        if (alive.expired()) return;
-        m_context_popup.reset_tracking();
-    });
-    if (overlay_id != 0 && win) {
+    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [self]() {
+        if (auto* ta = self.get()) ta->m_context_popup.reset_tracking();
+    }, win);
+    if (overlay_id != 0) {
         m_context_popup.attach_external(win, overlay_id);
     }
 }

@@ -139,23 +139,26 @@ std::string RenderNumberBox::filter_numeric_text(const std::string& raw) const {
 
 void RenderNumberBox::sync_input_properties() {
     if (!m_input) return;
+    const WeakBoxRef<RenderNumberBox> self(this);
     m_input->set_properties(
         m_text, m_placeholder,
         32.0f, 4.0f,
         EdgeInsets{6.0f, spin_buttons_visible() ? 34.0f : 10.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, 13.5f,
-        [this](const std::string& updated) {
-            std::string filtered = filter_numeric_text(updated);
+        [self](const std::string& updated) {
+            auto* nb = self.get();
+            if (!nb) return;
+            std::string filtered = nb->filter_numeric_text(updated);
             if (filtered != updated) {
-                m_input->set_text(filtered);
+                nb->m_input->set_text(filtered);
             }
-            m_text = std::move(filtered);
-            m_editing = true;
-            mark_needs_paint();
+            nb->m_text = std::move(filtered);
+            nb->m_editing = true;
+            nb->mark_needs_paint();
         },
-        [this](const std::string&) {
-            commit_text_if_editing();
+        [self](const std::string&) {
+            if (auto* nb = self.get()) nb->commit_text_if_editing();
         });
     m_input->set_disabled(m_disabled);
     TextInputConfiguration cfg;
@@ -207,7 +210,7 @@ void RenderNumberBox::commit_text_if_editing() {
 }
 
 void RenderNumberBox::setup_input_bridge() {
-    auto alive = alive_token();
+    const WeakBoxRef<RenderNumberBox> self(this);
     auto orig_enter = m_input->on_pointer_enter;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_hover = m_input->on_pointer_hover;
@@ -218,59 +221,65 @@ void RenderNumberBox::setup_input_bridge() {
     auto orig_focus = m_input->on_focus;
     auto orig_key = m_input->on_key_event;
 
-    m_input->on_pointer_enter = [this, alive, orig_enter](PointerEvent& e) {
-        if (alive.expired()) return;
+    m_input->on_pointer_enter = [self, orig_enter](PointerEvent& e) {
+        if (!self) return;
         if (orig_enter) orig_enter(e);
-        if (alive.expired()) return;
-        update_input_padding();
-        mark_needs_paint();
-    };
-
-    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
-        if (alive.expired()) return;
-        m_hover_spin = SpinPart::None;
-        m_press_spin = SpinPart::None;
-        if (orig_exit) orig_exit(e);
-        if (alive.expired()) return;
-        update_input_padding();
-        mark_needs_paint();
-    };
-
-    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
-        if (alive.expired() || m_disabled) return;
-        SpinPart hp = SpinPart::None;
-        if (spin_buttons_visible()) {
-            if (input_local_up_rect().contains(e.local_position)) hp = SpinPart::Up;
-            else if (input_local_down_rect().contains(e.local_position)) hp = SpinPart::Down;
+        if (auto* nb = self.get()) {
+            nb->update_input_padding();
+            nb->mark_needs_paint();
         }
-        if (hp != m_hover_spin) {
-            m_hover_spin = hp;
-            m_input->cursor_shape = (hp != SpinPart::None) ? CursorShape::PointingHand : CursorShape::IBeam;
-            mark_needs_paint();
+    };
+
+    m_input->on_pointer_exit = [self, orig_exit](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb) return;
+        nb->m_hover_spin = SpinPart::None;
+        nb->m_press_spin = SpinPart::None;
+        if (orig_exit) orig_exit(e);
+        if (auto* cur = self.get()) {
+            cur->update_input_padding();
+            cur->mark_needs_paint();
+        }
+    };
+
+    m_input->on_pointer_hover = [self, orig_hover](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb || nb->m_disabled) return;
+        SpinPart hp = SpinPart::None;
+        if (nb->spin_buttons_visible()) {
+            if (nb->input_local_up_rect().contains(e.local_position)) hp = SpinPart::Up;
+            else if (nb->input_local_down_rect().contains(e.local_position)) hp = SpinPart::Down;
+        }
+        if (hp != nb->m_hover_spin) {
+            nb->m_hover_spin = hp;
+            nb->m_input->cursor_shape = (hp != SpinPart::None) ? CursorShape::PointingHand : CursorShape::IBeam;
+            nb->mark_needs_paint();
         }
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_scroll = [this, alive, orig_scroll](PointerEvent& e) {
-        if (alive.expired() || m_disabled) return;
-        if (m_input->state().is_focused) {
-            step(e.delta.y > 0.0f ? -m_small_change : m_small_change);
+    m_input->on_pointer_scroll = [self, orig_scroll](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb || nb->m_disabled) return;
+        if (nb->m_input->state().is_focused) {
+            nb->step(e.delta.y > 0.0f ? -nb->m_small_change : nb->m_small_change);
             e.stop_propagation();
             return;
         }
         if (orig_scroll) orig_scroll(e);
     };
 
-    auto hit_spin = [this, alive](const PointerEvent& e) -> SpinPart {
-        if (alive.expired() || m_disabled || e.button != PointerButton::Primary || !spin_buttons_visible()) {
+    auto hit_spin = [self](const PointerEvent& e) -> SpinPart {
+        auto* nb = self.get();
+        if (!nb || nb->m_disabled || e.button != PointerButton::Primary || !nb->spin_buttons_visible()) {
             return SpinPart::None;
         }
         Rect up_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_up_rect(), touch::kCompactTargetSize)
-            : input_local_up_rect();
+            ? touch::expand_hit_rect(nb->input_local_up_rect(), touch::kCompactTargetSize)
+            : nb->input_local_up_rect();
         Rect down_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_down_rect(), touch::kCompactTargetSize)
-            : input_local_down_rect();
+            ? touch::expand_hit_rect(nb->input_local_down_rect(), touch::kCompactTargetSize)
+            : nb->input_local_down_rect();
         if (up_hit.contains(e.local_position)) return SpinPart::Up;
         if (down_hit.contains(e.local_position)) return SpinPart::Down;
         return SpinPart::None;
@@ -282,112 +291,120 @@ void RenderNumberBox::setup_input_bridge() {
     m_spin_tap.allow_pointer_predicate = [hit_spin](const PointerEvent& e) {
         return hit_spin(e) != SpinPart::None;
     };
-    m_spin_tap.on_tap_down = [this, alive, hit_spin](const PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_spin_active = true;
-        m_press_spin = hit_spin(e);
+    m_spin_tap.on_tap_down = [self, hit_spin](const PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb) return;
+        nb->m_arena_spin_active = true;
+        nb->m_press_spin = hit_spin(e);
         if (!e.is_touch()) {
-            if (m_press_spin == SpinPart::Up) step(m_small_change);
-            else if (m_press_spin == SpinPart::Down) step(-m_small_change);
+            if (nb->m_press_spin == SpinPart::Up) nb->step(nb->m_small_change);
+            else if (nb->m_press_spin == SpinPart::Down) nb->step(-nb->m_small_change);
         }
-        mark_needs_paint();
+        if (auto* cur = self.get()) cur->mark_needs_paint();
     };
-    m_spin_tap.on_tap = [this, alive, hit_spin](const PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_spin_active = false;
-        SpinPart p = m_press_spin;
-        m_press_spin = SpinPart::None;
+    m_spin_tap.on_tap = [self, hit_spin](const PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb) return;
+        nb->m_arena_spin_active = false;
+        SpinPart p = nb->m_press_spin;
+        nb->m_press_spin = SpinPart::None;
         if (e.is_touch()) {
-            m_hover_spin = SpinPart::None;
+            nb->m_hover_spin = SpinPart::None;
             if (p != SpinPart::None && hit_spin(e) == p) {
                 Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
-                step(p == SpinPart::Up ? m_small_change : -m_small_change);
+                nb->step(p == SpinPart::Up ? nb->m_small_change : -nb->m_small_change);
             }
         }
-        mark_needs_paint();
+        if (auto* cur = self.get()) cur->mark_needs_paint();
     };
-    m_spin_tap.on_tap_cancel = [this, alive]() {
-        if (alive.expired()) return;
-        m_arena_spin_active = false;
-        if (m_press_spin != SpinPart::None) {
-            m_press_spin = SpinPart::None;
-            mark_needs_paint();
+    m_spin_tap.on_tap_cancel = [self]() {
+        auto* nb = self.get();
+        if (!nb) return;
+        nb->m_arena_spin_active = false;
+        if (nb->m_press_spin != SpinPart::None) {
+            nb->m_press_spin = SpinPart::None;
+            nb->mark_needs_paint();
         }
     };
     m_input->add_recognizer(&m_spin_tap);
 
-    m_input->on_pointer_down = [this, alive, orig_down](PointerEvent& e) {
-        if (alive.expired() || m_disabled) return;
-        if (m_arena_spin_active) return;
-        if (e.button == PointerButton::Primary && spin_buttons_visible()) {
-            if (input_local_up_rect().contains(e.local_position)) {
-                m_press_spin = SpinPart::Up;
-                step(m_small_change);
+    m_input->on_pointer_down = [self, orig_down](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb || nb->m_disabled || nb->m_arena_spin_active) return;
+        if (e.button == PointerButton::Primary && nb->spin_buttons_visible()) {
+            if (nb->input_local_up_rect().contains(e.local_position)) {
+                nb->m_press_spin = SpinPart::Up;
+                nb->step(nb->m_small_change);
                 return;
             }
-            if (input_local_down_rect().contains(e.local_position)) {
-                m_press_spin = SpinPart::Down;
-                step(-m_small_change);
+            if (nb->input_local_down_rect().contains(e.local_position)) {
+                nb->m_press_spin = SpinPart::Down;
+                nb->step(-nb->m_small_change);
                 return;
             }
         }
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_pointer_up = [this, alive, orig_up](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (m_arena_spin_active) return;
-        if (m_press_spin != SpinPart::None) {
-            m_press_spin = SpinPart::None;
-            mark_needs_paint();
+    m_input->on_pointer_up = [self, orig_up](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb || nb->m_arena_spin_active) return;
+        if (nb->m_press_spin != SpinPart::None) {
+            nb->m_press_spin = SpinPart::None;
+            nb->mark_needs_paint();
             return;
         }
         if (orig_up) orig_up(e);
     };
 
-    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_spin_active = false;
-        if (m_hover_spin != SpinPart::None || m_press_spin != SpinPart::None) {
-            m_hover_spin = SpinPart::None;
-            m_press_spin = SpinPart::None;
-            mark_needs_paint();
+    m_input->on_pointer_cancel = [self, orig_cancel](PointerEvent& e) {
+        auto* nb = self.get();
+        if (!nb) return;
+        nb->m_arena_spin_active = false;
+        if (nb->m_hover_spin != SpinPart::None || nb->m_press_spin != SpinPart::None) {
+            nb->m_hover_spin = SpinPart::None;
+            nb->m_press_spin = SpinPart::None;
+            nb->mark_needs_paint();
         }
         if (orig_cancel) orig_cancel(e);
     };
 
-    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
-        if (alive.expired()) return;
+    m_input->on_focus = [self, orig_focus](FocusEvent& e) {
+        if (!self) return;
         if (orig_focus) orig_focus(e);
-        if (alive.expired()) return;
-        if (!m_disabled) {
+        auto* nb = self.get();
+        if (!nb) return;
+        if (!nb->m_disabled) {
             if (e.gained_focus) {
-                m_input->select_all();
+                nb->m_input->select_all();
             } else {
-                commit_text_if_editing();
+                nb->commit_text_if_editing();
             }
-            update_input_padding();
-            mark_needs_paint();
+            if (auto* cur = self.get()) {
+                cur->update_input_padding();
+                cur->mark_needs_paint();
+            }
         }
     };
 
-    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
-        if (alive.expired() || m_disabled) return KeyEventResult::Ignored;
+    m_input->on_key_event = [self, orig_key](const KeyEvent& e) -> KeyEventResult {
+        auto* nb = self.get();
+        if (!nb || nb->m_disabled) return KeyEventResult::Ignored;
         if (e.is_down_or_repeat()) {
             if (e.logical_key == LogicalKey::arrow_up) {
-                step(m_small_change);
+                nb->step(nb->m_small_change);
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::arrow_down) {
-                step(-m_small_change);
+                nb->step(-nb->m_small_change);
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::page_up) {
-                step(m_large_change);
+                nb->step(nb->m_large_change);
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::page_down) {
-                step(-m_large_change);
+                nb->step(-nb->m_large_change);
                 return KeyEventResult::Handled;
             }
         }

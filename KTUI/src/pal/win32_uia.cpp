@@ -170,7 +170,10 @@ public:
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern_id, IUnknown** ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         if (!node) return S_OK;
 
         const A11yRole role = node->info.role;
@@ -198,7 +201,10 @@ public:
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID prop_id, VARIANT* ret) override {
         if (!ret) return E_POINTER;
         VariantInit(ret);
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         if (!node) return S_OK;
 
         switch (prop_id) {
@@ -428,7 +434,10 @@ public:
     HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* ret) override {
         if (!ret) return E_POINTER;
         *ret = ToggleState_Off;
-        if (const SemanticNode* node = resolve_node()) {
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (const SemanticNode* node = resolve_node_locked(host.get())) {
             if (node->info.state & A11yState_Mixed) *ret = ToggleState_Indeterminate;
             else if (node->info.state & A11yState_Checked) *ret = ToggleState_On;
         }
@@ -459,7 +468,10 @@ public:
     HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL* ret) override {
         if (!ret) return E_POINTER;
         *ret = FALSE;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) return UIA_E_ELEMENTNOTAVAILABLE;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         if (!node || node->info.role != A11yRole::RadioButton) return UIA_E_ELEMENTNOTAVAILABLE;
         *ret = (node->info.state & A11yState_Selected) ? TRUE : FALSE;
         return S_OK;
@@ -498,9 +510,21 @@ public:
     HRESULT STDMETHODCALLTYPE get_Value(BSTR* ret) override {
         if (!ret) return E_POINTER;
         *ret = nullptr;
-        if (const SemanticNode* node = resolve_node()) {
-            const std::wstring w = utf8_to_wide_uia(node->info.value);
-            *ret = SysAllocString(w.c_str());
+        auto host = m_host.lock();
+        if (!host) {
+            *ret = SysAllocString(L"");
+            return S_OK;
+        }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (const SemanticNode* node = resolve_node_locked(host.get())) {
+            const bool is_password = (node->info.role == A11yRole::PasswordField) ||
+                                     ((node->info.state & A11yState_Password) != 0);
+            if (is_password) {
+                *ret = SysAllocString(L"");
+            } else {
+                const std::wstring w = utf8_to_wide_uia(node->info.value);
+                *ret = SysAllocString(w.c_str());
+            }
         } else {
             *ret = SysAllocString(L"");
         }
@@ -510,7 +534,10 @@ public:
     HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL* ret) override {
         if (!ret) return E_POINTER;
         *ret = FALSE;
-        if (const SemanticNode* node = resolve_node()) {
+        auto host = m_host.lock();
+        if (!host) return S_OK;
+        std::lock_guard<std::mutex> lk(host->mtx);
+        if (const SemanticNode* node = resolve_node_locked(host.get())) {
             *ret = ((node->info.state & A11yState_ReadOnly) != 0) ? TRUE : FALSE;
         }
         return S_OK;
@@ -530,35 +557,50 @@ public:
 
     HRESULT STDMETHODCALLTYPE get_Value(double* ret) override {
         if (!ret) return E_POINTER;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) { *ret = 0.0; return S_OK; }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         *ret = node ? node->info.range_value : 0.0;
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE get_Maximum(double* ret) override {
         if (!ret) return E_POINTER;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) { *ret = 0.0; return S_OK; }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         *ret = node ? node->info.range_max : 0.0;
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE get_Minimum(double* ret) override {
         if (!ret) return E_POINTER;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) { *ret = 0.0; return S_OK; }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         *ret = node ? node->info.range_min : 0.0;
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE get_LargeChange(double* ret) override {
         if (!ret) return E_POINTER;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) { *ret = 0.0; return S_OK; }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         *ret = node ? (node->info.range_step * 5.0) : 0.0;
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE get_SmallChange(double* ret) override {
         if (!ret) return E_POINTER;
-        const SemanticNode* node = resolve_node();
+        auto host = m_host.lock();
+        if (!host) { *ret = 0.0; return S_OK; }
+        std::lock_guard<std::mutex> lk(host->mtx);
+        const SemanticNode* node = resolve_node_locked(host.get());
         *ret = node ? node->info.range_step : 0.0;
         return S_OK;
     }
@@ -579,13 +621,6 @@ private:
         if (!host || !host->alive || !host->bridge) return nullptr;
         host->bridge->ensure_a11y_tree_synced();
         return host->bridge->find_semantic_node(m_node_id);
-    }
-
-    const SemanticNode* resolve_node() const noexcept {
-        auto host = m_host.lock();
-        if (!host) return nullptr;
-        std::lock_guard<std::mutex> lk(host->mtx);
-        return resolve_node_locked(host.get());
     }
 
     std::atomic<LONG> m_ref{1};

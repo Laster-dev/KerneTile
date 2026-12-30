@@ -160,15 +160,9 @@ void RenderMenuFlyout::close_submenu() {
     m_sub_client_rect = Rect{};
     if (m_sub_overlay_id != 0) {
         uint64_t sid = m_sub_overlay_id;
-        Window* host_win = m_sub_overlay_win;
         m_sub_overlay_id = 0;
-        m_sub_overlay_win = nullptr;
         m_open_sub_index = -1;
-        if (host_win && Window::is_live_window(host_win) && !host_win->is_closed()) {
-            host_win->hide_overlay(sid);
-        } else if (Window* win = Window::active_window()) {
-            win->hide_overlay(sid);
-        }
+        if (auto* owner = m_host.get()) owner->hide_overlay(sid);
     }
 }
 
@@ -179,33 +173,27 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     const auto& it = m_items[static_cast<size_t>(idx)];
     if (it.disabled() || it.sub_items().empty()) return;
 
-    Window* win = Window::active_window();
+    Window* win = m_host.get();
     if (!win) return;
 
     auto sub_id = std::make_shared<uint64_t>(0);
     auto close_all = m_on_close_all ? m_on_close_all : m_on_close;
-    auto alive = m_alive;
-    auto notify_parent = [this, alive]() {
-        if (!*alive) return;
-        clear_aim_cone();
-        if (m_on_pointer_activity) m_on_pointer_activity();
+    const MountedBoxRef parent(this);
+    auto notify_parent = [parent]() {
+        if (!parent) return;
+        parent->clear_aim_cone();
+        if (parent->m_on_pointer_activity) parent->m_on_pointer_activity();
     };
     auto sub = make_render_node<RenderMenuFlyout>(
         it.sub_items(),
-        [win, sub_id]() {
-            if (*sub_id != 0) {
-                uint64_t id = *sub_id;
-                *sub_id = 0;
-                if (win && Window::is_live_window(win) && !win->is_closed()) {
-                    win->hide_overlay(id);
-                } else if (Window* w = Window::active_window()) {
-                    w->hide_overlay(id);
-                }
-            }
+        [host = m_host, sub_id]() {
+            const auto id = std::exchange(*sub_id, 0);
+            if (auto* owner = host.get(); owner && id) owner->hide_overlay(id);
         },
         close_all,
         std::move(notify_parent));
 
+    sub->set_host(m_host);
     sub->set_popup_mode(m_popup_mode);
 
     Vec2 sub_sz = sub->compute_ideal_size();
@@ -246,19 +234,25 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
     entry.presentation_mode = m_popup_mode;
 
     m_sub_client_rect = Rect::from_xywh(std::round(gx), std::round(gy) - win->titlebar_height(), sub_sz.x, sub_sz.y);
-    m_sub_overlay_win = win;
+    entry.on_dismiss = [parent, sub_id]() {
+        *sub_id = 0;
+        if (parent) {
+            parent->m_sub_overlay_id = 0;
+            parent->m_open_sub_index = -1;
+        }
+    };
     m_sub_overlay_id = win->show_overlay(std::move(entry));
     *sub_id = m_sub_overlay_id;
     if (m_sub_overlay_id == 0) {
-        m_sub_overlay_win = nullptr;
         m_open_sub_index = -1;
     } else {
         m_open_sub_index = idx;
         const float anchor_gx = std::round(gx);
         const float anchor_gy = std::round(gy);
         auto cur_pos_state = std::make_shared<Vec2>(Vec2{anchor_gx, anchor_gy});
-        sub->set_on_size_changed([this, alive, win, sub_id, anchor_gx, anchor_gy, cur_pos_state, use_os, my_pos](Vec2 new_sz) {
-            if (*sub_id == 0 || !win || !Window::is_live_window(win) || win->is_closed()) return;
+        sub->set_on_size_changed([parent, host = m_host, sub_id, anchor_gx, anchor_gy, cur_pos_state, use_os, my_pos](Vec2 new_sz) {
+            auto* win = host.get();
+            if (!*sub_id || !win || !parent || parent->m_sub_overlay_id != *sub_id) return;
             float nx = anchor_gx;
             float ny = anchor_gy;
             if (use_os) {
@@ -284,9 +278,9 @@ void RenderMenuFlyout::open_submenu_for(int idx) {
                 *cur_pos_state = Vec2{nx, ny};
                 win->set_overlay_position(*sub_id, Vec2{nx, ny});
             }
-            win->set_overlay_size(*sub_id, new_sz);
-            if (*alive && m_sub_overlay_id == *sub_id) {
-                m_sub_client_rect = Rect::from_xywh(nx, ny - win->titlebar_height(), new_sz.x, new_sz.y);
+            if (host && *sub_id) win->set_overlay_size(*sub_id, new_sz);
+            if (host && parent && *sub_id && parent->m_sub_overlay_id == *sub_id) {
+                parent->m_sub_client_rect = Rect::from_xywh(nx, ny - win->titlebar_height(), new_sz.x, new_sz.y);
             }
         });
     }

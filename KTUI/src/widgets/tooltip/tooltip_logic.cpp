@@ -60,7 +60,7 @@ void RenderTooltipArea::paint(PaintContext& ctx) {
 
 void RenderTooltipArea::show_tooltip() {
     if (m_text.empty() || m_popup_handle.is_open()) return;
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return;
 
     auto popup = make_render_node<RenderTooltipPopup>(m_text);
@@ -69,7 +69,8 @@ void RenderTooltipArea::show_tooltip() {
     }
     Vec2 sz = popup->compute_ideal_size();
     Vec2 g = global_offset();
-    float th = win->titlebar_height();
+    const float th = win->titlebar_height();
+    const float origin_y = win->window_origin_y_for_node(this);
     const bool use_os = win->should_use_os_popup(m_popup_mode);
     const Rect bounds = use_os
         ? win->monitor_work_area_in_window_coords()
@@ -78,9 +79,9 @@ void RenderTooltipArea::show_tooltip() {
     // 默认居中显示在目标控件正上方，顶部空间不足时自动翻转至正下方
     float gx = g.x + (size().x - sz.x) * 0.5f;
     gx = std::clamp(gx, bounds.min_x + 6.0f, std::max(bounds.min_x + 6.0f, bounds.max_x - sz.x - 6.0f));
-    float gy = g.y + th - sz.y - 6.0f;
+    float gy = g.y + origin_y - sz.y - 6.0f;
     if (gy < bounds.min_y + 6.0f) {
-        gy = g.y + th + size().y + 6.0f;
+        gy = g.y + origin_y + size().y + 6.0f;
     }
     gy = std::clamp(gy, bounds.min_y + 6.0f, std::max(bounds.min_y + 6.0f, bounds.max_y - sz.y - 6.0f));
 
@@ -104,19 +105,20 @@ void RenderTooltipArea::sync_open_tooltip() {
     auto popup = m_popup.lock();
     if (!popup) return;
     popup->set_text(m_text);
-    Window* win = Window::active_window();
+    Window* win = m_popup_handle.host_window();
     if (!win) return;
     Vec2 sz = popup->compute_ideal_size();
     Vec2 g = global_offset();
-    float th = win->titlebar_height();
+    const float th = win->titlebar_height();
+    const float origin_y = win->window_origin_y_for_node(this);
     const bool use_os = win->should_use_os_popup(m_popup_mode);
     const Rect bounds = use_os
         ? win->monitor_work_area_in_window_coords()
         : Rect::from_xywh(0.0f, th, win->size().x, std::max(0.0f, win->size().y - th));
     float gx = std::clamp(g.x + (size().x - sz.x) * 0.5f,
                           bounds.min_x + 6.0f, std::max(bounds.min_x + 6.0f, bounds.max_x - sz.x - 6.0f));
-    float gy = g.y + th - sz.y - 6.0f;
-    if (gy < bounds.min_y + 6.0f) gy = g.y + th + size().y + 6.0f;
+    float gy = g.y + origin_y - sz.y - 6.0f;
+    if (gy < bounds.min_y + 6.0f) gy = g.y + origin_y + size().y + 6.0f;
     gy = std::clamp(gy, bounds.min_y + 6.0f, std::max(bounds.min_y + 6.0f, bounds.max_y - sz.y - 6.0f));
     win->set_overlay_size(m_popup_handle.id(), sz);
     win->set_overlay_position(m_popup_handle.id(), Vec2{std::round(gx), std::round(gy)});

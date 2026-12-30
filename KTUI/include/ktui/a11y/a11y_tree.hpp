@@ -17,19 +17,29 @@ public:
         m_nodes.clear();
         m_id_to_index.clear();
         m_id_to_box.clear();
+        m_box_to_id.clear();
         m_focused_id = 0u;
     }
 
     void forget_node(RenderBox* box) noexcept {
         if (!box) return;
-        const uint32_t id = box->a11y_id();
-        auto it = m_id_to_box.find(id);
-        if (it != m_id_to_box.end() && it->second == box) {
-            m_id_to_box.erase(it);
-        }
-        if (m_focused_id == id) {
-            m_focused_id = 0u;
-        }
+        auto reverse = m_box_to_id.find(box);
+        if (reverse == m_box_to_id.end()) return;
+        const uint32_t id = reverse->second;
+        m_box_to_id.erase(reverse);
+        m_id_to_box.erase(id);
+        if (m_focused_id == id) m_focused_id = 0u;
+
+        // Keep snapshot indices stable until rebuild, but unlink this node now.
+        auto index = m_id_to_index.find(id);
+        if (index == m_id_to_index.end()) return;
+        auto& node = m_nodes[index->second];
+        if (auto* prev = lookup(node.prev_sibling_id)) prev->next_sibling_id = node.next_sibling_id;
+        else if (auto* parent = lookup(node.parent_id)) parent->first_child_id = node.next_sibling_id;
+        if (auto* next = lookup(node.next_sibling_id)) next->prev_sibling_id = node.prev_sibling_id;
+        node.info.state |= A11yState_Hidden;
+        m_id_to_index.erase(index);
+        ++m_revision;
     }
 
     void rebuild(RenderBox* root_box,
@@ -38,10 +48,7 @@ public:
                  float titlebar_h,
                  Vec2 window_size,
                  const std::string& window_title) {
-        m_nodes.clear();
-        m_id_to_index.clear();
-        m_id_to_box.clear();
-        m_focused_id = 0u;
+        clear();
 
         // 根节点 (Window)
         SemanticNode root_node{};
@@ -81,7 +88,7 @@ public:
 
     [[nodiscard]] RenderBox* find_box(uint32_t id) const noexcept {
         auto it = m_id_to_box.find(id);
-        return (it != m_id_to_box.end()) ? it->second : nullptr;
+        return (it != m_id_to_box.end()) ? it->second.get() : nullptr;
     }
 
     [[nodiscard]] uint32_t hit_test(PointF win_pt) const noexcept {
@@ -96,6 +103,11 @@ public:
     }
 
 private:
+    SemanticNode* lookup(uint32_t id) noexcept {
+        auto it = m_id_to_index.find(id);
+        return it == m_id_to_index.end() ? nullptr : &m_nodes[it->second];
+    }
+
     void link_child(uint32_t parent_id, uint32_t child_id) {
         auto pit = m_id_to_index.find(parent_id);
         auto cit = m_id_to_index.find(child_id);
@@ -164,6 +176,7 @@ private:
                 m_nodes.push_back(std::move(sn));
                 m_id_to_index[id] = idx;
                 m_id_to_box[id] = box;
+                m_box_to_id[box] = id;
                 link_child(parent_semantic_id, id);
 
                 if (box == focused_box) {
@@ -180,7 +193,8 @@ private:
 
     std::vector<SemanticNode> m_nodes;
     std::unordered_map<uint32_t, size_t> m_id_to_index;
-    std::unordered_map<uint32_t, RenderBox*> m_id_to_box;
+    std::unordered_map<uint32_t, MountedBoxRef<>> m_id_to_box;
+    std::unordered_map<RenderBox*, uint32_t> m_box_to_id;
     uint32_t m_focused_id{0u};
     uint64_t m_revision{0u};
 };

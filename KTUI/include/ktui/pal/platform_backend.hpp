@@ -163,6 +163,8 @@ public:
     virtual void on_dpi_changed(Fn<void(float new_dpi)> handler) = 0;
     virtual void on_focus_changed(Fn<void(bool focused)> handler) = 0;
     virtual void close() = 0;
+    // A final notification (e.g. Win32 destroying an owned HWND) cannot be vetoed.
+    [[nodiscard]] virtual bool can_cancel_close() const noexcept { return true; }
 };
 
 // 跨平台平台抽象层统一后端接口

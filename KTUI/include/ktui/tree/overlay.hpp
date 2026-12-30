@@ -50,12 +50,16 @@ public:
     OverlayManager() = default;
     ~OverlayManager() = default;
 
+    void set_on_detach(Fn<void(RenderNode*)> hook) { m_on_detach = std::move(hook); }
+
     // 显示一个浮层条目，返回其全局唯一 ID
     uint64_t show(OverlayEntry entry) {
         if (entry.id == 0) {
             entry.id = m_next_id++;
         }
         if (entry.content) {
+            assert(!entry.content->parent() && "Detach a child before showing it as an overlay");
+            entry.content->set_subtree_detached(false);
             entry.content->set_offset(entry.global_pos);
         }
         m_entries.push_back(std::move(entry));
@@ -176,15 +180,25 @@ public:
         }
 
         // 2. 快照后先布局（确定真实尺寸再算居中偏移），再在最顶层绘制各个浮层
-        std::vector<OverlayEntry> snapshot = m_entries;
-        for (auto& entry : snapshot) {
-            if (!entry.content) continue;
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        struct Snapshot {
+            OverlayEntry entry;
+            uint64_t generation;
+        };
+        std::vector<Snapshot> snapshot;
+        snapshot.reserve(m_entries.size());
+        for (const auto& e : m_entries) {
+            if (e.content) snapshot.push_back({e, e.content->mount_generation()});
+        }
+        for (auto& [entry, generation] : snapshot) {
+            if (!entry.content->is_mount_current(generation)) continue;
 
             // 布局浮层内容
             BoxConstraints constraints = (entry.size.x > 0.0f && entry.size.y > 0.0f)
                 ? BoxConstraints::tight(entry.size)
                 : BoxConstraints::loose(window_size);
             entry.content->layout(constraints);
+            if (!entry.content->is_mount_current(generation)) continue;
             entry.content->clear_dirty_recursive();
 
             if (entry.center_in_viewport) {
@@ -285,10 +299,14 @@ public:
         return false;
     }
 
-    void forget_node(RenderBox* node) noexcept { (void)node; }
-
 private:
-    static void finish_dismiss(OverlayEntry& entry) {
+    Fn<void(RenderNode*)> m_on_detach;
+    void finish_dismiss(OverlayEntry& entry) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
+        if (entry.content) {
+            entry.content->set_subtree_detached(true);
+            if (m_on_detach) m_on_detach(entry.content.get());
+        }
         DeferredUnmountQueue::global().defer(entry.content);
         if (entry.on_dismiss) entry.on_dismiss();
     }

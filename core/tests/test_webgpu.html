@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>KerneTile WebGPU frame regression</title>
+<div style="width:103px;height:67px"><canvas id="canvas"></canvas></div>
+<pre id="log"></pre>
+<script src="test_webgpu.js"></script>
+<script>
+const log = text => document.getElementById('log').textContent += text + '\n';
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const errors = [];
+
+function snapshot(canvas) {
+    // Copy during the frame, before WebGPU presents and discards the surface.
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext('2d');
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, copy.width, copy.height);
+}
+
+function same(a, b, label) {
+    check(a.width === b.width && a.height === b.height, label + ' size');
+    const i = a.data.findIndex((v, i) => v !== b.data[i]);
+    check(i === -1, label + ' changed byte ' + i);
+}
+
+async function run() {
+    check(navigator.gpu, 'WebGPU unavailable');
+    const app = await createWebGpuTest();
+    const state = () => app.ktuiGpuStates.values().next().value;
+    async function ready() {
+        const shared = await app.ktuiGpuSharedPromise;
+        check(shared && app._gpu_ready(), 'GPU did not become ready');
+        shared.device.addEventListener('uncapturederror', e => errors.push(e.error.message));
+        return shared.device;
+    }
+    app._start_test(1);
+    const device = await ready();
+    const info = device.adapterInfo;
+    if (info) log('Adapter ' + info.vendor + ' ' + info.architecture);
+    check(app._draw_test(1, 0, 0) > 0, 'initial submit');
+    const blurred = snapshot(state().canvas);
+    const rgb = (frame, x, y) => {
+        const i = (y * frame.width + x) * 4;
+        return Array.from(frame.data.slice(i, i + 3)).join(',');
+    };
+    const center = rgb(blurred, 50, 33);
+    log('Blur RGB ' + center);
+    const [r, g, b] = center.split(',').map(Number);
+    check(r > 30 && b > 30 && g < 60, 'blur did not mix red and blue');
+    check(rgb(blurred, 4, 33) === '255,0,0' && rgb(blurred, 102, 66) === '0,0,255', 'scene');
+    check(rgb(blurred, 25, 15) === '0,255,0', 'foreground');
+    check(rgb(blurred, 21, 49) === '0,255,255' && rgb(blurred, 70, 49) === '255,255,0', 'atlases');
+    check(app._draw_test(0, 0, 0) > 0, 'remove filter');
+    const plain = snapshot(state().canvas);
+    check(rgb(plain, 50, 33) === '255,0,0', 'filter persisted');
+    check(app._draw_test(0, 0, 0) === 0, 'expected empty frame');
+    same(plain, snapshot(state().canvas), 'empty frame');
+    const dirty = app._draw_test(0, 1, 0);
+    check(dirty > 0 && dirty < 35, 'expected partial frame, got ' + dirty);
+    const partial = snapshot(state().canvas);
+    check(rgb(partial, 4, 4) === '0,255,0' && rgb(partial, 102, 66) === '0,0,255', 'partial update');
+    check(app._draw_test(1, 1, 1) > 0, 'resize');
+    const resized = snapshot(state().canvas);
+    check(resized.width === 99 && resized.height === 65 && rgb(resized, 98, 64) === '0,0,255', 'resize edge');
+    log('Empty, partial and resized frames passed');
+    await device.queue.onSubmittedWorkDone();
+    const oldCanvas = state().canvas;
+    device.destroy();
+    await device.lost;
+    check(!app._gpu_ready() && oldCanvas.style.display === 'none', 'device lost');
+    check(!app._present_again(), 'should fall back while restarting');
+    const replacement = await ready();
+    check(replacement !== device && !oldCanvas.isConnected && app.ktuiGpuStates.size === 1, 'stale device');
+    check(app._present_again(), 'resubmit after loss');
+    same(resized, snapshot(state().canvas), 'restored frame');
+    await replacement.queue.onSubmittedWorkDone();
+    app._stop_test();
+    check(!app.ktuiGpuStates.size && document.querySelectorAll('canvas').length === 1, 'cleanup');
+    log('Device recovery and cleanup passed');
+
+    // Reproduce loss between requestDevice and pipeline creation using an
+    // already lost native device. Only intercept one adapter request.
+    replacement.destroy();
+    await replacement.lost;
+    const request = navigator.gpu.requestAdapter;
+    try {
+        navigator.gpu.requestAdapter = async () => ({requestDevice: async () => replacement});
+        app._start_test(0);
+        await app.ktuiGpuSharedPromise.catch(() => {});
+    } finally {
+        navigator.gpu.requestAdapter = request;
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(!app._gpu_ready(), 'lost device incorrectly reported ready during startup');
+    check(app._draw_test(1, 0, 0) === -1, 'expected CPU fallback after startup loss');
+    await ready();
+    check(app._present_again(), 'retry after startup loss');
+    same(blurred, snapshot(state().canvas), 'startup recovery');
+    app._stop_test();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(!errors.length, errors.join('\n'));
+    log('Startup recovery passed');
+}
+
+run().then(() => log('PASS')).catch(e => log('FAIL ' + e + '\n' + e.stack));
+</script>

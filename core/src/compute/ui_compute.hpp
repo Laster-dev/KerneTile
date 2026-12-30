@@ -44,6 +44,11 @@ struct ScrollBlitOp {
     uint8_t extra_dirty_count{0};
 };
 
+// A frame borrows CPU storage until submit returns. Tiles describe writes to a
+// persistent output. Empty tiles only present its previous contents. The first
+// frame after a size/device change must cover the grid, including empty tiles.
+// Atlas rectangles are deltas against the last successful composition. A new
+// texture must always start from the complete pixel span, even with deltas.
 struct Frame {
     uint32_t width;
     uint32_t height;
@@ -69,12 +74,19 @@ struct Frame {
     bool full_frame{false};
     // 图表水平增量滚动：多区域整数像素平移 + 每区域额外强制重绘矩形
     std::vector<ScrollBlitOp> chart_scroll_blits{};
+    uint32_t backdrop_split{UINT32_MAX}; // first filter, shared by all compute passes
+
+    [[nodiscard]] bool covers_output() const noexcept {
+        return width && height && tiles.size() == ((uint64_t(width) + 15) / 16) * ((uint64_t(height) + 15) / 16);
+    }
 };
 
 class Backend {
 public:
     virtual ~Backend() = default;
     virtual bool ready() const noexcept = 0;
+    // Distinguish an asynchronous device failure from a backend still starting up.
+    virtual bool device_lost() const noexcept { return false; }
     virtual bool supports_scroll_blit() const noexcept { return false; }
     virtual bool submit(const Frame& frame) = 0;
     virtual bool submit_external_d3d12(const Frame& frame, const ExternalD3D12DrawParams& params) {

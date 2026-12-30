@@ -108,7 +108,7 @@ void RenderTextBlock::setup_behavior() {
                 notify_selection_changed();
                 mark_needs_paint();
             }
-            if (Window* win = Window::active_window()) {
+            if (Window* win = Window::for_node(this)) {
                 win->focus_manager().request_focus(this);
             }
             open_context_menu(e.position);
@@ -121,7 +121,7 @@ void RenderTextBlock::setup_behavior() {
         const bool is_touch = (e.device_kind == PointerDeviceKind::Touch);
         if (is_touch) return;
 
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
         }
 
@@ -269,7 +269,7 @@ void RenderTextBlock::setup_behavior() {
     m_touch_long_press.touch_only = true;
     m_touch_long_press.on_long_press_start = [this](const PointerEvent& ev) {
         if (!m_data.selection_enabled || m_data.text.empty()) return;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
         }
         if (!has_selection()) {
@@ -391,12 +391,16 @@ void RenderTextBlock::move_caret_vertical(int delta, bool keep_selection) {
 }
 
 void RenderTextBlock::open_context_menu(Vec2 client_pos) {
+    Window* win = Window::for_node(this);
+    if (!win) return;
     m_click_count = 0;
     m_last_click_time = {};
     const std::string copy_snapshot = selected_text();
 
+    const MountedBoxRef<RenderTextBlock> self(this);
     TextContextMenuActions actions;
     actions.owner_alive = alive_token();
+    actions.owner_mount = MountedBoxRef<>(this);
     actions.read_only = true;
     actions.can_copy = !copy_snapshot.empty();
     actions.can_select_all = !m_data.text.empty();
@@ -405,20 +409,19 @@ void RenderTextBlock::open_context_menu(Vec2 client_pos) {
             Clipboard::set_text(copy_snapshot);
         }
     };
-    actions.on_select_all = [this]() {
-        if (Window* win = Window::active_window()) {
-            win->focus_manager().request_focus(this);
+    actions.on_select_all = [self]() {
+        auto* tb = self.get();
+        if (!tb) return;
+        if (Window* host_win = Window::for_node(tb)) {
+            host_win->focus_manager().request_focus(tb);
         }
-        select_all();
+        if (auto* cur = self.get()) cur->select_all();
     };
     m_context_popup.close();
-    auto alive = alive_token();
-    Window* win = Window::active_window();
-    uint64_t overlay_id = show_winui_text_context_menu(client_pos, actions, [this, alive]() {
-        if (alive.expired()) return;
-        m_context_popup.reset_tracking();
-    });
-    if (overlay_id != 0 && win) {
+    uint64_t overlay_id = show_winui_text_context_menu(client_pos, actions, [self]() {
+        if (auto* tb = self.get()) tb->m_context_popup.reset_tracking();
+    }, win);
+    if (overlay_id != 0) {
         m_context_popup.attach_external(win, overlay_id);
     }
 }

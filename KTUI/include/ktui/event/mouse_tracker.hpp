@@ -31,9 +31,10 @@ public:
     void handle_pointer_removed(int32_t device_id, const PointerEvent& src_event) {
         auto it = m_devices.find(device_id);
         if (it == m_devices.end()) return;
-        std::vector<RenderBox*> old_chain = std::move(it->second.annotations);
+        const auto revision = ++m_update_revision;
+        auto old_chain = std::move(it->second.annotations);
         m_devices.erase(it);
-        dispatch_exits(old_chain, src_event);
+        dispatch_exits(old_chain, src_event, revision);
         resolve_and_notify_cursor();
     }
 
@@ -54,6 +55,8 @@ public:
         state.last_event = event;
         state.connected = true;
 
+        // A nested update owns the scratch buffers from that point on.
+        const auto revision = ++m_update_revision;
         m_next_chain_scratch.clear();
         m_next_locals_scratch.clear();
         m_next_chain_scratch.reserve(hit_result.size());
@@ -61,46 +64,49 @@ public:
         for (const auto& entry : hit_result.path()) {
             if (!entry.target) continue;
             if (std::find(m_next_chain_scratch.begin(), m_next_chain_scratch.end(), entry.target) == m_next_chain_scratch.end()) {
-                m_next_chain_scratch.push_back(entry.target);
+                m_next_chain_scratch.emplace_back(entry.target);
                 m_next_locals_scratch.push_back(entry.local_position);
             }
         }
 
         // 计算离开集合（旧有新无，保持内->外顺序）与进入集合（新有旧无，反转为外->内顺序）
         m_exited_scratch.clear();
-        for (RenderBox* old_node : state.annotations) {
+        for (const auto& old : state.annotations) {
+            auto* old_node = old.get();
+            if (!old_node) continue;
             if (std::find(m_next_chain_scratch.begin(), m_next_chain_scratch.end(), old_node) == m_next_chain_scratch.end()) {
-                m_exited_scratch.push_back(old_node);
+                m_exited_scratch.push_back(old);
             }
         }
 
         m_entered_scratch.clear();
         m_entered_locals_scratch.clear();
         for (size_t i = m_next_chain_scratch.size(); i > 0; --i) {
-            RenderBox* node = m_next_chain_scratch[i - 1];
+            RenderBox* node = m_next_chain_scratch[i - 1].get();
             if (std::find(state.annotations.begin(), state.annotations.end(), node) == state.annotations.end()) {
-                m_entered_scratch.push_back(node);
+                m_entered_scratch.push_back(m_next_chain_scratch[i - 1]);
                 m_entered_locals_scratch.push_back(m_next_locals_scratch[i - 1]);
             }
         }
 
         state.annotations.assign(m_next_chain_scratch.begin(), m_next_chain_scratch.end());
 
-        m_destroyed_in_dispatch.clear();
 
         // 1. 先派发 Exit（内 -> 外）
-        dispatch_exits(m_exited_scratch, event);
+        dispatch_exits(m_exited_scratch, event, revision);
+        if (revision != m_update_revision) return;
 
         // 2. 再派发 Enter（外 -> 内）
         for (size_t i = 0; i < m_entered_scratch.size(); ++i) {
-            RenderBox* node = m_entered_scratch[i];
-            if (!node || is_destroyed_in_dispatch(node)) continue;
+            RenderBox* node = m_entered_scratch[i].get();
+            if (!node) continue;
             node->is_hovered = true;
             if (node->on_pointer_enter) {
                 PointerEnterEvent enter_ev;
                 copy_pointer_metadata(enter_ev, event);
                 enter_ev.local_position = m_entered_locals_scratch[i];
                 node->on_pointer_enter(enter_ev);
+                if (revision != m_update_revision) return;
             }
         }
 
@@ -110,14 +116,15 @@ public:
         const bool dispatch_hover = event.is_hover() && !event.down() &&
             (!event.synthesized || !m_exited_scratch.empty() || !m_entered_scratch.empty());
         if (dispatch_hover) {
-            for (const auto& entry : hit_result.path()) {
-                RenderBox* target = entry.target;
-                if (!target || is_destroyed_in_dispatch(target)) continue;
+            for (size_t i = 0; i < m_next_chain_scratch.size(); ++i) {
+                RenderBox* target = m_next_chain_scratch[i].get();
+                if (!target) continue;
                 PointerHoverEvent hover_ev;
                 copy_pointer_metadata(hover_ev, event);
-                hover_ev.local_position = entry.local_position;
+                hover_ev.local_position = m_next_locals_scratch[i];
                 if (target->on_pointer_hover) {
                     target->on_pointer_hover(hover_ev);
+                    if (revision != m_update_revision) return;
                 }
                 if (hover_ev.is_propagation_stopped()) {
                     break;
@@ -125,7 +132,6 @@ public:
             }
         }
 
-        m_destroyed_in_dispatch.clear();
         resolve_and_notify_cursor();
     }
 
@@ -167,27 +173,27 @@ public:
 
     void clear_all_devices(const PointerEvent& cause_event) {
         if (m_devices.empty()) return;
-        std::vector<RenderBox*> all_exits;
+        const auto revision = ++m_update_revision;
+        std::vector<MountedBoxRef<>> all_exits;
         for (auto& kv : m_devices) {
-            for (RenderBox* node : kv.second.annotations) {
-                if (std::find(all_exits.begin(), all_exits.end(), node) == all_exits.end()) {
-                    all_exits.push_back(node);
+            for (const auto& ref : kv.second.annotations) {
+                auto* node = ref.get();
+                if (node && std::find(all_exits.begin(), all_exits.end(), node) == all_exits.end()) {
+                    all_exits.push_back(ref);
                 }
             }
         }
         m_devices.clear();
-        m_destroyed_in_dispatch.clear();
-        dispatch_exits(all_exits, cause_event);
-        m_destroyed_in_dispatch.clear();
+        dispatch_exits(all_exits, cause_event, revision);
+        if (revision != m_update_revision) return;
         set_resolved_cursor(CursorShape::Arrow);
     }
 
     void forget_node(RenderBox* node) noexcept {
         if (!node) return;
-        m_destroyed_in_dispatch.push_back(node);
         for (auto& kv : m_devices) {
             auto& vec = kv.second.annotations;
-            vec.erase(std::remove(vec.begin(), vec.end(), node), vec.end());
+            std::erase_if(vec, [node](const auto& ref) { return ref.matches(node); });
         }
     }
 
@@ -203,6 +209,7 @@ public:
     }
 
     void clear() {
+        ++m_update_revision;
         m_devices.clear();
         m_active_cursor = CursorShape::Arrow;
     }
@@ -212,7 +219,7 @@ private:
         PointF last_position{0.0f, 0.0f};
         PointerDeviceKind device_kind{PointerDeviceKind::Mouse};
         PointerEvent last_event{};
-        std::vector<RenderBox*> annotations; // 内 -> 外
+        std::vector<MountedBoxRef<>> annotations; // 内 -> 外
         bool connected{false};
     };
 
@@ -229,9 +236,11 @@ private:
         dst.timestamp_ms = src.timestamp_ms;
     }
 
-    void dispatch_exits(const std::vector<RenderBox*>& exits, const PointerEvent& src_event) {
-        for (RenderBox* old_node : exits) {
-            if (!old_node || is_destroyed_in_dispatch(old_node)) continue;
+    void dispatch_exits(const std::vector<MountedBoxRef<>>& exits, const PointerEvent& src_event,
+                        uint64_t revision) {
+        for (const auto& ref : exits) {
+            auto* old_node = ref.get();
+            if (!old_node) continue;
             // 若无其他鼠标准备悬停在同一节点上，清除 is_hovered
             if (!is_node_hovered_by_any_device(old_node)) {
                 old_node->is_hovered = false;
@@ -240,6 +249,7 @@ private:
                     copy_pointer_metadata(exit_ev, src_event);
                     exit_ev.local_position = src_event.position - old_node->global_offset();
                     old_node->on_pointer_exit(exit_ev);
+                    if (revision != m_update_revision) return;
                 }
             }
         }
@@ -259,7 +269,8 @@ private:
         CursorShape next = CursorShape::Arrow;
         for (const auto& kv : m_devices) {
             if (!kv.second.connected) continue;
-            for (RenderBox* node : kv.second.annotations) {
+            for (const auto& ref : kv.second.annotations) {
+                auto* node = ref.get();
                 if (node && node->cursor_shape != CursorShape::Defer) {
                     next = node->cursor_shape;
                     break;
@@ -280,17 +291,12 @@ private:
         }
     }
 
-    [[nodiscard]] bool is_destroyed_in_dispatch(RenderBox* node) const noexcept {
-        return std::find(m_destroyed_in_dispatch.begin(), m_destroyed_in_dispatch.end(), node) !=
-               m_destroyed_in_dispatch.end();
-    }
-
+    uint64_t m_update_revision{};
     std::unordered_map<int32_t, DeviceState> m_devices;
-    std::vector<RenderBox*> m_destroyed_in_dispatch;
-    std::vector<RenderBox*> m_next_chain_scratch;
+    std::vector<MountedBoxRef<>> m_next_chain_scratch;
     std::vector<PointF> m_next_locals_scratch;
-    std::vector<RenderBox*> m_exited_scratch;
-    std::vector<RenderBox*> m_entered_scratch;
+    std::vector<MountedBoxRef<>> m_exited_scratch;
+    std::vector<MountedBoxRef<>> m_entered_scratch;
     std::vector<PointF> m_entered_locals_scratch;
     CursorShape m_active_cursor{CursorShape::Arrow};
     Fn<void(CursorShape)> m_on_cursor_changed;

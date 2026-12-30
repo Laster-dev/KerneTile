@@ -1,3 +1,4 @@
+#include <ktui/tree/deferred_unmount.hpp>
 #include "web_backend.hpp"
 
 #include <ktui/pal/platform_backend.hpp>
@@ -514,6 +515,7 @@ public:
             to_run.swap(m_queue);
         }
         for (auto& t : to_run) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (t) t();
         }
         return to_run.size();
@@ -551,6 +553,7 @@ public:
         auto reqs = std::move(m_requests);
         m_requests.clear();
         for (const auto& r : reqs) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (r.callback) r.callback(timestamp_seconds);
         }
     }
@@ -772,7 +775,11 @@ public:
             payload += ",\"n\":\"";
             append_escaped(n->info.name);
             payload += "\",\"v\":\"";
-            append_escaped(n->info.value);
+            const bool is_password = (n->info.role == A11yRole::PasswordField) ||
+                                     ((n->info.state & A11yState_Password) != 0);
+            if (!is_password) {
+                append_escaped(n->info.value);
+            }
             payload += "\"}";
         }
         payload.push_back(']');
@@ -814,29 +821,54 @@ public:
                     stage.appendChild(root);
                 }
                 var nodes = JSON.parse(UTF8ToString($0));
-                var html = [];
+                var frag = document.createDocumentFragment();
                 for (var i = 0; i < nodes.length; ++i) {
                     var n = nodes[i];
                     var tag = 'div';
-                    var extra = '';
-                    var escAttr = function(s) {
-                        return (s || '').split(String.fromCharCode(34)).join('&quot;');
-                    };
-                    if (n.r === 3 || n.r === 4) { tag = 'button'; extra = ' type="button"'; }
-                    else if (n.r === 5 || n.r === 7) { tag = 'input'; extra = ' type="checkbox"' + ((n.s & 8) ? ' checked' : ''); }
-                    else if (n.r === $2) { tag = 'input'; extra = ' type="radio"' + ((n.s & 8) ? ' checked' : ''); }
-                    else if (n.r === 8 || n.r === 10) { tag = 'input'; extra = ' type="' + (n.r === 10 ? 'password' : 'text') + '" value="' + escAttr(n.v) + '"'; }
+                    if (n.r === 3 || n.r === 4) { tag = 'button'; }
+                    else if (n.r === 5 || n.r === 7 || n.r === $2 || n.r === 8 || n.r === 10 || n.r === 11) { tag = 'input'; }
                     else if (n.r === 9) { tag = 'textarea'; }
-                    else if (n.r === 11) { tag = 'input'; extra = ' type="range"'; }
-                    else if (n.r === 22) { extra = ' role="text"'; }
-                    var dis = (n.s & 4) ? ' disabled aria-disabled="true"' : '';
-                    var lbl = n.n ? (' aria-label="' + escAttr(n.n) + '"') : '';
-                    html.push('<' + tag + ' class="ktui-a11y-node" data-ktui-id="' + n.id + '"' + extra + dis + lbl +
-                              ' style="left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px;">' +
-                              (tag === 'button' || tag === 'div' ? n.n : (tag === 'textarea' ? n.v : '')) +
-                              (tag === 'input' ? '' : '</' + tag + '>'));
+
+                    var el = document.createElement(tag);
+                    el.className = 'ktui-a11y-node';
+                    el.setAttribute('data-ktui-id', String(n.id));
+                    el.style.left = n.x + 'px';
+                    el.style.top = n.y + 'px';
+                    el.style.width = n.w + 'px';
+                    el.style.height = n.h + 'px';
+
+                    if (n.r === 3 || n.r === 4) {
+                        el.type = 'button';
+                        el.textContent = n.n || '';
+                    } else if (n.r === 5 || n.r === 7) {
+                        el.type = 'checkbox';
+                        el.checked = ((n.s & 8) !== 0);
+                    } else if (n.r === $2) {
+                        el.type = 'radio';
+                        el.checked = ((n.s & 8) !== 0);
+                    } else if (n.r === 8 || n.r === 10) {
+                        el.type = (n.r === 10 ? 'password' : 'text');
+                        el.value = (n.r === 10 ? '' : (n.v || ''));
+                    } else if (n.r === 9) {
+                        el.value = n.v || '';
+                    } else if (n.r === 11) {
+                        el.type = 'range';
+                    } else {
+                        if (n.r === 22) el.setAttribute('role', 'text');
+                        el.textContent = n.n || '';
+                    }
+
+                    if (n.s & 4) {
+                        el.disabled = true;
+                        el.setAttribute('aria-disabled', 'true');
+                    }
+                    if (n.n) {
+                        el.setAttribute('aria-label', n.n);
+                    }
+                    frag.appendChild(el);
                 }
-                root.innerHTML = html.join('');
+                while (root.firstChild) root.removeChild(root.firstChild);
+                root.appendChild(frag);
             } catch (e) {}
         }, payload.c_str(), m_win_id, static_cast<int>(A11yRole::RadioButton), static_cast<int>(A11yActionKind::Select));
     }
@@ -847,11 +879,13 @@ public:
                                       sn->info.role == A11yRole::MultilineTextField ||
                                       sn->info.role == A11yRole::PasswordField);
                 if (is_text) {
+                    const bool is_password = (sn->info.role == A11yRole::PasswordField) ||
+                                             ((sn->info.state & A11yState_Password) != 0);
                     EM_ASM({
                         var inp = document.getElementById('ktui_ime_input');
                         if (!inp) return;
                         inp.type = ($4 ? 'password' : 'text');
-                        inp.value = UTF8ToString($5);
+                        inp.value = ($4 ? '' : UTF8ToString($5));
                         inp.setAttribute('aria-label', UTF8ToString($6));
                         inp.style.left = $0 + 'px';
                         inp.style.top = $1 + 'px';
@@ -861,8 +895,8 @@ public:
                        static_cast<int>(sn->bounds_window.min_y),
                        static_cast<int>(sn->bounds_window.width()),
                        static_cast<int>(sn->bounds_window.height()),
-                       (sn->info.role == A11yRole::PasswordField) ? 1 : 0,
-                       sn->info.value.c_str(),
+                       is_password ? 1 : 0,
+                       is_password ? "" : sn->info.value.c_str(),
                        sn->info.name.c_str());
                 }
             }

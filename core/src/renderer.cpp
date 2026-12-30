@@ -33,6 +33,7 @@ public:
     }
 
     void resize(uint32_t new_width, uint32_t new_height) override {
+        m_frame_binned = false;
         m_config.width = new_width;
         m_config.height = new_height;
         m_grid = tile::TileGrid(new_width, new_height);
@@ -55,6 +56,7 @@ public:
     }
 
     void reset_text_atlases() override {
+        m_frame_binned = false;
         m_atlas.reset();
         if (m_color_atlas) {
             m_color_atlas->reset();
@@ -73,6 +75,7 @@ public:
     }
 
     void begin_frame() override {
+        m_frame_binned = false;
         // 图集满载或发生溢出时在帧首执行安全驱逐/倍增扩容，避免高 DPI + CJK 场景单帧循环溢出丢字
         if (m_atlas.has_overflowed() || m_atlas.get_utilization() >= 0.92) {
             const bool overflowed = m_atlas.has_overflowed();
@@ -1167,6 +1170,7 @@ public:
             m_last_scene_stats = m_last_stats;
         }
 #endif
+        m_frame_binned = true;
         m_has_pending_gpu_frame = true;
     }
 
@@ -1288,6 +1292,11 @@ public:
     void invalidate_external_device_objects() override {
         if (m_backend) {
             m_backend->invalidate_device_objects();
+            m_gpu_full_frame = true;
+            m_gpu_active = false;
+            m_pending_gpu_scroll_blit = {};
+            m_pending_chart_scroll_blits.clear();
+            m_prev_reveal_boxes.clear();
         }
     }
 
@@ -1320,11 +1329,13 @@ public:
     }
 
     compute::Frame build_compute_frame(bool force_all_tiles, bool consume_dirty) {
-        bool has_backdrop_filter = false;
+        uint32_t backdrop_split = UINT32_MAX;
         std::vector<math::Rect> cur_reveal_boxes;
-        for (const auto& p : m_primitives) {
-            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                has_backdrop_filter = true;
+        for (uint32_t i = 0; i < m_primitives.size(); ++i) {
+            const auto& p = m_primitives[i];
+            if (backdrop_split == UINT32_MAX &&
+                (p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
+                backdrop_split = i;
             }
             if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsPointerReveal)) != 0 &&
                 p.shadow_blur > 0.001f) {
@@ -1337,7 +1348,7 @@ public:
                 });
             }
         }
-        const bool full_frame = force_all_tiles || m_gpu_full_frame || has_backdrop_filter;
+        const bool full_frame = force_all_tiles || m_gpu_full_frame || backdrop_split != UINT32_MAX;
         compute::ScrollBlitOp active_scroll_blit{};
         std::vector<compute::ScrollBlitOp> active_chart_ops;
         m_scroll_skip_bits.clear();
@@ -1388,10 +1399,38 @@ public:
             atlas_height, m_atlas.get_dirty_rects(), m_mica_enabled, m_mica_grid,
             color_atlas_span, color_atlas_width, color_atlas_height, color_atlas_updates,
             render_flags, m_waveform_data, waveform_hash, std::move(active_scroll_blit), full_frame,
-            std::move(active_chart_ops)};
+            std::move(active_chart_ops), backdrop_split};
+    }
+
+    void finish_cpu_atlas_updates() {
+        // CPU readback must not acknowledge a pending upload to an existing GPU.
+        if (m_backend && m_backend->ready() && m_external_mode != ExternalOverlayMode::D3D9) return;
+        m_atlas.clear_dirty_rects();
+        if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+    }
+
+    void acknowledge_composition(const compute::Frame& frame) {
+        // Some backends skip atlas uploads entirely on a present-only frame.
+        if (!frame.tiles.empty()) {
+            m_atlas.clear_dirty_rects();
+            if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+            m_gpu_full_frame = false;
+        }
+        m_has_pending_gpu_frame = false;
+        m_gpu_active = true;
     }
 
     bool present_computed_frame(bool force_present) override {
+        if (!m_frame_binned) return false;
+        if (m_backend && m_compute_window && m_backend->device_lost() && !m_config.force_cpu_fallback) {
+            m_backend.reset();
+            m_backend = compute::create(m_compute_window, m_compute_display, m_config.prefer_warp,
+                                        m_config.transparent_swapchain);
+            m_gpu_full_frame = true;
+            m_pending_gpu_scroll_blit = {};
+            m_pending_chart_scroll_blits.clear();
+            m_prev_reveal_boxes.clear();
+        }
         if (compute_ready()) {
             if (!m_gpu_full_frame && !force_present && !has_pending_dirty_tiles()) {
                 m_pending_gpu_scroll_blit = {};
@@ -1401,11 +1440,7 @@ public:
             const compute::Frame frame = build_compute_frame(false, true);
             const auto start = std::chrono::steady_clock::now();
             if (m_backend->submit(frame)) {
-                m_atlas.clear_dirty_rects();
-                if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                m_gpu_full_frame = false;
-                m_has_pending_gpu_frame = false;
-                m_gpu_active = true;
+                acknowledge_composition(frame);
                 m_last_stats.render_time_us =
                     std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
                 return true;
@@ -1421,11 +1456,7 @@ public:
                 if (m_backend && m_backend->ready()) {
                     const compute::Frame retry_frame = build_compute_frame(true, true);
                     if (m_backend->submit(retry_frame)) {
-                        m_atlas.clear_dirty_rects();
-                        if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                        m_gpu_full_frame = false;
-                        m_has_pending_gpu_frame = false;
-                        m_gpu_active = true;
+                        acknowledge_composition(retry_frame);
                         return true;
                     }
                 }
@@ -1448,23 +1479,19 @@ public:
 
     template <typename SubmitFn>
     bool present_external_gpu_frame(SubmitFn&& submit_fn) {
+        if (!m_frame_binned) return false;
         // 即使当前帧 UI 无脏瓦片 (m_has_pending_gpu_frame == false)，宿主每一帧重绘游戏画面后仍需将缓存的 m_output 叠加上去
         const compute::Frame frame = build_compute_frame(false, m_has_pending_gpu_frame);
         const auto start = std::chrono::steady_clock::now();
         if (submit_fn(*m_backend, frame)) {
-            if (m_has_pending_gpu_frame || m_gpu_full_frame) {
-                m_atlas.clear_dirty_rects();
-                if (m_color_atlas) m_color_atlas->clear_dirty_rects();
-                if (!frame.tiles.empty()) {
-                    m_gpu_full_frame = false;
-                }
-                m_has_pending_gpu_frame = false;
-            }
-            m_gpu_active = true;
+            acknowledge_composition(frame);
             m_last_stats.render_time_us =
                 std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
             return true;
         }
+        // A failed submission may have already replaced part of the output.
+        m_gpu_full_frame = true;
+        m_gpu_active = false;
         return false;
     }
 
@@ -1741,12 +1768,26 @@ public:
         params.output_bgra8 = output_bgra8;
 
         cpu::CpuTileRasterizer::render(params, dst_buffer);
-        m_atlas.clear_dirty_rects();
-        if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+        finish_cpu_atlas_updates();
     }
 
     [[nodiscard]] size_t recorded_primitive_count() const noexcept override {
         return m_primitives.size();
+    }
+
+    bool supports_local_paint(math::Rect bounds, size_t first, size_t last) const noexcept override {
+        if (first > last || last > m_primitives.size() || has_atlas_overflowed()) return false;
+        for (size_t i = first; i < last; ++i) {
+            const auto& p = m_primitives[i];
+            if (p.has_flag(core::PrimitiveFlags::IsBackdropFilter)) return false;
+            if (!p.uses_shadow_fields_as_shadow() || p.shadow_blur <= 0.0f) continue;
+            const float pad = 3.0f * p.shadow_blur + std::max(0.0f, p.shadow_spread) + 2.0f;
+            if (p.min_x + p.shadow_offset_x - pad < bounds.min_x ||
+                p.min_y + p.shadow_offset_y - pad < bounds.min_y ||
+                p.max_x + p.shadow_offset_x + pad > bounds.max_x ||
+                p.max_y + p.shadow_offset_y + pad > bounds.max_y) return false;
+        }
+        return true;
     }
 
     void capture_backdrop_primitives(
@@ -1820,11 +1861,14 @@ public:
                 p.max_y + pad <= region_px.min_y || p.min_y - pad >= region_px.max_y) {
                 continue;
             }
-            if ((p.flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0u) {
+            // A later begin_frame may evict atlas UVs and resets waveform storage.
+            if (p.has_flag(core::PrimitiveFlags::IsBackdropFilter) ||
+                p.has_flag(core::PrimitiveFlags::IsGlyph) || p.has_flag(core::PrimitiveFlags::IsIcon) ||
+                (p.flags & 0xC000u) == 0xC000u) {
                 out.clear();
                 return false;
             }
-            if (p.clip_index != core::INVALID_INDEX_U16 && p.clip_index < clips.size()) {
+            if (p.clip_index != core::INVALID_INDEX_U16) {
                 // 若背景图元本身依赖裁剪链且该裁剪的内接平直区未完全覆盖 region_px，安全回退全帧
                 uint32_t curr = p.clip_index;
                 uint32_t safety = 0;
@@ -1832,12 +1876,16 @@ public:
                     ++safety;
                     const auto& cl = clips[curr];
                     const float cr = (cl.corner_radius > 0.001f) ? (cl.corner_radius + 0.5f) : -0.01f;
-                    if (cl.min_x + cr > region_px.min_x || cl.max_x - cr < region_px.max_x ||
+                    if (cl.flags != 0 || cl.min_x + cr > region_px.min_x || cl.max_x - cr < region_px.max_x ||
                         cl.min_y + cr > region_px.min_y || cl.max_y - cr < region_px.max_y) {
                         out.clear();
                         return false;
                     }
                     curr = cl.parent_index;
+                }
+                if (curr != core::INVALID_INDEX_U32) {
+                    out.clear();
+                    return false;
                 }
             }
             if (out.size() >= 64u) {
@@ -2018,8 +2066,7 @@ public:
         cpu::CpuTileRasterizer::render(params, dst_buffer);
 
         // CPU 渲染路径下同样消费掉图集脏矩形记录，防止动图播放时 m_dirty_rects 无限累积
-        m_atlas.clear_dirty_rects();
-        if (m_color_atlas) m_color_atlas->clear_dirty_rects();
+        finish_cpu_atlas_updates();
 
         auto t1 = std::chrono::high_resolution_clock::now();
         m_last_stats.render_time_us = std::chrono::duration<double, std::micro>(t1 - t0).count();
@@ -2197,6 +2244,7 @@ private:
     std::vector<math::Rect> m_prev_reveal_boxes{};
     std::vector<uint8_t> m_d3d9_rgba_buffer;
     bool m_gpu_full_frame = true;
+    bool m_frame_binned = false;
     bool m_has_pending_gpu_frame = false;
     ExternalOverlayMode m_external_mode = ExternalOverlayMode::None;
     bool m_gpu_active = false;

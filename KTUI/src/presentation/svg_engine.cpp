@@ -307,8 +307,12 @@ std::shared_ptr<const std::vector<uint8_t>> rasterize_base_rgba8(uint64_t base_k
         nsvgDelete(image);
     }
 
+    if (!ok) {
+        return nullptr;
+    }
+
     std::shared_ptr<const std::vector<uint8_t>> result = std::move(rgba);
-    if (ok) {
+    {
         LightLock lock(mtx);
         for (const auto& kv : rgba_cache) {
             if (kv.first == base_key) return kv.second;
@@ -397,9 +401,14 @@ void SvgEngine::draw_svg_xml_color(PaintContext& ctx,
         aligned_dst.max_y = aligned_dst.min_y + static_cast<float>(px_h) * inv_s;
     }
 
+    if (ctx.has_cached_image(color_key)) {
+        ctx.draw_image(color_key, aligned_dst, px_w, px_h, nullptr, 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
+        return;
+    }
+
     auto rgba = rasterize_base_rgba8(base_key, svg_xml, px_w, px_h);
     if (rgba && !rgba->empty()) {
-        ctx.draw_direct_image(color_key, aligned_dst, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
+        ctx.draw_image(color_key, aligned_dst, px_w, px_h, rgba->data(), 0.0f, Color{1.0f, 1.0f, 1.0f, alpha});
     }
 }
 
@@ -436,6 +445,11 @@ void SvgEngine::draw_svg_path(PaintContext& ctx,
                               bool fill,
                               float rotation_rad) {
     if (path_d.empty()) return;
+    for (char ch : path_d) {
+        if (ch == '"' || ch == '\'' || ch == '<' || ch == '>' || ch == '&' || ch == '\0') {
+            return;
+        }
+    }
 
     // 细描边低于 1 个设备像素时 NanoSVG 覆盖率严重偏低 (断线/忽粗忽细)，抬到最小 1px
     if (!fill && stroke_width > 0.0f && viewbox_w > 0.0f) {

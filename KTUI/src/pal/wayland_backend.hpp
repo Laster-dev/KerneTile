@@ -2,6 +2,7 @@
 
 #if defined(KTUI_HAS_WAYLAND)
 
+#include <ktui/tree/deferred_unmount.hpp>
 #include <kernetile/core/log.hpp>
 #include <ktui/pal/platform_backend.hpp>
 #include <ktui/event/keyboard_keys.hpp>
@@ -60,6 +61,7 @@ public:
         }
         const size_t count = ready.size();
         for (auto& fn : ready) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (fn) fn();
         }
         return count;
@@ -112,6 +114,7 @@ public:
         auto pending = std::move(m_requests);
         m_requests.clear();
         for (auto& r : pending) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (r.cb) r.cb(timestamp_sec);
         }
     }

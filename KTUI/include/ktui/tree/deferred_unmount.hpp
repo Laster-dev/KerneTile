@@ -1,6 +1,8 @@
 #pragma once
 
 #include "render_node.hpp"
+#include <algorithm>
+#include <cassert>
 #include <memory>
 #include <vector>
 
@@ -54,14 +56,21 @@ public:
 
     void defer_raw(RenderNode* node) {
         if (!node) return;
+        assert(!node->parent() && "Detach raw node from parent before defer_raw");
         if (m_dispatch_depth > 0) {
-            m_pending_raw.push_back(node);
+            assert(std::find(m_pending_raw.begin(), m_pending_raw.end(), node) == m_pending_raw.end() &&
+                   "Duplicate defer_raw on the same RenderNode*");
+            if (std::find(m_pending_raw.begin(), m_pending_raw.end(), node) == m_pending_raw.end()) {
+                m_pending_raw.push_back(node);
+            }
         } else {
             delete node;
         }
     }
 
     void flush() noexcept {
+        if (is_dispatching() || m_flushing) return;
+        m_flushing = true;
         while (!m_pending_shared.empty() || !m_pending_raw.empty()) {
             auto shared_batch = std::move(m_pending_shared);
             auto raw_batch = std::move(m_pending_raw);
@@ -72,6 +81,7 @@ public:
                 delete n;
             }
         }
+        m_flushing = false;
     }
 
     [[nodiscard]] size_t pending_count() const noexcept {
@@ -80,6 +90,7 @@ public:
 
 private:
     uint32_t m_dispatch_depth{0};
+    bool m_flushing{false};
     std::vector<std::shared_ptr<RenderNode>> m_pending_shared;
     std::vector<RenderNode*> m_pending_raw;
 };

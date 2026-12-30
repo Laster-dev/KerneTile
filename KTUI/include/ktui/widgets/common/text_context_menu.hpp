@@ -30,23 +30,34 @@ struct TextContextMenuActions {
     Fn<void()> on_delete{nullptr};
     Fn<void()> on_select_all{nullptr};
     std::weak_ptr<bool> owner_alive;
+    MountedBoxRef<> owner_mount;
 };
 
 // 弹出对标 WinUI 3 TextCommandBarFlyout / 文本右键菜单的 MenuFlyout
 inline uint64_t show_winui_text_context_menu(Vec2 client_pos,
                                              const TextContextMenuActions& actions,
-                                             Fn<void()> on_dismiss = nullptr) {
-    Window* win = Window::active_window();
-    if (!win) return 0;
+                                             Fn<void()> on_dismiss = nullptr,
+                                             Window* host_window = nullptr) {
+    Window* win = host_window ? host_window : Window::active_window();
+    if (!WindowRef(win)) return 0;
 
+    const bool has_mount = !actions.owner_mount.matches(nullptr);
+    if (has_mount && !actions.owner_mount) return 0;
     const bool has_owner = actions.owner_alive.owner_before(std::weak_ptr<bool>{}) ||
                            std::weak_ptr<bool>{}.owner_before(actions.owner_alive);
-    if (has_owner && actions.owner_alive.expired()) return 0;
-    auto guard_cb = [has_owner, alive = actions.owner_alive](Fn<void()> fn) -> Fn<void()> {
+    if (has_owner) {
+        auto g = actions.owner_alive.lock();
+        if (!g || !*g) return 0;
+    }
+    auto guard_cb = [has_owner, has_mount, alive = actions.owner_alive, mount = actions.owner_mount](Fn<void()> fn) -> Fn<void()> {
         if (!fn) return nullptr;
-        if (!has_owner) return fn;
-        return [alive, fn = std::move(fn)]() mutable {
-            if (alive.expired()) return;
+        if (!has_owner && !has_mount) return fn;
+        return [has_owner, has_mount, alive, mount, fn = std::move(fn)]() mutable {
+            if (has_mount && !mount) return;
+            if (has_owner) {
+                auto g = alive.lock();
+                if (!g || !*g) return;
+            }
             fn();
         };
     };
@@ -124,7 +135,8 @@ inline uint64_t show_winui_text_context_menu(Vec2 client_pos,
 
     Vec2 win_pos = client_pos;
     win_pos.y += win->titlebar_height();
-    return MenuFlyout::show_at(std::move(items), win_pos, std::move(on_dismiss));
+    return MenuFlyout::show_at(std::move(items), win_pos, std::move(on_dismiss),
+                               nullptr, nullptr, PopupPresentationMode::Auto, win);
 }
 
 } // namespace ktui

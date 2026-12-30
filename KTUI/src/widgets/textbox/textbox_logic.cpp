@@ -237,7 +237,7 @@ void RenderTextBox::setup_behavior() {
             const float clear_left = clear_right - 36.0f;
             if (ev.local_position.x >= clear_left && ev.local_position.x < clear_right) {
                 set_text("", true);
-                if (Window* win = Window::active_window()) {
+                if (Window* win = Window::for_node(this)) {
                     win->focus_manager().request_focus(this);
                 }
                 return;
@@ -245,7 +245,7 @@ void RenderTextBox::setup_behavior() {
         }
 
         // 延迟至手势确认轻点后才请求焦点（防止滑屏经过文本输入框误弹软键盘）
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
             win->request_show_ime();
         }
@@ -376,7 +376,7 @@ void RenderTextBox::setup_behavior() {
             const float clear_left = clear_right - clear_w;
             if (ev.local_position.x >= clear_left && ev.local_position.x < clear_right) {
                 set_text("", true);
-                if (Window* win = Window::active_window()) {
+                if (Window* win = Window::for_node(this)) {
                     win->focus_manager().request_focus(this);
                 }
                 ev.stop_propagation();
@@ -547,7 +547,7 @@ void RenderTextBox::setup_behavior() {
         m_pending_touch_collapse = false;
         m_state.is_dragging_selection = false;
         m_drag_threshold_passed = false;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().request_focus(this);
             win->request_show_ime();
         }
@@ -571,7 +571,7 @@ void RenderTextBox::setup_behavior() {
     m_touch_long_press.on_long_press_move_update = [this](const PointerEvent& ev) {
         if (!m_lp_dragging || m_state.is_disabled || m_data.text.empty()) return;
         m_lp_moved = true;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->overlay_manager().dismiss_non_modal();
         }
         auto style = resolve_current_style();
@@ -671,7 +671,7 @@ InputMessageResult RenderTextBox::handle_input_message(const InputMessage& msg) 
                     return InputMessageResult::Handled;
                 }
                 if (m_state.is_focused) {
-                    if (Window* win = Window::active_window()) {
+                    if (Window* win = Window::for_node(this)) {
                         win->focus_manager().clear_focus();
                     }
                     return InputMessageResult::Handled;
@@ -737,7 +737,7 @@ void RenderTextBox::set_properties(std::string text, std::string placeholder,
 void RenderTextBox::describe_semantics(SemanticInfo& out) const {
     out.role = m_data.is_password ? A11yRole::PasswordField : A11yRole::TextField;
     out.name = m_data.placeholder;
-    out.value = (m_data.is_password && !m_data.is_password_revealed) ? "" : m_data.text;
+    out.value = m_data.is_password ? "" : m_data.text;
     if (m_state.is_disabled) out.state |= A11yState_Disabled;
     if (m_state.is_read_only) out.state |= A11yState_ReadOnly;
     if (m_data.is_password) out.state |= A11yState_Password;
@@ -901,7 +901,7 @@ void RenderTextBox::update_editing_value(const TextEditingValue& value) {
 void RenderTextBox::on_text_input_action(TextInputAction action) {
     if (m_state.is_disabled) return;
     if (action == TextInputAction::Next || action == TextInputAction::Previous) {
-        if (Window* win = Window::active_window()) {
+        if (Window* win = Window::for_node(this)) {
             win->focus_manager().focus_next(win->root_render_box(), action == TextInputAction::Previous);
         }
         return;
@@ -1081,7 +1081,7 @@ TouchSelectionHandlesState RenderTextBox::query_touch_handles_state() const {
         !m_ime_preedit.empty() || m_data.text.empty()) {
         return st;
     }
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return st;
 
     auto style = resolve_current_style();
@@ -1101,7 +1101,7 @@ TouchSelectionHandlesState RenderTextBox::query_touch_handles_state() const {
     const float start_x = content_rect.min_x - m_scroll_offset_x;
 
     const Vec2 g = global_offset();
-    const float tb = win->titlebar_height();
+    const float tb = win->window_origin_y_for_node(this);
     auto to_win = [&](PointF lp) -> PointF {
         return PointF{g.x + lp.x, g.y + lp.y + tb};
     };
@@ -1135,59 +1135,72 @@ TouchSelectionHandlesState RenderTextBox::query_touch_handles_state() const {
 void RenderTextBox::sync_touch_handles() {
     const bool should_show = m_show_touch_handles && m_state.is_focused && !m_state.is_disabled &&
                              m_ime_preedit.empty() && !m_data.text.empty();
-    if (!should_show) {
+    Window* win = should_show ? Window::for_node(this) : nullptr;
+    if (!win) {
         m_touch_handles.hide();
         return;
     }
+    const MountedBoxRef<RenderTextBox> self(this);
     m_touch_handles.ensure_shown(
-        [this]() { return query_touch_handles_state(); },
-        [this](TouchHandleKind kind, PointF) {
-            m_pending_touch_collapse = false;
-            m_state.is_dragging_selection = false;
-            m_click_count = 0;
+        [self]() {
+            auto* tb = self.get();
+            return tb ? tb->query_touch_handles_state() : TouchSelectionHandlesState{};
+        },
+        [self](TouchHandleKind kind, PointF) {
+            auto* tb = self.get();
+            if (!tb) return;
+            tb->m_pending_touch_collapse = false;
+            tb->m_state.is_dragging_selection = false;
+            tb->m_click_count = 0;
             if (kind == TouchHandleKind::Start) {
-                m_handle_fixed_index = selection_end();
+                tb->m_handle_fixed_index = tb->selection_end();
             } else if (kind == TouchHandleKind::End) {
-                m_handle_fixed_index = selection_start();
+                tb->m_handle_fixed_index = tb->selection_start();
             } else {
-                m_handle_fixed_index = m_cursor_index;
+                tb->m_handle_fixed_index = tb->m_cursor_index;
             }
         },
-        [this](TouchHandleKind kind, PointF win_pos) {
-            if (m_state.is_disabled) return;
-            auto style = resolve_current_style();
-            const Vec2 g = global_offset();
+        [self](TouchHandleKind kind, PointF win_pos) {
+            auto* tb = self.get();
+            if (!tb || tb->m_state.is_disabled) return;
+            auto style = tb->resolve_current_style();
+            const Vec2 g = tb->global_offset();
             const float local_x = win_pos.x - g.x;
-            const float start_x = style.padding.left - m_scroll_offset_x;
+            const float start_x = style.padding.left - tb->m_scroll_offset_x;
             const float click_x = local_x - start_x;
-            const size_t idx = get_char_index_at(click_x, get_display_text(), style.font_size);
+            const size_t idx = tb->get_char_index_at(click_x, tb->get_display_text(), style.font_size);
             if (kind == TouchHandleKind::Caret) {
-                m_cursor_index = idx;
-                m_selection_anchor = idx;
-            } else if (idx != m_handle_fixed_index) {
-                m_selection_anchor = m_handle_fixed_index;
-                m_cursor_index = idx;
+                tb->m_cursor_index = idx;
+                tb->m_selection_anchor = idx;
+            } else if (idx != tb->m_handle_fixed_index) {
+                tb->m_selection_anchor = tb->m_handle_fixed_index;
+                tb->m_cursor_index = idx;
             }
-            m_blink_visible = true;
-            m_last_blink_time = std::chrono::steady_clock::now();
-            ensure_cursor_visible();
-            mark_needs_paint();
+            tb->m_blink_visible = true;
+            tb->m_last_blink_time = std::chrono::steady_clock::now();
+            tb->ensure_cursor_visible();
+            tb->mark_needs_paint();
         },
-        [this](TouchHandleKind) {
-            mark_needs_paint();
-        });
+        [self](TouchHandleKind) {
+            if (auto* tb = self.get()) tb->mark_needs_paint();
+        },
+        win);
 }
 
 void RenderTextBox::open_context_menu(Vec2 client_pos, bool is_touch) {
+    Window* win = Window::for_node(this);
+    if (!win) return;
     m_click_count = 0;
     m_last_click_time = {};
     if (is_touch && has_selection()) {
         m_show_touch_handles = true;
         sync_touch_handles();
     }
+    const MountedBoxRef<RenderTextBox> self(this);
     const bool allow_copy_secret = (!m_data.is_password || m_data.is_password_revealed);
     TextContextMenuActions actions;
     actions.owner_alive = alive_token();
+    actions.owner_mount = MountedBoxRef<>(this);
     actions.can_undo = can_undo() && !m_state.is_read_only;
     actions.can_redo = can_redo() && !m_state.is_read_only;
     actions.can_cut = has_selection() && !m_state.is_read_only && allow_copy_secret;
@@ -1195,49 +1208,58 @@ void RenderTextBox::open_context_menu(Vec2 client_pos, bool is_touch) {
     actions.can_paste = !m_state.is_read_only && !Clipboard::get_text().empty();
     actions.can_delete = has_selection() && !m_state.is_read_only;
     actions.can_select_all = !m_data.text.empty();
-    actions.on_undo = [this]() { undo(); };
-    actions.on_redo = [this]() { redo(); };
-    actions.on_cut = [this]() {
-        if (has_selection() && !m_state.is_read_only) {
-            push_undo_snapshot();
-            Clipboard::set_text(selected_text());
-            delete_selection_internal();
-            notify_changed();
-            ensure_cursor_visible();
-            sync_touch_handles();
-            mark_needs_paint();
+    actions.on_undo = [self]() { if (auto* tb = self.get()) tb->undo(); };
+    actions.on_redo = [self]() { if (auto* tb = self.get()) tb->redo(); };
+    actions.on_cut = [self]() {
+        auto* tb = self.get();
+        if (tb && tb->has_selection() && !tb->m_state.is_read_only) {
+            tb->push_undo_snapshot();
+            Clipboard::set_text(tb->selected_text());
+            tb->delete_selection_internal();
+            tb->notify_changed();
+            if (auto* cur = self.get()) {
+                cur->ensure_cursor_visible();
+                cur->sync_touch_handles();
+                cur->mark_needs_paint();
+            }
         }
     };
-    actions.on_copy = [this]() {
-        if (has_selection()) Clipboard::set_text(selected_text());
+    actions.on_copy = [self]() {
+        if (auto* tb = self.get(); tb && tb->has_selection()) Clipboard::set_text(tb->selected_text());
     };
-    actions.on_paste = [this]() {
-        if (!m_state.is_read_only) {
+    actions.on_paste = [self]() {
+        auto* tb = self.get();
+        if (tb && !tb->m_state.is_read_only) {
             std::string clip = Clipboard::get_text();
             std::string filtered;
             for (char c : clip) {
                 if (c != '\r' && c != '\n') filtered += c;
             }
-            if (!filtered.empty()) insert_text_internal(filtered);
+            if (!filtered.empty()) tb->insert_text_internal(filtered);
         }
     };
-    actions.on_delete = [this]() {
-        if (has_selection() && !m_state.is_read_only) {
-            push_undo_snapshot();
-            delete_selection_internal();
-            notify_changed();
-            ensure_cursor_visible();
-            sync_touch_handles();
-            mark_needs_paint();
+    actions.on_delete = [self]() {
+        auto* tb = self.get();
+        if (tb && tb->has_selection() && !tb->m_state.is_read_only) {
+            tb->push_undo_snapshot();
+            tb->delete_selection_internal();
+            tb->notify_changed();
+            if (auto* cur = self.get()) {
+                cur->ensure_cursor_visible();
+                cur->sync_touch_handles();
+                cur->mark_needs_paint();
+            }
         }
     };
-    actions.on_select_all = [this, client_pos, is_touch]() {
-        select_all();
+    actions.on_select_all = [self, client_pos, is_touch]() {
+        auto* tb = self.get();
+        if (!tb) return;
+        tb->select_all();
         // Telegram 风格：移动端点击“全选”后直接刷新弹出菜单（此时剪切/复制/删除全部可用），无需再次长按
-        if (is_touch && has_selection()) {
-            m_show_touch_handles = true;
-            sync_touch_handles();
-            open_context_menu(client_pos, true);
+        if (is_touch && tb->has_selection()) {
+            tb->m_show_touch_handles = true;
+            tb->sync_touch_handles();
+            tb->open_context_menu(client_pos, true);
         }
     };
     Vec2 menu_pos = client_pos;
@@ -1247,13 +1269,10 @@ void RenderTextBox::open_context_menu(Vec2 client_pos, bool is_touch) {
         menu_pos.y = std::max(menu_pos.y, handles_clear_y);
     }
     m_context_popup.close();
-    auto alive = alive_token();
-    Window* win = Window::active_window();
-    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [this, alive]() {
-        if (alive.expired()) return;
-        m_context_popup.reset_tracking();
-    });
-    if (overlay_id != 0 && win) {
+    uint64_t overlay_id = show_winui_text_context_menu(menu_pos, actions, [self]() {
+        if (auto* tb = self.get()) tb->m_context_popup.reset_tracking();
+    }, win);
+    if (overlay_id != 0) {
         m_context_popup.attach_external(win, overlay_id);
     }
 }

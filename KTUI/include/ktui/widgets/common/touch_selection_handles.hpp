@@ -410,12 +410,17 @@ public:
     void ensure_shown(Fn<TouchSelectionHandlesState()> query,
                       Fn<void(TouchHandleKind, PointF)> on_drag_begin,
                       Fn<void(TouchHandleKind, PointF)> on_drag_update,
-                      Fn<void(TouchHandleKind)> on_drag_end) {
-        Window* win = Window::active_window();
-        if (!win) return;
+                      Fn<void(TouchHandleKind)> on_drag_end,
+                      Window* host_win = nullptr) {
+        Window* win = host_win ? host_win : Window::active_window();
+        const auto host = WindowRef(win);
+        if (!host) return;
         if (m_overlay_id != 0) {
-            if (m_node) m_node->mark_needs_paint();
-            return;
+            if (m_host == win) {
+                if (m_node) m_node->mark_needs_paint();
+                return;
+            }
+            hide();
         }
         m_alive = std::make_shared<bool>(true);
         m_node = make_render_node<RenderTouchSelectionHandles>(
@@ -437,6 +442,7 @@ public:
                 m_node.reset();
             }
         };
+        m_host = host;
         m_overlay_id = win->show_overlay(std::move(entry));
     }
 
@@ -449,7 +455,7 @@ public:
         m_overlay_id = 0;
         m_node.reset();
         if (id != 0) {
-            if (Window* win = Window::active_window()) {
+            if (Window* win = m_host.get()) {
                 win->hide_overlay(id);
             }
         }
@@ -463,6 +469,7 @@ public:
     [[nodiscard]] bool is_dragging() const noexcept { return m_node && m_node->is_dragging(); }
 
 private:
+    WindowRef m_host;
     uint64_t m_overlay_id{0};
     std::shared_ptr<bool> m_alive;
     std::shared_ptr<RenderTouchSelectionHandles> m_node;

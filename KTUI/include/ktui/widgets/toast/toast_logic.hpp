@@ -87,7 +87,7 @@ public:
     }
 
     void set_os_popup_mode(bool is_os) noexcept { m_is_os_popup = is_os; }
-    void set_host_window(Window* win) noexcept { m_host_window = win; }
+    void set_host_window(Window* win) noexcept { m_host_window = WindowRef(win); }
 
     void perform_layout() override {
         Vec2 sz = compute_size();
@@ -114,7 +114,7 @@ private:
     float m_touch_dy{0.0f};
     Fn<void()> m_on_finish_close;
     Fn<void()> m_on_begin_dismiss;
-    Window* m_host_window{nullptr};
+    WindowRef m_host_window;
     uint64_t m_overlay_id{0};
     float m_current_x{0.0f};
     float m_current_y{0.0f};
@@ -199,7 +199,7 @@ struct Toast {
         if (id == 0) return;
         std::shared_ptr<RenderToast> target;
         for (const auto& s : live_slots()) {
-            if (s.overlay_id == id) {
+            if (s.overlay_id == id && s.host_win) {
                 target = s.node.lock();
                 break;
             }
@@ -212,7 +212,7 @@ struct Toast {
     static void dismiss_all() {
         std::vector<std::shared_ptr<RenderToast>> targets;
         for (const auto& s : live_slots()) {
-            if (auto n = s.node.lock()) targets.push_back(std::move(n));
+            if (auto n = s.node.lock(); n && s.host_win) targets.push_back(std::move(n));
         }
         for (auto& n : targets) {
             n->begin_dismiss();
@@ -220,20 +220,18 @@ struct Toast {
     }
 
     static void reflow_placement(ToastPlacement placement, bool is_os_popup = false, Window* preferred_win = nullptr) {
-        Window* win = (preferred_win && Window::is_live_window(preferred_win) && !preferred_win->is_closed())
-            ? preferred_win
-            : Window::active_window();
-        if (!win) return;
+        Window* win = preferred_win ? preferred_win : Window::active_window();
+        if (!WindowRef(win)) return;
         const float margin = 16.0f;
         const Rect bounds = is_os_popup
             ? win->monitor_work_area_in_window_coords()
             : Rect::from_xywh(0.0f, win->titlebar_height(), win->size().x, std::max(0.0f, win->size().y - win->titlebar_height()));
         auto& slots = live_slots();
-        std::erase_if(slots, [](const Slot& s) { return s.node.expired(); });
+        std::erase_if(slots, [](const Slot& s) { return !s.host_win || s.node.expired(); });
         float accumulated_h = 0.0f;
         for (const auto& s : slots) {
             if (s.placement != placement || s.is_os_popup != is_os_popup || s.closing) continue;
-            if (!is_os_popup && s.host_win != nullptr && s.host_win != win) continue;
+            if (s.host_win.get() != win) continue;
             if (auto node = s.node.lock()) {
                 float target_y = (placement == ToastPlacement::TopRight)
                     ? (bounds.min_y + margin + accumulated_h)
@@ -248,19 +246,20 @@ struct Toast {
         Window* win = Window::active_window();
         if (!win) return 0;
 
+        const auto host = win->ref();
         auto overlay_id = std::make_shared<uint64_t>(0);
         auto on_close = desc.on_close;
         const ToastPlacement placement = desc.placement;
         const bool use_os = win->should_use_os_popup(desc.popup_mode);
         auto& active_slots = live_slots();
-        std::erase_if(active_slots, [](const Slot& s) { return s.node.expired(); });
+        std::erase_if(active_slots, [](const Slot& s) { return !s.host_win || s.node.expired(); });
 
         // 按同方位且同呈现模式未关闭 Toast 的实际高度逐条累加偏移，彻底避免不同高度堆叠重叠
         float accumulated_h = 0.0f;
         int same_place_cnt = 0;
         for (const auto& s : active_slots) {
             if (s.placement == placement && s.is_os_popup == use_os && !s.closing &&
-                (use_os || s.host_win == nullptr || s.host_win == win)) {
+                s.host_win.get() == win) {
                 accumulated_h += s.height + 10.0f;
                 ++same_place_cnt;
             }
@@ -271,21 +270,12 @@ struct Toast {
 
         auto toast = make_render_node<RenderToast>(
             desc,
-            [win, overlay_id, on_close, placement, use_os]() {
-                uint64_t id = *overlay_id;
-                *overlay_id = 0;
-                auto user_cb = on_close; // 先拷贝至栈上，防止 hide_overlay 销毁 RenderToast 与当前 lambda 后悬空
-                auto& slots = live_slots();
-                slots.erase(std::remove_if(slots.begin(), slots.end(),
-                    [id](const Slot& s) { return s.overlay_id == id; }), slots.end());
-                if (id != 0) {
-                    if (win && Window::is_live_window(win) && !win->is_closed()) {
-                        win->hide_overlay(id);
-                    } else if (Window* w = Window::active_window()) {
-                        w->hide_overlay(id);
-                    }
-                }
-                reflow_placement(placement, use_os, win);
+            [host, overlay_id, on_close]() {
+                const auto id = *overlay_id;
+                auto* owner = host.get();
+                if (!owner || !id) return;
+                auto user_cb = on_close;
+                owner->hide_overlay(id);
                 if (user_cb) user_cb();
             });
         if (custom_style) {
@@ -338,10 +328,22 @@ struct Toast {
         entry.allow_os_popup = true;
         entry.presentation_mode = desc.popup_mode;
 
+        // dismiss(id) spans windows, while ordinary overlay ids are window-local.
+        static uint64_t next_toast_id = uint64_t{1} << 63;
+        entry.id = next_toast_id++;
+        entry.on_dismiss = [host, overlay_id, placement, use_os]() {
+            const auto id = std::exchange(*overlay_id, 0);
+            std::erase_if(live_slots(), [id](const Slot& s) { return s.overlay_id == id; });
+            if (auto* owner = host.get()) reflow_placement(placement, use_os, owner);
+        };
+        if (!host) return 0;
         uint64_t id = win->show_overlay(std::move(entry));
+        if (!id) return 0;
         *overlay_id = id;
-        active_slots.push_back(Slot{id, placement, sz.y, toast, false, use_os, win});
-        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement, use_os, win]() {
+        active_slots.push_back(Slot{id, placement, sz.y, toast, false, use_os, host});
+        toast->set_overlay_tracking(id, init_pos, [overlay_id, placement, use_os, host]() {
+            auto* owner = host.get();
+            if (!owner || !*overlay_id) return;
             uint64_t id_now = *overlay_id;
             for (auto& s : live_slots()) {
                 if (s.overlay_id == id_now) {
@@ -349,7 +351,7 @@ struct Toast {
                     break;
                 }
             }
-            reflow_placement(placement, use_os, win);
+            reflow_placement(placement, use_os, owner);
         });
         return id;
     }
@@ -362,7 +364,7 @@ private:
         std::weak_ptr<RenderToast> node;
         bool closing{false};
         bool is_os_popup{false};
-        Window* host_win{nullptr};
+        WindowRef host_win;
     };
     static std::vector<Slot>& live_slots() {
         static std::vector<Slot> s;

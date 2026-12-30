@@ -114,6 +114,7 @@ public:
     }
 
     void on_close_requested(Fn<bool()> handler) override { m_on_close = std::move(handler); }
+    [[nodiscard]] bool can_cancel_close() const noexcept override { return !m_close_notified; }
     void on_resized(Fn<void(Vec2 new_size)> handler) override { m_on_resized = std::move(handler); }
     void on_moved(Fn<void(Vec2 new_pos)> handler) override { m_on_moved = std::move(handler); }
     void on_dpi_changed(Fn<void(float new_dpi)> handler) override { m_on_dpi_changed = std::move(handler); }

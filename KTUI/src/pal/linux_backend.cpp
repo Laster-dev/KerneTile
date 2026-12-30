@@ -1,3 +1,4 @@
+#include <ktui/tree/deferred_unmount.hpp>
 #include "linux_backend.hpp"
 #include <ktui/presentation/image_buffer.hpp>
 #include <dlfcn.h>
@@ -163,6 +164,7 @@ public:
             to_run.swap(m_queue);
         }
         for (auto& task : to_run) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (task) task();
         }
         return to_run.size();
@@ -204,6 +206,7 @@ public:
         auto callbacks = std::move(m_requests);
         m_requests.clear();
         for (auto& req : callbacks) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             if (req.callback) req.callback(ts);
         }
     }

@@ -3,6 +3,7 @@
 #include <ktui/animation/frame_clock.hpp>
 #include <ktui/material/material_painter.hpp>
 #include <ktui/presentation/paint_context.hpp>
+#include <ktui/presentation/local_raster.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
 #include <cmath>
@@ -47,9 +48,10 @@ void Window::set_ui_scale(float scale) {
 void Window::set_global_ui_scale(float scale) {
     const float clamped = std::clamp(scale, 0.5f, 2.5f);
     s_default_ui_scale = clamped;
-    auto windows_copy = s_live_windows;
-    for (Window* w : windows_copy) {
-        if (w && !w->is_closed() && !w->is_os_popup()) {
+    std::vector<WindowRef> windows;
+    for (auto* w : s_live_windows) windows.emplace_back(w);
+    for (const auto& ref : windows) {
+        if (auto* w = ref.get(); w && !w->is_os_popup()) {
             w->set_ui_scale(clamped);
         }
     }
@@ -59,7 +61,16 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
     : m_id(id),
       m_platform_window(std::move(platform_window)),
       m_show_titlebar(show_titlebar) {
+    m_is_popup = is_popup;
     s_live_windows.push_back(this);
+    RenderNode::s_detach_hook = &Window::on_subtree_detached;
+    m_overlay_manager.set_on_detach([this](RenderNode* root) {
+        const auto restore = m_focus_manager.take_scope_restore_target(root->as_render_box());
+        forget_subtree(root);
+        if (!m_pending_close && !m_focus_manager.focused_node() && restore) {
+            m_focus_manager.request_focus(restore.get());
+        }
+    });
     if (!s_active_window && !is_popup) {
         s_active_window = this;
     }
@@ -120,6 +131,8 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
         }
     }
     m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
+        assert((!next || !for_node(next) || for_node(next) == this) && "Focused node belongs to another window");
+        if (m_ime_active_client && m_ime_active_client != next) unbind_ime();
         if (next && m_focus_manager.is_focus_visible()) {
             const float visible_bottom = std::max(0.0f, size().y - m_view_insets.bottom - titlebar_height());
             for (RenderNode* p = next->parent(); p != nullptr; p = p->parent()) {
@@ -141,26 +154,14 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
 }
 
 Window::~Window() {
-    if (m_platform_window) {
-        m_platform_window->set_a11y_bridge(nullptr);
-    }
-    auto it = std::find(s_live_windows.begin(), s_live_windows.end(), this);
-    if (it != s_live_windows.end()) {
-        s_live_windows.erase(it);
-    }
-    if (s_active_window == this) {
-        s_active_window = s_live_windows.empty() ? nullptr : s_live_windows.back();
-    }
-    for (auto& p : m_os_popups) {
-        if (p.popup_window) p.popup_window->close();
-    }
-    m_os_popups.clear();
-    flush_closing_os_popups();
+    // Keep the destroy hook active until focus, overlays and root observers are detached.
     close();
+    flush_closing_os_popups();
+    std::erase(s_live_windows, this);
 }
 
 bool Window::supports_os_popup() const noexcept {
-    if (!m_platform_window || m_platform_window->get_native_handle() == nullptr) return false;
+    if (m_pending_close || !m_platform_window || m_platform_window->get_native_handle() == nullptr) return false;
     Application* app = Application::current();
     return app != nullptr && app->backend().supports_os_popup();
 }
@@ -219,6 +220,9 @@ bool Window::find_os_popup_host_offset(const RenderBox* content, Vec2& out_host_
 void Window::enqueue_closing_os_popup(std::unique_ptr<Window> popup) {
     if (!popup) return;
     popup->m_pending_close = true;
+    popup->m_window_token.reset();
+    popup->forget_subtree(popup->root_render_box());
+    popup->m_owner_window = nullptr;
     popup->hide();
     m_closing_os_popups.push_back(std::move(popup));
 }
@@ -273,7 +277,7 @@ void Window::tick_os_popups() {
 }
 
 void Window::flush_closing_os_popups() {
-    if (m_closing_os_popups.empty()) return;
+    if (m_closing_os_popups.empty() || DeferredUnmountQueue::global().is_dispatching()) return;
     auto closing = std::move(m_closing_os_popups);
     m_closing_os_popups.clear();
     for (auto& pw : closing) {
@@ -309,7 +313,9 @@ void Window::request_redraw_os_popups() {
 }
 
 std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<RenderBox> content, bool transparent) {
-    if (!m_platform_window || !content) return nullptr;
+    if (m_is_closed || m_pending_close || !m_platform_window || !content) return nullptr;
+    assert((!content->parent() && !for_node(content.get())) &&
+           "Detach content from existing parent/window before opening OS popup");
     void* owner_handle = m_platform_window->get_native_handle();
     if (!owner_handle) return nullptr; // 无头模式自动回退主窗口内 Overlay
     auto& backend = Application::instance().backend();
@@ -339,6 +345,7 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
     popup->set_pixel_snapping_enabled(m_pixel_snapping_enabled);
     popup->set_font_gamma_enabled(m_font_gamma_enabled);
     popup->set_acrylic_grain_enabled(m_acrylic_grain_enabled);
+    content->set_subtree_detached(false);
     popup->m_root_render_box = std::move(content);
     popup->render_frame(true);
     popup->show();
@@ -346,6 +353,10 @@ std::unique_ptr<Window> Window::open_os_popup(Rect local_rect, std::shared_ptr<R
 }
 
 uint64_t Window::show_overlay(OverlayEntry entry) {
+    if (m_is_closed || m_pending_close) return 0;
+    m_direct_repaint_box = nullptr;
+    assert((!entry.content || (!entry.content->parent() && !for_node(entry.content.get()))) &&
+           "Hide an existing overlay before transferring it to a different window");
     const PopupPresentationMode effective_mode =
         (entry.presentation_mode == PopupPresentationMode::Auto && entry.force_os_popup)
             ? PopupPresentationMode::OsWindow
@@ -478,25 +489,63 @@ void Window::dismiss_all_overlays() {
     if (m_platform_window) m_platform_window->invalidate();
 }
 
+Window* Window::for_node(const RenderNode* node) noexcept {
+    if (!node) return nullptr;
+    while (node->parent()) node = node->parent();
+    for (Window* w : s_live_windows) {
+        if (w->m_pending_close) continue;
+        if (w->m_root_render_box.get() == node || w->m_titlebar_center_box.get() == node ||
+            std::any_of(w->m_overlay_manager.entries().begin(), w->m_overlay_manager.entries().end(),
+                [node](const auto& e) { return e.content.get() == node; })) return w;
+    }
+    return nullptr;
+}
+
+void Window::on_subtree_detached(RenderNode* parent, RenderNode* child) noexcept {
+    if (auto* w = for_node(parent)) w->forget_subtree(child);
+}
+
+void Window::forget_box(RenderBox* box) noexcept {
+    m_event_dispatcher.forget_node(box);
+    m_focus_manager.forget_node(box);
+    m_drag_drop.on_node_destroyed(box);
+    m_a11y_tree.forget_node(box);
+    m_a11y_dirty = true;
+    if (m_direct_repaint_box == box) m_direct_repaint_box = nullptr;
+#if KTUI_INSPECTOR_ACTIVE
+    UiInspector::forget_node(m_inspector, box);
+#endif
+    // A destroy hook cannot call into the platform. The next IME sync will
+    // disable it if there was no preceding explicit detach.
+    if (m_ime_active_client == box) m_ime_active_client = nullptr;
+}
+
 void Window::forget_subtree(RenderNode* root) noexcept {
     if (!root) return;
-    if (auto* box = root->as_render_box()) {
-        m_event_dispatcher.forget_node(box);
-        m_focus_manager.forget_node(box);
-        m_drag_drop.on_node_destroyed(box);
-        m_overlay_manager.forget_node(box);
-        m_a11y_tree.forget_node(box);
-#if KTUI_INSPECTOR_ACTIVE
-        UiInspector::forget_node(m_inspector, box);
-#endif
-    }
-    for (RenderNode* c = root->first_child(); c != nullptr; c = c->next_sibling()) {
-        forget_subtree(c);
-    }
+    assert((!for_node(root) || for_node(root) == this) && "Wrong window for subtree detach");
+    root->set_subtree_detached(true);
+    const auto forget = [this](auto& visit, RenderNode* node) -> void {
+        if (auto* box = node->as_render_box()) {
+            box->is_active = false;
+            box->is_hovered = false;
+            forget_box(box);
+            // Detached, retained controls must also stop receiving routed
+            // gestures and timer events. This is never run by the destroy hook.
+            for (auto* recognizer : box->recognizers()) {
+                if (m_event_dispatcher.gesture_context().is_bound(recognizer)) {
+                    recognizer->bind_context(nullptr);
+                }
+            }
+        }
+        for (auto* c = node->first_child(); c; c = c->next_sibling()) visit(visit, c);
+    };
+    forget(forget, root);
+    if (m_ime_active && !m_ime_active_client) unbind_ime();
 }
 
 void Window::ensure_a11y_tree_synced() {
-    if (!m_a11y_dirty && !m_a11y_tree.nodes().empty()) return;
+    if (m_pending_close || (!m_a11y_dirty && !m_a11y_tree.nodes().empty())) return;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
     m_a11y_tree.rebuild(
         m_root_render_box.get(),
         m_overlay_manager,
@@ -509,10 +558,13 @@ void Window::ensure_a11y_tree_synced() {
 }
 
 bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action) {
+    if (m_pending_close || m_is_closed) return false;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
     ensure_a11y_tree_synced();
     RenderBox* box = m_a11y_tree.find_box(node_id);
     if (!box) return false;
 
+    const MountedBoxRef target(box);
     bool handled = false;
     if (action.kind == A11yActionKind::Focus) {
         if (box->is_focusable && !box->is_focus_disabled()) {
@@ -523,7 +575,9 @@ bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action)
     } else {
         const InputMessage sem_msg = InputMessage::make_semantics(&action);
         handled = (box->handle_input_message(sem_msg) != InputMessageResult::Ignored);
-        if (!handled && (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle)) {
+        // A semantic handler can replace itself and still return Ignored.
+        if (!handled && target && !m_pending_close && m_a11y_tree.find_box(node_id) == box &&
+            (action.kind == A11yActionKind::Invoke || action.kind == A11yActionKind::Toggle)) {
             KeyDownEvent kev(PhysicalKey::enter, LogicalKey::enter, "", KeyModifiers{});
             const InputMessage key_msg = InputMessage::make_keyboard(&kev);
             handled = (box->handle_input_message(key_msg) != InputMessageResult::Ignored);
@@ -538,22 +592,7 @@ bool Window::perform_semantic_action(uint32_t node_id, const A11yAction& action)
 }
 
 void Window::on_render_box_destroyed(RenderBox* box) noexcept {
-    for (Window* w : s_live_windows) {
-        if (w) {
-            w->m_event_dispatcher.forget_node(box);
-            w->m_focus_manager.forget_node(box);
-            w->m_drag_drop.on_node_destroyed(box);
-            w->m_overlay_manager.forget_node(box);
-            w->m_a11y_tree.forget_node(box);
-            w->m_a11y_dirty = true;
-            if (w->m_direct_repaint_box == box) {
-                w->m_direct_repaint_box = nullptr;
-            }
-#if KTUI_INSPECTOR_ACTIVE
-            UiInspector::forget_node(w->m_inspector, box);
-#endif
-        }
-    }
+    for (Window* w : s_live_windows) w->forget_box(box);
 }
 
 void Window::start_theme_ripple(const Theme& old_theme, const Theme& new_theme, Vec2 origin) {
@@ -579,11 +618,33 @@ void Window::start_theme_crossfade(const Theme& old_theme, const Theme& new_them
 }
 
 void Window::set_content(WidgetPtr content) {
-    DeferredUnmountQueue::global().defer(m_root_render_box);
-    m_content_widget = std::move(content);
-    m_root_render_box = m_content_widget ? m_content_widget->create_render_node() : nullptr;
+    if (m_is_closed || m_pending_close) return;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
+    m_direct_repaint_box = nullptr;
+#if KTUI_INSPECTOR_ACTIVE
+    m_inspector.selected_node = nullptr;
+    m_inspector.hovered_node = nullptr;
+#endif
+    const auto revision = ++m_content_revision;
     m_event_dispatcher.clear();
+    m_drag_drop.reset_for_tree_change();
     m_focus_manager.clear_focus();
+    if (m_ime_active && !m_focus_manager.focused_node()) unbind_ime();
+    if (m_pending_close || revision != m_content_revision) return;
+    auto old_root = std::move(m_root_render_box);
+    m_a11y_tree.clear();
+    m_a11y_dirty = true;
+    forget_subtree(old_root.get());
+    DeferredUnmountQueue::global().defer(std::move(old_root));
+    if (m_pending_close || revision != m_content_revision) return;
+    auto root = content ? content->create_render_node() : nullptr;
+    if (m_pending_close || revision != m_content_revision) return;
+    assert((!root || (!root->parent() && !for_node(root.get()))) &&
+           "Detach content root from existing parent/window before set_content");
+    m_content_widget = std::move(content);
+    m_root_render_box = std::move(root);
+    if (m_root_render_box) m_root_render_box->set_subtree_detached(false);
+    m_a11y_dirty = true;
     // 先在主线程完成首帧排版（DirectWrite 测量与折行），与后台 D3D12 预热线程完全并行重叠
     if (m_root_render_box && m_platform_window) {
         const Vec2 sz = size();
@@ -599,35 +660,104 @@ void Window::set_content(WidgetPtr content) {
     }
 }
 
-void Window::close() {
-    if (!m_is_closed) {
-        m_is_closed = true;
-        m_pending_close = true;
-#if KTUI_INSPECTOR_ACTIVE
-        UiInspector::close_devtools_window(this);
-#endif
-        if (m_platform_window) {
-            m_platform_window->on_paint_requested(nullptr);
-            m_platform_window->on_resized(nullptr);
-            m_platform_window->on_moved(nullptr);
-            m_platform_window->on_dpi_changed(nullptr);
-            m_platform_window->on_focus_changed(nullptr);
-            m_platform_window->on_close_requested(nullptr);
-            m_platform_window->set_titlebar_hit_test_callback(nullptr);
-            m_platform_window->set_a11y_bridge(nullptr);
-        }
-        m_renderer.reset();
-        std::vector<uint8_t>().swap(m_framebuffer);
-        m_overlay_manager.dismiss_all();
-        m_event_dispatcher.clear();
-        m_focus_manager.clear_focus();
-        DeferredUnmountQueue::global().defer(std::move(m_root_render_box));
-        m_content_widget.reset();
-        m_custom_hit_test = nullptr;
-        if (m_platform_window) {
-            m_platform_window->close();
+void Window::clear_titlebar_center() {
+    auto old = std::move(m_titlebar_center_box);
+    forget_subtree(old.get());
+    DeferredUnmountQueue::global().defer(std::move(old));
+    m_titlebar_center_widget.reset();
+}
+
+void Window::set_titlebar_center_widget(WidgetPtr widget) {
+    if (m_pending_close || m_is_closed) return;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
+    clear_titlebar_center();
+    if (m_pending_close || m_titlebar_center_box) return;
+    m_titlebar_center_widget = std::move(widget);
+    if (m_titlebar_center_widget) m_titlebar_center_box = m_titlebar_center_widget->create_render_node();
+    if (m_titlebar_center_box) m_titlebar_center_box->set_subtree_detached(false);
+    request_redraw();
+}
+
+bool Window::request_close(CloseRequest source) {
+    if (m_is_closed) return true;
+    if (m_close_request != CloseRequest::None) return false;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
+    m_close_request = source;
+    bool allow = true;
+    const auto callbacks = m_close_callbacks;
+    for (const auto& cb : callbacks) {
+        if (cb && !cb()) allow = false;
+        if (m_is_closed) break;
+    }
+    if (!m_is_closed && (allow || (m_platform_window && !m_platform_window->can_cancel_close()))) close();
+    m_close_request = CloseRequest::None;
+    return m_is_closed;
+}
+
+void Window::finish_close() {
+    if (m_is_closed) return;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
+    m_is_closed = m_pending_close = true;
+    m_window_token.reset();
+    m_direct_repaint_box = nullptr;
+    if (s_active_window == this) {
+        s_active_window = nullptr;
+        for (auto it = s_live_windows.rbegin(); it != s_live_windows.rend(); ++it) {
+            if (!(*it)->m_is_popup && !(*it)->m_pending_close && !(*it)->m_is_closed) {
+                s_active_window = *it;
+                break;
+            }
         }
     }
+    const WindowRef owner_ref(m_owner_window);
+    m_owner_window = nullptr;
+    // open_os_popup also allows ownership outside m_os_popups.
+    for (auto* w : s_live_windows) {
+        if (w->m_owner_window == this) w->m_owner_window = nullptr;
+    }
+    if (m_platform_window) {
+        m_platform_window->set_a11y_bridge(nullptr);
+        m_platform_window->on_paint_requested(nullptr);
+        m_platform_window->on_resized(nullptr);
+        m_platform_window->on_moved(nullptr);
+        m_platform_window->on_dpi_changed(nullptr);
+        m_platform_window->on_focus_changed(nullptr);
+        if (m_close_request != CloseRequest::Native) m_platform_window->on_close_requested(nullptr);
+        m_platform_window->set_titlebar_hit_test_callback(nullptr);
+    }
+#if KTUI_INSPECTOR_ACTIVE
+    UiInspector::close_devtools_window(this);
+#endif
+    unbind_ime();
+    m_focus_manager.clear_focus();
+    m_focus_manager.reset_observers();
+    m_drag_drop.reset_for_tree_change();
+    m_a11y_tree.clear();
+    m_event_dispatcher.clear();
+    dismiss_all_overlays();
+    clear_titlebar_center();
+    forget_subtree(m_root_render_box.get());
+    DeferredUnmountQueue::global().defer(std::move(m_root_render_box));
+    m_content_widget.reset();
+    m_custom_hit_test = nullptr;
+    m_renderer.reset();
+    std::vector<uint8_t>().swap(m_framebuffer);
+    if (auto* owner = owner_ref.get()) {
+        auto it = std::find_if(owner->m_os_popups.begin(), owner->m_os_popups.end(),
+            [this](const auto& item) { return item.popup_window.get() == this; });
+        if (it != owner->m_os_popups.end()) owner->hide_overlay(it->id);
+    }
+}
+
+void Window::close() {
+    if (m_is_closed) return;
+    if (m_in_render_frame) {
+        m_pending_close = m_close_after_render = true;
+        m_window_token.reset();
+        return;
+    }
+    finish_close();
+    if (m_platform_window && m_close_request != CloseRequest::Native) m_platform_window->close();
 }
 
 void Window::set_dithering_enabled(bool enabled) {
@@ -763,7 +893,11 @@ Rect Window::offset_ime_rect(Rect r) const {
 void Window::sync_ime_state(bool force_show) {
     if (!m_platform_window) return;
     RenderBox* focused = m_focus_manager.focused_node();
-    if (auto* client = (focused ? focused->as_text_input_client() : nullptr)) {
+    if (m_pending_close || !m_window_focused || !focused || focused->is_focus_disabled()) {
+        unbind_ime();
+        return;
+    }
+    if (auto* client = focused->as_text_input_client()) {
         if (client->accepts_text_input()) {
             const bool client_changed = (!m_ime_active || m_ime_active_client != focused);
             if (client_changed || force_show) {
@@ -786,14 +920,17 @@ void Window::sync_ime_state(bool force_show) {
             return;
         }
     }
-    if (m_ime_active) {
-        m_platform_window->set_ime_enabled(false);
-    }
+    unbind_ime();
+}
+
+void Window::unbind_ime() {
+    const bool was_active = m_ime_active;
     m_ime_active = false;
     m_ime_active_client = nullptr;
     m_last_ime_text.clear();
     m_last_ime_sel_base = 0;
     m_last_ime_sel_extent = 0;
+    if (was_active && m_platform_window) m_platform_window->set_ime_enabled(false);
 }
 
 void Window::trigger_haptic(HapticFeedbackKind kind) noexcept {
@@ -809,6 +946,7 @@ void Window::trigger_haptic_global(HapticFeedbackKind kind) noexcept {
 }
 
 void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h, bool mica_flag) {
+    if (m_pending_close || m_is_closed) return;
     if (m_owner_window != nullptr && m_transparent_background) {
         ctx.set_os_popup_surface(true);
     }
@@ -822,36 +960,45 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, sz.x, sz.y), base_bg, 0.0f, 0.0f);
     }
     if (tb_h > 0.0f) {
-        ctx.push_clip(Rect::from_xywh(0.0f, tb_h, client_sz.x, client_sz.y), 0.0f);
-        {
-            PaintContext::OffsetScope client_offset(ctx, Vec2{0.0f, tb_h});
-            m_root_render_box->paint(ctx);
+        if (auto root = m_root_render_box) {
+            ctx.push_clip(Rect::from_xywh(0.0f, tb_h, client_sz.x, client_sz.y), 0.0f);
+            {
+                PaintContext::OffsetScope client_offset(ctx, Vec2{0.0f, tb_h});
+                root->paint(ctx);
+            }
+            ctx.pop_clip();
         }
-        ctx.pop_clip();
+        if (m_pending_close || m_is_closed) return;
         m_titlebar.paint(ctx, sz, title(), m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), mica_flag || m_native_backdrop_active);
-        if (m_titlebar_center_box) {
+        if (auto center = m_titlebar_center_box) {
             const float avail_left = 152.0f;
             const float avail_right = m_titlebar.buttons_left(sz, is_resizable()) - 12.0f;
             const float avail_w = std::max(0.0f, avail_right - avail_left);
             const float box_w = std::min(380.0f, avail_w);
             const float box_h = std::min(32.0f, std::max(24.0f, tb_h - 10.0f));
             if (box_w >= 80.0f) {
-                m_titlebar_center_box->layout(BoxConstraints{box_w, box_w, box_h, box_h});
-                const Vec2 csz = m_titlebar_center_box->size();
-                const float cx = std::clamp((sz.x - csz.x) * 0.5f, avail_left, std::max(avail_left, avail_right - csz.x));
-                const float cy = std::round((tb_h - csz.y) * 0.5f);
-                m_titlebar_center_box->set_offset(Vec2{std::round(cx), cy});
-                PaintContext::OffsetScope center_scope(ctx, m_titlebar_center_box->offset());
-                m_titlebar_center_box->paint(ctx);
+                center->layout(BoxConstraints{box_w, box_w, box_h, box_h});
+                if (center == m_titlebar_center_box && !m_pending_close && !m_is_closed) {
+                    const Vec2 csz = center->size();
+                    const float cx = std::clamp((sz.x - csz.x) * 0.5f, avail_left, std::max(avail_left, avail_right - csz.x));
+                    const float cy = std::round((tb_h - csz.y) * 0.5f);
+                    center->set_offset(Vec2{std::round(cx), cy});
+                    PaintContext::OffsetScope center_scope(ctx, center->offset());
+                    center->paint(ctx);
+                }
             }
         }
-    } else if (m_popup_content_pad > 0.0f) {
-        PaintContext::OffsetScope popup_pad_scope(ctx, Vec2{m_popup_content_pad, m_popup_content_pad});
-        m_root_render_box->paint(ctx);
-    } else {
-        m_root_render_box->paint(ctx);
+    } else if (auto root = m_root_render_box) {
+        if (m_popup_content_pad > 0.0f) {
+            PaintContext::OffsetScope popup_pad_scope(ctx, Vec2{m_popup_content_pad, m_popup_content_pad});
+            root->paint(ctx);
+        } else {
+            root->paint(ctx);
+        }
     }
+    if (m_pending_close || m_is_closed) return;
     m_overlay_manager.layout_and_paint(ctx, sz);
+    if (m_pending_close || m_is_closed) return;
 
     // 集中式 WinUI 3 双层键盘焦点环 (仅键盘 Tab 导航聚焦且控件未自绘焦点环时绘制)
     if (m_window_focused && m_focus_manager.is_focus_visible()) {
@@ -912,6 +1059,7 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
 }
 
 void Window::record_scene_primitives(Vec2 sz, float scale) {
+    if (m_pending_close || m_is_closed || !m_root_render_box || !m_renderer || !m_platform_window) return;
     const auto t_frame_start = std::chrono::steady_clock::now();
     // 1. 布局
     const float tb_h = titlebar_height();
@@ -920,9 +1068,15 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         std::max(1.0f, sz.x - pad * 2.0f),
         std::max(1.0f, sz.y - tb_h - pad * 2.0f)
     };
+    const auto layout_rev = m_content_revision;
     const bool had_layout_dirty =
         m_root_render_box->needs_layout() || m_root_render_box->child_needs_layout();
     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+    if (m_pending_close || m_is_closed || !m_root_render_box) return;
+    if (m_content_revision != layout_rev) {
+        m_root_render_box->layout(BoxConstraints::tight(client_sz));
+        if (m_pending_close || m_is_closed || !m_root_render_box) return;
+    }
     if (m_owner_window && m_platform_window && !m_pending_close && !m_is_closed) {
         const Vec2 content_sz = m_root_render_box->size();
         const Vec2 target_win_sz{content_sz.x + pad * 2.0f, content_sz.y + pad * 2.0f};
@@ -934,14 +1088,22 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         }
     }
     const auto t_after_layout = std::chrono::steady_clock::now();
-    if (had_layout_dirty && m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+    if ((had_layout_dirty || m_content_revision != layout_rev) &&
+        m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
+        const auto hover_rev = m_content_revision;
         m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+        if (m_pending_close || m_is_closed || !m_root_render_box) return;
+        if (m_content_revision != hover_rev) {
+            m_root_render_box->layout(BoxConstraints::tight(client_sz));
+            if (m_pending_close || m_is_closed || !m_root_render_box) return;
+        }
     }
 
     // 1b. 若平台辅助技术处于激活态，增量同步无障碍语义树 (未启用时零开销)
     m_a11y_dirty = true;
     if (m_platform_window && m_platform_window->is_a11y_active()) {
         ensure_a11y_tree_synced();
+        if (m_pending_close || m_is_closed || !m_root_render_box) return;
         m_platform_window->notify_a11y_tree_updated();
     }
 
@@ -1003,7 +1165,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
     const float focus_progress = m_transition_ctrl.mica_focus_progress();
     const Rect monitor_uv = m_platform_window->monitor_uv_rect();
     m_last_scroll_blit = {};
-    m_last_chart_blit = {};
+    m_last_chart_blit = PaintContext::ChartScrollBlitHint{};
     m_last_scroll_blit_safe_bg = false;
     m_direct_repaint_box = nullptr;
     m_direct_repaint_is_generic = false;
@@ -1118,6 +1280,7 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
                 m_transparent_background, mica_grid);
         m_renderer->set_mica_backdrop(mica_active, mica_grid);
 
+        const auto paint_rev = m_content_revision;
         m_renderer->begin_frame();
         PaintContext ctx(m_renderer.get(), scale, m_pixel_snapping_enabled);
         if (single_dirty_boundary) {
@@ -1125,12 +1288,16 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
         }
         paint_scene(ctx, sz, client_sz, tb_h, mica_active);
         m_renderer->end_frame();
-        m_last_scroll_blit = ctx.scroll_blit_hint();
-        m_last_chart_blit = ctx.chart_scroll_blit_hint();
+        const bool tree_intact = (m_content_revision == paint_rev) && !m_pending_close && !m_is_closed && m_root_render_box;
+        if (tree_intact) {
+            m_last_scroll_blit = ctx.scroll_blit_hint();
+            m_last_chart_blit = ctx.chart_scroll_blit_hint();
+        }
         const auto& dr = ctx.direct_repaint_candidate();
+        const bool dr_mounted = tree_intact && dr.box_ptr && MountedBoxRef(static_cast<RenderBox*>(dr.box_ptr));
         const bool wants_scroll_blit =
-            m_last_scroll_blit.valid || (dr.valid && !dr.multiple && dr.is_scroll_view);
-        if (wants_scroll_blit && !m_transparent_background && !m_overlay_manager.has_active_overlay()) {
+            tree_intact && (m_last_scroll_blit.valid || (dr.valid && !dr.multiple && dr.is_scroll_view));
+        if (wants_scroll_blit && !m_transparent_background && !has_active_overlay()) {
             if (!mica_active) {
                 m_last_scroll_blit_safe_bg = true;
             } else {
@@ -1147,40 +1314,43 @@ void Window::record_scene_primitives(Vec2 sz, float scale) {
                 m_last_scroll_blit_safe_bg = (max_v_diff <= 28);
             }
         }
-        if (dr.valid && !dr.multiple && dr.box_ptr) {
-            if (dr.is_generic_widget) {
-                const kernetile::math::Rect reg_px{
-                    dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
-                    dr.clip_rect_px.max_x, dr.clip_rect_px.max_y
-                };
-                if (!m_renderer->has_overlapping_primitives_after(reg_px, dr.post_prim_count) &&
-                    m_renderer->capture_intersecting_backdrop_primitives(
-                        reg_px, dr.pre_prim_count, m_direct_backdrop_prims)) {
-                    m_direct_repaint_box = static_cast<RenderBox*>(dr.box_ptr);
-                    m_direct_repaint_rect_px = dr.screen_rect_px;
-                    m_direct_repaint_clip_px = dr.clip_rect_px;
-                    m_direct_repaint_origin_log = dr.world_origin_logical;
-                    m_direct_repaint_is_scroll = false;
-                    m_direct_repaint_is_generic = true;
-                } else {
-                    m_direct_backdrop_prims.clear();
+        if (!m_compute_was_ready && dr.valid && !dr.multiple && dr_mounted &&
+            !has_active_overlay() && !m_renderer->has_atlas_overflowed()) {
+            const kernetile::math::Rect reg_px{dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
+                                               dr.clip_rect_px.max_x, dr.clip_rect_px.max_y};
+            bool safe = !m_renderer->has_overlapping_primitives_after(reg_px, dr.post_prim_count);
+            m_direct_backdrop_prims.clear();
+            if (safe && (dr.is_generic_widget || dr.is_scroll_view)) {
+                safe = m_renderer->supports_local_paint(reg_px, dr.pre_prim_count, dr.post_prim_count) &&
+                       m_renderer->capture_intersecting_backdrop_primitives(
+                           reg_px, dr.pre_prim_count, m_direct_backdrop_prims);
+            }
+            if (dr.is_scroll_view) {
+                // Moving the composited DIB also moves any background behind the scroll content.
+                for (const auto& p : m_direct_backdrop_prims) {
+                    if (p.flags || p.shadow_blur > 0 || p.border_width > 0 ||
+                        p.radius_top_left || p.radius_top_right || p.radius_bottom_left || p.radius_bottom_right ||
+                        p.min_x > reg_px.min_x || p.min_y > reg_px.min_y ||
+                        p.max_x < reg_px.max_x || p.max_y < reg_px.max_y) {
+                        safe = false;
+                        break;
+                    }
                 }
-            } else if (!dr.is_scroll_view || m_last_scroll_blit_safe_bg) {
+                m_last_scroll_blit_safe_bg &= safe;
+                safe = m_last_scroll_blit_safe_bg;
+            }
+            if (safe) {
                 m_direct_repaint_box = static_cast<RenderBox*>(dr.box_ptr);
                 m_direct_repaint_rect_px = dr.screen_rect_px;
                 m_direct_repaint_clip_px = dr.clip_rect_px;
                 m_direct_repaint_origin_log = dr.world_origin_logical;
                 m_direct_repaint_is_scroll = dr.is_scroll_view;
-                m_direct_repaint_is_generic = false;
-                if (dr.is_scroll_view) {
-                    m_renderer->capture_backdrop_primitives(
-                        kernetile::math::Rect{dr.clip_rect_px.min_x, dr.clip_rect_px.min_y,
-                                              dr.clip_rect_px.max_x, dr.clip_rect_px.max_y},
-                        dr.pre_prim_count, m_direct_backdrop_prims);
-                } else {
-                    m_direct_backdrop_prims.clear();
-                }
+                m_direct_repaint_is_generic = dr.is_generic_widget;
+            } else {
+                m_direct_backdrop_prims.clear();
             }
+        } else if (!m_compute_was_ready && (dr.multiple || m_renderer->has_atlas_overflowed())) {
+            m_last_scroll_blit_safe_bg = false;
         }
     }
 
@@ -1228,7 +1398,20 @@ void Window::set_external_d3d9_target(const kernetile::ExternalD3D9Target& targe
 }
 
 bool Window::prepare_external_frame() {
-    if (!m_root_render_box || !m_platform_window) return false;
+    if (m_pending_close || m_is_closed || !m_root_render_box || !m_platform_window) return false;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
+    if (m_in_render_frame) return false;
+    struct RenderFrameGuard {
+        Window& window;
+        ~RenderFrameGuard() {
+            window.m_in_render_frame = false;
+            if (window.m_close_after_render) {
+                window.m_close_after_render = false;
+                window.close();
+            }
+        }
+    } render_guard{*this};
+    m_in_render_frame = true;
     FrameClock::global().begin_frame();
     Vec2 sz = size();
     if (sz.x <= 0 || sz.y <= 0) return false;
@@ -1265,9 +1448,13 @@ bool Window::prepare_external_frame() {
 
     if (need_record) {
         record_scene_primitives(sz, scale);
+        if (m_pending_close || m_is_closed || !m_root_render_box || !m_renderer) {
+            m_external_frame_recorded = false;
+            return false;
+        }
         m_external_frame_recorded = true;
     }
-    return true;
+    return m_renderer != nullptr && !m_pending_close && !m_is_closed;
 }
 
 bool Window::render_external_d3d12_frame(const kernetile::ExternalD3D12DrawParams& params) {
@@ -1309,16 +1496,24 @@ bool Window::hit_test_ui(Vec2 logical_pos) const {
 }
 
 void Window::render_frame(bool force_full_present) {
-    if (!m_root_render_box || !m_platform_window) return;
+    if (m_pending_close || m_is_closed || !m_root_render_box || !m_platform_window) return;
+    DeferredUnmountQueue::DispatchScope unmount_guard;
     if (m_in_render_frame) {
         request_redraw();
         return;
     }
     struct RenderFrameGuard {
-        bool& flag;
-        explicit RenderFrameGuard(bool& f) noexcept : flag(f) { flag = true; }
-        ~RenderFrameGuard() noexcept { flag = false; }
-    } render_guard(m_in_render_frame);
+        Window& window;
+        ~RenderFrameGuard() {
+            window.m_in_render_frame = false;
+            if (window.m_close_after_render) {
+                window.m_close_after_render = false;
+                window.close();
+            }
+        }
+    } render_guard{*this};
+    m_in_render_frame = true;
+    if (m_ime_active && (!m_ime_active_client || m_ime_active_client->is_focus_disabled())) unbind_ime();
     if (!FrameClock::global().is_app_tick_active()) {
         FrameClock::global().begin_frame();
     }
@@ -1332,16 +1527,24 @@ void Window::render_frame(bool force_full_present) {
     if (!m_renderer) return;
     const bool is_transparent_os_popup = (m_owner_window != nullptr && m_transparent_background);
     void* cur_native_handle = m_platform_window->get_native_handle();
+    bool surface_changed = false;
     if (!m_external_d3d12_mode && !is_transparent_os_popup && cur_native_handle != m_last_native_handle) {
+        surface_changed = true;
         m_last_native_handle = cur_native_handle;
         m_renderer->set_compute_target(cur_native_handle, m_platform_window->get_compute_display());
         force_full_present = true;
     }
-    if (m_compute_was_ready != m_renderer->compute_ready()) force_full_present = true;
+    if (m_compute_was_ready != m_renderer->compute_ready()) {
+        surface_changed = force_full_present = true;
+    }
+    if (surface_changed) {
+        m_direct_repaint_box = nullptr;
+        m_renderer->invalidate_dirty_region(0, 0, w, h);
+    }
     m_compute_was_ready = m_renderer->compute_ready();
 
     // 极速曝光恢复路径 (CPU 直接复用已有帧缓冲；GPU Flip-Model SwapChain 由 DWM 持久持有，无脏标时直接 0 开销早出)
-    if (force_full_present &&
+    if (force_full_present && !surface_changed &&
         m_renderer_w == w && m_renderer_h == h && m_render_scale == scale &&
         !needs_redraw() &&
         !m_root_render_box->needs_paint() &&
@@ -1355,7 +1558,9 @@ void Window::render_frame(bool force_full_present) {
             m_platform_window->present_native_bgra8_region(w, h, 0, 0, w, h);
             return;
         }
-        if (m_framebuffer.size() == static_cast<size_t>(w) * h * 4) {
+        if (dib_realloc) {
+            m_renderer->invalidate_dirty_region(0, 0, w, h);
+        } else if (m_framebuffer.size() == static_cast<size_t>(w) * h * 4) {
             m_platform_window->present_rgba8(m_framebuffer.data(), w, h);
             return;
         }
@@ -1406,8 +1611,9 @@ void Window::render_frame(bool force_full_present) {
             : (!m_root_render_box->needs_paint() && m_root_render_box->child_needs_paint());
 
     if (!m_compute_was_ready && !force_full_present && !m_transparent_background &&
-        m_direct_repaint_box != nullptr &&
-        !m_needs_redraw && !m_overlay_manager.needs_redraw() && !m_overlay_manager.has_active_overlay() &&
+        m_direct_repaint_box != nullptr && !m_renderer->has_atlas_overflowed() &&
+        !m_needs_redraw && !m_overlay_manager.needs_redraw() && !has_active_overlay() &&
+        !(m_window_focused && m_focus_manager.is_focus_visible()) &&
         !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
         (!m_titlebar_center_box || (!m_titlebar_center_box->needs_paint() && !m_titlebar_center_box->needs_layout())) &&
         !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
@@ -1418,6 +1624,7 @@ void Window::render_frame(bool force_full_present) {
             if (!dib_realloc) {
                 uint32_t dx = 0, dy = 0, dw = 0, dh = 0;
                 bool handled = false;
+                auto* const target = m_direct_repaint_box;
                 if (m_direct_repaint_is_generic) {
                     // 路线 1-C: 通用单控件纯 CPU/GDI 局部直通重绘（彻底绕过全树 paint_scene 与全屏 4000 瓦片分箱/哈希！）
                     Rect target_clip_px = m_direct_repaint_clip_px;
@@ -1436,53 +1643,7 @@ void Window::render_frame(bool force_full_present) {
                     const int32_t rx1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(target_clip_px.max_x)), rx0, static_cast<int32_t>(w));
                     const int32_t ry1 = std::clamp<int32_t>(static_cast<int32_t>(std::ceil(target_clip_px.max_y)), ry0, static_cast<int32_t>(h));
                     if (rx1 > rx0 && ry1 > ry0) {
-                        // 保护跨 16x16 瓦片边界但在 [rx0..rx1) x [ry0..ry1) 之外的邻接像素，杜绝边界串扰
-                        const int32_t ax0 = (rx0 / 16) * 16;
-                        const int32_t ay0 = (ry0 / 16) * 16;
-                        const int32_t ax1 = std::min<int32_t>(static_cast<int32_t>(w), ((rx1 + 15) / 16) * 16);
-                        const int32_t ay1 = std::min<int32_t>(static_cast<int32_t>(h), ((ry1 + 15) / 16) * 16);
-                        const int32_t aw = ax1 - ax0;
-                        const int32_t top_h = ry0 - ay0;
-                        const int32_t bot_h = ay1 - ry1;
-                        const int32_t left_w = rx0 - ax0;
-                        const int32_t right_w = ax1 - rx1;
-                        const int32_t mid_h = ry1 - ry0;
-
-                        thread_local std::vector<uint32_t> tl_g_top, tl_g_bot, tl_g_left, tl_g_right;
-                        if (top_h > 0) {
-                            tl_g_top.resize(static_cast<size_t>(aw) * top_h);
-                            for (int32_t y = 0; y < top_h; ++y) {
-                                std::memcpy(tl_g_top.data() + static_cast<size_t>(y) * aw,
-                                            native_bgra + (static_cast<size_t>(ay0 + y) * w + ax0) * 4u,
-                                            static_cast<size_t>(aw) * 4u);
-                            }
-                        }
-                        if (bot_h > 0) {
-                            tl_g_bot.resize(static_cast<size_t>(aw) * bot_h);
-                            for (int32_t y = 0; y < bot_h; ++y) {
-                                std::memcpy(tl_g_bot.data() + static_cast<size_t>(y) * aw,
-                                            native_bgra + (static_cast<size_t>(ry1 + y) * w + ax0) * 4u,
-                                            static_cast<size_t>(aw) * 4u);
-                            }
-                        }
-                        if (left_w > 0 && mid_h > 0) {
-                            tl_g_left.resize(static_cast<size_t>(left_w) * mid_h);
-                            for (int32_t y = 0; y < mid_h; ++y) {
-                                std::memcpy(tl_g_left.data() + static_cast<size_t>(y) * left_w,
-                                            native_bgra + (static_cast<size_t>(ry0 + y) * w + ax0) * 4u,
-                                            static_cast<size_t>(left_w) * 4u);
-                            }
-                        }
-                        if (right_w > 0 && mid_h > 0) {
-                            tl_g_right.resize(static_cast<size_t>(right_w) * mid_h);
-                            for (int32_t y = 0; y < mid_h; ++y) {
-                                std::memcpy(tl_g_right.data() + static_cast<size_t>(y) * right_w,
-                                            native_bgra + (static_cast<size_t>(ry0 + y) * w + rx1) * 4u,
-                                            static_cast<size_t>(right_w) * 4u);
-                            }
-                        }
-
-                        m_direct_repaint_box->clear_dirty_recursive();
+                        target->clear_dirty_recursive();
                         m_renderer->begin_frame();
                         if (!m_direct_backdrop_prims.empty()) {
                             m_renderer->push_raw_primitives(m_direct_backdrop_prims);
@@ -1499,49 +1660,23 @@ void Window::render_frame(bool force_full_present) {
                             ctx.push_clip(clip_log, 0.0f);
                             {
                                 PaintContext::OffsetScope off_scope(ctx, m_direct_repaint_origin_log);
-                                m_direct_repaint_box->paint(ctx);
+                                target->paint(ctx);
                             }
                             ctx.pop_clip();
                         }
                         // 注意：绝不调用 m_renderer->end_frame()，避免触发全屏 4000+ 瓦片分箱/哈希并破坏 DirtyTracker 全屏签名
-                        if (!m_renderer->has_atlas_overflowed()) {
+                        if (m_direct_repaint_box == target && !m_pending_close &&
+                            m_renderer->supports_local_paint({float(rx0), float(ry0), float(rx1), float(ry1)},
+                                m_direct_backdrop_prims.size(), m_renderer->recorded_primitive_count())) {
                             dx = static_cast<uint32_t>(rx0);
                             dy = static_cast<uint32_t>(ry0);
                             dw = static_cast<uint32_t>(rx1 - rx0);
                             dh = static_cast<uint32_t>(ry1 - ry0);
-                            m_renderer->render_region_to_bgra8(native_bgra, dx, dy, dw, dh);
-                            if (top_h > 0) {
-                                for (int32_t y = 0; y < top_h; ++y) {
-                                    std::memcpy(native_bgra + (static_cast<size_t>(ay0 + y) * w + ax0) * 4u,
-                                                tl_g_top.data() + static_cast<size_t>(y) * aw,
-                                                static_cast<size_t>(aw) * 4u);
-                                }
-                            }
-                            if (bot_h > 0) {
-                                for (int32_t y = 0; y < bot_h; ++y) {
-                                    std::memcpy(native_bgra + (static_cast<size_t>(ry1 + y) * w + ax0) * 4u,
-                                                tl_g_bot.data() + static_cast<size_t>(y) * aw,
-                                                static_cast<size_t>(aw) * 4u);
-                                }
-                            }
-                            if (left_w > 0 && mid_h > 0) {
-                                for (int32_t y = 0; y < mid_h; ++y) {
-                                    std::memcpy(native_bgra + (static_cast<size_t>(ry0 + y) * w + ax0) * 4u,
-                                                tl_g_left.data() + static_cast<size_t>(y) * left_w,
-                                                static_cast<size_t>(left_w) * 4u);
-                                }
-                            }
-                            if (right_w > 0 && mid_h > 0) {
-                                for (int32_t y = 0; y < mid_h; ++y) {
-                                    std::memcpy(native_bgra + (static_cast<size_t>(ry0 + y) * w + rx1) * 4u,
-                                                tl_g_right.data() + static_cast<size_t>(y) * right_w,
-                                                static_cast<size_t>(right_w) * 4u);
-                                }
-                            }
+                            detail::raster_bgra_strip(*m_renderer, native_bgra, w, h, rx0, ry0, rx1, ry1);
                             m_renderer->invalidate_dirty_region(dx, dy, dw, dh);
                             handled = true;
-                        } else {
-                            m_direct_repaint_box->mark_needs_paint();
+                        } else if (m_direct_repaint_box == target) {
+                            target->mark_needs_paint();
                         }
                     }
                 } else {
@@ -1556,10 +1691,13 @@ void Window::render_frame(bool force_full_present) {
                             dx, dy, dw, dh);
                 }
                 // 若直通期间未触发外部其他控件标脏（如文本读数更新或页面滚动），直接局部 BitBlt 早退！
+                if (m_pending_close || !m_root_render_box) return;
                 const bool post_root_ok = (m_direct_repaint_box == m_root_render_box.get())
                     ? (!m_root_render_box->child_needs_paint())
                     : (!m_root_render_box->needs_paint());
-                if (handled && !m_needs_redraw && post_root_ok &&
+                if (handled && m_direct_repaint_box == target && !m_needs_redraw && post_root_ok &&
+                    !has_active_overlay() && !m_overlay_manager.needs_redraw() &&
+                    !m_renderer->has_atlas_overflowed() && scale == effective_render_scale() &&
                     !m_root_render_box->needs_layout() && !m_root_render_box->child_needs_layout() &&
                     is_only_dirty_repaint_boundary(m_root_render_box.get(), m_direct_repaint_box)) {
                     if (!m_direct_repaint_box->needs_paint() && !m_direct_repaint_box->child_needs_paint()) {
@@ -1576,10 +1714,21 @@ void Window::render_frame(bool force_full_present) {
                         }
                     }
                     if (dw > 0u && dh > 0u) {
+                        m_renderer->invalidate_dirty_region(dx, dy, dw, dh);
                         m_platform_window->present_native_bgra8_region(w, h, dx, dy, dw, dh);
                     }
                     return;
                 }
+            }
+            // A rejected paint may already have moved rows or replaced the DIB.
+            // Repaint every tile, even if its scene hash matches the previous full pass.
+            m_direct_repaint_box = nullptr;
+            m_renderer->invalidate_dirty_region(0, 0, w, h);
+            force_full_present = true;
+            if (scale != effective_render_scale()) {
+                m_in_render_frame = false;
+                render_frame(true);
+                return;
             }
         }
     }
@@ -1629,8 +1778,10 @@ void Window::render_frame(bool force_full_present) {
 
         if (need_init_snap) {
             m_root_render_box->layout(BoxConstraints::tight(client_sz));
+            if (m_pending_close || m_is_closed || !m_root_render_box) return;
             if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
                 m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+                if (m_pending_close || m_is_closed || !m_root_render_box) return;
             }
             m_root_render_box->clear_dirty_recursive();
             if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
@@ -1696,9 +1847,11 @@ void Window::render_frame(bool force_full_present) {
             if (scene_dirty) {
                 if (m_root_render_box->needs_layout() || m_root_render_box->child_needs_layout()) {
                     m_root_render_box->layout(BoxConstraints::tight(client_sz));
+                    if (m_pending_close || m_is_closed || !m_root_render_box) return;
                 }
                 if (m_event_dispatcher.mouse_tracker().is_mouse_connected()) {
                     m_event_dispatcher.refresh_hover_after_frame(m_root_render_box.get());
+                    if (m_pending_close || m_is_closed || !m_root_render_box) return;
                 }
                 m_root_render_box->clear_dirty_recursive();
                 if (m_titlebar_center_box) m_titlebar_center_box->clear_dirty_recursive();
@@ -1932,7 +2085,7 @@ void Window::render_frame(bool force_full_present) {
 
     m_ripple_need_clean_old_fb = false;
     record_scene_primitives(sz, scale);
-    if (m_is_closed || m_pending_close || !m_renderer || !m_platform_window) {
+    if (m_is_closed || m_pending_close || !m_root_render_box || !m_renderer || !m_platform_window) {
         return;
     }
     {
@@ -2025,6 +2178,7 @@ void Window::render_frame(bool force_full_present) {
     // 优先使用平台原生 BGRA8 零拷贝表面 (Win32 GDI CreateDIBSection 直写，免双缓冲与 RGBA->BGRA 转换)
     bool dib_reallocated = false;
     uint8_t* native_bgra = m_platform_window->acquire_native_bgra8_surface(w, h, dib_reallocated);
+    const bool new_cpu_surface = native_bgra ? dib_reallocated : m_framebuffer.empty();
     if (native_bgra) {
         if (dib_reallocated) force_full_present = true;
         if (!m_framebuffer.empty()) {
@@ -2083,7 +2237,12 @@ void Window::render_frame(bool force_full_present) {
         }
     }
 
-    if (native_bgra) {
+    if (new_cpu_surface && m_renderer->get_last_frame_stats().dirty_tiles <
+                           m_renderer->get_last_frame_stats().total_tiles) {
+        // The surface was acquired after end_frame, so the old dirty list cannot initialize it.
+        if (native_bgra) m_renderer->render_region_to_bgra8(native_bgra, 0, 0, w, h);
+        else m_renderer->render_region_to_rgba8(target_fb, 0, 0, w, h);
+    } else if (native_bgra) {
         m_renderer->render_to_bgra8(native_bgra);
     } else {
         m_renderer->render_to_rgba8(m_framebuffer.data());
@@ -2228,9 +2387,14 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
     // Cover focus changes, system back, and post-dispatch navigation as well
     // as nested pointer and keyboard callbacks. Only removed subtrees are kept.
     DeferredUnmountQueue::DispatchScope unmount_guard;
-    if (m_owner_window) {
-        s_active_window = m_owner_window;
-    } else {
+    if (m_pending_close || m_is_closed) return;
+    if (pe_in.type == PlatformEventType::WindowCloseRequested) {
+        request_close(CloseRequest::Event);
+        return;
+    }
+    if (auto* owner = WindowRef(m_owner_window).get()) {
+        s_active_window = owner;
+    } else if (!m_is_popup) {
         s_active_window = this;
     }
     if (!m_root_render_box) return;
@@ -2659,18 +2823,6 @@ void Window::handle_platform_event(const PlatformEvent& pe_in) {
             if (m_platform_window) m_platform_window->invalidate();
             break;
         }
-        case PlatformEventType::WindowCloseRequested: {
-            bool allow_close = true;
-            for (auto& cb : m_close_callbacks) {
-                if (cb && !cb()) {
-                    allow_close = false;
-                }
-            }
-            if (allow_close) {
-                close();
-            }
-            break;
-        }
         default:
             break;
     }
@@ -2685,7 +2837,7 @@ void Window::init_internal_hooks() {
         else maximize();
         request_redraw();
     };
-    m_titlebar.on_close = [this]() { close(); };
+    m_titlebar.on_close = [this]() { request_close(CloseRequest::Event); };
     m_titlebar.on_pin_toggle = [this]() {
         set_always_on_top(!is_always_on_top());
         request_redraw();
@@ -2746,29 +2898,7 @@ void Window::init_internal_hooks() {
         }
     });
 
-    m_platform_window->on_close_requested([this]() -> bool {
-        bool allow_close = true;
-        for (auto& cb : m_close_callbacks) {
-            if (cb && !cb()) {
-                allow_close = false;
-            }
-        }
-        if (allow_close) {
-            m_is_closed = true;
-#if KTUI_INSPECTOR_ACTIVE
-            UiInspector::close_devtools_window(this);
-#endif
-            m_renderer.reset();
-            std::vector<uint8_t>().swap(m_framebuffer);
-            m_overlay_manager.dismiss_all();
-            m_event_dispatcher.clear();
-            m_focus_manager.clear_focus();
-            DeferredUnmountQueue::global().defer(std::move(m_root_render_box));
-            m_content_widget.reset();
-            m_custom_hit_test = nullptr;
-        }
-        return allow_close;
-    });
+    m_platform_window->on_close_requested([this]() { return request_close(CloseRequest::Native); });
 
     m_platform_window->on_dpi_changed([this](float dpi) {
         request_redraw();
@@ -2778,8 +2908,11 @@ void Window::init_internal_hooks() {
     });
 
     m_platform_window->on_focus_changed([this](bool focused) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         m_window_focused = focused;
-        if (focused && !m_owner_window) {
+        if (!focused) unbind_ime();
+        else sync_ime_state();
+        if (focused && !m_is_popup && !m_pending_close) {
             s_active_window = this;
         }
         m_transition_ctrl.reset_clock();

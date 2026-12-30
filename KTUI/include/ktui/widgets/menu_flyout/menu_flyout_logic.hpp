@@ -62,8 +62,10 @@ public:
         setup_behavior();
     }
 
+    void set_host(WindowRef host) noexcept { m_host = host; }
+
     ~RenderMenuFlyout() override {
-        *m_alive = false;
+        invalidate_alive_token();
         close_submenu();
         for (auto& b : m_custom_boxes) {
             if (b && b->parent() == this) remove_child(b.get());
@@ -149,13 +151,13 @@ private:
     Fn<void()> m_on_pointer_activity;
     Fn<void(Vec2)> m_on_size_changed;
     Vec2 m_last_reported_size{0.0f, 0.0f};
-    std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
+    WindowRef m_host{Window::active_window()};
     bool m_has_leading_col{false};
     int m_hovered_index{-1};
     int m_pressed_index{-1};
     int m_open_sub_index{-1};
     uint64_t m_sub_overlay_id{0};
-    Window* m_sub_overlay_win{nullptr};
+
     Rect m_sub_client_rect{};
     PointF m_prev_mouse_pos{0.0f, 0.0f};
     bool m_has_prev_mouse{false};
@@ -176,24 +178,20 @@ struct MenuFlyout {
                             Fn<void()> on_dismiss = nullptr,
                             Fn<void()> on_pointer_activity = nullptr,
                             Rect* out_client_rect = nullptr,
-                            PopupPresentationMode popup_mode = PopupPresentationMode::Auto) {
-        Window* win = Window::active_window();
-        if (!win || items.empty()) return 0;
+                            PopupPresentationMode popup_mode = PopupPresentationMode::Auto,
+                            Window* host_window = nullptr) {
+        Window* win = host_window ? host_window : Window::active_window();
+        const auto host = WindowRef(win);
+        if (!host || items.empty()) return 0;
 
         auto overlay_id = std::make_shared<uint64_t>(0);
-        auto close_fn = [win, overlay_id]() {
-            if (*overlay_id != 0) {
-                uint64_t id = *overlay_id;
-                *overlay_id = 0;
-                if (win && Window::is_live_window(win) && !win->is_closed()) {
-                    win->hide_overlay(id);
-                } else if (Window* w = Window::active_window()) {
-                    w->hide_overlay(id);
-                }
-            }
+        auto close_fn = [host, overlay_id]() {
+            const auto id = std::exchange(*overlay_id, 0);
+            if (auto* owner = host.get(); id && owner) owner->hide_overlay(id);
         };
         auto menu = make_render_node<RenderMenuFlyout>(
             std::move(items), close_fn, close_fn, std::move(on_pointer_activity));
+        menu->set_host(host);
         menu->set_popup_mode(popup_mode);
 
         Vec2 sz = menu->compute_ideal_size();
@@ -224,12 +222,15 @@ struct MenuFlyout {
         entry.is_modal = false;
         entry.allow_os_popup = true;
         entry.presentation_mode = popup_mode;
-        entry.on_dismiss = std::move(on_dismiss);
+        entry.on_dismiss = [overlay_id, cb = std::move(on_dismiss)]() {
+            *overlay_id = 0;
+            if (cb) cb();
+        };
 
         *overlay_id = win->show_overlay(std::move(entry));
-        menu->set_on_size_changed([win, overlay_id](Vec2 new_sz) {
-            if (*overlay_id != 0 && win && Window::is_live_window(win) && !win->is_closed()) {
-                win->set_overlay_size(*overlay_id, new_sz);
+        menu->set_on_size_changed([host, overlay_id](Vec2 new_sz) {
+            if (auto* owner = host.get(); *overlay_id && owner) {
+                owner->set_overlay_size(*overlay_id, new_sz);
             }
         });
         return *overlay_id;
@@ -244,19 +245,19 @@ public:
             if (e.button == PointerButton::Secondary) {
                 std::vector<MenuFlyoutItem> resolved = m_items_builder ? m_items_builder() : m_items;
                 if (!resolved.empty()) {
-                    Window* win = Window::active_window();
+                    Window* win = Window::for_node(this);
+                    if (!win) return;
                     Vec2 win_pos = e.position;
-                    if (win) win_pos.y += win->titlebar_height();
+                    win_pos.y += win->titlebar_height();
                     m_popup.close();
-                    auto alive = alive_token();
+                    const MountedBoxRef<RenderContextMenuArea> self(this);
                     uint64_t id = MenuFlyout::show_at(
                         std::move(resolved), win_pos,
-                        [this, alive]() {
-                            if (alive.expired()) return;
-                            m_popup.reset_tracking();
+                        [self]() {
+                            if (auto* area = self.get()) area->m_popup.reset_tracking();
                         },
-                        nullptr, nullptr, m_popup_mode);
-                    if (id != 0 && win) {
+                        nullptr, nullptr, m_popup_mode, win);
+                    if (id != 0) {
                         m_popup.attach_external(win, id);
                     }
                     e.stop_propagation();

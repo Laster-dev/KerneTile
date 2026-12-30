@@ -111,24 +111,27 @@ std::string RenderPasswordBox::clamp_length(const std::string& raw) const {
 
 void RenderPasswordBox::sync_input_properties() {
     if (!m_input) return;
+    const WeakBoxRef<RenderPasswordBox> self(this);
     m_input->set_properties(
         m_data.password, m_data.placeholder,
         32.0f, 4.0f,
         EdgeInsets{6.0f, has_reveal_button() ? 36.0f : 10.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, 13.5f,
-        [this](const std::string& updated) {
-            std::string clamped = clamp_length(updated);
+        [self](const std::string& updated) {
+            auto* pb = self.get();
+            if (!pb) return;
+            std::string clamped = pb->clamp_length(updated);
             if (clamped != updated) {
-                m_input->set_text(clamped);
+                pb->m_input->set_text(clamped);
             }
-            m_data.password = std::move(clamped);
-            update_input_padding();
-            mark_needs_paint();
-            if (m_on_change) m_on_change(m_data.password);
+            pb->m_data.password = std::move(clamped);
+            pb->update_input_padding();
+            pb->mark_needs_paint();
+            if (pb->m_on_change) pb->m_on_change(pb->m_data.password);
         },
-        [this](const std::string& submitted) {
-            if (m_on_submit) m_on_submit(submitted);
+        [self](const std::string& submitted) {
+            if (auto* pb = self.get(); pb && pb->m_on_submit) pb->m_on_submit(submitted);
         });
     m_input->set_is_password(true);
     m_input->set_password_revealed(is_revealing());
@@ -137,7 +140,7 @@ void RenderPasswordBox::sync_input_properties() {
 }
 
 void RenderPasswordBox::setup_input_bridge() {
-    auto alive = alive_token();
+    const WeakBoxRef<RenderPasswordBox> self(this);
     auto orig_hover = m_input->on_pointer_hover;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_down = m_input->on_pointer_down;
@@ -145,11 +148,12 @@ void RenderPasswordBox::setup_input_bridge() {
     auto orig_cancel = m_input->on_pointer_cancel;
     auto orig_focus = m_input->on_focus;
 
-    auto hit_eye = [this, alive](const PointerEvent& e) -> bool {
-        if (alive.expired() || m_data.disabled || e.button != PointerButton::Primary || !has_reveal_button()) return false;
+    auto hit_eye = [self](const PointerEvent& e) -> bool {
+        auto* pb = self.get();
+        if (!pb || pb->m_data.disabled || e.button != PointerButton::Primary || !pb->has_reveal_button()) return false;
         Rect eye_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)
-            : input_local_eye_rect();
+            ? touch::expand_hit_rect(pb->input_local_eye_rect(), touch::kMinTargetSize)
+            : pb->input_local_eye_rect();
         return eye_hit.contains(e.local_position);
     };
 
@@ -157,105 +161,112 @@ void RenderPasswordBox::setup_input_bridge() {
         return hit_eye(e);
     });
     m_eye_tap.allow_pointer_predicate = hit_eye;
-    m_eye_tap.on_tap_down = [this, alive](const PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_eye_active = true;
-        m_peeking = true;
+    m_eye_tap.on_tap_down = [self](const PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb) return;
+        pb->m_arena_eye_active = true;
+        pb->m_peeking = true;
         if (e.is_touch()) Window::trigger_haptic_global(HapticFeedbackKind::SelectionClick);
-        m_input->set_password_revealed(true);
-        mark_needs_paint();
+        pb->m_input->set_password_revealed(true);
+        pb->mark_needs_paint();
     };
-    m_eye_tap.on_tap = [this, alive](const PointerEvent&) {
-        if (alive.expired()) return;
-        m_arena_eye_active = false;
-        m_peeking = false;
-        m_input->set_password_revealed(is_revealing());
-        mark_needs_paint();
+    m_eye_tap.on_tap = [self](const PointerEvent&) {
+        auto* pb = self.get();
+        if (!pb) return;
+        pb->m_arena_eye_active = false;
+        pb->m_peeking = false;
+        pb->m_input->set_password_revealed(pb->is_revealing());
+        pb->mark_needs_paint();
     };
-    m_eye_tap.on_tap_cancel = [this, alive]() {
-        if (alive.expired()) return;
-        m_arena_eye_active = false;
-        if (m_peeking) {
-            m_peeking = false;
-            m_input->set_password_revealed(is_revealing());
-            mark_needs_paint();
+    m_eye_tap.on_tap_cancel = [self]() {
+        auto* pb = self.get();
+        if (!pb) return;
+        pb->m_arena_eye_active = false;
+        if (pb->m_peeking) {
+            pb->m_peeking = false;
+            pb->m_input->set_password_revealed(pb->is_revealing());
+            pb->mark_needs_paint();
         }
     };
     m_input->add_recognizer(&m_eye_tap);
 
-    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (!m_data.disabled && !e.is_touch()) {
-            bool eh = has_reveal_button() && input_local_eye_rect().contains(e.local_position);
-            if (eh != m_eye_hovered) {
-                m_eye_hovered = eh;
-                m_input->cursor_shape = eh ? CursorShape::PointingHand : CursorShape::IBeam;
-                mark_needs_paint();
+    m_input->on_pointer_hover = [self, orig_hover](PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb) return;
+        if (!pb->m_data.disabled && !e.is_touch()) {
+            bool eh = pb->has_reveal_button() && pb->input_local_eye_rect().contains(e.local_position);
+            if (eh != pb->m_eye_hovered) {
+                pb->m_eye_hovered = eh;
+                pb->m_input->cursor_shape = eh ? CursorShape::PointingHand : CursorShape::IBeam;
+                pb->mark_needs_paint();
             }
         }
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (m_eye_hovered || m_peeking) {
-            m_eye_hovered = false;
-            m_peeking = false;
-            m_input->set_password_revealed(is_revealing());
-            mark_needs_paint();
+    m_input->on_pointer_exit = [self, orig_exit](PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb) return;
+        if (pb->m_eye_hovered || pb->m_peeking) {
+            pb->m_eye_hovered = false;
+            pb->m_peeking = false;
+            pb->m_input->set_password_revealed(pb->is_revealing());
+            pb->mark_needs_paint();
         }
         if (orig_exit) orig_exit(e);
     };
 
-    m_input->on_pointer_down = [this, alive, orig_down](PointerEvent& e) {
-        if (alive.expired() || m_data.disabled) return;
-        if (m_arena_eye_active) return;
+    m_input->on_pointer_down = [self, orig_down](PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb || pb->m_data.disabled || pb->m_arena_eye_active) return;
         Rect eye_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_eye_rect(), touch::kMinTargetSize)
-            : input_local_eye_rect();
-        if (e.button == PointerButton::Primary && has_reveal_button() &&
+            ? touch::expand_hit_rect(pb->input_local_eye_rect(), touch::kMinTargetSize)
+            : pb->input_local_eye_rect();
+        if (e.button == PointerButton::Primary && pb->has_reveal_button() &&
             eye_hit.contains(e.local_position)) {
-            m_peeking = true;
-            m_input->set_password_revealed(true);
-            mark_needs_paint();
+            pb->m_peeking = true;
+            pb->m_input->set_password_revealed(true);
+            pb->mark_needs_paint();
             return;
         }
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_pointer_up = [this, alive, orig_up](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (m_arena_eye_active) return;
-        if (m_peeking) {
-            m_peeking = false;
-            m_input->set_password_revealed(is_revealing());
-            mark_needs_paint();
+    m_input->on_pointer_up = [self, orig_up](PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb || pb->m_arena_eye_active) return;
+        if (pb->m_peeking) {
+            pb->m_peeking = false;
+            pb->m_input->set_password_revealed(pb->is_revealing());
+            pb->mark_needs_paint();
             return;
         }
         if (orig_up) orig_up(e);
     };
 
-    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_eye_active = false;
-        if (m_eye_hovered || m_peeking) {
-            m_eye_hovered = false;
-            m_peeking = false;
-            m_input->set_password_revealed(is_revealing());
-            mark_needs_paint();
+    m_input->on_pointer_cancel = [self, orig_cancel](PointerEvent& e) {
+        auto* pb = self.get();
+        if (!pb) return;
+        pb->m_arena_eye_active = false;
+        if (pb->m_eye_hovered || pb->m_peeking) {
+            pb->m_eye_hovered = false;
+            pb->m_peeking = false;
+            pb->m_input->set_password_revealed(pb->is_revealing());
+            pb->mark_needs_paint();
         }
         if (orig_cancel) orig_cancel(e);
     };
 
-    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
-        if (alive.expired()) return;
+    m_input->on_focus = [self, orig_focus](FocusEvent& e) {
+        if (!self) return;
         if (orig_focus) orig_focus(e);
-        if (alive.expired()) return;
-        if (!e.gained_focus && m_peeking) {
-            m_peeking = false;
-            m_input->set_password_revealed(is_revealing());
+        auto* pb = self.get();
+        if (!pb) return;
+        if (!e.gained_focus && pb->m_peeking) {
+            pb->m_peeking = false;
+            pb->m_input->set_password_revealed(pb->is_revealing());
         }
-        mark_needs_paint();
+        pb->mark_needs_paint();
     };
 }
 

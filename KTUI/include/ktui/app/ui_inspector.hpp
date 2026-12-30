@@ -44,8 +44,8 @@ struct UiInspectorState {
     bool pick_mode{false};
 
     // 目标窗口当前高亮节点
-    RenderBox* selected_node{nullptr};
-    RenderBox* hovered_node{nullptr};
+    MountedBoxRef<> selected_node;
+    MountedBoxRef<> hovered_node;
 
     // 上一帧纯业务场景快照（已通过 mark_scene_end 隔离调试层，彻底杜绝自反馈循环）
     kernetile::FrameStats prev_stats{};
@@ -63,6 +63,7 @@ struct UiInspectorState {
 
     // 独立 KTUI DevTools 窗口宿主（实现在 KTUI/src/app/devtools_window.cpp）
     std::shared_ptr<DevToolsWindowHost> devtools_host;
+    std::weak_ptr<DevToolsWindowHost> inspected_host;
 };
 
 class UiInspector {
@@ -73,8 +74,8 @@ public:
 
     static void forget_node(UiInspectorState& state, const RenderBox* box) noexcept {
         if (!box) return;
-        if (state.selected_node == box) state.selected_node = nullptr;
-        if (state.hovered_node == box) state.hovered_node = nullptr;
+        if (state.selected_node.matches(box)) state.selected_node = nullptr;
+        if (state.hovered_node.matches(box)) state.hovered_node = nullptr;
     }
 
     [[nodiscard]] static bool has_active_animations(const UiInspectorState& state) noexcept {
@@ -205,7 +206,7 @@ public:
         }
 
         // 2. 选中/拾取控件高亮框与父容器轮廓
-        RenderBox* highlight = (state.pick_mode && state.hovered_node) ? state.hovered_node : state.selected_node;
+        RenderBox* highlight = (state.pick_mode && state.hovered_node) ? state.hovered_node.get() : state.selected_node.get();
         if (highlight) {
             if (RenderNode* pnode = highlight->parent()) {
                 if (auto* pbox = pnode->as_render_box()) {
@@ -250,6 +251,7 @@ public:
 
     // 独立 KTUI DevTools 窗口生命周期管理（实现在 KTUI/src/app/devtools_window.cpp）
     static void toggle_devtools_window(Window* target);
+    static void select_devtools_node(Window* target, const std::string& id);
     static void sync_devtools_window(Window* target, bool force = false);
     static void close_devtools_window(Window* target);
 };

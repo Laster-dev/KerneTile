@@ -31,7 +31,7 @@ public:
     }
 
     ~RenderMenuBar() override {
-        *m_alive = false;
+        invalidate_alive_token();
         close_active_menu();
     }
 
@@ -115,6 +115,7 @@ private:
     std::vector<Rect> m_item_rects;
     int m_hovered_index{-1};
     int m_open_index{-1};
+    WindowRef m_overlay_host;
     uint64_t m_overlay_id{0};
     Rect m_popup_client_rect{};
     PointF m_prev_mouse_pos{0.0f, 0.0f};
@@ -126,7 +127,6 @@ private:
     bool m_switching{false};
     int m_last_dismiss_idx{-1};
     std::chrono::steady_clock::time_point m_last_dismiss{};
-    std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
 };
 
 struct MenuBarProps {

@@ -83,20 +83,21 @@ void RenderDropDownButton::open_menu() {
     }
     const std::vector<MenuFlyoutItem> active_items = m_items_builder ? m_items_builder() : m_items;
     if (active_items.empty()) return;
-    if (Window* win = Window::active_window()) {
+    if (Window* win = Window::for_node(this)) {
         Vec2 anchor = global_offset();
-        anchor.y += win->titlebar_height() + size().y + 4.0f;
+        anchor.y += win->window_origin_y_for_node(this) + size().y + 4.0f;
         m_menu_open = true;
         if (m_btn) m_btn->set_forced_pressed(true);
-        auto alive = alive_token();
-        const uint64_t id = MenuFlyout::show_at(active_items, anchor, [this, alive]() {
-            if (auto g = alive.lock(); !g || !*g) return;
-            m_popup.reset_tracking();
-            m_menu_open = false;
-            m_last_dismiss = std::chrono::steady_clock::now();
-            if (m_btn) m_btn->set_forced_pressed(false);
-            mark_needs_paint();
-        });
+        const MountedBoxRef<RenderDropDownButton> self(this);
+        const uint64_t id = MenuFlyout::show_at(active_items, anchor, [self]() {
+            auto* btn = self.get();
+            if (!btn) return;
+            btn->m_popup.reset_tracking();
+            btn->m_menu_open = false;
+            btn->m_last_dismiss = std::chrono::steady_clock::now();
+            if (btn->m_btn) btn->m_btn->set_forced_pressed(false);
+            btn->mark_needs_paint();
+        }, nullptr, nullptr, PopupPresentationMode::Auto, win);
         m_popup.attach_external(win, id);
     }
 }
@@ -230,20 +231,21 @@ void RenderSplitButton::open_menu() {
     }
     const std::vector<MenuFlyoutItem> active_items = m_items_builder ? m_items_builder() : m_items;
     if (active_items.empty()) return;
-    if (Window* win = Window::active_window()) {
+    if (Window* win = Window::for_node(this)) {
         Vec2 anchor = global_offset();
-        anchor.y += win->titlebar_height() + size().y + 4.0f;
+        anchor.y += win->window_origin_y_for_node(this) + size().y + 4.0f;
         m_menu_open = true;
         if (m_drop_btn) m_drop_btn->set_forced_pressed(true);
-        auto alive = alive_token();
-        const uint64_t id = MenuFlyout::show_at(active_items, anchor, [this, alive]() {
-            if (auto g = alive.lock(); !g || !*g) return;
-            m_popup.reset_tracking();
-            m_menu_open = false;
-            m_last_dismiss = std::chrono::steady_clock::now();
-            if (m_drop_btn) m_drop_btn->set_forced_pressed(false);
-            mark_needs_paint();
-        });
+        const MountedBoxRef<RenderSplitButton> self(this);
+        const uint64_t id = MenuFlyout::show_at(active_items, anchor, [self]() {
+            auto* btn = self.get();
+            if (!btn) return;
+            btn->m_popup.reset_tracking();
+            btn->m_menu_open = false;
+            btn->m_last_dismiss = std::chrono::steady_clock::now();
+            if (btn->m_drop_btn) btn->m_drop_btn->set_forced_pressed(false);
+            btn->mark_needs_paint();
+        }, nullptr, nullptr, PopupPresentationMode::Auto, win);
         m_popup.attach_external(win, id);
     }
 }

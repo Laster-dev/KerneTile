@@ -50,6 +50,13 @@ public:
     virtual void on_unmounted() {}
     [[nodiscard]] bool is_mounted() const noexcept { return m_parent != nullptr; }
 
+    // A standalone root has no parent but is a valid observation target.
+    // Removing any ancestor invalidates the entire previous mount.
+    [[nodiscard]] uint64_t mount_generation() const noexcept { return m_mount_generation; }
+    [[nodiscard]] bool is_mount_current(uint64_t generation) const noexcept {
+        return !m_destroying && !m_detached && generation == m_mount_generation;
+    }
+
     // 零 RTTI 轻量类型转换钩子 (支持完全关闭 /GR- 与 -fno-rtti)
     [[nodiscard]] virtual RenderBox* as_render_box() noexcept { return nullptr; }
     [[nodiscard]] virtual const RenderBox* as_render_box() const noexcept { return nullptr; }
@@ -83,6 +90,7 @@ public:
         child->m_parent = this;
         link_before(child, before);
         m_child_count++;
+        child->set_subtree_detached(m_detached);
         child->on_mounted();
         mark_needs_layout();
     }
@@ -98,6 +106,18 @@ public:
     }
 
 private:
+    friend class Window;
+    friend class OverlayManager;
+
+    void set_subtree_detached(bool detached) noexcept {
+        if (m_detached == detached) return;
+        m_detached = detached;
+        ++m_mount_generation;
+        for (auto* c = m_first_child; c; c = c->m_next_sibling) {
+            c->set_subtree_detached(detached);
+        }
+    }
+
     void link_before(RenderNode* child, RenderNode* before) {
         if (!m_first_child) {
             // 原本为空树
@@ -144,16 +164,22 @@ private:
     }
 
 public:
+    // Observers must be detached even when an owner keeps the removed subtree alive.
+    inline static void (*s_detach_hook)(RenderNode*, RenderNode*) noexcept = nullptr;
+
     // 移除子节点
     void remove_child(RenderNode* child) {
         assert(child != nullptr && "Cannot remove null child!");
         assert(child->m_parent == this && "Child does not belong to this parent!");
+        if (!child || child->m_parent != this) return;
         unlink_child(child);
         child->m_parent = nullptr;
         child->m_prev_sibling = nullptr;
         child->m_next_sibling = nullptr;
         m_child_count--;
         if (!child->m_destroying) {
+            child->set_subtree_detached(true);
+            if (!m_destroying && s_detach_hook) s_detach_hook(this, child);
             child->on_unmounted();
         }
 
@@ -252,6 +278,7 @@ protected:
 
     mutable std::shared_ptr<bool> m_alive;
     uint64_t m_dirty_gen{0};
+    uint64_t m_mount_generation{1};
 
     bool m_needs_layout{true};
     bool m_child_needs_layout{false};
@@ -261,6 +288,7 @@ protected:
     bool m_is_repaint_boundary{false};
     bool m_force_relayout_boundary{false};
     bool m_destroying{false};
+    bool m_detached{false};
     bool m_sized_by_parent{false};
 };
 

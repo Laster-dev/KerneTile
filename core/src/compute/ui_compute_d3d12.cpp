@@ -173,7 +173,7 @@ public:
         if (FAILED(slot.allocator->Reset())) {
             return false;
         }
-        resize(frame);
+        if (!resize(frame)) return false;
         if (!m_swapchain || !m_output || !m_output->get_native_resource()) {
             return false;
         }
@@ -195,7 +195,10 @@ public:
         }
         auto& commands = static_cast<D3D12CommandRecorder&>(*slot.recorder);
         commands.set_descriptor_base(static_cast<uint32_t>(m_frame_slot * 128));
-        if (!frame.tiles.empty()) compose(commands, slot, frame);
+        if (!frame.tiles.empty() && !compose(commands, slot, frame)) {
+            commands.close();
+            return false;
+        }
         auto& back = *back_ptr;
         commands.resource_barrier(*m_output, m_output->get_current_state(), ResourceState::CopySrc);
         commands.resource_barrier(back, ResourceState::Present, ResourceState::CopyDst);
@@ -245,7 +248,7 @@ public:
             // 外部命令列表模式下，延后到相同槽位轮转回归后再释放旧纹理，避免与尚未提交/执行完毕的宿主列表产生 GPU UAF
             slot.retired_textures.clear();
         }
-        resize(frame);
+        if (!resize(frame)) return false;
         if (!m_output || !m_output->get_native_resource()) {
             return false;
         }
@@ -275,8 +278,9 @@ public:
         auto& commands = *commands_ptr;
         const uint32_t base_desc = static_cast<uint32_t>(m_frame_slot * 128);
         commands.set_descriptor_base(base_desc);
-        if (!frame.tiles.empty()) {
-            compose(commands, slot, frame);
+        if (!frame.tiles.empty() && !compose(commands, slot, frame)) {
+            if (!use_external_list) commands.close();
+            return false;
         }
         overlay_blit_to_rtv(commands, base_desc, frame.width, frame.height, params);
 
@@ -518,7 +522,7 @@ private:
         }
     }
 
-    void resize(const Frame& frame) {
+    bool resize(const Frame& frame) {
         if (!m_external) {
             if (!m_swapchain) {
                 m_swapchain = m_device->create_swapchain(m_window, frame.width, frame.height, m_transparent_swapchain);
@@ -536,6 +540,7 @@ private:
         const bool need_shrink = m_output &&
             (uint64_t(m_output->get_width()) * m_output->get_height() > uint64_t(cap_w) * cap_h * 2ull);
         if (need_grow || need_shrink) {
+            if (!frame.covers_output()) return false;
             auto& cur_slot = m_slots[m_frame_slot];
             if (m_output) {
                 wait_all_frames();
@@ -553,6 +558,7 @@ private:
             cur_slot.retired_textures.push_back(std::move(m_blur_a));
             if (m_blur_b) cur_slot.retired_textures.push_back(std::move(m_blur_b));
         }
+        return true;
     }
 
     D3D12Buffer& ensure_upload_buf(FrameSlot& slot, size_t total_size) {
@@ -595,8 +601,7 @@ private:
         return *buffer;
     }
 
-    void compose(D3D12CommandRecorder& commands, FrameSlot& slot, const Frame& frame) {
-        const bool had_previous_atlas = (m_atlas != nullptr);
+    bool compose(D3D12CommandRecorder& commands, FrameSlot& slot, const Frame& frame) {
         const bool recreate_atlas = !m_atlas ||
             m_atlas->get_desc().width != frame.atlas_width ||
             m_atlas->get_desc().height != frame.atlas_height;
@@ -612,8 +617,7 @@ private:
         using DirtyRect = std::remove_cvref_t<decltype(frame.atlas_updates)>::value_type;
         std::vector<DirtyRect> full_rect_storage;
         std::span<const DirtyRect> rects = frame.atlas_updates;
-        // 仅当扩容重建或首帧无增量脏区时才全量上传；首帧已有精确增量脏区时只上传实际字形区域
-        if (recreate_atlas && (had_previous_atlas || rects.empty()) &&
+        if (recreate_atlas &&
             frame.atlas_width > 0 && frame.atlas_height > 0 && !frame.atlas.empty()) {
             full_rect_storage.push_back(DirtyRect{0, 0, frame.atlas_width, frame.atlas_height});
             rects = full_rect_storage;
@@ -630,7 +634,7 @@ private:
             }
             auto& staging = atlas_upload_buffer(slot, total);
             auto* bytes = static_cast<uint8_t*>(staging.map());
-            if (!bytes || !m_atlas || !m_atlas->get_native_resource()) return;
+            if (!bytes || !m_atlas || !m_atlas->get_native_resource()) return false;
             commands.resource_barrier(*m_atlas, m_atlas->get_current_state(), ResourceState::CopyDst);
             size_t offset = 0;
             for (const auto& rect : rects) {
@@ -683,7 +687,7 @@ private:
                 }
                 auto& staging = color_atlas_upload_buffer(slot, total);
                 auto* bytes = static_cast<uint8_t*>(staging.map());
-                if (!bytes || !m_color_atlas || !m_color_atlas->get_native_resource()) return;
+                if (!bytes || !m_color_atlas || !m_color_atlas->get_native_resource()) return false;
                 commands.resource_barrier(*m_color_atlas, m_color_atlas->get_current_state(), ResourceState::CopyDst);
                 size_t offset = 0;
                 for (const auto& rect : color_rects) {
@@ -720,7 +724,7 @@ private:
         }
         auto& merged_buf = ensure_upload_buf(slot, total_upload);
         auto* mapped_base = static_cast<uint8_t*>(merged_buf.map());
-        if (!mapped_base) return;
+        if (!mapped_base) return false;
         const uint64_t gpu_base = merged_buf.get_gpu_virtual_address();
         for (uint32_t i = 0; i < input.size(); ++i) {
             if (!input[i].empty()) {
@@ -743,14 +747,7 @@ private:
         parameters[6] = frame.render_flags;
         for (size_t i = 0; i < 16; ++i) parameters[8 + i] = frame.mica_grid[i];
 
-        uint32_t backdrop_split = 0xFFFFFFFFu;
-        for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
-            if ((frame.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                backdrop_split = i;
-                break;
-            }
-        }
-
+        const uint32_t backdrop_split = frame.backdrop_split;
         const uint32_t base_desc = static_cast<uint32_t>(m_frame_slot * 128);
         const D3D12Texture& ca_tex = m_color_atlas ? *m_color_atlas : *m_atlas;
 
@@ -772,7 +769,7 @@ private:
             parameters[7] = 0u;
             commands.get_native_list()->SetComputeRoot32BitConstants(6, static_cast<UINT>(parameters.size()), parameters.data(), 0);
             commands.dispatch(groups_x, groups_y, 1);
-            return;
+            return true;
         }
         m_blur_idle_frames = 0u;
 
@@ -826,6 +823,7 @@ private:
         parameters[7] = (2u << 28) | (backdrop_split & 0x0FFFFFFFu);
         commands.get_native_list()->SetComputeRoot32BitConstants(6, static_cast<UINT>(parameters.size()), parameters.data(), 0);
         commands.dispatch(groups_x, groups_y, 1);
+        return true;
     }
 
     void* m_window;

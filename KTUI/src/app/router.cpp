@@ -396,10 +396,10 @@ void RenderRouterView::set_router(std::shared_ptr<Router> router) {
     detach_router();
     m_router = std::move(router);
     if (m_router) {
-        auto alive = alive_token();
-        m_sub_id = m_router->subscribe([this, alive](const RouteMatch&, RouteDirection dir) {
-            if (auto g = alive.lock(); g && *g) {
-                rebuild_page(dir, true);
+        const WeakBoxRef<RenderRouterView> self(this);
+        m_sub_id = m_router->subscribe([self](const RouteMatch&, RouteDirection dir) {
+            if (auto* view = self.get()) {
+                view->rebuild_page(dir, true);
             }
         });
         rebuild_page(RouteDirection::Replace, false);

@@ -91,14 +91,17 @@ public:
     }
 
     static constexpr size_t kFramesInFlight = 2;
+    static constexpr size_t kPassCount = 6; // scene, H/V/H/V, foreground
+    static constexpr uint32_t kSetCount = kFramesInFlight * kPassCount;
 
     struct FrameSlot {
         VkCommandPool pool{};
         VkCommandBuffer cmd{};
         VkFence in_flight{};
         VkSemaphore acquired{};
-        VkDescriptorSet descriptors{};
-        std::array<Buffer, 8> buffers{};
+        std::array<VkDescriptorSet, kPassCount> descriptors{};
+        // 0..3 scene inputs, 4 waveform, 5..6 staging, 7..12 per-pass uniforms.
+        std::array<Buffer, 7 + kPassCount> buffers{};
         std::vector<Image> retired_images;
     };
 
@@ -106,6 +109,9 @@ public:
         if (m_device) {
             vkDeviceWaitIdle(m_device);
             destroy(m_output);
+            destroy(m_scene);
+            destroy(m_blur_a);
+            destroy(m_blur_b);
             destroy(m_atlas);
             destroy(m_color_atlas);
             for (auto& slot : m_slots) {
@@ -203,7 +209,9 @@ public:
     bool ready() const noexcept override { return !m_failed; }
 
     bool submit(const Frame& frame) override {
-        if (m_failed) return false;
+        if (m_failed || !frame.width || !frame.height) return false;
+        if ((!m_output.handle || frame.width != m_width || frame.height != m_height) &&
+            !frame.covers_output()) return false;
         auto& slot = m_slots[m_frame_slot];
         if (!check(vkWaitForFences(m_device, 1, &slot.in_flight, VK_TRUE, UINT64_MAX), "Wait Vulkan frame fence")) {
             return false;
@@ -234,16 +242,10 @@ public:
         if (!check(vkBeginCommandBuffer(m_cmd, &begin), "Begin Vulkan frame")) return false;
         if (!frame.tiles.empty()) {
             compose(slot, frame);
-        } else if (m_output.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
-            transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                       0, VK_ACCESS_TRANSFER_WRITE_BIT);
-            VkClearColorValue zero{};
-            VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdClearColorImage(m_cmd, m_output.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-            m_output.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            if (m_failed) return false;
         }
         transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                   VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         m_output.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         const auto back = m_backbuffers[index];
         transition(back, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -297,12 +299,13 @@ public:
 
 private:
     static constexpr VkFormat output_format = VK_FORMAT_R8G8B8A8_UNORM;
-    static constexpr std::array<VkDescriptorType, 10> descriptor_types{
+    static constexpr std::array<VkDescriptorType, 12> descriptor_types{
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
 
     void pick_device() {
         uint32_t count = 0;
@@ -315,7 +318,8 @@ private:
             if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
             VkFormatProperties output{};
             vkGetPhysicalDeviceFormatProperties(device, output_format, &output);
-            constexpr auto flags = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+            constexpr auto flags = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             if ((output.optimalTilingFeatures & flags) != flags) continue;
             uint32_t families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(device, &families, nullptr);
@@ -337,7 +341,7 @@ private:
     }
 
     void create_pipeline() {
-        std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, descriptor_types.size()> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)
             bindings[i] = {i, descriptor_types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -345,26 +349,26 @@ private:
         set.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(m_device, &set, nullptr, &m_set_layout), "Vulkan descriptor layout");
         const VkDescriptorPoolSize sizes[] = {
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(5 * kFramesInFlight)},
-            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<uint32_t>(2 * kFramesInFlight)},
-            {VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<uint32_t>(kFramesInFlight)},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, static_cast<uint32_t>(kFramesInFlight)},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(kFramesInFlight)}};
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kSetCount},
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4 * kSetCount},
+            {VK_DESCRIPTOR_TYPE_SAMPLER, kSetCount},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetCount},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSetCount}};
         VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pool.maxSets = static_cast<uint32_t>(kFramesInFlight);
+        pool.maxSets = kSetCount;
         pool.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
         pool.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(m_device, &pool, nullptr, &m_descriptor_pool), "Vulkan descriptor pool");
-        std::array<VkDescriptorSetLayout, kFramesInFlight> set_layouts{};
+        std::array<VkDescriptorSetLayout, kSetCount> set_layouts{};
         set_layouts.fill(m_set_layout);
-        std::array<VkDescriptorSet, kFramesInFlight> allocated_sets{};
+        std::array<VkDescriptorSet, kSetCount> allocated_sets{};
         VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocation.descriptorPool = m_descriptor_pool;
-        allocation.descriptorSetCount = static_cast<uint32_t>(kFramesInFlight);
+        allocation.descriptorSetCount = kSetCount;
         allocation.pSetLayouts = set_layouts.data();
         check(vkAllocateDescriptorSets(m_device, &allocation, allocated_sets.data()), "Vulkan descriptors");
         for (size_t i = 0; i < kFramesInFlight; ++i) {
-            m_slots[i].descriptors = allocated_sets[i];
+            std::copy_n(allocated_sets.data() + i * kPassCount, kPassCount, m_slots[i].descriptors.begin());
         }
         VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         layout.setLayoutCount = 1;
@@ -456,6 +460,9 @@ private:
         m_height = frame.height;
         if (changed_size || !m_output.handle) {
             destroy(m_output);
+            destroy(m_scene);
+            destroy(m_blur_a);
+            destroy(m_blur_b);
             image(m_output, m_width, m_height, output_format, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         }
     }
@@ -496,11 +503,11 @@ private:
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
-        check(vkCreateImage(m_device, &info, nullptr, &out.handle), "Create Vulkan image");
+        if (!check(vkCreateImage(m_device, &info, nullptr, &out.handle), "Create Vulkan image")) return;
         VkMemoryRequirements requirements{};
         vkGetImageMemoryRequirements(m_device, out.handle, &requirements);
         out.memory = allocate(requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        check(vkBindImageMemory(m_device, out.handle, out.memory, 0), "Bind Vulkan image");
+        if (!out.memory || !check(vkBindImageMemory(m_device, out.handle, out.memory, 0), "Bind Vulkan image")) return;
         VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         view.image = out.handle;
         view.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -516,11 +523,11 @@ private:
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size = required;
         info.usage = usage;
-        check(vkCreateBuffer(m_device, &info, nullptr, &buffer.handle), "Create Vulkan upload buffer");
+        if (!check(vkCreateBuffer(m_device, &info, nullptr, &buffer.handle), "Create Vulkan upload buffer")) return buffer;
         VkMemoryRequirements requirements{};
         vkGetBufferMemoryRequirements(m_device, buffer.handle, &requirements);
         buffer.memory = allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        check(vkBindBufferMemory(m_device, buffer.handle, buffer.memory, 0), "Bind Vulkan upload buffer");
+        if (!buffer.memory || !check(vkBindBufferMemory(m_device, buffer.handle, buffer.memory, 0), "Bind Vulkan upload buffer")) return buffer;
         check(vkMapMemory(m_device, buffer.memory, 0, VK_WHOLE_SIZE, 0, &buffer.bytes), "Map Vulkan upload buffer");
         buffer.size = required;
         return buffer;
@@ -542,7 +549,6 @@ private:
     }
 
     void upload_atlas(FrameSlot& slot, const Frame& frame) {
-        const bool had_prev = (m_atlas.handle != VK_NULL_HANDLE);
         const bool recreate = !m_atlas.handle || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             if (m_atlas.handle) {
@@ -551,12 +557,13 @@ private:
             }
             image(m_atlas, frame.atlas_width, frame.atlas_height, VK_FORMAT_R8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            if (m_failed) return;
             m_atlas_w = frame.atlas_width;
             m_atlas_h = frame.atlas_height;
         }
         if (!recreate && frame.atlas_updates.empty()) return;
         const atlas::RectU32 full{0, 0, frame.atlas_width, frame.atlas_height};
-        const auto rects = (recreate && (had_prev || frame.atlas_updates.empty()))
+        const auto rects = recreate
             ? std::span(&full, 1)
             : frame.atlas_updates;
         size_t total = 0;
@@ -609,6 +616,7 @@ private:
             }
             image(m_color_atlas, ca_w, ca_h, VK_FORMAT_R8G8B8A8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            if (m_failed) return;
             m_color_atlas_w = ca_w;
             m_color_atlas_h = ca_h;
         }
@@ -635,6 +643,7 @@ private:
             total += size_t(rect.w) * rect.h * 4u;
         }
         auto& buffer = upload(slot, 6, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, std::max<size_t>(4, total));
+        if (!buffer.bytes) return;
         for (size_t i = 0; i < rects.size(); ++i) {
             const auto& rect = rects[i];
             auto* dest = static_cast<uint8_t*>(buffer.bytes) + regions[i].bufferOffset;
@@ -654,7 +663,9 @@ private:
 
     void compose(FrameSlot& slot, const Frame& frame) {
         upload_atlas(slot, frame);
+        if (m_failed) return;
         upload_color_atlas(slot, frame);
+        if (m_failed) return;
         const auto count = static_cast<uint32_t>(frame.tiles.size());
         const auto groups_x = std::min(count, 1024u);
         std::array<uint32_t, 24> params{};
@@ -666,42 +677,84 @@ private:
         params[5] = frame.mica_enabled ? 1u : 0u;
         params[6] = frame.render_flags;
         for (size_t i = 0; i < 16; ++i) params[8 + i] = frame.mica_grid[i];
-        const std::array<std::span<const std::byte>, 6> input{std::as_bytes(frame.primitives),
-            std::as_bytes(frame.indices), std::as_bytes(frame.tiles), std::as_bytes(frame.clips),
-            std::as_bytes(std::span(params)), std::as_bytes(frame.waveform_data)};
-        std::array<VkDescriptorBufferInfo, 6> buffers{};
-        std::array<VkWriteDescriptorSet, 10> writes{};
+        const std::array input{std::as_bytes(frame.primitives), std::as_bytes(frame.indices),
+            std::as_bytes(frame.tiles), std::as_bytes(frame.clips), std::as_bytes(frame.waveform_data)};
+        std::array<VkDescriptorBufferInfo, 5> buffers{};
+        std::array<VkWriteDescriptorSet, descriptor_types.size()> writes{};
         for (uint32_t i = 0; i < writes.size(); ++i) {
             writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            writes[i].dstSet = slot.descriptors;
             writes[i].dstBinding = i;
             writes[i].descriptorCount = 1;
             writes[i].descriptorType = descriptor_types[i];
         }
         for (size_t i = 0; i < input.size(); ++i) {
-            const bool uniform = i == 4;
             const auto required = std::max<size_t>(input[i].size(), 4);
-            auto& buffer = upload(slot, i, uniform ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, required);
+            auto& buffer = upload(slot, i, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, required);
             if (!buffer.bytes) return;
             if (!input[i].empty()) std::memcpy(buffer.bytes, input[i].data(), input[i].size());
             buffers[i] = {buffer.handle, 0, required};
-            // 0..3 -> binding 0..3, params(4) -> binding 7, waveform(5) -> binding 9
-            writes[(i == 4u) ? 7u : ((i == 5u) ? 9u : i)].pBufferInfo = &buffers[i];
+            writes[i == 4 ? 9 : i].pBufferInfo = &buffers[i];
         }
-        transition(m_output.handle, m_output.layout, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-        m_output.layout = VK_IMAGE_LAYOUT_GENERAL;
         const VkDescriptorImageInfo atlas{VK_NULL_HANDLE, m_atlas.view, m_atlas.layout};
         const VkDescriptorImageInfo sampler{m_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-        const VkDescriptorImageInfo output{VK_NULL_HANDLE, m_output.view, m_output.layout};
         const VkDescriptorImageInfo color_atlas{VK_NULL_HANDLE, m_color_atlas.view, m_color_atlas.layout};
         writes[4].pImageInfo = &atlas;
         writes[5].pImageInfo = &sampler;
-        writes[6].pImageInfo = &output;
         writes[8].pImageInfo = &color_atlas;
-        vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
-        vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline_layout, 0, 1, &slot.descriptors, 0, nullptr);
-        vkCmdDispatch(m_cmd, groups_x, (count + groups_x - 1) / groups_x, 1);
+        // Every dispatch must retain its own bindings and constants until the slot fence signals.
+        auto dispatch = [&](size_t pass, uint32_t mode, uint32_t arg, Image& dst,
+                            const Image& scene, const Image& blur, uint32_t gx, uint32_t gy) {
+            if (m_failed) return;
+            auto& uniform = upload(slot, 7 + pass, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(params));
+            if (!uniform.bytes) return;
+            params[7] = (mode << 28u) | (arg & 0x0FFFFFFFu);
+            std::memcpy(uniform.bytes, params.data(), sizeof(params));
+            const VkDescriptorBufferInfo constants{uniform.handle, 0, sizeof(params)};
+            transition(dst.handle, dst.layout, VK_IMAGE_LAYOUT_GENERAL,
+                       VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            dst.layout = VK_IMAGE_LAYOUT_GENERAL;
+            const VkDescriptorImageInfo output{VK_NULL_HANDLE, dst.view, dst.layout};
+            const VkDescriptorImageInfo scene_tex{VK_NULL_HANDLE, scene.view, scene.layout};
+            const VkDescriptorImageInfo blur_tex{VK_NULL_HANDLE, blur.view, blur.layout};
+            writes[6].pImageInfo = &output;
+            writes[7].pBufferInfo = &constants;
+            writes[10].pImageInfo = &scene_tex;
+            writes[11].pImageInfo = &blur_tex;
+            const auto set = slot.descriptors[pass];
+            for (auto& write : writes) write.dstSet = set;
+            vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+            vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline_layout, 0, 1, &set, 0, nullptr);
+            vkCmdDispatch(m_cmd, gx, gy, 1);
+            if (&dst != &m_output) {
+                transition(dst.handle, dst.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                dst.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+        };
+        const auto groups_y = (count + groups_x - 1u) / groups_x;
+        const auto split = frame.backdrop_split;
+        if (split == UINT32_MAX) {
+            dispatch(0, 0, 0, m_output, m_color_atlas, m_color_atlas, groups_x, groups_y);
+            return;
+        }
+        const auto bw = (frame.width + 3u) / 4u, bh = (frame.height + 3u) / 4u;
+        if (!m_scene.handle) {
+            constexpr auto usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            image(m_scene, frame.width, frame.height, output_format, usage);
+            if (m_failed) return;
+            image(m_blur_a, bw, bh, output_format, usage);
+            if (m_failed) return;
+            image(m_blur_b, bw, bh, output_format, usage);
+            if (m_failed) return;
+        }
+        const auto bx = (bw + 15u) / 16u, by = (bh + 15u) / 16u;
+        dispatch(0, 1, split, m_scene, m_color_atlas, m_color_atlas, groups_x, groups_y);
+        dispatch(1, 3, 1, m_blur_a, m_scene, m_scene, bx, by);
+        dispatch(2, 4, 0, m_blur_b, m_scene, m_blur_a, bx, by);
+        dispatch(3, 3, 0, m_blur_a, m_scene, m_blur_b, bx, by);
+        dispatch(4, 4, 0, m_blur_b, m_scene, m_blur_a, bx, by);
+        dispatch(5, 2, split, m_output, m_scene, m_blur_b, groups_x, groups_y);
     }
 
     VkInstance m_instance{};
@@ -724,7 +777,7 @@ private:
     VkPipelineLayout m_pipeline_layout{};
     VkPipeline m_pipeline{};
     VkSampler m_sampler{};
-    Image m_atlas, m_color_atlas, m_output;
+    Image m_atlas, m_color_atlas, m_output, m_scene, m_blur_a, m_blur_b;
     uint32_t m_atlas_w{}, m_atlas_h{};
     uint32_t m_color_atlas_w{}, m_color_atlas_h{};
     uint32_t m_width{}, m_height{};

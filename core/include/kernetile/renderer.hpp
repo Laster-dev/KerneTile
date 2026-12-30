@@ -481,6 +481,11 @@ public:
     // 获取底层设备
     virtual hal::GraphicsDevice* get_device() const = 0;
     virtual bool is_hardware_accelerated() const = 0;
+
+    // A local paint cannot reproduce a backdrop pass or a shadow outside the saved viewport.
+    [[nodiscard]] virtual bool supports_local_paint(math::Rect, size_t, size_t) const noexcept {
+        return false;
+    }
 };
 
 } // namespace kernetile

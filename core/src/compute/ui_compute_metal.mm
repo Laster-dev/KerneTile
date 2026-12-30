@@ -1,3 +1,4 @@
+#include <atomic>
 #if defined(__APPLE__)
 
 #import <Cocoa/Cocoa.h>
@@ -230,8 +231,10 @@ public:
     }
 
     bool ready() const noexcept override {
-        return m_ready;
+        return m_ready && !device_lost();
     }
+
+    bool device_lost() const noexcept override { return m_failed->load(); }
 
     bool submit(const Frame& frame) override {
         if (!m_ready || !m_layer || frame.width == 0 || frame.height == 0) {
@@ -241,6 +244,12 @@ public:
         @autoreleasepool {
             dispatch_semaphore_wait(m_inflight_sem, DISPATCH_TIME_FOREVER);
 
+            auto abort_frame = [&]() {
+                m_failed->store(true);
+                dispatch_semaphore_signal(m_inflight_sem);
+                return false;
+            };
+            if (device_lost()) return abort_frame();
             const size_t slot_idx = m_frame_slot;
             m_frame_slot = (m_frame_slot + 1) % kFramesInFlight;
 
@@ -254,7 +263,8 @@ public:
                 m_layer.drawableSize = target_sz;
             }
 
-            if (!ensure_output_textures(frame.width, frame.height)) {
+            if (((!m_output_tex || m_width != frame.width || m_height != frame.height) && !frame.covers_output()) ||
+                !ensure_output_textures(frame.width, frame.height)) {
                 dispatch_semaphore_signal(m_inflight_sem);
                 return false;
             }
@@ -269,17 +279,12 @@ public:
                 dispatch_semaphore_signal(m_inflight_sem);
                 return false;
             }
-            upload_r8_atlas(cmd, slot_idx, frame);
-            upload_rgba8_atlas(cmd, slot_idx, frame);
-
-            uint32_t backdrop_split = 0xFFFFFFFFu;
-            for (uint32_t i = 0; i < static_cast<uint32_t>(frame.primitives.size()); ++i) {
-                if ((frame.primitives[i].flags & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                    backdrop_split = i;
-                    break;
-                }
+            if (!upload_r8_atlas(cmd, slot_idx, frame) || !upload_rgba8_atlas(cmd, slot_idx, frame)) {
+                dispatch_semaphore_signal(m_inflight_sem);
+                return false;
             }
 
+            const uint32_t backdrop_split = frame.backdrop_split;
             const uint32_t tile_count = static_cast<uint32_t>(frame.tiles.size());
             if (tile_count > 0) {
                 const uint32_t groups_x = std::min(tile_count, 1024u);
@@ -291,6 +296,10 @@ public:
                 id<MTLBuffer> clip_buf = upload_buffer(slot_idx, 3, std::as_bytes(frame.clips), 32);
                 id<MTLBuffer> wf_buf = upload_buffer(slot_idx, 6, std::as_bytes(frame.waveform_data), 4);
 
+                if (!prim_buf || !idx_buf || !tile_buf || !clip_buf || !wf_buf) {
+                    dispatch_semaphore_signal(m_inflight_sem);
+                    return false;
+                }
                 MetalFrameUniform uniform{};
                 uniform.extent[0] = frame.width;
                 uniform.extent[1] = frame.height;
@@ -307,6 +316,7 @@ public:
                 if (backdrop_split == 0xFFFFFFFFu) {
                     uniform.pad1 = 0u;
                     id<MTLComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+                    if (!ce) return abort_frame();
                     [ce setComputePipelineState:m_compose_pso];
                     [ce setBuffer:prim_buf offset:0 atIndex:0];
                     [ce setBuffer:idx_buf offset:0 atIndex:1];
@@ -323,11 +333,13 @@ public:
                     [ce dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1)
                        threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
                     [ce endEncoding];
-                } else if (ensure_backdrop_textures(frame.width, frame.height)) {
+                } else {
+                    if (!ensure_backdrop_textures(frame.width, frame.height)) return abort_frame();
                     // Pass 1: main scene into m_scene_tex
                     uniform.pad1 = (1u << 28u) | (backdrop_split & 0x0FFFFFFFu);
                     {
                         id<MTLComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+                        if (!ce) return abort_frame();
                         [ce setComputePipelineState:m_compose_pso];
                         [ce setBuffer:prim_buf offset:0 atIndex:0];
                         [ce setBuffer:idx_buf offset:0 atIndex:1];
@@ -353,6 +365,7 @@ public:
                     const uint32_t b_gy = (bh + 15u) / 16u;
                     auto run_blur = [&](id<MTLComputePipelineState> pso, id<MTLTexture> src, id<MTLTexture> dst) {
                         id<MTLComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+                        if (!ce) return false;
                         [ce setComputePipelineState:pso];
                         [ce setTexture:src atIndex:0];
                         [ce setTexture:dst atIndex:1];
@@ -360,16 +373,18 @@ public:
                         [ce dispatchThreadgroups:MTLSizeMake(b_gx, b_gy, 1)
                            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
                         [ce endEncoding];
+                        return true;
                     };
-                    run_blur(m_blur_h_pso, m_scene_tex, m_blur_a_tex);
-                    run_blur(m_blur_v_pso, m_blur_a_tex, m_blur_b_tex);
-                    run_blur(m_blur_h_pso, m_blur_b_tex, m_blur_a_tex);
-                    run_blur(m_blur_v_pso, m_blur_a_tex, m_blur_b_tex);
+                    if (!run_blur(m_blur_h_pso, m_scene_tex, m_blur_a_tex) ||
+                        !run_blur(m_blur_v_pso, m_blur_a_tex, m_blur_b_tex) ||
+                        !run_blur(m_blur_h_pso, m_blur_b_tex, m_blur_a_tex) ||
+                        !run_blur(m_blur_v_pso, m_blur_a_tex, m_blur_b_tex)) return abort_frame();
 
                     // Pass 3: composite foreground over blurred backdrop
                     uniform.pad1 = (2u << 28u) | (backdrop_split & 0x0FFFFFFFu);
                     {
                         id<MTLComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+                        if (!ce) return abort_frame();
                         [ce setComputePipelineState:m_compose_pso];
                         [ce setBuffer:prim_buf offset:0 atIndex:0];
                         [ce setBuffer:idx_buf offset:0 atIndex:1];
@@ -396,13 +411,16 @@ public:
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 
             id<MTLRenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:rp];
+            if (!re) return abort_frame();
             [re setRenderPipelineState:m_present_pso];
             [re setFragmentTexture:m_output_tex atIndex:0];
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [re endEncoding];
 
             dispatch_semaphore_t sem = m_inflight_sem;
-            [cmd addCompletedHandler:^(id<MTLCommandBuffer>) {
+            auto failed = m_failed;
+            [cmd addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                if (completed.status == MTLCommandBufferStatusError) failed->store(true);
                 dispatch_semaphore_signal(sem);
             }];
             [cmd presentDrawable:drawable];
@@ -480,9 +498,8 @@ private:
         return m_scene_tex && m_blur_a_tex && m_blur_b_tex;
     }
 
-    void upload_r8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
-        if (frame.atlas.empty() || frame.atlas_width == 0 || frame.atlas_height == 0) return;
-        const bool had_prev = (m_atlas_tex != nil);
+    bool upload_r8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
+        if (frame.atlas.empty() || frame.atlas_width == 0 || frame.atlas_height == 0) return true;
         const bool recreate = !m_atlas_tex || m_atlas_w != frame.atlas_width || m_atlas_h != frame.atlas_height;
         if (recreate) {
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
@@ -495,12 +512,12 @@ private:
             m_atlas_w = frame.atlas_width;
             m_atlas_h = frame.atlas_height;
         }
-        if (!m_atlas_tex) return;
+        if (!m_atlas_tex) return false;
         const atlas::RectU32 full{0, 0, frame.atlas_width, frame.atlas_height};
-        const auto rects = (recreate && (had_prev || frame.atlas_updates.empty()))
+        const auto rects = recreate
             ? std::span(&full, 1)
             : frame.atlas_updates;
-        if (rects.empty()) return;
+        if (rects.empty()) return true;
 
         size_t total = 0;
         for (const auto& rect : rects) {
@@ -509,11 +526,12 @@ private:
             total += static_cast<size_t>(rect.w) * rect.h;
             if (rect.x == 0 && rect.y == 0 && rect.w == frame.atlas_width && rect.h == frame.atlas_height) break;
         }
-        if (total == 0) return;
+        if (total == 0) return true;
         id<MTLBuffer> stage = ensure_staging_buffer(slot_idx, 4, total);
-        if (!stage) return;
+        if (!stage) return false;
         auto* dst_bytes = static_cast<uint8_t*>([stage contents]);
         id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        if (!blit) return false;
         size_t offset = 0;
         for (const auto& rect : rects) {
             if (rect.w == 0 || rect.h == 0 ||
@@ -535,10 +553,11 @@ private:
             if (rect.x == 0 && rect.y == 0 && rect.w == frame.atlas_width && rect.h == frame.atlas_height) break;
         }
         [blit endEncoding];
+        return true;
     }
 
-    void upload_rgba8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
-        if (frame.color_atlas.empty() || frame.color_atlas_width == 0 || frame.color_atlas_height == 0) return;
+    bool upload_rgba8_atlas(id<MTLCommandBuffer> cmd, size_t slot_idx, const Frame& frame) {
+        if (frame.color_atlas.empty() || frame.color_atlas_width == 0 || frame.color_atlas_height == 0) return true;
         const bool recreate = !m_color_atlas_tex ||
                               m_color_atlas_w != frame.color_atlas_width ||
                               m_color_atlas_h != frame.color_atlas_height;
@@ -553,10 +572,10 @@ private:
             m_color_atlas_w = frame.color_atlas_width;
             m_color_atlas_h = frame.color_atlas_height;
         }
-        if (!m_color_atlas_tex) return;
+        if (!m_color_atlas_tex) return false;
         const atlas::RectU32 full{0, 0, frame.color_atlas_width, frame.color_atlas_height};
         const auto rects = recreate ? std::span(&full, 1) : frame.color_atlas_updates;
-        if (rects.empty()) return;
+        if (rects.empty()) return true;
 
         size_t total = 0;
         for (const auto& rect : rects) {
@@ -565,11 +584,12 @@ private:
             total += static_cast<size_t>(rect.w) * rect.h * 4u;
             if (rect.x == 0 && rect.y == 0 && rect.w == frame.color_atlas_width && rect.h == frame.color_atlas_height) break;
         }
-        if (total == 0) return;
+        if (total == 0) return true;
         id<MTLBuffer> stage = ensure_staging_buffer(slot_idx, 5, total);
-        if (!stage) return;
+        if (!stage) return false;
         auto* dst_bytes = static_cast<uint8_t*>([stage contents]);
         id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        if (!blit) return false;
         size_t offset = 0;
         for (const auto& rect : rects) {
             if (rect.w == 0 || rect.h == 0 ||
@@ -593,6 +613,7 @@ private:
             if (rect.x == 0 && rect.y == 0 && rect.w == frame.color_atlas_width && rect.h == frame.color_atlas_height) break;
         }
         [blit endEncoding];
+        return true;
     }
 
     id<MTLBuffer> ensure_staging_buffer(size_t slot_idx, size_t buf_idx, size_t size) {
@@ -633,6 +654,7 @@ private:
     uint32_t m_width{0};
     uint32_t m_height{0};
     bool m_ready{false};
+    std::shared_ptr<std::atomic<bool>> m_failed = std::make_shared<std::atomic<bool>>(false);
 };
 
 } // namespace

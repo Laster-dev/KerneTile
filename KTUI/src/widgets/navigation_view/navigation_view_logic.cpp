@@ -1089,7 +1089,7 @@ void RenderNavigationView::set_pane_open(bool open, bool notify) {
             m_restore_expanded_scroll = false;
             if (m_search_box) {
                 m_search_box->close_popup();
-                if (Window* win = Window::active_window()) {
+                if (Window* win = Window::for_node(this)) {
                     RenderBox* focused = win->focus_manager().focused_node();
                     for (RenderNode* n = focused; n != nullptr; n = n->parent()) {
                         if (n == m_search_box.get()) {
@@ -1377,26 +1377,27 @@ void RenderNavigationView::rebuild_search_items() {
     collect_searchable(m_data.menu_items, labels, m_search_map);
     collect_searchable(m_data.footer_items, labels, m_search_map);
 
-    auto alive = alive_token();
-    auto navigate_by_label = [this, alive](const std::string& chosen) {
-        if (alive.expired()) return;
+    const WeakBoxRef<RenderNavigationView> self(this);
+    auto navigate_by_label = [self](const std::string& chosen) {
+        auto* nav = self.get();
+        if (!nav) return;
         std::string target_id;
-        for (const auto& kv : m_search_map) {
+        for (const auto& kv : nav->m_search_map) {
             if (kv.first == chosen) { target_id = kv.second; break; }
         }
         if (target_id.empty() && !chosen.empty()) {
             // 子串回退匹配首项
             std::string q = chosen;
             for (char& c : q) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-            for (const auto& kv : m_search_map) {
+            for (const auto& kv : nav->m_search_map) {
                 std::string low = kv.first;
                 for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
                 if (low.find(q) != std::string::npos) { target_id = kv.second; break; }
             }
         }
         if (!target_id.empty()) {
-            set_selected_id(target_id, true, true);
-            if (m_search_box) m_search_box->set_text_value("");
+            nav->set_selected_id(target_id, true, true);
+            if (auto* cur = self.get(); cur && cur->m_search_box) cur->m_search_box->set_text_value("");
         }
     };
 
@@ -1444,22 +1445,23 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     }
     close_submenu_flyout();
 
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return;
 
-    auto alive = alive_token();
+    const MountedBoxRef<RenderNavigationView> self(this);
     auto flyout = make_render_node<RenderNavigationSubmenuFlyout>(
         parent.children(),
         m_data.selected_id,
-        [this, alive](const std::string& chosen_id) {
-            if (alive.expired()) return;
-            set_selected_id(chosen_id, true, true);
-            close_submenu_flyout();
+        [self](const std::string& chosen_id) {
+            auto* nav = self.get();
+            if (!nav) return;
+            nav->set_selected_id(chosen_id, true, true);
+            if (auto* cur = self.get()) cur->close_submenu_flyout();
         });
 
     Vec2 fsz = flyout->compute_ideal_size();
     Vec2 base = global_offset();
-    base.y += win->titlebar_height();
+    base.y += win->window_origin_y_for_node(this);
     const bool use_os = win->should_use_os_popup(m_data.popup_mode);
     const Rect bounds = use_os
         ? win->monitor_work_area_in_window_coords()
@@ -1480,11 +1482,12 @@ void RenderNavigationView::open_submenu_flyout(const NavigationViewItem& parent,
     entry.presentation_mode = m_data.popup_mode;
 
     m_submenu_parent_id = pid;
-    if (!m_submenu_popup.open(*win, std::move(entry), [this, alive]() {
-            if (alive.expired()) return;
-            m_submenu_parent_id.clear();
-            m_last_submenu_dismiss = std::chrono::steady_clock::now();
-            mark_needs_paint();
+    if (!m_submenu_popup.open(*win, std::move(entry), [self]() {
+            auto* nav = self.get();
+            if (!nav) return;
+            nav->m_submenu_parent_id.clear();
+            nav->m_last_submenu_dismiss = std::chrono::steady_clock::now();
+            nav->mark_needs_paint();
         })) {
         m_submenu_parent_id.clear();
     }

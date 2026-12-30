@@ -1,3 +1,4 @@
+#include <ktui/tree/deferred_unmount.hpp>
 #include "headless_backend.hpp"
 #include <algorithm>
 
@@ -24,6 +25,7 @@ size_t HeadlessDispatcher::process_tasks() {
         local_tasks.swap(m_queue);
     }
     for (auto& task : local_tasks) {
+        DeferredUnmountQueue::DispatchScope unmount_guard;
         if (task) task();
     }
     return local_tasks.size();
@@ -59,6 +61,7 @@ void HeadlessVSyncSource::step(double delta_seconds) {
     local_requests.swap(m_requests);
     for (auto& req : local_requests) {
         if (req.callback) {
+            DeferredUnmountQueue::DispatchScope unmount_guard;
             req.callback(m_current_time);
         }
     }

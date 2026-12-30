@@ -188,8 +188,8 @@ bool decode_ico_dib(const uint8_t* entry_data, size_t entry_size,
         return false;
     }
     const uint32_t w = static_cast<uint32_t>(raw_w);
-    // ICO DIB 头中的 biHeight 通常是 XOR + AND 两个位图之和（即 2 * height）
-    const uint32_t abs_h = static_cast<uint32_t>(raw_h < 0 ? -raw_h : raw_h);
+    // ICO DIB 头中的 biHeight 通常是 XOR + AND 两个位图之和（即 2 * height）；无符号取绝对值防止 INT32_MIN 溢出 UB
+    const uint32_t abs_h = (raw_h < 0) ? (0u - static_cast<uint32_t>(raw_h)) : static_cast<uint32_t>(raw_h);
     const uint32_t h = (abs_h >= 2u) ? (abs_h / 2u) : abs_h;
     if (w == 0u || h == 0u || w > 1024u || h > 1024u) return false;
 

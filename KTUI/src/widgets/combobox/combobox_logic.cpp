@@ -382,7 +382,7 @@ void RenderComboBox::detach_editable_input() {
 
 void RenderComboBox::sync_editable_input() {
     if (!m_input) return;
-    auto alive = alive_token();
+    const WeakBoxRef<RenderComboBox> self(this);
     const float h = (m_style_config.height > 0.0f) ? m_style_config.height : 32.0f;
     const float fsz = (m_style_config.font_size > 0.0f) ? m_style_config.font_size : 13.0f;
     m_input->set_properties(
@@ -391,27 +391,29 @@ void RenderComboBox::sync_editable_input() {
         EdgeInsets{6.0f, 34.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, fsz,
-        [this, alive](const std::string& updated) {
-            if (auto g = alive.lock(); !g || !*g) return;
-            m_data.text = updated;
+        [self](const std::string& updated) {
+            auto* cb = self.get();
+            if (!cb) return;
+            cb->m_data.text = updated;
             int matched = -1;
-            for (size_t i = 0; i < m_data.items.size(); ++i) {
-                if (m_data.items[i].label() == m_data.text) {
+            for (size_t i = 0; i < cb->m_data.items.size(); ++i) {
+                if (cb->m_data.items[i].label() == cb->m_data.text) {
                     matched = static_cast<int>(i);
                     break;
                 }
             }
-            m_data.selected_index = matched;
-            if (m_on_text_changed) {
-                m_on_text_changed(m_data.text);
+            cb->m_data.selected_index = matched;
+            if (cb->m_on_text_changed) {
+                cb->m_on_text_changed(cb->m_data.text);
             }
         },
-        [this, alive](const std::string& submitted) {
-            if (auto g = alive.lock(); !g || !*g) return;
-            m_data.text = submitted;
-            close_popup(true);
-            if (m_on_submit) {
-                m_on_submit(m_data.text);
+        [self](const std::string& submitted) {
+            auto* cb = self.get();
+            if (!cb) return;
+            cb->m_data.text = submitted;
+            cb->close_popup(true);
+            if (auto* cur = self.get(); cur && cur->m_on_submit) {
+                cur->m_on_submit(cur->m_data.text);
             }
         });
     m_input->set_disabled(m_state.is_disabled);
@@ -419,7 +421,7 @@ void RenderComboBox::sync_editable_input() {
 
 void RenderComboBox::setup_editable_input_bridge() {
     if (!m_input) return;
-    auto alive = alive_token();
+    const WeakBoxRef<RenderComboBox> self(this);
     auto orig_hover = m_input->on_pointer_hover;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_down = m_input->on_pointer_down;
@@ -428,34 +430,36 @@ void RenderComboBox::setup_editable_input_bridge() {
     auto orig_focus = m_input->on_focus;
     auto orig_key = m_input->on_key_event;
 
-    auto hit_chevron = [this, alive](const PointerEvent& e) -> bool {
-        if (auto g = alive.lock(); !g || !*g) return false;
-        if (m_state.is_disabled || e.button != PointerButton::Primary) return false;
+    auto hit_chevron = [self](const PointerEvent& e) -> bool {
+        auto* cb = self.get();
+        if (!cb || cb->m_state.is_disabled || e.button != PointerButton::Primary) return false;
         const Rect hit = e.is_touch()
-            ? touch::expand_hit_rect(chevron_btn_rect(), touch::kCompactTargetSize)
-            : chevron_btn_rect();
+            ? touch::expand_hit_rect(cb->chevron_btn_rect(), touch::kCompactTargetSize)
+            : cb->chevron_btn_rect();
         return hit.contains(e.local_position);
     };
 
-    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        if (!m_state.is_disabled && !e.is_touch()) {
-            const bool hc = chevron_btn_rect().contains(e.local_position);
-            m_input->cursor_shape = hc ? CursorShape::PointingHand : CursorShape::IBeam;
-            if (m_state.is_chevron_hovered != hc) {
-                m_state.is_chevron_hovered = hc;
-                mark_needs_paint();
+    m_input->on_pointer_hover = [self, orig_hover](PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        if (!cb->m_state.is_disabled && !e.is_touch()) {
+            const bool hc = cb->chevron_btn_rect().contains(e.local_position);
+            cb->m_input->cursor_shape = hc ? CursorShape::PointingHand : CursorShape::IBeam;
+            if (cb->m_state.is_chevron_hovered != hc) {
+                cb->m_state.is_chevron_hovered = hc;
+                cb->mark_needs_paint();
             }
         }
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        if (m_state.is_chevron_hovered || m_state.is_chevron_pressed) {
-            m_state.is_chevron_hovered = false;
-            m_state.is_chevron_pressed = false;
-            mark_needs_paint();
+    m_input->on_pointer_exit = [self, orig_exit](PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        if (cb->m_state.is_chevron_hovered || cb->m_state.is_chevron_pressed) {
+            cb->m_state.is_chevron_hovered = false;
+            cb->m_state.is_chevron_pressed = false;
+            cb->mark_needs_paint();
         }
         if (orig_exit) orig_exit(e);
     };
@@ -466,120 +470,128 @@ void RenderComboBox::setup_editable_input_bridge() {
     m_chevron_tap.allow_pointer_predicate = [hit_chevron](const PointerEvent& e) {
         return hit_chevron(e);
     };
-    m_chevron_tap.on_tap_down = [this, alive](const PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        m_arena_chevron_active = true;
+    m_chevron_tap.on_tap_down = [self](const PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        cb->m_arena_chevron_active = true;
         const auto now = std::chrono::steady_clock::now();
-        if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
-            std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
-            m_suppress_next_open = true;
+        if (cb->m_last_dismiss_time.time_since_epoch().count() != 0 &&
+            std::chrono::duration<float>(now - cb->m_last_dismiss_time).count() < 0.06f) {
+            cb->m_suppress_next_open = true;
             return;
         }
-        m_suppress_next_open = false;
-        m_state.is_chevron_pressed = true;
+        cb->m_suppress_next_open = false;
+        cb->m_state.is_chevron_pressed = true;
         if (!e.is_touch()) {
-            toggle_popup();
+            cb->toggle_popup();
         }
-        mark_needs_paint();
+        if (auto* cur = self.get()) cur->mark_needs_paint();
     };
-    m_chevron_tap.on_tap = [this, alive](const PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        m_arena_chevron_active = false;
-        m_state.is_chevron_pressed = false;
-        if (e.is_touch() && !m_suppress_next_open && !m_state.is_disabled) {
-            toggle_popup();
+    m_chevron_tap.on_tap = [self](const PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        cb->m_arena_chevron_active = false;
+        cb->m_state.is_chevron_pressed = false;
+        if (e.is_touch() && !cb->m_suppress_next_open && !cb->m_state.is_disabled) {
+            cb->toggle_popup();
         }
-        m_suppress_next_open = false;
-        mark_needs_paint();
+        if (auto* cur = self.get()) {
+            cur->m_suppress_next_open = false;
+            cur->mark_needs_paint();
+        }
     };
-    m_chevron_tap.on_tap_cancel = [this, alive]() {
-        if (auto g = alive.lock(); !g || !*g) return;
-        m_arena_chevron_active = false;
-        m_suppress_next_open = false;
-        m_state.is_chevron_pressed = false;
-        mark_needs_paint();
+    m_chevron_tap.on_tap_cancel = [self]() {
+        auto* cb = self.get();
+        if (!cb) return;
+        cb->m_arena_chevron_active = false;
+        cb->m_suppress_next_open = false;
+        cb->m_state.is_chevron_pressed = false;
+        cb->mark_needs_paint();
     };
     m_input->add_recognizer(&m_chevron_tap);
 
-    m_input->on_pointer_down = [this, alive, orig_down, hit_chevron](PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        if (m_state.is_disabled || m_arena_chevron_active) return;
+    m_input->on_pointer_down = [self, orig_down, hit_chevron](PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb || cb->m_state.is_disabled || cb->m_arena_chevron_active) return;
         if (e.button == PointerButton::Primary && !e.is_touch() && hit_chevron(e)) {
             const auto now = std::chrono::steady_clock::now();
-            if (m_last_dismiss_time.time_since_epoch().count() != 0 &&
-                std::chrono::duration<float>(now - m_last_dismiss_time).count() < 0.06f) {
+            if (cb->m_last_dismiss_time.time_since_epoch().count() != 0 &&
+                std::chrono::duration<float>(now - cb->m_last_dismiss_time).count() < 0.06f) {
                 return;
             }
-            m_state.is_chevron_pressed = true;
-            toggle_popup();
-            mark_needs_paint();
+            cb->m_state.is_chevron_pressed = true;
+            cb->toggle_popup();
+            if (auto* cur = self.get()) cur->mark_needs_paint();
             return;
         }
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_pointer_up = [this, alive, orig_up](PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        if (m_state.is_chevron_pressed) {
-            m_state.is_chevron_pressed = false;
-            mark_needs_paint();
+    m_input->on_pointer_up = [self, orig_up](PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        if (cb->m_state.is_chevron_pressed) {
+            cb->m_state.is_chevron_pressed = false;
+            cb->mark_needs_paint();
         }
         if (orig_up) orig_up(e);
     };
 
-    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
-        m_arena_chevron_active = false;
-        m_state.is_chevron_hovered = false;
-        m_state.is_chevron_pressed = false;
-        mark_needs_paint();
+    m_input->on_pointer_cancel = [self, orig_cancel](PointerEvent& e) {
+        auto* cb = self.get();
+        if (!cb) return;
+        cb->m_arena_chevron_active = false;
+        cb->m_state.is_chevron_hovered = false;
+        cb->m_state.is_chevron_pressed = false;
+        cb->mark_needs_paint();
         if (orig_cancel) orig_cancel(e);
     };
 
-    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
-        if (auto g = alive.lock(); !g || !*g) return;
+    m_input->on_focus = [self, orig_focus](FocusEvent& e) {
+        if (!self) return;
         if (orig_focus) orig_focus(e);
-        if (auto g2 = alive.lock(); !g2 || !*g2) return;
-        m_state.is_focused = e.gained_focus;
-        if (!e.gained_focus && m_state.is_open) {
-            close_popup();
+        auto* cb = self.get();
+        if (!cb) return;
+        cb->m_state.is_focused = e.gained_focus;
+        if (!e.gained_focus && cb->m_state.is_open) {
+            cb->close_popup();
         }
-        mark_needs_paint();
+        if (auto* cur = self.get()) cur->mark_needs_paint();
     };
 
-    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
-        if (auto g = alive.lock(); !g || !*g) return KeyEventResult::Ignored;
-        if (m_state.is_disabled) return KeyEventResult::Ignored;
+    m_input->on_key_event = [self, orig_key](const KeyEvent& e) -> KeyEventResult {
+        auto* cb = self.get();
+        if (!cb || cb->m_state.is_disabled) return KeyEventResult::Ignored;
         if (e.is_down_or_repeat()) {
             if (e.logical_key == LogicalKey::f4 ||
                 (e.modifiers.alt && (e.logical_key == LogicalKey::arrow_down || e.logical_key == LogicalKey::arrow_up))) {
-                toggle_popup();
+                cb->toggle_popup();
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::arrow_down) {
-                if (!m_state.is_open) {
-                    open_popup();
+                if (!cb->m_state.is_open) {
+                    cb->open_popup();
                 } else {
-                    step_selection(+1);
+                    cb->step_selection(+1);
                 }
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::arrow_up) {
-                if (m_state.is_open) {
-                    step_selection(-1);
+                if (cb->m_state.is_open) {
+                    cb->step_selection(-1);
                     return KeyEventResult::Handled;
                 }
-                if (!m_data.items.empty()) {
-                    step_selection(-1);
+                if (!cb->m_data.items.empty()) {
+                    cb->step_selection(-1);
                     return KeyEventResult::Handled;
                 }
             }
-            if (e.logical_key == LogicalKey::escape && m_state.is_open) {
-                close_popup();
+            if (e.logical_key == LogicalKey::escape && cb->m_state.is_open) {
+                cb->close_popup();
                 return KeyEventResult::Handled;
             }
-            if (e.logical_key == LogicalKey::tab && m_state.is_open) {
-                close_popup();
+            if (e.logical_key == LogicalKey::tab && cb->m_state.is_open) {
+                cb->close_popup();
                 return KeyEventResult::Ignored;
             }
         }
@@ -632,7 +644,7 @@ void RenderComboBox::open_popup() {
     m_state.is_open = true;
     dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::OpenChanged});
 
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (win) {
         const int visible_count = std::min(static_cast<int>(m_data.items.size()), std::max(1, m_style_config.max_visible_items));
         const float ideal_h = static_cast<float>(visible_count) * m_style_config.item_height + 8.0f;
@@ -670,29 +682,28 @@ void RenderComboBox::open_popup() {
         const float popup_x = std::clamp(anchor.x, bounds.min_x + 4.0f,
                                          std::max(bounds.min_x + 4.0f, bounds.max_x - popup_w - 4.0f));
 
-        auto alive = alive_token();
+        const auto host = win->ref();
+        const MountedBoxRef self(this);
+        auto entry_id_box = std::make_shared<uint64_t>(0);
         auto popup = make_render_node<RenderComboBoxPopup>(
             m_data.items,
             m_data.selected_index,
             m_style_config,
             m_style,
             open_upward,
-            [this, alive](int chosen_idx) {
-                if (auto g = alive.lock(); !g || !*g) return;
-                set_selected_index(chosen_idx, true);
-                if (auto g2 = alive.lock(); !g2 || !*g2) return;
-                close_popup(false);
-                if (m_data.is_editable && m_input) {
-                    if (Window* active = Window::active_window()) {
-                        active->focus_manager().request_focus(m_input.get(), false);
-                    }
+            [self, host, entry_id_box](int chosen_idx) {
+                if (!host || !self || !*entry_id_box || self->m_overlay_id != *entry_id_box) return;
+                self->set_selected_index(chosen_idx, true);
+                if (!host || !self || self->m_overlay_id != *entry_id_box) return;
+                self->close_popup(false);
+                if (host && self && self->m_data.is_editable && self->m_input) {
+                    host.get()->focus_manager().request_focus(self->m_input.get(), false);
                 }
             });
 
         m_popup_weak = popup;
         m_closing_popup = false;
 
-        auto entry_id_box = std::make_shared<uint64_t>(0);
         OverlayEntry entry;
         entry.content = popup;
         entry.global_pos = Vec2{popup_x, popup_y};
@@ -701,30 +712,32 @@ void RenderComboBox::open_popup() {
         entry.is_modal = false;
         entry.allow_os_popup = true;
         entry.presentation_mode = m_data.popup_mode;
-        entry.on_request_dismiss = [this, alive, entry_id_box]() -> bool {
-            if (auto g = alive.lock(); !g || !*g) return false;
-            if (m_overlay_id == *entry_id_box && m_overlay_id != 0) {
-                m_last_dismiss_time = std::chrono::steady_clock::now();
-                close_popup(false);
+        entry.on_request_dismiss = [self, entry_id_box]() -> bool {
+            auto* cb = self.get();
+            if (!cb) return false;
+            if (cb->m_overlay_id == *entry_id_box && cb->m_overlay_id != 0) {
+                cb->m_last_dismiss_time = std::chrono::steady_clock::now();
+                cb->close_popup(false);
                 return true;
             }
             return false;
         };
-        entry.on_dismiss = [this, alive, entry_id_box]() {
-            if (auto g = alive.lock(); !g || !*g) return;
-            if (m_overlay_id == *entry_id_box) {
-                m_overlay_id = 0;
-                m_overlay_win = nullptr;
-                m_closing_popup = false;
-                m_popup_weak.reset();
-                m_state.is_open = false;
-                m_last_dismiss_time = std::chrono::steady_clock::now();
-                dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::OpenChanged});
-                mark_needs_paint();
+        entry.on_dismiss = [self, entry_id_box]() {
+            auto* cb = self.get();
+            if (!cb) return;
+            if (cb->m_overlay_id == *entry_id_box) {
+                cb->m_overlay_id = 0;
+                cb->m_overlay_win = {};
+                cb->m_closing_popup = false;
+                cb->m_popup_weak.reset();
+                cb->m_state.is_open = false;
+                cb->m_last_dismiss_time = std::chrono::steady_clock::now();
+                cb->dispatch_style_event(ComboBoxStyleEvent{ComboBoxStyleEvent::Kind::OpenChanged});
+                cb->mark_needs_paint();
             }
         };
 
-        m_overlay_win = win;
+        m_overlay_win = host;
         m_overlay_id = win->show_overlay(std::move(entry));
         *entry_id_box = m_overlay_id;
     }
@@ -735,36 +748,25 @@ void RenderComboBox::open_popup() {
 void RenderComboBox::close_popup(bool immediate) {
     if (m_overlay_id != 0) {
         const uint64_t id = m_overlay_id;
-        Window* host_win = m_overlay_win;
+        const auto host = m_overlay_win;
         auto popup = m_popup_weak.lock();
         if (!immediate && popup && !popup->is_closing() && !m_closing_popup) {
             m_closing_popup = true;
             m_popup_weak.reset();
-            auto alive = alive_token();
-            popup->start_close([this, alive, host_win, id]() {
-                if (auto g = alive.lock(); g && *g) {
-                    if (m_overlay_id == id) {
-                        m_overlay_id = 0;
-                        m_overlay_win = nullptr;
-                        m_closing_popup = false;
-                    }
+            popup->start_close([self = MountedBoxRef(this), host, id]() {
+                if (self && self->m_overlay_id == id && self->m_overlay_win.get() == host.get()) {
+                    self->m_overlay_id = 0;
+                    self->m_overlay_win = {};
+                    self->m_closing_popup = false;
                 }
-                if (host_win && Window::is_live_window(host_win)) {
-                    host_win->hide_overlay(id);
-                } else if (Window* win = Window::active_window()) {
-                    win->hide_overlay(id);
-                }
+                if (auto* owner = host.get()) owner->hide_overlay(id);
             });
         } else {
             m_overlay_id = 0;
-            m_overlay_win = nullptr;
+            m_overlay_win = {};
             m_closing_popup = false;
             m_popup_weak.reset();
-            if (host_win && Window::is_live_window(host_win)) {
-                host_win->hide_overlay(id);
-            } else if (Window* win = Window::active_window()) {
-                win->hide_overlay(id);
-            }
+            if (auto* owner = host.get()) owner->hide_overlay(id);
         }
     }
     if (m_state.is_open) {

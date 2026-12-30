@@ -1,4 +1,5 @@
 #include <ktui/presentation/mica_backdrop.hpp>
+#include <ktui/app/application.hpp>
 #include <ktui/app/window.hpp>
 #include <ktui/core/light_mutex.hpp>
 #include <kernetile/fx/dual_kawase_blur.hpp>
@@ -262,12 +263,24 @@ void start_wallpaper_load_async(const std::shared_ptr<BlurredWallpaperCache>& ho
             holder->loaded = true;
             holder->loading_async = false;
         }
-        if (Window* win = Window::active_window(); win && Window::is_live_window(win) && !win->is_closed()) {
-            win->request_redraw();
-            if (auto* pw = win->platform_window()) {
-                pw->invalidate();
+        Application::post_task_if_alive([]() {
+            if (auto* app = Application::current()) {
+                auto wins = app->windows();
+                for (auto& win : wins) {
+                    if (win && !win->is_closed()) {
+                        win->request_redraw();
+                        if (auto* pw = win->platform_window()) {
+                            pw->invalidate();
+                        }
+                    }
+                }
+            } else if (Window* win = WindowRef(Window::active_window()).get()) {
+                win->request_redraw();
+                if (auto* pw = win->platform_window()) {
+                    pw->invalidate();
+                }
             }
-        }
+        });
     }).detach();
 }
 #endif
@@ -418,8 +431,8 @@ bool MicaBackdropEngine::build_mica_grid(WindowBackdrop backdrop,
     if (!holder->loaded) {
 #if defined(_WIN32) || (defined(__APPLE__) && defined(KTUI_HAS_APPLE_BACKEND))
         // 仅真实原生窗口走后台异步解码/模糊以实现首帧秒开；无头测试窗口保持同步以确保像素回归测试确定性
-        Window* active_win = Window::active_window();
-        const bool is_real_native_win = active_win && Window::is_live_window(active_win) &&
+        Window* active_win = WindowRef(Window::active_window()).get();
+        const bool is_real_native_win = active_win &&
                                         active_win->platform_window() != nullptr &&
                                         active_win->platform_window()->get_native_handle() != nullptr;
         if (is_real_native_win) {

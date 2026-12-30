@@ -307,7 +307,7 @@ public:
     // 路线 1-C: 通用单控件纯 CPU/GDI 局部直通重绘登记 (仅命中本帧唯一脏控件时生效，其余控件 1 周期指针比较零开销)
     void register_local_widget_repaint(void* box_ptr, Rect local_rect,
                                        size_t pre_prim_count, size_t post_prim_count) noexcept {
-        if (!box_ptr || box_ptr != m_local_repaint_watch || m_has_transform || m_opacity < 0.999f ||
+        if (!box_ptr || box_ptr != m_local_repaint_watch || m_complex_clip_depth || m_has_transform || m_opacity < 0.999f ||
             m_direct_repaint.valid || m_direct_repaint.multiple) {
             return;
         }
@@ -347,7 +347,7 @@ public:
     void register_direct_repaint_candidate(void* box_ptr, Rect local_rect,
                                            bool is_scroll_view = false,
                                            size_t pre_prim_count = 0) noexcept {
-        if (!box_ptr || m_has_transform || m_opacity < 0.999f || m_direct_repaint.multiple) {
+        if (!box_ptr || m_complex_clip_depth || m_has_transform || m_opacity < 0.999f || m_direct_repaint.multiple) {
             m_direct_repaint.multiple = true;
             m_direct_repaint.valid = false;
             return;
@@ -371,6 +371,7 @@ public:
         m_direct_repaint.box_ptr = box_ptr;
         m_direct_repaint.world_origin_logical = m_current_offset;
         m_direct_repaint.pre_prim_count = pre_prim_count;
+        m_direct_repaint.post_prim_count = recorded_primitive_count();
         m_direct_repaint.is_scroll_view = is_scroll_view;
         m_direct_repaint.screen_rect_px = Rect{
             std::floor(world.min_x * m_render_scale + 0.5f),
@@ -1117,6 +1118,7 @@ public:
         }
         Rect eff = m_clip_stack.empty() ? abs_rect : abs_rect.intersection(m_clip_stack.back());
         m_clip_stack.push_back(eff);
+        if (!m_complex_clip_depth && corner_radius > 0.0f) m_complex_clip_depth = m_clip_stack.size();
     }
 
     // 推入带上下/左右边缘渐隐羽化的裁剪矩形 (Scroll Edge Alpha Feathering)
@@ -1142,11 +1144,13 @@ public:
         }
         Rect eff = m_clip_stack.empty() ? abs_rect : abs_rect.intersection(m_clip_stack.back());
         m_clip_stack.push_back(eff);
+        if (!m_complex_clip_depth) m_complex_clip_depth = m_clip_stack.size();
     }
 
     // 弹出裁剪矩形
     KTUI_NOINLINE void pop_clip() {
         if (!m_clip_stack.empty()) {
+            if (m_complex_clip_depth == m_clip_stack.size()) m_complex_clip_depth = 0;
             m_clip_stack.pop_back();
             if (m_renderer) {
                 m_renderer->pop_clip();
@@ -1265,6 +1269,7 @@ private:
     bool m_has_transform{false};
     float m_opacity{1.0f};
     std::vector<Rect> m_clip_stack;
+    size_t m_complex_clip_depth{0};
     size_t m_primitive_count{0};
     ScrollBlitHint m_scroll_blit{};
     ChartScrollBlitHint m_chart_blit{};

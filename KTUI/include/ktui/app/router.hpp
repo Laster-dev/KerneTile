@@ -218,7 +218,10 @@ private:
 class RenderRouterView : public RenderBox {
 public:
     RenderRouterView() = default;
-    ~RenderRouterView() override { detach_router(); }
+    ~RenderRouterView() override {
+        invalidate_alive_token();
+        detach_router();
+    }
 
     void set_router(std::shared_ptr<Router> router);
     void set_transition_override(RouteTransition t) noexcept { m_transition_override = t; m_has_transition_override = true; }

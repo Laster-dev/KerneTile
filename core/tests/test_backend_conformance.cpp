@@ -202,14 +202,17 @@ void test_static_cross_backend_shader_parity() {
     KT_CHECK(hlsl.find("tile_count, groups_x, clip_count, mica_enabled, render_flags, pad1;") != std::string::npos);
     KT_CHECK(wgsl.find("render_flags: u32,") != std::string::npos);
 
-    // Binding slots 0..8 parity
-    for (int i = 0; i <= 8; ++i) {
+    // Binding slots 0..8 have matching semantics. The last three differ in order.
+    for (int i = 0; i <= 11; ++i) {
         const std::string vk_b = "KT_BINDING(" + std::to_string(i) + ")";
         const std::string wg_b = "@binding(" + std::to_string(i) + ")";
         KT_CHECK(hlsl.find(vk_b) != std::string::npos);
         KT_CHECK(wgsl.find(wg_b) != std::string::npos);
     }
-    KT_CHECK(vulkan_cpp.find("std::array<VkDescriptorType, 10>") != std::string::npos);
+    KT_CHECK(vulkan_cpp.find("std::array<VkDescriptorType, 12>") != std::string::npos);
+
+    KT_CHECK(hlsl.find("KT_BINDING(10) Texture2D<float4> scene_tex") != std::string::npos);
+    KT_CHECK(hlsl.find("KT_BINDING(11) Texture2D<float4> blur_tex") != std::string::npos);
 
     // 原生波形图元 ABI: 组合标志 0xC000 + 1D 高度缓冲绑定
     KT_CHECK(hlsl.find("KT_BINDING(9) StructuredBuffer<float> waveform_data : register(t8);") != std::string::npos);
@@ -1136,6 +1139,18 @@ void test_d3d11_solid_layers() {
         check(34, 4, use_mica ? std::array{192, 32, 16, 255} : std::array{128, 0, 0, 128});
         check(34, 12, background); // Nonempty tile with no pixel coverage.
         check(34, 18, background); // Empty tile.
+        context->Unmap(readback.Get(), 0);
+
+        // Rebuild device objects without another begin/end_frame. Every cached tile
+        // must be restored, including uncovered Mica pixels and the odd-sized edge.
+        renderer->invalidate_external_device_objects();
+        context->ClearRenderTargetView(rtv.Get(), clear);
+        KT_CHECK(renderer->present_external_d3d11_frame({rtv.Get()}));
+        context->CopyResource(readback.Get(), target.Get());
+        KT_CHECK(SUCCEEDED(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        check(8, 8, {255, 255, 255, 255});
+        check(24, 8, {128, 128, 0, 255});
+        check(34, 18, background);
         context->Unmap(readback.Get(), 0);
     }
 }

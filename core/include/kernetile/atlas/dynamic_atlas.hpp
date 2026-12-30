@@ -39,7 +39,14 @@ public:
         size_t row_stride_bytes = 0,
         bool replicate_edge_border = false)
     {
-        if (content_w == 0 || content_h == 0) return std::nullopt;
+        if (!pixel_data || content_w == 0 || content_h == 0) {
+            return std::nullopt;
+        }
+        if (m_width < 3 || m_height < 3 ||
+            content_w > m_width - 2 || content_h > m_height - 2) {
+            m_overflowed = true;
+            return std::nullopt;
+        }
 
         // 强制加入 1 像素防渗色安全边距 (四边各 +1px，总宽高各 +2px)
         uint32_t total_w = content_w + 2;
@@ -56,7 +63,7 @@ public:
         uint32_t content_y = total_rect.y + 1;
 
         if (row_stride_bytes == 0) {
-            row_stride_bytes = content_w * m_bytes_per_pixel;
+            row_stride_bytes = static_cast<size_t>(content_w) * m_bytes_per_pixel;
         }
 
         // 1 & 2. 写入主体像素与 1px 防渗色边距
@@ -64,7 +71,7 @@ public:
                                  pixel_data, row_stride_bytes, replicate_edge_border);
 
         // 3. 记录增量脏矩形以供 GPU 纹理上传
-        m_dirty_rects.push_back(total_rect);
+        if (!fully_dirty()) m_dirty_rects.push_back(total_rect);
 
         // 4. 构建定点化 UV 映射坐标 (严格对齐内缩真实内容矩形)
         AtlasRegion region;
@@ -109,7 +116,7 @@ public:
         if (m_dirty_rects.empty() ||
             m_dirty_rects.back().x != total_rect.x || m_dirty_rects.back().y != total_rect.y ||
             m_dirty_rects.back().w != total_rect.w || m_dirty_rects.back().h != total_rect.h) {
-            m_dirty_rects.push_back(total_rect);
+            if (!fully_dirty()) m_dirty_rects.push_back(total_rect);
         }
         return true;
     }
@@ -175,6 +182,10 @@ public:
 
     [[nodiscard]] std::span<const RectU32> get_dirty_rects() const noexcept {
         return m_dirty_rects;
+    }
+
+    [[nodiscard]] bool fully_dirty() const noexcept {
+        return !m_dirty_rects.empty() && m_dirty_rects.front().w == m_width && m_dirty_rects.front().h == m_height;
     }
 
     void clear_dirty_rects() noexcept {

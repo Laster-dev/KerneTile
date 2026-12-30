@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.2] - 2026-12-31
+
+### Fixed
+- 修复所有裸观察者指针生命周期缺口：引入 `WeakBoxRef` / `MountedBoxRef` / `WindowRef` 并在窗口框架替换、焦点/捕获/悬停/拖拽/路由/弹出层/异步壁纸回调等路径中统一做存活校验与 `DeferredUnmountQueue` 保护，消除卸载重入与异步 UAF 风险。
+- 修复彩色 SVG 像素生命周期悬空 UAF：`rasterize_base_rgba8()` 解析失败时返回空指针，`draw_svg_xml_color()` 改走颜色图集缓存上传；同时拦截 `draw_svg_path()` 中的 XML 属性注入字符。
+- 修复密码框在视觉揭示（明文预览）时明文进入无障碍树的问题：密码字段不再向 `SemanticInfo::value` 输出明文，并在 Win32 UIA 与 Web ARIA 后端增加纵深脱敏。
+- 修复 Web 后端无障碍树使用 `innerHTML` 拼接导致的 DOM-Based XSS 漏洞，改为安全 DOM API（`createElement` / `textContent` / `.value`）构建节点。
+- 修复 `Win32UiaHost` `UiaNodeProvider::resolve_node()` 解锁后返回裸指针的线程安全缺陷，统一在持锁期间完成节点读取。
+- 修复 `DynamicAtlas::allocate_and_upload()` 的 32 位无符号 `+2` 回绕越界溢出与空指针解引用，以及 `decode_ico_dib` / `Clipboard::get_image` 的 `INT32_MIN` 取负有符号溢出 UB、位域通道乘法溢出。
+- 加固 `RenderHyperlinkButton::is_safe_system_uri()`（拒绝 ASCII 控制字符）与 Linux `kdialog` 默认目录前导 `-` 参数注入防护。
+
 ## [2.10.1] - 2026-12-30
 
 ### Fixed

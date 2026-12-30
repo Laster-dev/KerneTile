@@ -78,7 +78,7 @@ void RenderMenuBar::close_active_menu() {
         uint64_t id = m_overlay_id;
         m_overlay_id = 0;
         m_open_index = -1;
-        if (Window* win = Window::active_window()) {
+        if (Window* win = m_overlay_host.get()) {
             win->hide_overlay(id);
         }
         mark_needs_paint();
@@ -93,7 +93,7 @@ void RenderMenuBar::open_menu_at(int idx) {
     std::vector<MenuFlyoutItem> resolved = item.items_builder() ? item.items_builder()() : item.items();
     if (resolved.empty()) return;
 
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return;
 
     clear_aim_cone();
@@ -102,7 +102,7 @@ void RenderMenuBar::open_menu_at(int idx) {
         uint64_t old_id = m_overlay_id;
         m_overlay_id = 0;
         m_switching = true;
-        win->hide_overlay(old_id);
+        if (auto* old = m_overlay_host.get()) old->hide_overlay(old_id);
         m_switching = false;
     }
 
@@ -111,32 +111,35 @@ void RenderMenuBar::open_menu_at(int idx) {
     }
     Vec2 bar_pos = global_offset();
     const Rect& r = m_item_rects[static_cast<size_t>(idx)];
-    Vec2 anchor{bar_pos.x + r.min_x, bar_pos.y + win->titlebar_height() + r.max_y + 4.0f};
+    Vec2 anchor{bar_pos.x + r.min_x, bar_pos.y + win->window_origin_y_for_node(this) + r.max_y + 4.0f};
 
     m_open_index = idx;
     if (m_style) m_style->on_active_changed(*this);
 
-    auto alive = m_alive;
+    const MountedBoxRef<RenderMenuBar> self(this);
+    m_overlay_host = win->ref();
     m_overlay_id = MenuFlyout::show_at(
         std::move(resolved),
         anchor,
-        [this, alive, idx]() {
-            if (!*alive || m_switching) return;
-            if (m_open_index == idx) {
-                clear_aim_cone();
-                m_popup_client_rect = Rect{};
-                m_overlay_id = 0;
-                m_open_index = -1;
-                m_last_dismiss = std::chrono::steady_clock::now();
-                m_last_dismiss_idx = idx;
-                mark_needs_paint();
+        [self, idx]() {
+            auto* bar = self.get();
+            if (!bar || bar->m_switching) return;
+            if (bar->m_open_index == idx) {
+                bar->clear_aim_cone();
+                bar->m_popup_client_rect = Rect{};
+                bar->m_overlay_id = 0;
+                bar->m_open_index = -1;
+                bar->m_last_dismiss = std::chrono::steady_clock::now();
+                bar->m_last_dismiss_idx = idx;
+                bar->mark_needs_paint();
             }
         },
-        [this, alive]() {
-            if (!*alive) return;
-            clear_aim_cone();
+        [self]() {
+            if (auto* bar = self.get()) bar->clear_aim_cone();
         },
-        &m_popup_client_rect);
+        &m_popup_client_rect,
+        PopupPresentationMode::Auto,
+        win);
     mark_needs_paint();
 }
 

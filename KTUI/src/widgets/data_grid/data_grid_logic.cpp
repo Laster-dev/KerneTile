@@ -1,3 +1,4 @@
+#include <ktui/presentation/local_raster.hpp>
 #include <ktui/widgets/data_grid/data_grid_logic.hpp>
 
 #include <limits>
@@ -1221,57 +1222,9 @@ bool RenderDataGrid::try_direct_cpu_scroll_repaint(
     };
 
     const Theme& theme = ThemeContext::current();
-    thread_local std::vector<uint8_t> tl_dg_top;
-    thread_local std::vector<uint8_t> tl_dg_bot;
-    thread_local std::vector<uint8_t> tl_dg_left;
-    thread_local std::vector<uint8_t> tl_dg_right;
-
+    bool strip_failed = renderer->has_atlas_overflowed();
     auto paint_strip_region = [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) {
-        if (rx1 <= rx0 || ry1 <= ry0) return;
-        const int32_t ax0 = rx0 & ~15;
-        const int32_t ay0 = ry0 & ~15;
-        const int32_t ax1 = std::min<int32_t>(static_cast<int32_t>(fb_w), (rx1 + 15) & ~15);
-        const int32_t ay1 = std::min<int32_t>(static_cast<int32_t>(fb_h), (ry1 + 15) & ~15);
-        const int32_t aw = ax1 - ax0;
-        const int32_t top_h = ry0 - ay0;
-        const int32_t bot_h = ay1 - ry1;
-        const int32_t left_w = rx0 - ax0;
-        const int32_t right_w = ax1 - rx1;
-        const int32_t mid_h = ry1 - ry0;
-
-        if (top_h > 0) {
-            tl_dg_top.resize(static_cast<size_t>(top_h) * aw * 4u);
-            for (int32_t y = 0; y < top_h; ++y) {
-                std::memcpy(tl_dg_top.data() + static_cast<size_t>(y) * aw * 4u,
-                            dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (bot_h > 0) {
-            tl_dg_bot.resize(static_cast<size_t>(bot_h) * aw * 4u);
-            for (int32_t y = 0; y < bot_h; ++y) {
-                std::memcpy(tl_dg_bot.data() + static_cast<size_t>(y) * aw * 4u,
-                            dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (left_w > 0 && mid_h > 0) {
-            tl_dg_left.resize(static_cast<size_t>(mid_h) * left_w * 4u);
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(tl_dg_left.data() + static_cast<size_t>(y) * left_w * 4u,
-                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
-                            static_cast<size_t>(left_w) * 4u);
-            }
-        }
-        if (right_w > 0 && mid_h > 0) {
-            tl_dg_right.resize(static_cast<size_t>(mid_h) * right_w * 4u);
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(tl_dg_right.data() + static_cast<size_t>(y) * right_w * 4u,
-                            dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
-                            static_cast<size_t>(right_w) * 4u);
-            }
-        }
-
+        if (strip_failed || rx1 <= rx0 || ry1 <= ry0) return;
         renderer->begin_frame();
         if (!backdrop_prims.empty()) {
             renderer->push_raw_primitives(backdrop_prims);
@@ -1287,39 +1240,13 @@ bool RenderDataGrid::try_direct_cpu_scroll_repaint(
             m_style->paint(ctx, size(), m_style_config, state, theme, *this);
         }
         ctx.pop_clip();
-        renderer->render_region_to_bgra8(
-            dst_bgra,
-            static_cast<uint32_t>(rx0), static_cast<uint32_t>(ry0),
-            static_cast<uint32_t>(rx1 - rx0), static_cast<uint32_t>(ry1 - ry0));
-
-        if (top_h > 0) {
-            for (int32_t y = 0; y < top_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ay0 + y) * fb_w + ax0) * 4u,
-                            tl_dg_top.data() + static_cast<size_t>(y) * aw * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
+        if (!renderer->supports_local_paint(
+                {float(vp_x0), float(vp_y0), float(vp_x1), float(vp_y1)},
+                backdrop_prims.size(), renderer->recorded_primitive_count())) {
+            strip_failed = true;
+            return;
         }
-        if (bot_h > 0) {
-            for (int32_t y = 0; y < bot_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry1 + y) * fb_w + ax0) * 4u,
-                            tl_dg_bot.data() + static_cast<size_t>(y) * aw * 4u,
-                            static_cast<size_t>(aw) * 4u);
-            }
-        }
-        if (left_w > 0 && mid_h > 0) {
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + ax0) * 4u,
-                            tl_dg_left.data() + static_cast<size_t>(y) * left_w * 4u,
-                            static_cast<size_t>(left_w) * 4u);
-            }
-        }
-        if (right_w > 0 && mid_h > 0) {
-            for (int32_t y = 0; y < mid_h; ++y) {
-                std::memcpy(dst_bgra + (static_cast<size_t>(ry0 + y) * fb_w + rx1) * 4u,
-                            tl_dg_right.data() + static_cast<size_t>(y) * right_w * 4u,
-                            static_cast<size_t>(right_w) * 4u);
-            }
-        }
+        detail::raster_bgra_strip(*renderer, dst_bgra, fb_w, fb_h, rx0, ry0, rx1, ry1);
     };
 
     // 2. 仅光栅化新露出窄条 + 悬停变化行（如有）+ 顶部吸顶分组头（如有）+ 右侧滚动条
@@ -1348,6 +1275,12 @@ bool RenderDataGrid::try_direct_cpu_scroll_repaint(
         paint_strip_region(safe_x1, vp_y0, vp_x1, vp_y1);
     }
 
+    if (strip_failed) {
+        // The viewport has already moved. Never acknowledge it as a completed paint.
+        renderer->invalidate_dirty_region(0, 0, fb_w, fb_h);
+        mark_needs_paint();
+        return false;
+    }
     m_last_paint_phys_x = phys_x;
     m_last_paint_phys_y = phys_y;
     m_last_paint_hovered_vis_row = m_hovered_vis_row;
@@ -1604,7 +1537,7 @@ void RenderDataGrid::show_header_column_menu(PointF global_pos) {
 
 void RenderDataGrid::show_header_column_menu(Vec2 local_pos, PointF global_pos) {
     if (m_columns.empty()) return;
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return;
     if (m_col_visible.size() != m_columns.size()) {
         m_col_visible.assign(m_columns.size(), true);
@@ -1612,7 +1545,7 @@ void RenderDataGrid::show_header_column_menu(Vec2 local_pos, PointF global_pos) 
     size_t vis_cnt = 0;
     for (bool v : m_col_visible) if (v) ++vis_cnt;
 
-    auto alive = alive_token();
+    const MountedBoxRef<RenderDataGrid> self(this);
     std::vector<MenuFlyoutItem> default_items;
     default_items.reserve(m_columns.size() + 2);
     for (size_t i = 0; i < m_columns.size(); ++i) {
@@ -1621,26 +1554,28 @@ void RenderDataGrid::show_header_column_menu(Vec2 local_pos, PointF global_pos) 
             .is_checkable(true)
             .checked(is_vis)
             .disabled(is_vis && vis_cnt <= 1)
-            .on_click([this, alive, i]() {
-                if (alive.expired() || i >= m_col_visible.size()) return;
+            .on_click([self, i]() {
+                auto* grid = self.get();
+                if (!grid || i >= grid->m_col_visible.size()) return;
                 size_t cur_vis = 0;
-                for (bool v : m_col_visible) if (v) ++cur_vis;
-                if (m_col_visible[i] && cur_vis <= 1) return;
-                m_col_visible[i] = !m_col_visible[i];
-                if (!m_user_resized) compute_column_widths();
-                mark_needs_paint();
+                for (bool v : grid->m_col_visible) if (v) ++cur_vis;
+                if (grid->m_col_visible[i] && cur_vis <= 1) return;
+                grid->m_col_visible[i] = !grid->m_col_visible[i];
+                if (!grid->m_user_resized) grid->compute_column_widths();
+                grid->mark_needs_paint();
             }));
     }
     default_items.push_back(MenuFlyoutItem::separator());
     default_items.push_back(MenuFlyoutItem("重置列顺序与显隐")
-        .on_click([this, alive]() {
-            if (alive.expired()) return;
-            m_col_order.resize(m_columns.size());
-            std::iota(m_col_order.begin(), m_col_order.end(), size_t{0});
-            m_col_visible.assign(m_columns.size(), true);
-            m_user_resized = false;
-            compute_column_widths();
-            mark_needs_paint();
+        .on_click([self]() {
+            auto* grid = self.get();
+            if (!grid) return;
+            grid->m_col_order.resize(grid->m_columns.size());
+            std::iota(grid->m_col_order.begin(), grid->m_col_order.end(), size_t{0});
+            grid->m_col_visible.assign(grid->m_columns.size(), true);
+            grid->m_user_resized = false;
+            grid->compute_column_widths();
+            grid->mark_needs_paint();
         }));
 
     std::vector<MenuFlyoutItem> items;
@@ -1671,20 +1606,19 @@ void RenderDataGrid::show_header_column_menu(Vec2 local_pos, PointF global_pos) 
         items = std::move(default_items);
     }
 
-    if (items.empty()) return;
+    if (items.empty() || !self) return;
 
     m_popup.close();
     Vec2 win_pos{global_pos.x, global_pos.y + win->titlebar_height()};
-    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [this, alive]() {
-        if (alive.expired()) return;
-        m_popup.reset_tracking();
-    });
+    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [self]() {
+        if (auto* grid = self.get()) grid->m_popup.reset_tracking();
+    }, nullptr, nullptr, PopupPresentationMode::Auto, win);
     if (overlay_id != 0) m_popup.attach_external(win, overlay_id);
 }
 
 bool RenderDataGrid::show_body_context_menu(Vec2 local_pos, PointF global_pos) {
     if (!m_context_menu_builder && m_context_menu_items.empty()) return false;
-    Window* win = Window::active_window();
+    Window* win = Window::for_node(this);
     if (!win) return false;
 
     const int vis_row = hit_body_row(local_pos);
@@ -1702,18 +1636,17 @@ bool RenderDataGrid::show_body_context_menu(Vec2 local_pos, PointF global_pos) {
         .global_pos = global_pos
     };
 
+    const MountedBoxRef<RenderDataGrid> self(this);
     std::vector<MenuFlyoutItem> items = m_context_menu_builder
         ? m_context_menu_builder(ev)
         : m_context_menu_items;
-    if (items.empty()) return false;
+    if (items.empty() || !self) return false;
 
-    auto alive = alive_token();
     m_popup.close();
     Vec2 win_pos{global_pos.x, global_pos.y + win->titlebar_height()};
-    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [this, alive]() {
-        if (alive.expired()) return;
-        m_popup.reset_tracking();
-    });
+    uint64_t overlay_id = MenuFlyout::show_at(std::move(items), win_pos, [self]() {
+        if (auto* grid = self.get()) grid->m_popup.reset_tracking();
+    }, nullptr, nullptr, PopupPresentationMode::Auto, win);
     if (overlay_id != 0) m_popup.attach_external(win, overlay_id);
     return true;
 }

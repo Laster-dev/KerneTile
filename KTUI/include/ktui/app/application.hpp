@@ -149,6 +149,8 @@ public:
     // ==================== 核心子系统访问 ====================
     [[nodiscard]] Dispatcher& dispatcher() noexcept { return m_dispatcher; }
     [[nodiscard]] IPlatformBackend& backend() noexcept { return *m_backend; }
+    // 从任意后台线程安全投递 UI 任务；若 Application 未创建或已进入析构则静默丢弃。
+    static bool post_task_if_alive(Fn<void()> task);
 
     // 驱动单帧渲染与事件派发 (供 WebAssembly 主循环与宿主调度使用)
     void step_frame();

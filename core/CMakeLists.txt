@@ -361,6 +361,15 @@ if (BUILD_TESTING AND KERNETILE_BUILD_CORE_TESTS)
     endfunction()
 
     add_kernetile_test(test_cpu_rasterizer tests/test_cpu_rasterizer.cpp)
+    if (EMSCRIPTEN AND KERNETILE_GPU_COMPUTE)
+        # This test needs a real WebGPU canvas. Serve the generated directory on
+        # localhost and open test_webgpu.html instead of running it under Node.
+        add_executable(test_webgpu tests/test_webgpu.cpp)
+        target_link_libraries(test_webgpu PRIVATE kernetile_engine)
+        target_link_options(test_webgpu PRIVATE --no-entry -sMODULARIZE=1
+            -sEXPORT_NAME=createWebGpuTest -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1)
+        configure_file(tests/test_webgpu.html test_webgpu.html COPYONLY)
+    endif()
     add_kernetile_test(test_backend_conformance tests/test_backend_conformance.cpp)
     if (WIN32 AND KERNETILE_WINDOWS_D3D11 AND KERNETILE_GPU_COMPUTE)
         target_compile_definitions(test_backend_conformance PRIVATE KT_CONFORMANCE_ENABLE_D3D11=1)

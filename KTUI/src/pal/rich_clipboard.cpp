@@ -45,7 +45,8 @@ ClipboardImage Clipboard::get_image() {
         {
             const uint32_t w = static_cast<uint32_t>(bih->biWidth);
             const bool top_down = bih->biHeight < 0;
-            const uint32_t h = static_cast<uint32_t>(top_down ? -bih->biHeight : bih->biHeight);
+            const uint32_t h = top_down ? (0u - static_cast<uint32_t>(bih->biHeight))
+                                        : static_cast<uint32_t>(bih->biHeight);
             if (w <= 4096 && h <= 4096) {
                 size_t palette_bytes = 0;
                 uint32_t r_mask = 0x00FF0000u, g_mask = 0x0000FF00u, b_mask = 0x000000FFu, a_mask = 0xFF000000u;
@@ -70,7 +71,7 @@ ClipboardImage Clipboard::get_image() {
                         while ((m & 1u) == 0u && shift < 32u) { m >>= 1u; ++shift; }
                         uint32_t val = (px & mask) >> shift;
                         if (m == 0) return 0u;
-                        return static_cast<uint8_t>((val * 255u) / m);
+                        return static_cast<uint8_t>((static_cast<uint64_t>(val) * 255ull) / m);
                     };
 
                     out.width = w;

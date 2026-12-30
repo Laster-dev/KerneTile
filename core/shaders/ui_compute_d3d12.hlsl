@@ -30,10 +30,8 @@ KT_BINDING(7) cbuffer Frame : register(b0) {
 };
 KT_BINDING(8) Texture2D<float4> color_atlas : register(t5);
 KT_BINDING(9) StructuredBuffer<float> waveform_data : register(t8);
-#if !defined(KT_VULKAN)
-Texture2D<float4> scene_tex : register(t6);
-Texture2D<float4> blur_tex : register(t7);
-#endif
+KT_BINDING(10) Texture2D<float4> scene_tex : register(t6);
+KT_BINDING(11) Texture2D<float4> blur_tex : register(t7);
 groupshared uint tile_indices[64];
 
 float4 unpack_rgba8(uint packed) {
@@ -325,7 +323,6 @@ float clip_coverage(float2 p, uint index) {
 
 [numthreads(16, 16, 1)]
 void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thread : SV_GroupIndex) {
-#if !defined(KT_VULKAN)
     uint pass_mode = pad1 >> 28u;
     uint split_id = pad1 & 0x0FFFFFFFu;
     [branch]
@@ -355,23 +352,16 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
         }
         return;
     }
-#endif
     uint tile_index = group.y * groups_x + group.x;
     if (tile_index >= tile_count) return;
-#if !defined(KT_VULKAN)
     Tile tile = tiles[(pass_mode == 0u ? split_id : 0u) + tile_index];
-#else
-    Tile tile = tiles[tile_index];
-#endif
     uint2 pixel = uint2(tile.x, tile.y) * 16 + local.xy;
     float2 p = float2(pixel) + 0.5;
     float4 color = float4(0, 0, 0, 0);
-#if !defined(KT_VULKAN)
     if (pass_mode == 2u) {
         uint2 cpx = min(pixel, max(extent, uint2(1u, 1u)) - uint2(1u, 1u));
         color = scene_tex.Load(int3(cpx, 0));
     } else
-#endif
     if (mica_enabled != 0u) {
         color = sample_mica(p);
         if ((render_flags & 4u) != 0u) {
@@ -386,10 +376,8 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
         GroupMemoryBarrierWithGroupSync();
         for (uint i = 0; i < count; ++i) {
             uint prim_id = tile_indices[i];
-#if !defined(KT_VULKAN)
             if (pass_mode == 1u && prim_id >= split_id) continue;
             if (pass_mode == 2u && prim_id < split_id) continue;
-#endif
             Primitive prim = primitives[prim_id];
             float clip_a = clip_coverage(p, prim.flags_clip >> 16u);
             if (clip_a <= 0.0001) continue;
@@ -622,7 +610,6 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                 }
             } else [branch] if ((prim.flags_clip & 64u) != 0u && (prim.flags_clip & 16u) == 0u) {
                 float cov = coverage(p, prim);
-#if !defined(KT_VULKAN)
                 if (pass_mode == 2u) {
                     float2 uv = saturate(p / max(float2(extent), float2(1.0, 1.0)));
                     float4 blurred = blur_tex.SampleLevel(atlas_sampler, uv, 0);
@@ -638,7 +625,6 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
                     color = frosted * ca + color * (1.0 - ca);
                     continue;
                 }
-#endif
                 source = prim.color * cov;
             } else [branch] if ((prim.flags_clip & 4096u) != 0u && (prim.flags_clip & 16u) == 0u) {
                 float cov = coverage(p, prim);
@@ -686,11 +672,7 @@ void compose(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint thre
         }
         GroupMemoryBarrierWithGroupSync();
     }
-#if !defined(KT_VULKAN)
     if (pass_mode != 1u && (render_flags & 1u) != 0u && color.a > 0.0) {
-#else
-    if ((render_flags & 1u) != 0u && color.a > 0.0) {
-#endif
         float ign = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
         color.rgb = saturate(color.rgb + (ign - 0.5) / 255.0);
     }

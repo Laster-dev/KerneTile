@@ -235,28 +235,30 @@ void RenderAutoSuggestBox::paint(PaintContext& ctx) {
 
 void RenderAutoSuggestBox::sync_input_properties() {
     if (!m_input) return;
-    auto alive = alive_token();
+    const WeakBoxRef<RenderAutoSuggestBox> self(this);
     m_input->set_properties(
         m_text, m_placeholder,
         32.0f, 4.0f,
         EdgeInsets{6.0f, (!m_text.empty() && !m_disabled) ? 58.0f : 32.0f, 6.0f, 10.0f},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1},
         Color{-1, -1, -1, -1}, Color{-1, -1, -1, -1}, 13.5f,
-        [this, alive](const std::string& updated) {
-            if (alive.expired()) return;
-            m_text = updated;
-            update_input_padding();
-            notify_text_edited();
+        [self](const std::string& updated) {
+            auto* box = self.get();
+            if (!box) return;
+            box->m_text = updated;
+            box->update_input_padding();
+            box->notify_text_edited();
         },
-        [this, alive](const std::string& submitted) {
-            if (alive.expired()) return;
-            m_text = submitted;
-            if (m_popup && m_popup->highlighted() >= 0 &&
-                m_popup->highlighted() < static_cast<int>(m_filtered.size())) {
-                apply_chosen_suggestion(m_filtered[static_cast<size_t>(m_popup->highlighted())]);
+        [self](const std::string& submitted) {
+            auto* box = self.get();
+            if (!box) return;
+            box->m_text = submitted;
+            if (box->m_popup && box->m_popup->highlighted() >= 0 &&
+                box->m_popup->highlighted() < static_cast<int>(box->m_filtered.size())) {
+                box->apply_chosen_suggestion(box->m_filtered[static_cast<size_t>(box->m_popup->highlighted())]);
             } else {
-                close_popup();
-                if (m_on_query_submitted) m_on_query_submitted(m_text);
+                box->close_popup();
+                if (auto* cur = self.get(); cur && cur->m_on_query_submitted) cur->m_on_query_submitted(cur->m_text);
             }
         });
     m_input->set_disabled(m_disabled);
@@ -267,7 +269,7 @@ void RenderAutoSuggestBox::sync_input_properties() {
 }
 
 void RenderAutoSuggestBox::open_or_update_popup() {
-    Window* win = Window::active_window();
+    Window* win = m_popup_handle.is_open() ? m_popup_handle.host_window() : Window::for_node(this);
     if (!win || m_disabled) return;
     rebuild_filtered();
     if (m_filtered.empty()) {
@@ -285,12 +287,11 @@ void RenderAutoSuggestBox::open_or_update_popup() {
         return;
     }
 
-    auto alive = alive_token();
+    const MountedBoxRef<RenderAutoSuggestBox> self(this);
     auto popup = make_render_node<RenderAutoSuggestPopup>(
         m_filtered, size().x,
-        [this, alive](const std::string& chosen) {
-            if (alive.expired()) return;
-            apply_chosen_suggestion(chosen);
+        [self](const std::string& chosen) {
+            if (auto* box = self.get()) box->apply_chosen_suggestion(chosen);
         },
         m_style ? m_style->clone() : nullptr);
 
@@ -305,9 +306,8 @@ void RenderAutoSuggestBox::open_or_update_popup() {
     entry.presentation_mode = m_popup_mode;
 
     m_popup = popup;
-    if (!m_popup_handle.open(*win, std::move(entry), [this, alive]() {
-            if (alive.expired()) return;
-            m_popup.reset();
+    if (!m_popup_handle.open(*win, std::move(entry), [self]() {
+            if (auto* box = self.get()) box->m_popup.reset();
         })) {
         m_popup.reset();
     }
@@ -329,7 +329,7 @@ void RenderAutoSuggestBox::apply_chosen_suggestion(const std::string& chosen) {
 }
 
 void RenderAutoSuggestBox::setup_input_bridge() {
-    auto alive = alive_token();
+    const WeakBoxRef<RenderAutoSuggestBox> self(this);
     auto orig_hover = m_input->on_pointer_hover;
     auto orig_exit = m_input->on_pointer_exit;
     auto orig_down = m_input->on_pointer_down;
@@ -337,40 +337,43 @@ void RenderAutoSuggestBox::setup_input_bridge() {
     auto orig_focus = m_input->on_focus;
     auto orig_key = m_input->on_key_event;
 
-    m_input->on_pointer_hover = [this, alive, orig_hover](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (!m_disabled && !e.is_touch()) {
-            bool hc = !m_text.empty() && input_local_clear_rect().contains(e.local_position);
-            bool hs = input_local_search_rect().contains(e.local_position);
-            m_input->cursor_shape = (hc || hs) ? CursorShape::PointingHand : CursorShape::IBeam;
-            if (hc != m_hover_clear || hs != m_hover_search) {
-                m_hover_clear = hc;
-                m_hover_search = hs;
-                mark_needs_paint();
+    m_input->on_pointer_hover = [self, orig_hover](PointerEvent& e) {
+        auto* box = self.get();
+        if (!box) return;
+        if (!box->m_disabled && !e.is_touch()) {
+            bool hc = !box->m_text.empty() && box->input_local_clear_rect().contains(e.local_position);
+            bool hs = box->input_local_search_rect().contains(e.local_position);
+            box->m_input->cursor_shape = (hc || hs) ? CursorShape::PointingHand : CursorShape::IBeam;
+            if (hc != box->m_hover_clear || hs != box->m_hover_search) {
+                box->m_hover_clear = hc;
+                box->m_hover_search = hs;
+                box->mark_needs_paint();
             }
         }
         if (orig_hover) orig_hover(e);
     };
 
-    m_input->on_pointer_exit = [this, alive, orig_exit](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (m_hover_clear || m_hover_search) {
-            m_hover_clear = false;
-            m_hover_search = false;
-            mark_needs_paint();
+    m_input->on_pointer_exit = [self, orig_exit](PointerEvent& e) {
+        auto* box = self.get();
+        if (!box) return;
+        if (box->m_hover_clear || box->m_hover_search) {
+            box->m_hover_clear = false;
+            box->m_hover_search = false;
+            box->mark_needs_paint();
         }
         if (orig_exit) orig_exit(e);
     };
 
-    auto hit_action_btn = [this, alive](const PointerEvent& e) -> int {
-        if (alive.expired() || m_disabled || e.button != PointerButton::Primary) return 0;
+    auto hit_action_btn = [self](const PointerEvent& e) -> int {
+        auto* box = self.get();
+        if (!box || box->m_disabled || e.button != PointerButton::Primary) return 0;
         Rect clear_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_clear_rect(), touch::kCompactTargetSize)
-            : input_local_clear_rect();
+            ? touch::expand_hit_rect(box->input_local_clear_rect(), touch::kCompactTargetSize)
+            : box->input_local_clear_rect();
         Rect search_hit = e.is_touch()
-            ? touch::expand_hit_rect(input_local_search_rect(), touch::kCompactTargetSize)
-            : input_local_search_rect();
-        if (!m_text.empty() && clear_hit.contains(e.local_position)) return 1;
+            ? touch::expand_hit_rect(box->input_local_search_rect(), touch::kCompactTargetSize)
+            : box->input_local_search_rect();
+        if (!box->m_text.empty() && clear_hit.contains(e.local_position)) return 1;
         if (search_hit.contains(e.local_position)) return 2;
         return 0;
     };
@@ -381,66 +384,65 @@ void RenderAutoSuggestBox::setup_input_bridge() {
     m_btn_tap.allow_pointer_predicate = [hit_action_btn](const PointerEvent& e) {
         return hit_action_btn(e) != 0;
     };
-    m_btn_tap.on_tap_down = [this, alive](const PointerEvent&) {
-        if (alive.expired()) return;
-        m_arena_btn_active = true;
+    m_btn_tap.on_tap_down = [self](const PointerEvent&) {
+        if (auto* box = self.get()) box->m_arena_btn_active = true;
     };
-    m_btn_tap.on_tap = [this, alive, hit_action_btn](const PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_btn_active = false;
+    m_btn_tap.on_tap = [self, hit_action_btn](const PointerEvent& e) {
+        auto* box = self.get();
+        if (!box) return;
+        box->m_arena_btn_active = false;
         int act = hit_action_btn(e);
         if (act == 1) {
-            m_text.clear();
-            m_input->set_text("");
-            m_input->set_cursor_index(0);
-            update_input_padding();
-            notify_text_edited();
+            box->m_text.clear();
+            box->m_input->set_text("");
+            box->m_input->set_cursor_index(0);
+            box->update_input_padding();
+            box->notify_text_edited();
         } else if (act == 2) {
-            close_popup();
-            if (m_on_query_submitted) m_on_query_submitted(m_text);
+            box->close_popup();
+            if (auto* cur = self.get(); cur && cur->m_on_query_submitted) cur->m_on_query_submitted(cur->m_text);
         }
     };
-    m_btn_tap.on_tap_cancel = [this, alive]() {
-        if (alive.expired()) return;
-        m_arena_btn_active = false;
+    m_btn_tap.on_tap_cancel = [self]() {
+        if (auto* box = self.get()) box->m_arena_btn_active = false;
     };
     m_input->add_recognizer(&m_btn_tap);
 
-    m_input->on_pointer_cancel = [this, alive, orig_cancel](PointerEvent& e) {
-        if (alive.expired()) return;
-        m_arena_btn_active = false;
-        if (m_hover_clear || m_hover_search) {
-            m_hover_clear = false;
-            m_hover_search = false;
-            mark_needs_paint();
+    m_input->on_pointer_cancel = [self, orig_cancel](PointerEvent& e) {
+        auto* box = self.get();
+        if (!box) return;
+        box->m_arena_btn_active = false;
+        if (box->m_hover_clear || box->m_hover_search) {
+            box->m_hover_clear = false;
+            box->m_hover_search = false;
+            box->mark_needs_paint();
         }
         if (orig_cancel) orig_cancel(e);
     };
 
-    m_input->on_pointer_down = [this, alive, orig_down, hit_action_btn](PointerEvent& e) {
-        if (alive.expired()) return;
-        if (m_disabled) return;
-        if (m_arena_btn_active) return;
+    m_input->on_pointer_down = [self, orig_down, hit_action_btn](PointerEvent& e) {
+        auto* box = self.get();
+        if (!box || box->m_disabled || box->m_arena_btn_active) return;
         if (e.button == PointerButton::Primary) {
             if (!e.is_touch()) {
                 int act = hit_action_btn(e);
                 if (act == 1) {
-                    m_text.clear();
-                    m_input->set_text("");
-                    m_input->set_cursor_index(0);
-                    update_input_padding();
-                    notify_text_edited();
+                    box->m_text.clear();
+                    box->m_input->set_text("");
+                    box->m_input->set_cursor_index(0);
+                    box->update_input_padding();
+                    box->notify_text_edited();
                     return;
                 }
                 if (act == 2) {
-                    close_popup();
-                    if (m_on_query_submitted) m_on_query_submitted(m_text);
+                    box->close_popup();
+                    if (auto* cur = self.get(); cur && cur->m_on_query_submitted) cur->m_on_query_submitted(cur->m_text);
                     return;
                 }
             }
             if (orig_down) orig_down(e);
             if (!e.is_touch()) {
-                open_or_update_popup();
+                if (auto* cur = self.get()) cur->open_or_update_popup();
             }
             return;
         }
@@ -448,42 +450,44 @@ void RenderAutoSuggestBox::setup_input_bridge() {
         if (orig_down) orig_down(e);
     };
 
-    m_input->on_focus = [this, alive, orig_focus](FocusEvent& e) {
-        if (alive.expired()) return;
+    m_input->on_focus = [self, orig_focus](FocusEvent& e) {
+        if (!self) return;
         if (orig_focus) orig_focus(e);
-        if (alive.expired()) return;
-        if (!m_disabled && e.gained_focus) {
-            open_or_update_popup();
+        auto* box = self.get();
+        if (!box) return;
+        if (!box->m_disabled && e.gained_focus) {
+            box->open_or_update_popup();
         } else if (!e.gained_focus) {
-            close_popup();
+            box->close_popup();
         }
-        mark_needs_paint();
+        if (auto* cur = self.get()) cur->mark_needs_paint();
     };
 
-    m_input->on_key_event = [this, alive, orig_key](const KeyEvent& e) -> KeyEventResult {
-        if (alive.expired() || m_disabled) return KeyEventResult::Ignored;
+    m_input->on_key_event = [self, orig_key](const KeyEvent& e) -> KeyEventResult {
+        auto* box = self.get();
+        if (!box || box->m_disabled) return KeyEventResult::Ignored;
         if (e.is_down_or_repeat()) {
             if (e.logical_key == LogicalKey::tab) { // Tab 切走焦点前主动收起下拉列表
-                close_popup();
+                box->close_popup();
                 return KeyEventResult::Ignored;
             }
             if (e.logical_key == LogicalKey::arrow_down) {
-                if (!m_popup) open_or_update_popup();
-                if (m_popup && !m_filtered.empty()) {
-                    m_popup->set_highlighted((m_popup->highlighted() + 1) % static_cast<int>(m_filtered.size()));
+                if (!box->m_popup) box->open_or_update_popup();
+                if (auto* cur = self.get(); cur && cur->m_popup && !cur->m_filtered.empty()) {
+                    cur->m_popup->set_highlighted((cur->m_popup->highlighted() + 1) % static_cast<int>(cur->m_filtered.size()));
                 }
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::arrow_up) {
-                if (!m_popup) open_or_update_popup();
-                if (m_popup && !m_filtered.empty()) {
-                    int n = static_cast<int>(m_filtered.size());
-                    m_popup->set_highlighted((m_popup->highlighted() <= 0) ? (n - 1) : (m_popup->highlighted() - 1));
+                if (!box->m_popup) box->open_or_update_popup();
+                if (auto* cur = self.get(); cur && cur->m_popup && !cur->m_filtered.empty()) {
+                    int n = static_cast<int>(cur->m_filtered.size());
+                    cur->m_popup->set_highlighted((cur->m_popup->highlighted() <= 0) ? (n - 1) : (cur->m_popup->highlighted() - 1));
                 }
                 return KeyEventResult::Handled;
             }
             if (e.logical_key == LogicalKey::escape) {
-                close_popup();
+                box->close_popup();
                 return KeyEventResult::Handled;
             }
         }

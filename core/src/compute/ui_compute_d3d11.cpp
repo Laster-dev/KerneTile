@@ -356,6 +356,7 @@ public:
         }
         if (!ensure_swapchain(frame.width, frame.height)) return false;
         if (!ensure_output_textures(frame)) return false;
+        if (m_output_needs_clear && !frame.covers_output()) return false;
 
         const bool has_scroll = frame.scroll_blit.valid || !frame.chart_scroll_blits.empty();
         if (frame.tiles.empty() && !has_scroll && !m_output_needs_clear && m_presented_once) {
@@ -396,10 +397,6 @@ public:
                 if (prof_slot) end_gpu_profile_slot_abort(*prof_slot);
                 return false;
             }
-            m_output_needs_clear = false;
-        } else if (m_output_needs_clear && m_output_uav) {
-            const float zeros[4]{0.0f, 0.0f, 0.0f, 0.0f};
-            m_ctx->ClearUnorderedAccessViewFloat(m_output_uav.Get(), zeros);
             m_output_needs_clear = false;
         }
 
@@ -479,7 +476,7 @@ public:
             return false;
         }
 
-        if (!ensure_output_textures(frame)) {
+        if (!ensure_output_textures(frame) || (m_output_needs_clear && !frame.covers_output())) {
             if (params.save_and_restore_state) restore_state(backup);
             return false;
         }
@@ -489,10 +486,6 @@ public:
                 if (params.save_and_restore_state) restore_state(backup);
                 return false;
             }
-            m_output_needs_clear = false;
-        } else if (m_output_needs_clear && m_output_uav) {
-            const float zeros[4]{0.0f, 0.0f, 0.0f, 0.0f};
-            m_ctx->ClearUnorderedAccessViewFloat(m_output_uav.Get(), zeros);
             m_output_needs_clear = false;
         }
 
@@ -1181,7 +1174,7 @@ private:
                               std::memcmp(m_last_clips_cache.data(), frame.clips.data(),
                                           frame.clips.size() * sizeof(core::ClipRect)) != 0);
 
-        uint32_t backdrop_split = 0xFFFFFFFFu;
+        const uint32_t backdrop_split = frame.backdrop_split;
         uint32_t heavy_reason = 0u;
         const uint32_t prim_count = static_cast<uint32_t>(frame.primitives.size());
         m_prim_tiers.resize(prim_count);
@@ -1190,7 +1183,6 @@ private:
             const uint16_t fl = p.flags;
             uint8_t tier = 0u;
             if ((fl & static_cast<uint16_t>(core::PrimitiveFlags::IsBackdropFilter)) != 0) {
-                if (backdrop_split == 0xFFFFFFFFu) backdrop_split = i;
                 tier = 2u;
                 heavy_reason |= 0x40u;
             } else if ((fl & (0x0002u | 0x0400u | 0x1000u | 0x2000u)) != 0u) {

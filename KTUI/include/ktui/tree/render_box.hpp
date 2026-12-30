@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render_node.hpp"
+#include "weak_box_ref.hpp"
 #include "deferred_unmount.hpp"
 #include <ktui/a11y/semantics.hpp>
 #include <ktui/layout/box_constraints.hpp>
@@ -32,6 +33,8 @@ struct WidgetBindingSession;
 // 统一实现自顶向下传递 BoxConstraints，自底向上决定 Size，并推导 Relayout Boundary
 class RenderBox : public RenderNode {
 public:
+    // Address-only notification. Derived members have already been destroyed.
+    // Never invoke callbacks, inspect the tree, or downcast from this hook.
     using DestroyHook = void(*)(RenderBox*) noexcept;
     inline static DestroyHook s_destroy_hook = nullptr;
 
@@ -279,12 +282,12 @@ public:
         switch (event.kind_tag) {
             case PointerEventKind::Down: {
                 auto recs = m_recognizers;
-                auto self_alive = alive_token();
+                const MountedBoxRef self(this);
                 for (GestureRecognizer* r : recs) {
                     if (r) {
                         if (binding_ctx) r->bind_context(binding_ctx);
                         r->add_pointer(event);
-                        if (auto g = self_alive.lock(); !g || !*g) return;
+                        if (!self) return;
                     }
                 }
                 if (on_pointer_down) on_pointer_down(event);
@@ -314,7 +317,8 @@ public:
                         const auto cb = on_pointer_scroll;
                         const PointF lp = entry.local_position;
                         signal_resolver->register_signal(static_cast<const PointerSignalEvent&>(event),
-                            [cb, lp](const PointerSignalEvent& sig) {
+                            [cb, lp, self = MountedBoxRef(this)](const PointerSignalEvent& sig) {
+                                if (!self) return;
                                 PointerEvent copy = sig;
                                 copy.local_position = lp;
                                 copy.local_delta = sig.delta;
@@ -328,12 +332,12 @@ public:
             case PointerEventKind::PanZoomStart: {
                 const auto& pz = static_cast<const PointerPanZoomStartEvent&>(event);
                 auto recs = m_recognizers;
-                auto self_alive = alive_token();
+                const MountedBoxRef self(this);
                 for (GestureRecognizer* r : recs) {
                     if (r) {
                         if (binding_ctx) r->bind_context(binding_ctx);
                         r->add_pointer_pan_zoom(pz);
-                        if (auto g = self_alive.lock(); !g || !*g) return;
+                        if (!self) return;
                     }
                 }
                 if (on_pointer_pan_zoom_start) on_pointer_pan_zoom_start(event);
