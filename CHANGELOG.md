@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-30
+
+### Fixed
+- 为 GPU 计算后端增加 `Backend::supports_scroll_blit()` 能力门控，仅在支持且就绪执行滚动位图搬移的后端（非外部 D3D11）上跳过滚动区内部脏瓦片，修复 WebGPU、Metal、Vulkan、D3D12 及外部 D3D11 叠加模式在滚动时画面花屏、卡片残影叠加的问题。
+
 ## [2.10.0] - 2026-12-30
 
 ### Added
