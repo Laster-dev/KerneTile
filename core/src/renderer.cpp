@@ -1342,7 +1342,8 @@ public:
         std::vector<compute::ScrollBlitOp> active_chart_ops;
         m_scroll_skip_bits.clear();
         m_scroll_extra_bits.clear();
-        if (!full_frame && consume_dirty && m_gpu_active && m_grid.get_total_tiles() != 0) {
+        if (!full_frame && consume_dirty && m_gpu_active && m_grid.get_total_tiles() != 0 &&
+            m_backend && m_backend->supports_scroll_blit()) {
             const auto& scroll = m_pending_gpu_scroll_blit;
             if (scroll.valid && std::abs(int64_t{scroll.dy_px}) < scroll.vy1 - scroll.vy0) {
                 active_scroll_blit = std::move(m_pending_gpu_scroll_blit);

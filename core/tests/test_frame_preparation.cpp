@@ -16,6 +16,9 @@ using namespace kernetile::math;
 namespace kernetile::compute {
 static std::vector<uint32_t> submitted_ids;
 static bool submitted_full_frame = false;
+static bool scroll_blit_supported = true;
+static bool submitted_scroll_blit = false;
+static size_t submitted_chart_scrolls = 0;
 static uint32_t submissions = 0;
 static bool benchmark = false;
 static size_t submitted_tiles = 0;
@@ -23,6 +26,7 @@ static size_t submitted_tiles = 0;
 class CaptureBackend final : public Backend {
 public:
     bool ready() const noexcept override { return true; }
+    bool supports_scroll_blit() const noexcept override { return scroll_blit_supported; }
     bool submit_external_d3d11(const Frame& frame, const ExternalD3D11DrawParams&) override {
         return submit(frame);
     }
@@ -32,6 +36,8 @@ public:
         if (!benchmark) {
             submitted_ids.clear();
             submitted_full_frame = frame.full_frame;
+            submitted_scroll_blit = frame.scroll_blit.valid;
+            submitted_chart_scrolls = frame.chart_scroll_blits.size();
             const tile::TileGrid grid(frame.width, frame.height);
             tile::TileBinner reference(0);
             const auto& bins = reference.bin_primitives(grid, frame.primitives, true, frame.clips);
@@ -295,6 +301,55 @@ static void check_scroll_masks() {
     draw(true);
     renderer->set_gpu_scroll_blit(0, 0, 64, 48, -48, repaint, 1);
     present({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}); // Shift too large.
+}
+
+static void check_scroll_blit_backend_gate() {
+    RendererConfig cfg{};
+    cfg.width = 64;
+    cfg.height = 48; // 4x3 = 12 tiles
+    auto renderer = KerneTileRenderer::create(cfg);
+    renderer->set_compute_target(nullptr);
+
+    auto draw_solid = [&](bool white) {
+        renderer->begin_frame();
+        renderer->draw_rect({0, 0, 64, 48}, white ? Color::white() : Color::black());
+        renderer->end_frame();
+    };
+
+    draw_solid(false);
+    CHECK(renderer->present_computed_frame());
+
+    compute::scroll_blit_supported = false;
+
+    const float extra[] = {16, 16, 32, 32};
+    const uint32_t chart_extra[] = {32, 16, 48, 32};
+    const KerneTileRenderer::ChartScrollRegionPx chart{0, 0, 64, 48, 16, chart_extra, 1};
+
+    draw_solid(true);
+    renderer->set_gpu_scroll_blit(0, 0, 64, 48, -16, extra, 1);
+    renderer->set_gpu_chart_scroll_blits(&chart, 1);
+    CHECK(renderer->present_computed_frame());
+    CHECK(compute::submitted_ids == std::vector<uint32_t>({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
+    CHECK(!compute::submitted_scroll_blit);
+    CHECK(compute::submitted_chart_scrolls == 0);
+
+    // Partial multi-frame merged update with scroll blit set must keep all dirty tiles.
+    renderer->begin_frame();
+    renderer->draw_rect({0, 0, 64, 48}, Color::white());
+    renderer->draw_rect({16, 16, 32, 32}, Color::black()); // tile 5
+    renderer->end_frame();
+    renderer->begin_frame();
+    renderer->draw_rect({0, 0, 64, 48}, Color::white());
+    renderer->draw_rect({16, 16, 32, 32}, Color::black()); // tile 5
+    renderer->draw_rect({32, 32, 48, 48}, Color::black()); // tile 10
+    renderer->end_frame();
+    renderer->set_gpu_scroll_blit(0, 0, 64, 48, 16);
+    CHECK(renderer->present_computed_frame());
+    CHECK(compute::submitted_ids == std::vector<uint32_t>({5, 10}));
+    CHECK(!compute::submitted_scroll_blit);
+    CHECK(compute::submitted_chart_scrolls == 0);
+
+    compute::scroll_blit_supported = true;
 }
 
 // Compare each update with a fresh binner, including cases where the outer tile range stays fixed.
@@ -651,6 +706,7 @@ int main(int argc, char** argv) {
     check_pending_tile_words();
     check_compute_tile_reuse();
     check_scroll_masks();
+    check_scroll_blit_backend_gate();
     check_binning_reuse();
     check_binning_count_limit();
     check_dirty_tracker();

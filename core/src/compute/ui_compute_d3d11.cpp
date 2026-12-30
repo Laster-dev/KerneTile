@@ -340,6 +340,9 @@ public:
     }
 
     bool ready() const noexcept override { return m_ready; }
+    bool supports_scroll_blit() const noexcept override {
+        return !m_external && m_presented_once && !m_output_needs_clear;
+    }
 
     bool submit(const Frame& frame) override {
         if (m_external || !m_ready || !m_shared || !m_device || !m_ctx || !m_hwnd ||

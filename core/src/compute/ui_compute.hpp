@@ -75,6 +75,7 @@ class Backend {
 public:
     virtual ~Backend() = default;
     virtual bool ready() const noexcept = 0;
+    virtual bool supports_scroll_blit() const noexcept { return false; }
     virtual bool submit(const Frame& frame) = 0;
     virtual bool submit_external_d3d12(const Frame& frame, const ExternalD3D12DrawParams& params) {
         (void)frame;
