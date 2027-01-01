@@ -79,8 +79,11 @@ Vec2 FluentContentDialogStyle::measure(const ContentDialogData& data,
     if (text_h <= 0.0f && custom_h <= 0.0f) {
         text_h = 21.0f;
     }
-    const float body_h = 24.0f + (data.title.empty() ? 0.0f : 32.0f) + text_h + custom_h + 22.0f;
-    constexpr float footer_h = 72.0f;
+    const bool has_buttons = !data.primary_button_text.empty() ||
+                             !data.secondary_button_text.empty() ||
+                             !data.close_button_text.empty();
+    const float body_h = 24.0f + (data.title.empty() ? 0.0f : 32.0f) + text_h + custom_h + (has_buttons ? 22.0f : 24.0f);
+    const float footer_h = has_buttons ? 72.0f : 0.0f;
     return Vec2{w, std::ceil(body_h + footer_h)};
 }
 
@@ -158,7 +161,10 @@ bool FluentContentDialogStyle::paint(PaintContext& ctx,
     const float h = base_h * scale_factor;
     const float dx = (base_w - w) * 0.5f;
     const float dy = (base_h - h) * 0.5f;
-    const float footer_h = 72.0f * scale_factor;
+    const bool has_buttons = !data.primary_button_text.empty() ||
+                             !data.secondary_button_text.empty() ||
+                             !data.close_button_text.empty();
+    const float footer_h = has_buttons ? (72.0f * scale_factor) : 0.0f;
     const float body_h = h - footer_h;
 
     const Color body_bg = theme.is_dark
@@ -183,9 +189,13 @@ bool FluentContentDialogStyle::paint(PaintContext& ctx,
     ctx.draw_elevation_shadow(Rect::from_xywh(dx, dy, w, h), 8.0f, theme.is_dark, 64.0f, alpha);
 
     const Rect dlg_rect = Rect::from_xywh(dx, dy, w, h);
-    ctx.draw_rounded_rect(Rect::from_xywh(dx, dy, w, body_h), body_bg, 8.0f, 8.0f, 0.0f, 0.0f);
-    ctx.draw_rounded_rect(Rect::from_xywh(dx, dy + body_h, w, footer_h), footer_bg, 0.0f, 0.0f, 8.0f, 8.0f);
-    ctx.draw_rect(Rect::from_xywh(dx, dy + body_h, w, 1.0f), divider, 0.0f, 0.0f);
+    if (has_buttons) {
+        ctx.draw_rounded_rect(Rect::from_xywh(dx, dy, w, body_h), body_bg, 8.0f, 8.0f, 0.0f, 0.0f);
+        ctx.draw_rounded_rect(Rect::from_xywh(dx, dy + body_h, w, footer_h), footer_bg, 0.0f, 0.0f, 8.0f, 8.0f);
+        ctx.draw_rect(Rect::from_xywh(dx, dy + body_h, w, 1.0f), divider, 0.0f, 0.0f);
+    } else {
+        ctx.draw_rounded_rect(dlg_rect, body_bg, 8.0f, 8.0f, 8.0f, 8.0f);
+    }
     ctx.draw_rect(dlg_rect, border, 8.0f, 1.0f);
     if (cfg.directional_rim) {
         const Color top_hi = theme.is_dark ? Color{1.0f, 1.0f, 1.0f, 0.28f * alpha} : Color{1.0f, 1.0f, 1.0f, 0.78f * alpha};

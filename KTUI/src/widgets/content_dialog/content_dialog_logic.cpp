@@ -46,8 +46,11 @@ Vec2 RenderContentDialog::compute_size() {
         text_only_cfg.content_widget_height = 0.0f;
         float top_y = 24.0f + (m_data.title.empty() ? 0.0f : 32.0f);
         if (!m_data.content.empty() && m_style) {
+            const bool has_buttons = !m_data.primary_button_text.empty() ||
+                                     !m_data.secondary_button_text.empty() ||
+                                     !m_data.close_button_text.empty();
             const Vec2 base_sz = m_style->measure(m_data, text_only_cfg, m_constraints, win_sz, ThemeContext::current());
-            const float text_body_h = std::max(0.0f, base_sz.y - 72.0f - 22.0f);
+            const float text_body_h = std::max(0.0f, base_sz.y - (has_buttons ? 72.0f : 0.0f) - (has_buttons ? 22.0f : 24.0f));
             top_y = text_body_h + 10.0f;
         }
         const float max_child_h = (win_sz.y > 1.0f) ? std::max(120.0f, win_sz.y - top_y - 140.0f) : 520.0f;
