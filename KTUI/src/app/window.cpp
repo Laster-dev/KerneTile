@@ -995,6 +995,9 @@ void Window::paint_scene(PaintContext& ctx, Vec2 sz, Vec2 client_sz, float tb_h,
         } else {
             root->paint(ctx);
         }
+        if (!m_pending_close && !m_is_closed && has_custom_titlebar() && m_extends_content_into_titlebar) {
+            m_titlebar.paint(ctx, sz, "", m_window_focused, is_resizable(), is_maximized(), is_always_on_top(), true);
+        }
     }
     if (m_pending_close || m_is_closed) return;
     m_overlay_manager.layout_and_paint(ctx, sz);
@@ -2281,7 +2284,8 @@ void Window::render_frame(bool force_full_present) {
 }
 
 bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
-    if (tb_h <= 0.0f) return false;
+    const bool extended_tb = has_custom_titlebar() && m_extends_content_into_titlebar;
+    if (tb_h <= 0.0f && !extended_tb) return false;
     // 客户端已捕获该指针（如正在拖动滚动条滑块、滑块条、文本选区等），绝不允许标题栏/右调整边框截胡 Move/Up/Cancel
     if ((pe.type == PlatformEventType::PointerMove ||
          pe.type == PlatformEventType::PointerUp ||
@@ -2298,6 +2302,27 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
     const Vec2 win_sz = size();
     const bool resizable = is_resizable();
     const bool maximized = is_maximized();
+
+    if (extended_tb) {
+        const TitlebarHitTest raw_ht = m_titlebar.hit_test(pe.position, win_sz, resizable, maximized);
+        const bool on_chrome = (raw_ht == TitlebarHitTest::CloseBtn ||
+                                raw_ht == TitlebarHitTest::MaximizeBtn ||
+                                raw_ht == TitlebarHitTest::MinimizeBtn ||
+                                static_cast<int>(raw_ht) >= static_cast<int>(TitlebarHitTest::BorderLeft) ||
+                                m_titlebar.is_interactive_button_hit(pe.position, win_sz, resizable));
+        if (!on_chrome && pe.type != PlatformEventType::PointerRemoved) {
+            if (m_titlebar.handle_pointer_leave()) {
+                request_redraw();
+            }
+            if (m_nonclient_cursor_active) {
+                m_nonclient_cursor_active = false;
+                if (m_platform_window) {
+                    m_platform_window->set_cursor(m_event_dispatcher.mouse_tracker().active_cursor());
+                }
+            }
+            return false;
+        }
+    }
 
     if (m_titlebar_center_box && is_on_titlebar_center(pe.position)) {
         if (m_titlebar.handle_pointer_leave()) {
@@ -2370,7 +2395,7 @@ bool Window::route_titlebar_event(const PlatformEvent& pe, float tb_h) {
             }
             return true;
         }
-        if (pe.position.y < tb_h) {
+        if (tb_h > 0.0f && pe.position.y < tb_h) {
             return true;
         }
     } else if (pe.type == PlatformEventType::PointerUp) {
@@ -2853,6 +2878,19 @@ void Window::init_internal_hooks() {
             local_pos.y *= inv_s;
         }
         if (has_custom_titlebar()) {
+            if (m_extends_content_into_titlebar) {
+                const TitlebarHitTest ht = m_titlebar.hit_test(local_pos, size(), is_resizable(), is_maximized());
+                if (ht == TitlebarHitTest::CloseBtn ||
+                    ht == TitlebarHitTest::MaximizeBtn ||
+                    ht == TitlebarHitTest::MinimizeBtn ||
+                    static_cast<int>(ht) >= static_cast<int>(TitlebarHitTest::BorderLeft)) {
+                    return ht;
+                }
+                if (m_custom_hit_test) {
+                    return m_custom_hit_test(local_pos);
+                }
+                return TitlebarHitTest::Client;
+            }
             if (is_on_titlebar_center(local_pos)) return TitlebarHitTest::Client;
             return m_titlebar.hit_test(local_pos, size(), is_resizable(), is_maximized());
         }

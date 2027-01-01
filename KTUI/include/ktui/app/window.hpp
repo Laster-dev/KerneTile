@@ -153,7 +153,16 @@ public:
     }
     [[nodiscard]] bool show_titlebar() const noexcept { return m_show_titlebar; }
     [[nodiscard]] bool has_custom_titlebar() const { return m_show_titlebar && !is_decorated(); }
-    [[nodiscard]] float titlebar_height() const { return has_custom_titlebar() ? m_titlebar.height() : 0.0f; }
+    [[nodiscard]] bool extends_content_into_titlebar() const noexcept { return m_extends_content_into_titlebar; }
+    void set_extends_content_into_titlebar(bool extend) {
+        if (m_extends_content_into_titlebar == extend) return;
+        m_extends_content_into_titlebar = extend;
+        m_titlebar.set_chrome_only(extend);
+        request_redraw();
+    }
+    [[nodiscard]] float titlebar_height() const {
+        return (has_custom_titlebar() && !m_extends_content_into_titlebar) ? m_titlebar.height() : 0.0f;
+    }
     [[nodiscard]] float window_origin_y_for_node(const RenderNode* node) const {
         if (!node) return titlebar_height();
         const RenderNode* root = node;
@@ -483,6 +492,7 @@ private:
     bool m_external_frame_recorded{false};
     bool m_transparent_background{false};
     bool m_show_titlebar{true};
+    bool m_extends_content_into_titlebar{false};
     bool m_window_focused{true};
     bool m_dithering_enabled{true};
     bool m_pixel_snapping_enabled{true};

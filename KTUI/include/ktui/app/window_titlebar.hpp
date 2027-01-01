@@ -60,9 +60,11 @@ public:
     void set_minimize_button_visible(bool v) noexcept { m_show_minimize = v; }
     void set_maximize_button_visible(bool v) noexcept { m_show_maximize = v; }
     void set_close_button_visible(bool v) noexcept { m_show_close = v; }
+    void set_chrome_only(bool v) noexcept { m_chrome_only = v; }
 
     [[nodiscard]] bool is_pin_button_visible() const noexcept { return m_show_pin; }
     [[nodiscard]] bool is_theme_button_visible() const noexcept { return m_show_theme; }
+    [[nodiscard]] bool is_chrome_only() const noexcept { return m_chrome_only; }
 
     // ==================== 按钮几何计算 (右对齐依次排布) ====================
     [[nodiscard]] Rect close_rect(Vec2 win_size) const noexcept {
@@ -315,9 +317,9 @@ public:
             ctx.draw_rect(Rect::from_xywh(0.0f, 0.0f, win_size.x, m_height), bar_bg, 0.0f, 0.0f);
         }
 
-        // 2. 左侧应用图标 (16x16 @ x=10) + 左对齐标题文本 (裁剪在按钮区左侧 - 8px)
+        // 2. 左侧应用图标 (16x16 @ x=10) + 左对齐标题文本 (裁剪在按钮区左侧 - 8px；chrome_only 模式下跳过以供内容延伸)
         const float title_right = buttons_left(win_size, resizable) - 8.0f;
-        if (title_right > 20.0f) {
+        if (!m_chrome_only && title_right > 20.0f) {
             ctx.push_clip(Rect::from_xywh(0.0f, 0.0f, title_right, m_height), 0.0f);
 
             const Rect icon_rect = Rect::from_xywh(10.0f, (m_height - kIconSize) * 0.5f, kIconSize, kIconSize);
@@ -510,6 +512,7 @@ private:
     bool m_show_minimize{true};
     bool m_show_maximize{true};
     bool m_show_close{true};
+    bool m_chrome_only{false};
     int m_hover_region{-1};
     int m_pressed_region{-1};
     std::chrono::steady_clock::time_point m_last_caption_click{};
