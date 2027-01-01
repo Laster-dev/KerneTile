@@ -1892,6 +1892,8 @@ void render_tile_range(
             const bool is_1to1 = (std::abs(step_x - 1.0f) < 0.002f && std::abs(step_y - 1.0f) < 0.002f &&
                                   std::abs(fx0_test - std::round(fx0_test)) < 0.03f &&
                                   std::abs(fy0_test - std::round(fy0_test)) < 0.03f);
+            // 直通外部大图在 >= 200% 放大倍率下切换为最近邻采样，像素边缘锐利清晰（对齐微信/Windows 照片/Photoshop），且更快
+            const bool is_nearest_magnify = (prim.shadow_spread == -2.0f && step_x <= 0.5f && step_y <= 0.5f);
             constexpr float kInv255 = 1.0f / 255.0f;
 
             for (uint32_t ly = ly0; ly < ly1; ++ly) {
@@ -1899,14 +1901,21 @@ void render_tile_range(
                 if (p_y < prim.min_y || p_y > prim.max_y) continue;
                 const uint32_t row_off = ly * 16u;
 
-                if (is_1to1) {
-                    const int32_t sy = std::clamp(static_cast<int32_t>(std::lround(prep.ay0 + (p_y - prim.min_y) * step_y - 0.5f)), 0, ah_m1);
+                if (is_1to1 || is_nearest_magnify) {
+                    const int32_t sy = is_1to1
+                        ? std::clamp(static_cast<int32_t>(std::lround(prep.ay0 + (p_y - prim.min_y) * step_y - 0.5f)), 0, ah_m1)
+                        : std::clamp(fast_floor_i32(prep.ay0 + (p_y - prim.min_y) * step_y), 0, ah_m1);
                     const uint8_t* crow = icon_src + static_cast<size_t>(sy) * icon_src_w * 4u;
-                    const int32_t sx_base = static_cast<int32_t>(std::lround(prep.ax0 + (tile_f_start_x + 0.5f - prim.min_x) * step_x - 0.5f));
-                    for (uint32_t lx = lx0; lx < lx1; ++lx) {
+                    const int32_t sx_base = is_1to1
+                        ? static_cast<int32_t>(std::lround(prep.ax0 + (tile_f_start_x + 0.5f - prim.min_x) * step_x - 0.5f))
+                        : 0;
+                    float fx_nn = prep.ax0 + (tile_f_start_x + static_cast<float>(lx0) + 0.5f - prim.min_x) * step_x;
+                    for (uint32_t lx = lx0; lx < lx1; ++lx, fx_nn += step_x) {
                         const float p_x = tile_f_start_x + static_cast<float>(lx) + 0.5f;
                         if (p_x < prim.min_x || p_x > prim.max_x) continue;
-                        const int32_t sx = std::clamp(sx_base + static_cast<int32_t>(lx), 0, aw_m1);
+                        const int32_t sx = is_1to1
+                            ? std::clamp(sx_base + static_cast<int32_t>(lx), 0, aw_m1)
+                            : std::clamp(fast_floor_i32(fx_nn), 0, aw_m1);
                         const uint8_t* px = crow + static_cast<size_t>(sx) * 4u;
                         if (px[3] == 0) continue; // 透明像素直接跳过 (图表/图标 80%+ 区域)
                         const float clip_a = need_clip ? eval_clip_alpha(p_x, p_y, prim.clip_index, clip_rects) : 1.0f;
