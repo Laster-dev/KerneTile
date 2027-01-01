@@ -116,6 +116,7 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
         m_platform_window->set_a11y_bridge(this);
         if (!is_popup) {
             kernetile::text::prewarm_text_engine_async();
+#if !defined(KERNETILE_PURE_GDI)
             if (s_hardware_acceleration_enabled) {
                 if (m_platform_window->supports_native_backdrop()) {
                     const bool is_dark = ThemeContext::current().is_dark;
@@ -128,6 +129,7 @@ Window::Window(uint32_t id, std::unique_ptr<IPlatformWindow> platform_window, bo
                     kernetile::KerneTileRenderer::prewarm_gpu_async(native, false);
                 }
             }
+#endif
         }
     }
     m_focus_manager.set_on_focus_changed([this](RenderBox*, RenderBox* next) {
@@ -856,6 +858,9 @@ void Window::ensure_renderer() {
             m_native_backdrop_synced_type = m_backdrop;
             m_native_backdrop_synced_dark = is_dark;
         } else {
+            if (m_native_backdrop_active && m_platform_window && m_platform_window->supports_native_backdrop()) {
+                m_platform_window->set_native_backdrop(0u, ThemeContext::current().is_dark);
+            }
             m_native_backdrop_active = false;
         }
     } else if (is_transparent_os_popup) {
