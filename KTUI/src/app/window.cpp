@@ -2133,8 +2133,10 @@ void Window::render_frame(bool force_full_present) {
         uint32_t extra_buf[PaintContext::ChartScrollBlitHint::kMaxExtraDirty * 4];
         size_t reg_count = 0;
         size_t extra_used = 0;
+        const bool chart_blit_blocked_now =
+            m_last_chart_blit.blocked || has_active_overlay();
         if (m_compute_was_ready && !force_full_present && !m_transparent_background &&
-            !m_overlay_manager.has_active_overlay() && !m_last_chart_blit.blocked &&
+            !chart_blit_blocked_now && !m_prev_chart_blit_blocked &&
             !m_transition_ctrl.is_ripple_active() && !m_transition_ctrl.is_crossfade_active() &&
             !(m_window_focused && m_focus_manager.is_focus_visible())) {
             for (int i = 0; i < m_last_chart_blit.region_count; ++i) {
@@ -2168,6 +2170,7 @@ void Window::render_frame(bool force_full_present) {
                 ++reg_count;
             }
         }
+        m_prev_chart_blit_blocked = chart_blit_blocked_now;
         m_renderer->set_gpu_chart_scroll_blits(regs, reg_count);
     }
     if (m_renderer->present_computed_frame(force_full_present)) {

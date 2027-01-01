@@ -470,6 +470,7 @@ private:
     bool m_ripple_need_clean_old_fb{false};
     PaintContext::ScrollBlitHint m_last_scroll_blit{};
     PaintContext::ChartScrollBlitHint m_last_chart_blit{};
+    bool m_prev_chart_blit_blocked{false};
     bool m_last_scroll_blit_safe_bg{false};
     RenderBox* m_direct_repaint_box{nullptr};
     Rect m_direct_repaint_rect_px{};

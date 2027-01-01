@@ -363,6 +363,7 @@ void FluentNavigationViewStyle::paint_compact_tooltip(PaintContext& ctx,
                                                       const std::string& label,
                                                       const ResolvedNavigationViewStyle& style) const {
     if (label.empty()) return;
+    ctx.block_chart_scroll_blit();
     Vec2 ts = TextMeasure::measure(label, 12.0f);
     float tw = std::ceil(ts.x + 18.0f);
     float th = 28.0f;

@@ -215,6 +215,7 @@ public:
     };
 
     void reset_chart_scroll_blit() noexcept { m_chart_blit = ChartScrollBlitHint{}; }
+    void block_chart_scroll_blit() noexcept { m_chart_blit.blocked = true; }
 
     // 计算局部矩形对应的设备像素平移区域 (与 push_clip 相同的取整规则，并与当前裁剪栈求交)
     [[nodiscard]] Rect chart_blit_rect_px(Rect local_rect) const noexcept {
