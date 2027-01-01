@@ -2,6 +2,7 @@
 
 #include "layout_primitives_data.hpp"
 #include "layout_primitives_style.hpp"
+#include <ktui/animation/motion.hpp>
 #include <ktui/presentation/paint_context.hpp>
 #include <ktui/theme/theme_scope.hpp>
 #include <algorithm>
@@ -667,19 +668,40 @@ inline Divider::operator WidgetPtr() && {
     return std::move(*this).finalize_widget(make_widget<DividerWidget>(m_props));
 }
 
-// ==================== 7. Visibility (响应式显隐容器: Collapse / Hidden) ====================
+// ==================== 7. Visibility (响应式显隐容器: Collapse / Hidden / Spring Slide+Fade) ====================
 class RenderVisibility : public RenderBox {
 public:
-    RenderVisibility(bool visible = true, bool maintain_size = false) noexcept
-        : m_visible(visible), m_maintain_size(maintain_size) {}
+    RenderVisibility(bool visible = true, bool maintain_size = false,
+                     bool animated = false, Vec2 slide_offset = Vec2{0.0f, 0.0f}) noexcept
+        : m_visible(visible),
+          m_maintain_size(maintain_size),
+          m_animated(animated),
+          m_slide_offset(slide_offset),
+          m_anim(this, visible ? 1.0f : 0.0f) {}
+
+    ~RenderVisibility() override {
+        AnimationManager::instance().unregister_tickable(&m_anim);
+    }
 
     InputMessageResult handle_input_message(const InputMessage& msg) override;
 
     void set_visible(bool v) noexcept {
         if (m_visible != v) {
             m_visible = v;
-            mark_needs_layout();
-            mark_needs_paint();
+            if (m_animated) {
+                if (v) mark_needs_layout();
+                m_anim.solver.rebind(m_anim.solver.value(), m_anim.solver.velocity(), v ? 1.0f : 0.0f);
+                if (!m_anim.solver.is_settled()) {
+                    AnimationManager::instance().register_tickable(&m_anim);
+                } else {
+                    AnimationManager::instance().unregister_tickable(&m_anim);
+                    if (!v) mark_needs_layout();
+                }
+                mark_needs_paint();
+            } else {
+                mark_needs_layout();
+                mark_needs_paint();
+            }
         }
     }
     [[nodiscard]] bool is_visible() const noexcept { return m_visible; }
@@ -692,13 +714,23 @@ public:
     }
     [[nodiscard]] bool maintain_size() const noexcept { return m_maintain_size; }
 
+    void set_animated_slide(bool animated, Vec2 slide_offset) noexcept {
+        m_animated = animated;
+        m_slide_offset = slide_offset;
+        if (!m_animated) {
+            AnimationManager::instance().unregister_tickable(&m_anim);
+            m_anim.solver = SpringSolver(m_visible ? 1.0f : 0.0f, SpringConfig(460.0f, 36.0f, 1.0f, 0.002f, 0.01f));
+        }
+    }
+
     void set_child_box(std::shared_ptr<RenderBox> child) {
         replace_owned_child(m_child, std::move(child));
     }
     [[nodiscard]] const std::shared_ptr<RenderBox>& child_box() const noexcept { return m_child; }
 
     void perform_layout() override {
-        if (!m_child || (!m_visible && !m_maintain_size)) {
+        const bool active = m_visible || m_maintain_size || (m_animated && m_anim.solver.value() > 0.005f);
+        if (!m_child || !active) {
             m_size = m_constraints.constrain(Vec2{0.0f, 0.0f});
             return;
         }
@@ -708,7 +740,18 @@ public:
     }
 
     void paint(PaintContext& context) override {
-        if (!m_visible) return;
+        if (!m_animated) {
+            if (!m_visible) return;
+            RenderBox::paint(context);
+            return;
+        }
+        const float p = m_anim.solver.value();
+        const float alpha = std::clamp(p, 0.0f, 1.0f);
+        if (alpha <= 0.005f) return;
+        const float s = 1.0f - std::clamp(p, 0.0f, 1.06f);
+        PaintContext::OpacityScope op_scope(context, alpha);
+        PaintContext::OffsetScope off_scope(context, Vec2{std::round(m_slide_offset.x * s),
+                                                          std::round(m_slide_offset.y * s)});
         RenderBox::paint(context);
     }
 
@@ -723,14 +766,40 @@ public:
     }
 
 private:
+    struct AnimBridge final : IAnimationTickable {
+        RenderVisibility* owner{nullptr};
+        SpringSolver solver;
+
+        AnimBridge(RenderVisibility* o, float init_val) noexcept
+            : owner(o), solver(init_val, SpringConfig(460.0f, 36.0f, 1.0f, 0.002f, 0.01f)) {}
+
+        void update_animation(float dt) override {
+            if (solver.is_settled()) return;
+            solver.update(dt);
+            if (owner) owner->mark_needs_paint();
+            if (solver.is_settled()) {
+                AnimationManager::instance().unregister_tickable(this);
+                if (owner && !owner->m_visible) owner->mark_needs_layout();
+            }
+        }
+        [[nodiscard]] bool is_animation_settled() const override {
+            return solver.is_settled();
+        }
+    };
+
     bool m_visible{true};
     bool m_maintain_size{false};
+    bool m_animated{false};
+    Vec2 m_slide_offset{0.0f, 0.0f};
+    AnimBridge m_anim;
     std::shared_ptr<RenderBox> m_child;
 };
 
 struct VisibilityProps {
     bool visible{true};
     bool maintain_size{false};
+    bool animated{false};
+    Vec2 slide_offset{0.0f, 0.0f};
     WidgetPtr child{nullptr};
 };
 
@@ -746,6 +815,17 @@ public:
     KTUI_FLUENT_PROP_NOEXCEPT(Visibility, m_props.maintain_size, maintain_size, bool) ///< 隐藏控件时是否保留原有布局占位空间
     KTUI_FLUENT_PROP(Visibility, m_props.child, child, WidgetPtr) ///< 嵌套的单个子控件
 
+    Visibility& animate_slide(Vec2 slide_offset) & noexcept {
+        m_props.animated = true;
+        m_props.slide_offset = slide_offset;
+        return *this;
+    }
+    Visibility&& animate_slide(Vec2 slide_offset) && noexcept {
+        m_props.animated = true;
+        m_props.slide_offset = slide_offset;
+        return std::move(*this);
+    }
+
     operator WidgetPtr() const&;
     operator WidgetPtr() &&;
 
@@ -759,7 +839,8 @@ public:
     explicit VisibilityWidget(VisibilityProps&& desc) noexcept : m_desc(std::move(desc)) {}
 
     std::shared_ptr<RenderBox> create_render_node() override {
-        auto node = make_render_node<RenderVisibility>(m_desc.visible, m_desc.maintain_size);
+        auto node = make_render_node<RenderVisibility>(
+            m_desc.visible, m_desc.maintain_size, m_desc.animated, m_desc.slide_offset);
         auto cb = m_desc.child ? m_desc.child->create_render_node() : nullptr;
         if (m_desc.child && cb) m_desc.child->set_render_node(cb);
         node->set_child_box(std::move(cb));
@@ -769,6 +850,7 @@ public:
 
     void update_render_node(std::shared_ptr<RenderBox> node) override {
         if (auto v = std::static_pointer_cast<RenderVisibility>(node)) {
+            v->set_animated_slide(m_desc.animated, m_desc.slide_offset);
             v->set_visible(m_desc.visible);
             v->set_maintain_size(m_desc.maintain_size);
             reconcile_single_child(

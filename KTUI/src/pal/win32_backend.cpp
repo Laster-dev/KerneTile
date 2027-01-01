@@ -241,10 +241,11 @@ void apply_frameless_dwm_chrome(HWND hwnd, bool maximized, bool dark_mode_enable
         DWORD pref = maximized ? kDwmwcpDoNotRound : kDwmwcpRound;
         set_attr(hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
         set_attr(hwnd, kDwmwaBorderColor, &kDwmwaColorNone, sizeof(kDwmwaColorNone));
-        // 阻止「在标题栏和窗口边框上显示强调色」(ColorPrevalence=1) 时用系统强调色染标题栏：
-        // 自绘标题栏前景色按主题硬编码（浅色主题为深色），若 DWM 叠加亮强调色会导致文字/搜索框/窗口按钮对比度不足。
-        // 显式设为 DWMWA_COLOR_NONE 让标题栏透出 Mica/主题底色，与原生 Win11 任务管理器一致。
-        set_attr(hwnd, kDwmwaCaptionColor, &kDwmwaColorNone, sizeof(kDwmwaColorNone));
+        // 注意：DWMWA_COLOR_NONE (0xFFFFFFFE) 仅对 DWMWA_BORDER_COLOR 有效；
+        // 传给 DWMWA_CAPTION_COLOR 会被 DWM 当作 RGB(254,255,255) 纯白色绘制，在 Pure-GDI 无边框窗口顶部及最大化动画期间露出明显白边！
+        // 设为与当前深浅主题一致的实色，既阻止系统强调色染标题栏，又彻底消除顶部白边。
+        const COLORREF caption_color = dark_mode_enabled ? RGB(28, 28, 32) : RGB(243, 243, 243);
+        set_attr(hwnd, kDwmwaCaptionColor, &caption_color, sizeof(caption_color));
     }
     if (auto extend_fn = reinterpret_cast<DwmExtendFrameFn>(GetProcAddress(dwm, "DwmExtendFrameIntoClientArea"))) {
         // 对齐 CUI.Core Window::UpdateDwmChrome():
@@ -809,8 +810,9 @@ void Win32Window::set_decorated(bool decorated) {
 }
 
 bool Win32Window::uses_native_resize_frame() const noexcept {
-    // Win7 的左、右、下缩放边框可见，客户区尺寸、非客户区绘制和命中测试必须一起切换。
-    return !m_decorated && m_resizable && !m_is_popup && !m_transparent && !is_windows_7();
+    // 仅在关闭 GDI 重定向位图 (WS_EX_NOREDIRECTIONBITMAP / DirectComposition) 时启用外延非客户区缩放边框；
+    // Pure-GDI 模式下让 DefWindowProcW 处理 WM_NCCALCSIZE/WM_NCPAINT 会在窗口顶部绘制 2~3px 纯白非客户区顶边。
+    return !m_decorated && m_resizable && !m_is_popup && !m_transparent && m_has_no_redirection_bitmap && !is_windows_7();
 }
 
 void Win32Window::update_dwm_chrome() {

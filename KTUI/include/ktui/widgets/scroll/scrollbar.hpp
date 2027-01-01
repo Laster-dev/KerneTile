@@ -15,7 +15,8 @@ namespace ktui {
 // 滚动条布局模式：悬浮于内容之上（WinUI 3 默认）或占用独立布局空间（不遮挡内容）
 enum class ScrollBarLayoutMode : uint8_t {
     Overlay = 0,
-    ReserveSpace = 1
+    ReserveSpace = 1,
+    Hidden = 2
 };
 
 // WinUI 3 (Windows 11 Fluent 2) 像素级对齐垂直滚动条

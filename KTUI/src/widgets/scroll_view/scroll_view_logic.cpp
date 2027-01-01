@@ -231,10 +231,12 @@ void RenderScrollView::paint(PaintContext& ctx) {
     st.pop_content_clip(ctx);
 
     const Theme& theme = ThemeContext::current();
-    st.paint_overlay(ctx, vp, data, m_scroll, theme, *this);
+    if (m_scrollbar_mode != ScrollBarLayoutMode::Hidden) {
+        st.paint_overlay(ctx, vp, data, m_scroll, theme, *this);
 
-    if (m_hscroll.max_scroll() > 0.5f && m_content_width > 1.0f) {
-        m_hbar.paint(ctx, hscroll_viewport(), m_content_width, m_hscroll.offset(), theme);
+        if (m_hscroll.max_scroll() > 0.5f && m_content_width > 1.0f) {
+            m_hbar.paint(ctx, hscroll_viewport(), m_content_width, m_hscroll.offset(), theme);
+        }
     }
 
     if (eligible_direct_scroll && !ctx.scroll_blit_hint().blocked && !ctx.direct_repaint_candidate().valid) {
@@ -356,7 +358,7 @@ bool RenderScrollView::try_direct_cpu_scroll_repaint(
                 m_child_box->paint(ctx);
             }
             st.pop_content_clip(ctx);
-            if (include_overlay) {
+            if (include_overlay && m_scrollbar_mode != ScrollBarLayoutMode::Hidden) {
                 st.paint_overlay(ctx, vp, data, m_scroll, theme, *this);
             }
         }
